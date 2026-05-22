@@ -94,12 +94,12 @@ function ProcessManagementSideMenu({
     const issuerRef = useRef(null);
     const scrollContainerRef = useRef(null);
 
-    // Fallback data - should be provided from backend via props
-    // TODO: Ensure backend always provides stages and issuers data
+    // Fallback data — only used if the backend doesn't pass stages. The
+    // controller now always sends data (and already filters out "Novo" /
+    // "RGPD Submetido" when their count is 0), so this fallback should never
+    // render in practice. We omit those two here too to stay consistent.
     const defaultStages = [
-        { number: 0, label: "Novo" },
         { number: 0, label: "RGPD enviado" },
-        { number: 0, label: "RGPD Submetido" },
         { number: 0, label: "Documentos requisitados" },
         { number: 0, label: "Documentos Submetidos" },
         { number: 0, label: "Simulação banco" },

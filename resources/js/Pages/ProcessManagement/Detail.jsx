@@ -13,6 +13,71 @@ import { processZipFile, processFolderFiles } from "@/lib/zipProcessor";
 import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
 import axios from "axios";
 
+// RGPD per-holder status pill shown next to each holder card.
+// Data-driven: the consent prop is null when no record exists yet (legacy case
+// for a 2nd holder of an old proposal — we never backfill those).
+function RgpdHolderStatusPill({ consent, onResend, resending }) {
+    if (!consent || consent.status === 'missing') {
+        return (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs sm:text-sm">
+                <span>⚠️</span>
+                <span>Não foi enviado pedido de consentimento RGPD a este titular (processo antigo).</span>
+            </div>
+        );
+    }
+
+    if (consent.status === 'signed') {
+        return (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-green-50 text-green-700 text-xs sm:text-sm">
+                <span>✅</span>
+                <span>RGPD aceite em <strong>{consent.signed_at_formatted}</strong></span>
+            </div>
+        );
+    }
+
+    if (consent.status === 'rejected') {
+        return (
+            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs sm:text-sm">
+                <span>🔴</span>
+                <span>
+                    RGPD {consent.rejected_explicit ? 'recusado' : 'expirado'} em
+                    {' '}<strong>{consent.rejected_at_formatted}</strong>
+                </span>
+            </div>
+        );
+    }
+
+    const isEmailInvalid = consent.status === 'email_invalid';
+    const isSuperseded = consent.status === 'superseded';
+
+    return (
+        <div className={`flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-3 py-2 rounded-lg text-xs sm:text-sm ${
+            isEmailInvalid || isSuperseded ? 'bg-amber-50 text-amber-800' : 'bg-yellow-50 text-yellow-800'
+        }`}>
+            <div className="flex items-center gap-2">
+                <span>{isEmailInvalid || isSuperseded ? '⚠️' : '🟡'}</span>
+                {isEmailInvalid ? (
+                    <span>Email inválido — corrige os dados acima e reenvia.</span>
+                ) : isSuperseded ? (
+                    <span>Email alterado — pedido anterior obsoleto.</span>
+                ) : (
+                    <span>Aguarda assinatura desde <strong>{consent.sent_at_formatted}</strong></span>
+                )}
+            </div>
+            {onResend && (
+                <button
+                    type="button"
+                    onClick={onResend}
+                    disabled={resending}
+                    className="px-3 py-1 rounded-md bg-primary text-white text-xs font-semibold hover:opacity-90 disabled:opacity-50 whitespace-nowrap"
+                >
+                    {resending ? 'A enviar…' : (isSuperseded || isEmailInvalid ? 'Enviar novo pedido' : 'Reenviar pedido')}
+                </button>
+            )}
+        </div>
+    );
+}
+
 // Contact Card Component
 function ContactCard({ title, name, phone, email, emissionDate }) {
     return (
@@ -165,7 +230,16 @@ function PendingSideCard({ pendingSide, onSideChange, proposalId, canEdit = true
 }
 
 // Process Stage Card Component
-function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false }) {
+function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false }) {
+    // "Novo" and "RGPD Submetido" are transient/legacy under the new flow
+    // (fresh proposals never rest at those stages — see ProposalStatusHistory
+    // for the RGPD-complete audit instead). We hide them as DESTINATIONS, but
+    // keep them visible while they're the proposal's persisted stage so the
+    // consultor of a legacy process can see what's selected. Anchored to the
+    // PERSISTED stage (not the live selection) so clicking another option
+    // doesn't make the original disappear mid-edit.
+    const hiddenWhenNotCurrent = ["Novo", "RGPD Submetido"];
+    const anchorStage = persistedStage ?? currentStage;
     const allStages = [
         "Novo",
         "RGPD enviado",
@@ -180,9 +254,24 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
         "Escriturado",
         "Cancelado",
         "Descontinuado"
-    ];
+    ].filter(s => !hiddenWhenNotCurrent.includes(s) || s === anchorStage);
 
     const finalStages = ["Escriturado", "Cancelado", "Descontinuado"];
+
+    // Stages whose value is owned by the system, not by the gestor:
+    //   - "Documentos requisitados" is set by FundingDocumentRequestService::dispatch
+    //     when all holders accept RGPD (it also generates the upload token and
+    //     emails the client). Setting it manually leaves the workflow silently
+    //     broken — no token, no email.
+    //   - "Documentos Submetidos" is set by FundingDocumentRequestService::markSubmittedIfComplete
+    //     when every required doc has been uploaded. Setting it manually fakes
+    //     a state the documents table doesn't actually reflect.
+    // We surface them in the list (so the consultor sees the current state when
+    // the proposta IS in one of them), but disable selection and explain why.
+    const autoManagedStages = {
+        "Documentos requisitados": "Definido automaticamente quando todos os titulares aceitam o RGPD. Não pode ser setado manualmente.",
+        "Documentos Submetidos": "Definido automaticamente quando o cliente termina o upload de documentos. Não pode ser setado manualmente.",
+    };
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
@@ -192,29 +281,44 @@ function ProcessStageCard({ stages, currentStage, onStageChange, onSave, isSavin
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 flex-1">
                 {allStages.map((stage) => {
                     const isFinalStage = finalStages.includes(stage);
-                    const canSelectStage = canEdit && (!isFinalStage || canSetFinalStage);
+                    const isAutoManaged = stage in autoManagedStages;
+                    const isCurrent = currentStage === stage;
+                    // Auto-managed stages remain non-selectable even when the
+                    // current value (you can't manually re-confirm them either).
+                    const canSelectStage = canEdit
+                        && (!isFinalStage || canSetFinalStage)
+                        && !isAutoManaged;
 
                     return (
-                        <label key={stage} className={`flex items-center gap-2 ${canSelectStage ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}>
+                        <label
+                            key={stage}
+                            title={isAutoManaged ? autoManagedStages[stage] : undefined}
+                            className={`flex items-center gap-2 ${canSelectStage ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
+                        >
                             <div className="relative">
                                 <input
                                     type="checkbox"
-                                    checked={currentStage === stage}
+                                    checked={isCurrent}
                                     onChange={() => canSelectStage && onStageChange(stage)}
                                     disabled={!canSelectStage}
                                     className="sr-only"
                                 />
                                 <div className={`w-5 h-5 border-2 rounded ${
-                                    currentStage === stage
+                                    isCurrent
                                         ? 'bg-primary border-primary'
                                         : 'border-gray-300'
                                 } flex items-center justify-center`}>
-                                    {currentStage === stage && (
+                                    {isCurrent && (
                                         <FaCheck className="w-3 h-3 text-white" />
                                     )}
                                 </div>
                             </div>
-                            <span className="text-sm sm:text-base text-black">{stage}</span>
+                            <span className="text-sm sm:text-base text-black flex items-center gap-1">
+                                {stage}
+                                {isAutoManaged && (
+                                    <span className="text-[10px] text-gray-500 font-normal" aria-hidden="true">🔒</span>
+                                )}
+                            </span>
                         </label>
                     );
                 })}
@@ -1627,10 +1731,244 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // permissions already deny edits for this stage; this is the UI mirror.
     const isRgpdRejected = proposal?.stage === 'Recusado RGPD';
     const rgpdConsent = proposal?.rgpdConsent;
-    const rgpdRejectionDate = rgpdConsent?.rejected_at_formatted || '';
-    const rgpdRejectionReason = rgpdConsent?.rejected_explicit
-        ? 'O cliente recusou explicitamente o consentimento RGPD'
-        : 'O cliente não confirmou o consentimento RGPD dentro do prazo de 7 dias';
+    const rgpdConsentsByHolder = proposal?.rgpdConsentsByHolder || [];
+    const docsRequest = proposal?.docsRequest || {};
+    // Identify which specific holder rejected (or expired) — needed so the
+    // banner reads "2º titular (Maria) recusou em..." instead of generic.
+    const rejectedHolderConsent = rgpdConsentsByHolder.find(c => c.status === 'rejected');
+    const rgpdRejectionDate = rejectedHolderConsent?.rejected_at_formatted
+        || rgpdConsent?.rejected_at_formatted
+        || '';
+    const rejectedHolderLabel = rejectedHolderConsent
+        ? `${rejectedHolderConsent.is_first_holder ? '1º' : '2º'} titular (${rejectedHolderConsent.holder_name})`
+        : 'O cliente';
+    const rgpdRejectionReason = (rejectedHolderConsent?.rejected_explicit ?? rgpdConsent?.rejected_explicit)
+        ? `${rejectedHolderLabel} recusou explicitamente o consentimento RGPD`
+        : `${rejectedHolderLabel} não confirmou o consentimento RGPD dentro do prazo de 7 dias`;
+
+    // Helper to look up the per-holder consent by holder id.
+    const getRgpdConsentForHolder = (holderId) =>
+        rgpdConsentsByHolder.find(c => c.account_holder_id === holderId) || null;
+
+    // Top-of-page status banner — surfaces what (if anything) needs attention
+    // without forcing the consultor to scroll to the holder cards. Holder names
+    // inside the message are rendered as clickable links that smooth-scroll to
+    // the matching card. Returns null when the proposal is in a terminal state.
+    const proposalStatusBanner = (() => {
+        const terminalStages = ['Recusado RGPD', 'Escriturado', 'Cancelado', 'Descontinuado'];
+        if (terminalStages.includes(proposal?.stage)) return null;
+
+        const missing = rgpdConsentsByHolder.filter(c => c.status === 'missing');
+        const active = rgpdConsentsByHolder.filter(c => c.status !== 'missing');
+
+        // Helper used everywhere; we always disambiguate holders by 1º/2º when
+        // more than one exists on the proposal (regardless of which subset
+        // we're listing right now).
+        const totalHolders = rgpdConsentsByHolder.length;
+        const labelFor = (c) =>
+            (totalHolders > 1 ? `${c.is_first_holder ? '1º titular' : '2º titular'} (${c.holder_name})` : c.holder_name);
+
+        // Case: every holder is missing a consent record (legacy proposal that
+        // never went through the RGPD flow). Surface this prominently — the
+        // consultor needs to know the process is operating without consent
+        // coverage even though no per-card action is available.
+        if (active.length === 0 && missing.length > 0) {
+            return {
+                tone: 'orange',
+                icon: '⚠️',
+                title: 'Sem pedido de RGPD',
+                render: (HolderLink) => (
+                    <>
+                        {missing.map((c, idx) => (
+                            <span key={c.account_holder_id}>
+                                {idx > 0 ? (idx === missing.length - 1 ? ' e ' : ', ') : ''}
+                                <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
+                            </span>
+                        ))}
+                        {' '}{missing.length > 1 ? 'não receberam' : 'não recebeu'} pedido de consentimento RGPD (processo antigo).
+                    </>
+                ),
+            };
+        }
+
+        if (active.length === 0) return null;
+
+        // Helper: builds an inline list of holder links separated by "e" or ";".
+        const renderHolderList = (HolderLink, consents, separator = ' e ') =>
+            consents.map((c, idx) => (
+                <span key={c.account_holder_id}>
+                    {idx > 0 ? separator : ''}
+                    <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
+                </span>
+            ));
+
+        // Optional preamble shown when SOME (not all) holders have no consent
+        // record. Appended to whichever active-state banner we end up returning,
+        // and escalates the banner's tone to orange so the mixed-state risk is
+        // visible at a glance. Built once and re-used in each return below.
+        const wrapWithMissing = (banner) => {
+            if (missing.length === 0) return banner;
+            const origRender = banner.render;
+            return {
+                ...banner,
+                tone: 'orange',
+                icon: '⚠️',
+                title: 'RGPD incompleto',
+                render: (HolderLink) => (
+                    <>
+                        {missing.map((c, idx) => (
+                            <span key={c.account_holder_id}>
+                                {idx > 0 ? (idx === missing.length - 1 ? ' e ' : ', ') : ''}
+                                <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
+                            </span>
+                        ))}
+                        {' '}{missing.length > 1 ? 'não têm' : 'não tem'} pedido de RGPD registado (processo antigo).{' '}
+                        {origRender(HolderLink)}
+                    </>
+                ),
+            };
+        };
+
+        const issues = active.filter(c => c.status === 'email_invalid' || c.status === 'superseded');
+        if (issues.length > 0) {
+            const okSigned = active.filter(c => c.status === 'signed');
+            return wrapWithMissing({
+                tone: 'orange',
+                icon: '⚠️',
+                title: 'RGPD bloqueado',
+                render: (HolderLink) => (
+                    <>
+                        {issues.map((c, idx) => (
+                            <span key={c.account_holder_id}>
+                                {idx > 0 ? ' ' : ''}
+                                <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
+                                {c.status === 'email_invalid'
+                                    ? ' — email inválido, o pedido não foi enviado.'
+                                    : ' — email alterado, o pedido anterior está obsoleto.'}
+                            </span>
+                        ))}
+                        {okSigned.length > 0 && (
+                            <>
+                                {' '}
+                                {okSigned.map((c, idx) => (
+                                    <span key={c.account_holder_id}>
+                                        {idx > 0 ? ' ' : ''}
+                                        <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
+                                        {' '}já assinou em {c.signed_at_formatted}.
+                                    </span>
+                                ))}
+                            </>
+                        )}
+                        {' '}Corrige os dados do titular afetado e reenvia.
+                    </>
+                ),
+            });
+        }
+
+        const pending = active.filter(c => c.status === 'pending');
+        const signed = active.filter(c => c.status === 'signed');
+        const rejected = active.filter(c => c.status === 'rejected');
+        if (rejected.length > 0) return null;
+
+        if (pending.length > 0) {
+            if (signed.length === 0) {
+                const verb = pending.length > 1 ? 'ainda não assinaram' : 'ainda não assinou';
+                return wrapWithMissing({
+                    tone: 'yellow',
+                    icon: '🟡',
+                    title: 'RGPD pendente',
+                    render: (HolderLink) => (
+                        <>
+                            {renderHolderList(HolderLink, pending)} {verb} o consentimento.
+                        </>
+                    ),
+                });
+            }
+            const verb = pending.length > 1 ? 'falta assinarem' : 'falta assinar';
+            return wrapWithMissing({
+                tone: 'yellow',
+                icon: '🟡',
+                title: 'RGPD parcial',
+                render: (HolderLink) => (
+                    <>
+                        {signed.map((c, idx) => (
+                            <span key={c.account_holder_id}>
+                                {idx > 0 ? '; ' : ''}
+                                <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
+                                {' '}já assinou em {c.signed_at_formatted}
+                            </span>
+                        ))}
+                        . {renderHolderList(HolderLink, pending)} {verb}.
+                    </>
+                ),
+            });
+        }
+
+        // All active consents signed — fall through to docs state.
+        if (docsRequest?.approved_at_formatted) {
+            return wrapWithMissing({
+                tone: 'green',
+                icon: '✅',
+                title: 'Documentação validada',
+                render: () => (
+                    <>Documentação aprovada em {docsRequest.approved_at_formatted}. Processo segue para a fase seguinte.</>
+                ),
+            });
+        }
+
+        if (docsRequest?.submitted_at_formatted) {
+            return wrapWithMissing({
+                tone: 'blue',
+                icon: '🔵',
+                title: 'Documentos para validar',
+                render: () => (
+                    <>
+                        Cliente submeteu em {docsRequest.submitted_at_formatted}.{' '}
+                        <button
+                            type="button"
+                            onClick={scrollToDocsSection}
+                            className="underline font-semibold hover:opacity-80 cursor-pointer"
+                        >
+                            Aprova ou rejeita na secção abaixo.
+                        </button>
+                    </>
+                ),
+            });
+        }
+
+        if (docsRequest?.send_failed) {
+            return wrapWithMissing({
+                tone: 'orange',
+                icon: '⚠️',
+                title: 'Pedido de documentos não foi enviado',
+                render: () => (
+                    <>O email com o pedido de documentos falhou no envio. Reenvia o pedido na secção "Documentos do cliente" abaixo.</>
+                ),
+            });
+        }
+
+        if (docsRequest?.has_token) {
+            return wrapWithMissing({
+                tone: 'yellow',
+                icon: '🟡',
+                title: 'Documentos pendentes',
+                render: () => (
+                    <>
+                        Pedido enviado em {docsRequest.sent_at_formatted || '—'}.{' '}
+                        <button
+                            type="button"
+                            onClick={scrollToDocsSection}
+                            className="underline font-semibold hover:opacity-80 cursor-pointer"
+                        >
+                            Aguarda submissão pelo cliente.
+                        </button>
+                    </>
+                ),
+            });
+        }
+
+        return null;
+    })();
 
     // Check if this is a public submission (no creator)
     const isPublicSubmission = !proposal?.creator;
@@ -1697,6 +2035,105 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const [processNotes, setProcessNotes] = useState(
         typeof proposal?.process_notes === 'string' ? proposal.process_notes : ""
     );
+
+    // Track which holder's RGPD resend button is in-flight, so we can show a
+    // spinner state and disable it. Object shape: { [holderId]: true }.
+    const [rgpdResending, setRgpdResending] = useState({});
+    const handleRgpdResend = useCallback((holderId) => {
+        if (!proposal?.id || !holderId) return;
+        setRgpdResending(prev => ({ ...prev, [holderId]: true }));
+        router.post(
+            route('process.holder.rgpd-resend', { proposalId: proposal.id, holderId }),
+            {},
+            {
+                preserveScroll: true,
+                preserveState: false,
+                onFinish: () => {
+                    setRgpdResending(prev => ({ ...prev, [holderId]: false }));
+                },
+                onSuccess: () => handleToast({ message: 'Pedido de RGPD reenviado ao cliente', type: 'success' }),
+                onError: (errors) => handleToast({ message: errors?.rgpd_resend || 'Falha ao reenviar pedido de RGPD', type: 'error' }),
+            }
+        );
+    }, [proposal?.id]);
+
+    const [docsResending, setDocsResending] = useState(false);
+    const handleDocsResend = useCallback(() => {
+        if (!proposal?.id) return;
+        setDocsResending(true);
+        router.post(
+            route('process.docs-request.resend', { proposalId: proposal.id }),
+            {},
+            {
+                preserveScroll: true,
+                preserveState: false,
+                onFinish: () => setDocsResending(false),
+                onSuccess: () => handleToast({ message: 'Pedido de documentos reenviado ao cliente', type: 'success' }),
+                onError: (errors) => handleToast({ message: errors?.docs_resend || 'Falha ao reenviar pedido de documentos', type: 'error' }),
+            }
+        );
+    }, [proposal?.id]);
+
+    // Docs validation (approve / reject) — only available to CreditManager + CEO,
+    // gated on the backend too. Rejection requires a note that gets forwarded to
+    // the client by email; the dialog below collects it.
+    const [docsApproving, setDocsApproving] = useState(false);
+    const handleDocsApprove = useCallback(() => {
+        if (!proposal?.id || docsApproving) return;
+        setDocsApproving(true);
+        router.post(
+            route('process.docs.approve', { proposalId: proposal.id }),
+            {},
+            {
+                preserveScroll: true,
+                // Force a fresh fetch of proposal + side menu so the new
+                // stage (Documentos Submetidos), approved_at timestamp and
+                // updated counts render without a manual refresh.
+                preserveState: false,
+                onFinish: () => setDocsApproving(false),
+                onSuccess: () => handleToast({ message: 'Documentação aprovada. Cliente foi notificado.', type: 'success' }),
+                onError: (errors) => handleToast({ message: errors?.docs_validate || 'Falha ao aprovar documentação', type: 'error' }),
+            }
+        );
+    }, [proposal?.id, docsApproving]);
+
+    const [rejectModalOpen, setRejectModalOpen] = useState(false);
+    const [rejectNote, setRejectNote] = useState('');
+    const [docsRejecting, setDocsRejecting] = useState(false);
+    const handleDocsReject = useCallback(() => {
+        if (!proposal?.id || !rejectNote.trim() || docsRejecting) return;
+        setDocsRejecting(true);
+        router.post(
+            route('process.docs.reject', { proposalId: proposal.id }),
+            { note: rejectNote.trim() },
+            {
+                preserveScroll: true,
+                preserveState: false,
+                onFinish: () => setDocsRejecting(false),
+                onSuccess: () => {
+                    handleToast({ message: 'Documentação devolvida ao cliente com a tua nota.', type: 'success' });
+                    setRejectModalOpen(false);
+                    setRejectNote('');
+                },
+                onError: (errors) => handleToast({ message: errors?.note || errors?.docs_validate || 'Falha ao rejeitar documentação', type: 'error' }),
+            }
+        );
+    }, [proposal?.id, rejectNote, docsRejecting]);
+
+    // Smooth-scroll to a specific holder card. Used by the status banner so the
+    // consultant can click a holder name and land directly on the actionable card.
+    const scrollToHolder = useCallback((holderId) => {
+        if (!holderId) return;
+        const el = document.getElementById(`holder-${holderId}`);
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, []);
+
+    // Smooth-scroll to the docs-request section so a banner link can jump
+    // directly to where the actionable info (public URL + resend button) lives.
+    const scrollToDocsSection = useCallback(() => {
+        const el = document.getElementById('docs-request-section');
+        if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    }, []);
 
     // Get stage counts and issuers from backend
     const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
@@ -1960,6 +2397,45 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </div>
                         </section>
 
+                        {/* Status banner — shows whatever needs attention at the top so
+                            the consultor doesn't have to scroll to know what's pending.
+                            Returns null when nothing actionable is going on (terminal
+                            proposals + the existing red rejection banner cover those). */}
+                        {proposalStatusBanner && (() => {
+                            const toneClasses = {
+                                green: { box: 'bg-green-50 border-green-500', title: 'text-green-800', body: 'text-green-700' },
+                                orange: { box: 'bg-orange-50 border-orange-500', title: 'text-orange-800', body: 'text-orange-700' },
+                                blue: { box: 'bg-blue-50 border-blue-500', title: 'text-blue-800', body: 'text-blue-700' },
+                                yellow: { box: 'bg-yellow-50 border-yellow-500', title: 'text-yellow-800', body: 'text-yellow-700' },
+                            };
+                            const t = toneClasses[proposalStatusBanner.tone] || toneClasses.yellow;
+                            return (
+                            <section className="mb-6 sm:mb-8">
+                                <div className={`border-l-4 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3 ${t.box}`}>
+                                    <div className="text-2xl leading-none">{proposalStatusBanner.icon}</div>
+                                    <div className="flex-1">
+                                        <h3 className={`font-bold text-base sm:text-lg mb-1 ${t.title}`}>
+                                            {proposalStatusBanner.title}
+                                        </h3>
+                                        <p className={`text-sm sm:text-base ${t.body}`}>
+                                            {proposalStatusBanner.render
+                                                ? proposalStatusBanner.render(({ holderId, label }) => (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => scrollToHolder(holderId)}
+                                                        className="underline font-semibold hover:opacity-80 cursor-pointer"
+                                                    >
+                                                        {label}
+                                                    </button>
+                                                ))
+                                                : proposalStatusBanner.message}
+                                        </p>
+                                    </div>
+                                </div>
+                            </section>
+                            );
+                        })()}
+
                         {/* RGPD Rejection Banner */}
                         {isRgpdRejected && (
                             <section className="mb-6 sm:mb-8">
@@ -2005,6 +2481,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         <ProcessStageCard
                                             stages={[]}
                                             currentStage={currentStage}
+                                            persistedStage={proposal?.stage}
                                             onStageChange={handleStageChange}
                                             onSave={handleSave}
                                             isSaving={isSaving}
@@ -2044,38 +2521,184 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {!isCoordinator && (
                             <section className="mb-6 sm:mb-8">
                                 <div className="flex flex-col gap-4 sm:gap-6">
-                                    <HolderCard
-                                        holderNumber={1}
-                                        holderName={holder1Data.holderName || holder1Data.name}
-                                        email={holder1Data.email}
-                                        phone={holder1Data.phone || holder1Data.phone_number}
-                                        birthDate={holder1Data.birth_date}
-                                        holderId={holder1Data.id}
-                                        proposalId={proposal?.id}
-                                        documents={holder1Data.documents || []}
-                                        canEdit={effectivePermissions.canEditAccountHolder}
-                                        canDeleteDocuments={effectivePermissions.canDeleteDocuments}
-                                        canUpload={effectivePermissions.canUploadDocuments}
-                                        canViewDocuments={effectivePermissions.canViewDocuments}
-                                    />
-                                    {holder2Data.id && (
+                                    <div className="flex flex-col gap-2" id={holder1Data.id ? `holder-${holder1Data.id}` : undefined}>
                                         <HolderCard
-                                            holderNumber={2}
-                                            holderName={holder2Data.holderName || holder2Data.name}
-                                            email={holder2Data.email}
-                                            phone={holder2Data.phone || holder2Data.phone_number}
-                                            birthDate={holder2Data.birth_date}
-                                            holderId={holder2Data.id}
+                                            holderNumber={1}
+                                            holderName={holder1Data.holderName || holder1Data.name}
+                                            email={holder1Data.email}
+                                            phone={holder1Data.phone || holder1Data.phone_number}
+                                            birthDate={holder1Data.birth_date}
+                                            holderId={holder1Data.id}
                                             proposalId={proposal?.id}
-                                            documents={holder2Data.documents || []}
+                                            documents={holder1Data.documents || []}
                                             canEdit={effectivePermissions.canEditAccountHolder}
                                             canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                             canUpload={effectivePermissions.canUploadDocuments}
                                             canViewDocuments={effectivePermissions.canViewDocuments}
                                         />
+                                        {holder1Data.id && (
+                                            <RgpdHolderStatusPill
+                                                consent={getRgpdConsentForHolder(holder1Data.id)}
+                                                onResend={() => handleRgpdResend(holder1Data.id)}
+                                                resending={!!rgpdResending[holder1Data.id]}
+                                            />
+                                        )}
+                                    </div>
+                                    {holder2Data.id && (
+                                        <div className="flex flex-col gap-2" id={`holder-${holder2Data.id}`}>
+                                            <HolderCard
+                                                holderNumber={2}
+                                                holderName={holder2Data.holderName || holder2Data.name}
+                                                email={holder2Data.email}
+                                                phone={holder2Data.phone || holder2Data.phone_number}
+                                                birthDate={holder2Data.birth_date}
+                                                holderId={holder2Data.id}
+                                                proposalId={proposal?.id}
+                                                documents={holder2Data.documents || []}
+                                                canEdit={effectivePermissions.canEditAccountHolder}
+                                                canDeleteDocuments={effectivePermissions.canDeleteDocuments}
+                                                canUpload={effectivePermissions.canUploadDocuments}
+                                                canViewDocuments={effectivePermissions.canViewDocuments}
+                                            />
+                                            <RgpdHolderStatusPill
+                                                consent={getRgpdConsentForHolder(holder2Data.id)}
+                                                onResend={() => handleRgpdResend(holder2Data.id)}
+                                                resending={!!rgpdResending[holder2Data.id]}
+                                            />
+                                        </div>
                                     )}
                                 </div>
                             </section>
+                        )}
+
+                        {/* Client Documents Request Section — visible once a docs request
+                            token has been generated (i.e., RGPD complete + request sent). */}
+                        {effectivePermissions.canViewDocuments && docsRequest?.has_token && (
+                            <section id="docs-request-section" className="mb-6 sm:mb-8">
+                                <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+                                    <div className="flex items-start justify-between gap-4 flex-wrap mb-4">
+                                        <div>
+                                            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-2">
+                                                Documentos do cliente
+                                            </h3>
+                                            {docsRequest.approved_at_formatted ? (
+                                                <p className="text-green-700 text-sm">
+                                                    ✅ Documentação aprovada em <strong>{docsRequest.approved_at_formatted}</strong>
+                                                </p>
+                                            ) : docsRequest.submitted_at_formatted ? (
+                                                <p className="text-blue-700 text-sm">
+                                                    🔵 Cliente submeteu em <strong>{docsRequest.submitted_at_formatted}</strong> — aguarda validação.
+                                                </p>
+                                            ) : docsRequest.send_failed ? (
+                                                <p className="text-red-700 text-sm">
+                                                    ⚠️ Pedido de documentos não foi enviado. Verifica a configuração de email e reenvia.
+                                                </p>
+                                            ) : (
+                                                <p className="text-gray-700 text-sm">
+                                                    🟡 Pedido enviado em <strong>{docsRequest.sent_at_formatted}</strong>.
+                                                    A aguardar submissão do cliente.
+                                                </p>
+                                            )}
+                                            {/* The URL itself is deliberately not rendered: it's
+                                                a sensitive credential and should only live in
+                                                the client's inbox. If the client loses access,
+                                                use "Reenviar pedido" to dispatch a fresh email. */}
+                                        </div>
+                                        <div className="flex gap-2">
+                                            {!docsRequest.submitted_at_formatted && !docsRequest.approved_at_formatted && (
+                                                <button
+                                                    type="button"
+                                                    onClick={handleDocsResend}
+                                                    disabled={docsResending}
+                                                    className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:opacity-90 disabled:opacity-50"
+                                                >
+                                                    {docsResending ? 'A enviar…' : 'Reenviar pedido'}
+                                                </button>
+                                            )}
+                                            {docsRequest.submitted_at_formatted && !docsRequest.approved_at_formatted && docsRequest.can_validate && (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        onClick={handleDocsApprove}
+                                                        disabled={docsApproving}
+                                                        className="px-4 py-2 rounded-md bg-green-600 text-white text-sm font-semibold hover:bg-green-700 disabled:opacity-50"
+                                                    >
+                                                        {docsApproving ? 'A aprovar…' : '✓ Aprovar'}
+                                                    </button>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setRejectNote(''); setRejectModalOpen(true); }}
+                                                        className="px-4 py-2 rounded-md bg-red-600 text-white text-sm font-semibold hover:bg-red-700"
+                                                    >
+                                                        ✕ Rejeitar
+                                                    </button>
+                                                </>
+                                            )}
+                                        </div>
+                                    </div>
+
+                                    {/* Previous rejection — surfaced so the consultor remembers what
+                                        was flagged before the client re-submits. */}
+                                    {docsRequest.last_rejection_at_formatted && !docsRequest.approved_at_formatted && (
+                                        <div className="bg-orange-50 border-l-4 border-orange-400 rounded-md p-3 mt-2">
+                                            <p className="text-xs text-orange-900 font-semibold mb-1">
+                                                Última rejeição em {docsRequest.last_rejection_at_formatted}
+                                                {docsRequest.last_rejection_by_name && ` por ${docsRequest.last_rejection_by_name}`}
+                                            </p>
+                                            <p className="text-sm text-orange-900 whitespace-pre-line">
+                                                {docsRequest.last_rejection_note}
+                                            </p>
+                                        </div>
+                                    )}
+                                </div>
+                            </section>
+                        )}
+
+                        {/* Reject docs modal */}
+                        {rejectModalOpen && (
+                            <div
+                                className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+                                onClick={() => !docsRejecting && setRejectModalOpen(false)}
+                            >
+                                <div
+                                    className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl"
+                                    onClick={(e) => e.stopPropagation()}
+                                >
+                                    <h3 className="text-lg font-bold text-gray-900 mb-2">Rejeitar documentação</h3>
+                                    <p className="text-sm text-gray-600 mb-4">
+                                        Escreve uma nota a explicar o que o cliente precisa de corrigir.
+                                        A nota será enviada por email e mostrada na página de submissão.
+                                    </p>
+                                    <textarea
+                                        value={rejectNote}
+                                        onChange={(e) => setRejectNote(e.target.value)}
+                                        rows={5}
+                                        placeholder="Ex.: O recibo de vencimento do 2º titular está ilegível. Substitui esse documento."
+                                        className="w-full border border-gray-300 rounded-md p-3 text-sm focus:border-primary focus:ring-primary"
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        {rejectNote.trim().length} caracteres (mínimo 5)
+                                    </p>
+                                    <div className="flex justify-end gap-2 mt-4">
+                                        <button
+                                            type="button"
+                                            onClick={() => setRejectModalOpen(false)}
+                                            disabled={docsRejecting}
+                                            className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+                                        >
+                                            Cancelar
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleDocsReject}
+                                            disabled={docsRejecting || rejectNote.trim().length < 5}
+                                            className="px-4 py-2 rounded-md bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50"
+                                        >
+                                            {docsRejecting ? 'A enviar…' : 'Rejeitar e notificar cliente'}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
                         )}
 
                         {/* CC Documents Section */}

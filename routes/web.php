@@ -119,6 +119,11 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
     Route::post('/rgpd/{token}/aceitar', [\App\Http\Controllers\RgpdConsentController::class, 'accept'])->name('public.rgpd.accept');
     Route::post('/rgpd/{token}/recusar', [\App\Http\Controllers\RgpdConsentController::class, 'reject'])->name('public.rgpd.reject');
+
+    // Funding documents upload (token-based, no auth)
+    Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
+    Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
+    Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
 });
 
 Route::middleware('auth')->group(function () {
@@ -258,6 +263,20 @@ Route::middleware('auth')->group(function () {
         // Detail page updates
         Route::patch('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateAccountHolder'])
             ->name('process.update-holder');
+
+        // Per-holder RGPD resend (button on the detail page)
+        Route::post('/{proposalId}/holder/{holderId}/rgpd/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendRgpdForHolder'])
+            ->name('process.holder.rgpd-resend');
+
+        // Resend the docs-request email (used when the auto-dispatch failed)
+        Route::post('/{proposalId}/docs-request/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRequest'])
+            ->name('process.docs-request.resend');
+
+        // Approve / reject the client's docs submission (CreditManager + CEO only)
+        Route::post('/{proposalId}/docs/approve', [\App\Http\Controllers\ProcessManagementController::class, 'approveDocs'])
+            ->name('process.docs.approve');
+        Route::post('/{proposalId}/docs/reject', [\App\Http\Controllers\ProcessManagementController::class, 'rejectDocs'])
+            ->name('process.docs.reject');
 
         // CC Document routes for existing proposals
         Route::post('/{proposalId}/cc-documents', [\App\Http\Controllers\CCDocumentController::class, 'uploadForExistingProposal'])->name('proposals.cc-documents.upload');
@@ -502,6 +521,89 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [\App\Http\Controllers\Admin\HomepageContentController::class, 'update'])->name('admin.homepage-content.update');
     });
 });
+
+if (app()->environment('local')) {
+    Route::get('/_dev/email-preview/{view}', function (string $view) {
+        $samples = [
+            'rgpd-consent-request' => [
+                'client_name' => 'Maria Silva',
+                'signing_url' => url('/public/rgpd/preview-token-1234'),
+                'proposal_id' => 9999,
+            ],
+            'rgpd-consent-rejected' => [
+                'client_name' => 'Maria Silva',
+                'reason'      => request('reason', 'client_explicit'),
+            ],
+            'rgpd-consent-expired' => [
+                'client_name'  => 'Maria Silva',
+                'client_email' => 'maria@example.com',
+                'reason'       => request('reason', 'timeout'),
+                'proposal_id'  => 9999,
+                'sent_at'      => now()->subDays(7)->format('Y-m-d H:i'),
+                'rejected_at'  => now()->format('Y-m-d H:i'),
+            ],
+            'new-funding-proposal' => [
+                'proposal_id'       => 9999,
+                'client_name'       => 'Maria Silva',
+                'client_email'      => 'maria@example.com',
+                'client_phone'      => '912345678',
+                'requested_capital' => 150000,
+                'priority'          => 'alta',
+            ],
+            'rgpd-consent-confirmed' => [
+                'client_name'           => 'Maria Silva',
+                'signed_at_formatted'   => now()->format('d-m-Y H:i:s'),
+                'proposal_id'           => 9999,
+                'proposal_number'       => 'GC-2026-0042',
+                'financing_type'        => 'Crédito Pessoal',
+                // Toggle via ?remaining=1 to preview the two-holder pending variant.
+                'remaining_signatures'  => (int) request('remaining', 0),
+            ],
+            'funding-documents-request' => [
+                'client_name'        => 'Maria Silva',
+                'second_holder_name' => request('with_second') ? 'João Costa' : null,
+                'has_second_holder'  => (bool) request('with_second'),
+                'financing_type'     => 'Crédito Pessoal',
+                'proposal_id'        => 9999,
+                'upload_url'         => url('/public/docs/preview-token-1234'),
+                'documents'          => [
+                    ['title' => 'Cartão de Cidadão',                      'subtitle' => 'Atualizado e legível.'],
+                    ['title' => 'Declaração de IRS + Nota de Liquidação', 'subtitle' => 'Disponível no Portal das Finanças.'],
+                    ['title' => 'Mapa de Responsabilidades',              'subtitle' => 'No portal do Banco de Portugal.'],
+                    ['title' => 'Recibos de vencimento',                  'subtitle' => 'Últimos 3 meses.'],
+                    ['title' => 'Declaração de efetividade',              'subtitle' => 'Emitida pela entidade empregadora.'],
+                    ['title' => 'Extratos bancários',                     'subtitle' => 'Últimos 3 meses.'],
+                ],
+            ],
+            'funding-documents-submitted' => [
+                'proposal_id'             => 9999,
+                'client_name'             => 'Maria Silva',
+                'financing_type'          => 'Crédito Pessoal',
+                'submitted_at_formatted'  => now()->format('d-m-Y H:i'),
+                'documents_count'         => 12,
+                'proposal_detail_url'     => url('/processos/detalhe/9999'),
+            ],
+            'funding-documents-rejected' => [
+                'client_name'           => 'Maria Silva',
+                'proposal_id'           => 9999,
+                'financing_type'        => 'Crédito Pessoal',
+                'rejection_note'        => "O recibo de vencimento do 2º titular está ilegível na parte do salário base.\n\nE o extrato bancário do 1º titular está incompleto — falta a página com o saldo final do último mês. Por favor substitui esses dois ficheiros.",
+                'rejected_at_formatted' => now()->format('d-m-Y H:i'),
+                'upload_url'            => url('/publico/docs/preview-token-1234'),
+            ],
+            'funding-documents-approved' => [
+                'client_name'           => 'Maria Silva',
+                'proposal_id'           => 9999,
+                'financing_type'        => 'Crédito Pessoal',
+                'approved_at_formatted' => now()->format('d-m-Y H:i'),
+            ],
+        ];
+
+        abort_unless(isset($samples[$view]), 404, 'No sample data for view: ' . $view);
+
+        return view('emails.notifications.' . $view, ['data' => $samples[$view]]);
+    })->name('dev.email-preview');
+}
 
 require __DIR__ . '/auth.php';
 require __DIR__ . '/emit_proposals.php';

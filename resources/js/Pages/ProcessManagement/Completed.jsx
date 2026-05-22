@@ -6,6 +6,7 @@ import { useState, useEffect, useRef } from "react";
 import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import DropZone from "@/Components/ProcessManagement/DropZone";
+import { handleToast } from "@/Components/toast";
 
 // Priority Icon Components for Cards
 function PriorityHighIconCard({ className = "" }) {
@@ -475,18 +476,16 @@ export default function Completed({ auth, status = "escriturados", proposals = [
     const handleDrop = async (consultant, targetType) => {
         try {
             if (targetType === "alta" || targetType === "media" || targetType === "baixa") {
-                // Update priority
+                const priorityLabel = { alta: 'Alta', media: 'Média', baixa: 'Baixa' }[targetType];
                 await router.patch(route('process.update-priority', { id: consultant.id }), {
                     priority: targetType
                 }, {
                     preserveScroll: true,
-                    preserveState: false, // Reload the page data
-                    onSuccess: () => {
-                        // The page will reload automatically with redirect()->back()
-                    }
+                    preserveState: false,
+                    onSuccess: () => handleToast({ message: `Prioridade alterada para "${priorityLabel}"`, type: 'success' }),
+                    onError: (errors) => handleToast({ message: errors?.priority || 'Falha ao alterar a prioridade.', type: 'error' }),
                 });
             } else {
-                // Update stage (shouldn't happen from completed, but handle it)
                 const stageMap = {
                     "escriturados": "Escriturado",
                     "descontinuados": "Descontinuado",
@@ -494,19 +493,19 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                     "recusados-rgpd": "Recusado RGPD",
                 };
                 const newStage = stageMap[targetType] || targetType;
-                
+
                 await router.patch(route('process.update-stage', { id: consultant.id }), {
                     stage: newStage
                 }, {
                     preserveScroll: true,
-                    preserveState: false, // Reload the page data
-                    onSuccess: () => {
-                        // The page will reload automatically with redirect()->back()
-                    }
+                    preserveState: false,
+                    onSuccess: () => handleToast({ message: `Processo movido para "${newStage}"`, type: 'success' }),
+                    onError: (errors) => handleToast({ message: errors?.stage || 'Falha ao mover o processo.', type: 'error' }),
                 });
             }
         } catch (error) {
             console.error('Error updating proposal:', error);
+            handleToast({ message: 'Erro inesperado ao mover o processo.', type: 'error' });
         }
     };
 

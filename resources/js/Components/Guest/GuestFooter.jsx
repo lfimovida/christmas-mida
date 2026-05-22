@@ -7,7 +7,26 @@ import { FaWhatsapp } from "react-icons/fa";
 import { FaInstagram } from "react-icons/fa";
 import { FaLinkedinIn } from "react-icons/fa";
 
-export default function GuestFooter() {
+// The "credit" variant is used on financing-specific public pages (e.g., the
+// docs upload page). It surfaces the credit-intermediation entity / contacts
+// and drops the insurance-only blurb at the bottom. Everything else (layout,
+// social icons, legal links) stays identical so the footer looks uniform
+// across the site.
+export default function GuestFooter({ variant = "default" }) {
+    const isCredit = variant === "credit";
+
+    const entityName = isCredit
+        ? "LIBERDADE FINANCEIRA, LDA"
+        : "GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA";
+    const nif = isCredit ? "517750201" : "515326720";
+    const address = isCredit
+        ? "Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão"
+        : "Regia Douro Park, Edif. Incubadora, Sala Cowork, 5000-033 Andrães";
+    const mapsUrl = isCredit
+        ? "https://www.google.com/maps/search/?api=1&query=Rua+João+Pinto+Delgado,+8500-326+Portimão"
+        : "https://www.google.com/maps/search/?api=1&query=Regia-Douro+Park,+Vila+Real,+Portugal,+5000-033";
+    const email = isCredit ? "financiamento@lfimovida.pt" : "geral@lfimovida.pt";
+
     return (
         <footer className="bg-neutral-900 text-white">
             <div className="px-4 sm:px-6 md:px-8 lg:px-12 py-6 sm:py-8 flex flex-col gap-6">
@@ -18,30 +37,28 @@ export default function GuestFooter() {
                             Identificação Legal
                         </p>
                         <p className="font-bold text-white text-sm sm:text-base leading-tight">
-                            GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA
+                            {entityName}
                         </p>
-                        <p className="text-white/80 text-xs sm:text-sm mt-1">NIF: 515326720</p>
+                        <p className="text-white/80 text-xs sm:text-sm mt-1">NIF: {nif}</p>
                     </div>
                     <div>
                         <a
-                            href="https://www.google.com/maps/search/?api=1&query=Regia-Douro+Park,+Vila+Real,+Portugal,+5000-033"
+                            href={mapsUrl}
                             target="_blank"
                             rel="noopener noreferrer"
                             className="group flex gap-2 items-start text-white/80 text-xs sm:text-sm hover:text-white transition-colors"
                         >
                             <FaLocationDot className="w-4 h-4 flex-shrink-0 mt-0.5 text-accent group-hover:opacity-90" />
-                            <span className="leading-snug">
-                                Regia Douro Park, Edif. Incubadora, Sala Cowork, 5000-033 Andrães
-                            </span>
+                            <span className="leading-snug">{address}</span>
                         </a>
                     </div>
                     <div className="flex flex-col gap-2">
                         <a
-                            href="mailto:geral@lfimovida.pt"
+                            href={`mailto:${email}`}
                             className="flex gap-2 items-center text-white/80 text-xs sm:text-sm hover:text-white transition-colors w-fit"
                         >
                             <IoIosMail className="w-4 h-4 flex-shrink-0 text-accent" />
-                            <span>geral@lfimovida.pt</span>
+                            <span>{email}</span>
                         </a>
                         <a
                             href="tel:+351912653866"
@@ -82,13 +99,17 @@ export default function GuestFooter() {
 
                 {/* Aviso legal */}
                 <div className="pt-4 border-t border-white/10 text-[11px] sm:text-xs text-white/50 leading-relaxed">
-                    <p>
-                        O &quot;Grupo L&F&quot; é uma marca titulada pelo Grupo Liberdade Financeira, Unipessoal LDA, registada na Autoridade de Supervisão de Seguros e Fundos de Pensões, com a categoria de Agente de Seguros, sob o n.º 419555048, com autorização para os Ramos Vida e Não Vida, verificável em{" "}
-                        <a href="https://www.asf.com.pt" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.asf.com.pt</a>.
-                        O Grupo L&F atua como intermediária de seguros da Real Vida Seguros.
-                    </p>
-                    <p className="mt-2 italic">A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.</p>
-                    <p className="mt-3">
+                    {!isCredit && (
+                        <>
+                            <p>
+                                O &quot;Grupo L&F&quot; é uma marca titulada pelo Grupo Liberdade Financeira, Unipessoal LDA, registada na Autoridade de Supervisão de Seguros e Fundos de Pensões, com a categoria de Agente de Seguros, sob o n.º 419555048, com autorização para os Ramos Vida e Não Vida, verificável em{" "}
+                                <a href="https://www.asf.com.pt" target="_blank" rel="noopener noreferrer" className="text-accent hover:underline">www.asf.com.pt</a>.
+                                O Grupo L&F atua como intermediária de seguros da Real Vida Seguros.
+                            </p>
+                            <p className="mt-2 italic">A presente informação não dispensa a leitura da documentação pré-contratual e contratual legalmente exigida.</p>
+                        </>
+                    )}
+                    <p className={isCredit ? '' : 'mt-3'}>
                         <span className="font-semibold text-white/70">Intermediação de Crédito:</span>{" "}
                         Serviços prestados por LIBERDADE FINANCEIRA, LDA (NIF 517750201), pertencente ao GRUPO LIBERDADE FINANCEIRA. Registo BdP n.º 0007611. Sede: Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão. Mutuantes: Caixa Geral de Depósitos, S.A.; Banco BPI, S.A.; Banco Santander Totta, S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa Central – Caixa Central de Crédito Agrícola Mútuo, C.R.L.; Bankinter, S.A. - Sucursal em Portugal. É proibida a receção ou entrega de valores aos consumidores no âmbito desta atividade. Supervisão: Banco de Portugal.
                     </p>

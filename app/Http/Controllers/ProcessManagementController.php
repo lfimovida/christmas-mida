@@ -40,6 +40,63 @@ class ProcessManagementController extends Controller
     private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
 
     /**
+     * Stages whose value is owned exclusively by the system (set by the RGPD
+     * accept flow and the docs upload flow respectively). Manual transitions
+     * into these stages bypass the side-effects (email, token, document rows)
+     * and corrupt the audit trail, so we block them at both the kanban and
+     * the detail page entry points.
+     */
+    private const AUTO_MANAGED_STAGES = [
+        'Documentos requisitados'  => 'Este estado é definido automaticamente quando todos os titulares aceitam o RGPD. Para o atingir, garante que o pedido RGPD foi enviado e aceite por todos os titulares.',
+        'Documentos Submetidos'    => 'Este estado é definido automaticamente quando o cliente termina o upload de documentos. Não pode ser setado manualmente.',
+    ];
+
+    private function rejectIfAutoManagedTarget(Proposal $proposal, string $newStage): void
+    {
+        // Re-saving the same stage is a no-op and should never block.
+        if ($proposal->stage === $newStage) {
+            return;
+        }
+        if (array_key_exists($newStage, self::AUTO_MANAGED_STAGES)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'stage' => self::AUTO_MANAGED_STAGES[$newStage],
+            ]);
+        }
+    }
+
+    /**
+     * Block escrituration of a proposal that hasn't reached the
+     * documentation-submitted milestone. Going to "Escriturado" before that
+     * would skip the docs flow entirely (no audit, no actual documents on
+     * file). The check is stage-based so it works for both new-flow proposals
+     * (which transition through "Documentos Submetidos" automatically) and
+     * legacy proposals (which typically rest at later stages by the time the
+     * gestor tries to escriturate them).
+     */
+    private const STAGES_BEFORE_DOCS_SUBMITTED = [
+        'Novo',
+        'RGPD enviado',
+        'RGPD Submetido',
+        'Documentos requisitados',
+    ];
+
+    private function rejectIfEscrituradoWithoutDocs(Proposal $proposal, string $newStage): void
+    {
+        if ($newStage !== 'Escriturado') {
+            return;
+        }
+        if ($proposal->stage === 'Escriturado') {
+            return; // no-op
+        }
+        if (in_array($proposal->stage, self::STAGES_BEFORE_DOCS_SUBMITTED, true)) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'stage' => 'Não é possível escriturar enquanto o cliente não submeter a documentação. '
+                    . 'Avança o processo até "Documentos Submetidos" e tenta novamente.',
+            ]);
+        }
+    }
+
+    /**
      * Check if user has access to processos management
      */
     private function checkAccess(): void
@@ -296,6 +353,192 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Resend (or first-send) the RGPD consent request for ONE specific holder.
+     * Driven by the per-holder "Reenviar pedido" button on the proposal detail.
+     *
+     * Unlike the legacy kanban path, this:
+     *   - Targets a specific holder by id (not "the first holder").
+     *   - Does NOT require a confirm flag (it's already an explicit click).
+     *   - If the previous consent is superseded (email was edited), creates a
+     *     fresh one with the holder's current email; the superseded row stays
+     *     for audit.
+     */
+    public function resendRgpdForHolder(Request $request, $proposalId, $holderId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canEditProposal($proposal, 'edit_holder')) {
+            abort(403, 'Não tens permissão para esta acção nesta proposta.');
+        }
+
+        $proposal->loadProposalDetails();
+        $holder = $proposal->proposalDetails?->accountHolders()->where('id', $holderId)->first();
+
+        if (!$holder) {
+            return back()->withErrors(['rgpd_resend' => 'Titular não encontrado.']);
+        }
+        if (!filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
+            return back()->withErrors(['rgpd_resend' => 'O titular não tem um email válido. Edita os dados e tenta novamente.']);
+        }
+
+        // Look at the active (non-superseded) consent for this holder.
+        $activeConsent = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+            ->where('account_holder_id', $holder->id)
+            ->whereNull('superseded_at')
+            ->latest('id')
+            ->first();
+
+        if ($activeConsent && $activeConsent->signed_at) {
+            return back()->withErrors(['rgpd_resend' => 'Este titular já aceitou o RGPD.']);
+        }
+        if ($activeConsent && $activeConsent->rejected_at) {
+            return back()->withErrors(['rgpd_resend' => 'Este titular recusou o RGPD. Crie uma nova proposta.']);
+        }
+
+        if ($activeConsent) {
+            // Pending or send-failed (sent_at null) — refresh sent_at and resend.
+            $activeConsent->update([
+                'sent_at'      => now(),
+                'client_email' => $holder->email,
+                'client_name'  => $holder->name,
+            ]);
+            $consent = $activeConsent->fresh();
+        } else {
+            // Either no consent exists yet OR the previous one is superseded.
+            $consent = \App\Models\ProposalRgpdConsent::create([
+                'proposal_id'       => $proposal->id,
+                'account_holder_id' => $holder->id,
+                'consultant_id'     => Auth::id() ?? $proposal->creator_id,
+                'client_email'      => $holder->email,
+                'client_name'       => $holder->name,
+                'sent_at'           => now(),
+            ]);
+        }
+
+        $ok = \App\Services\EmailNotificationService::send(
+            'rgpd_consent_request',
+            [
+                'client_name' => $consent->client_name,
+                'signing_url' => route('public.rgpd.show', ['token' => $consent->token]),
+                'proposal_id' => $proposal->id,
+            ],
+            $proposal,
+            $consent->client_email
+        );
+
+        if (!$ok) {
+            // Mark consent as send-failed so the UI shows the warning.
+            $consent->update(['sent_at' => null]);
+            return back()->withErrors(['rgpd_resend' => 'Falha ao enviar o email. Verifica a configuração.']);
+        }
+
+        // If the proposal was still in "Novo", advance to RGPD enviado now that
+        // at least one consent email has gone out.
+        if ($proposal->stage === 'Novo') {
+            $proposal->stage = 'RGPD enviado';
+            $proposal->save();
+        }
+
+        return back()->with('success', 'Pedido de RGPD reenviado a ' . $holder->name . '.');
+    }
+
+    /**
+     * Resend the docs-request email for a proposal that is already at (or past)
+     * "Documentos requisitados". Used by the "Reenviar pedido de docs" button on
+     * the proposal detail when the previous send failed.
+     */
+    public function resendDocsRequest(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canEditProposal($proposal, 'edit_holder')) {
+            abort(403, 'Não tens permissão para esta acção nesta proposta.');
+        }
+
+        if ($proposal->docs_submitted_at) {
+            return back()->withErrors(['docs_resend' => 'A documentação já foi submetida pelo cliente.']);
+        }
+
+        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal);
+
+        if (!$ok) {
+            return back()->withErrors(['docs_resend' => 'Não foi possível enviar o pedido de documentos. Verifica a configuração de email.']);
+        }
+
+        return back()->with('success', 'Pedido de documentos reenviado ao cliente.');
+    }
+
+    /**
+     * Whether the current user has the role gate to act on docs validation
+     * (approve / reject). Kept separate from canEditProposal because these
+     * actions have a stricter audience than the rest of the detail page.
+     */
+    private function canManageDocsValidation(): bool
+    {
+        $user = Auth::user();
+        if (!$user) return false;
+        $role = $user->getRoleNames()->first();
+        return in_array($role, ['CreditManager', 'CEO'], true);
+    }
+
+    public function approveDocs(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        if (!$this->canManageDocsValidation()) {
+            abort(403, 'Apenas Gestor(a) de Crédito e CEO podem aprovar a documentação.');
+        }
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$proposal->docs_submitted_at) {
+            return back()->withErrors(['docs_validate' => 'O cliente ainda não submeteu a documentação.']);
+        }
+
+        $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user());
+
+        if (!$ok) {
+            return back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
+        }
+
+        return back()->with('success', 'Documentação aprovada. Cliente foi notificado.');
+    }
+
+    public function rejectDocs(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        if (!$this->canManageDocsValidation()) {
+            abort(403, 'Apenas Gestor(a) de Crédito e CEO podem rejeitar a documentação.');
+        }
+
+        $validated = $request->validate([
+            'note' => 'required|string|min:5|max:1000',
+        ], [
+            'note.required' => 'A nota é obrigatória para o cliente saber o que corrigir.',
+            'note.min'      => 'A nota é demasiado curta (mínimo 5 caracteres).',
+            'note.max'      => 'A nota não pode exceder 1000 caracteres.',
+        ]);
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$proposal->docs_submitted_at) {
+            return back()->withErrors(['docs_validate' => 'O cliente ainda não submeteu a documentação.']);
+        }
+        if ($proposal->docs_approved_at) {
+            return back()->withErrors(['docs_validate' => 'A documentação já foi aprovada — não pode ser rejeitada.']);
+        }
+
+        $ok = \App\Services\FundingDocumentRequestService::reject($proposal, Auth::user(), $validated['note']);
+
+        if (!$ok) {
+            return back()->withErrors(['docs_validate' => 'Não foi possível rejeitar a documentação.']);
+        }
+
+        return back()->with('success', 'Documentação devolvida ao cliente com a tua nota.');
+    }
+
+    /**
      * Check if user can change stage to final states
      */
     private function canSetFinalStage(): bool
@@ -343,7 +586,16 @@ class ProcessManagementController extends Controller
         // Get filtered query based on user role
         $baseQuery = $this->getFilteredProposalsQuery();
 
-        // Active stages
+        // Active stages.
+        //
+        // "Novo" and "RGPD Submetido" are listed here for legacy data (and as
+        // a fallback signal when something goes wrong with email dispatch), but
+        // under the post-multi-holder flow they're transient: a fresh proposal
+        // moves out of "Novo" the moment any consent email leaves, and the
+        // "RGPD Submetido" write was removed entirely. We therefore hide these
+        // two columns from the side menu / kanban whenever their count is 0 —
+        // they reappear automatically if the dataset ever drifts back into
+        // either state (which becomes the alarm the consultor needs to see).
         $activeStages = [
             'Novo',
             'RGPD enviado',
@@ -356,13 +608,20 @@ class ProcessManagementController extends Controller
             'Crédito Aprovado',
             'Escrituras Agendada',
         ];
+        $stagesHiddenWhenEmpty = ['Novo', 'RGPD Submetido'];
 
-        $stages = collect($activeStages)->map(function ($stage) use ($baseQuery) {
-            return [
-                'label' => $stage,
-                'count' => (clone $baseQuery)->where('stage', $stage)->count(),
-            ];
-        });
+        $stages = collect($activeStages)
+            ->map(function ($stage) use ($baseQuery) {
+                return [
+                    'label' => $stage,
+                    'count' => (clone $baseQuery)->where('stage', $stage)->count(),
+                ];
+            })
+            ->reject(function ($row) use ($stagesHiddenWhenEmpty) {
+                return in_array($row['label'], $stagesHiddenWhenEmpty, true)
+                    && (int) $row['count'] === 0;
+            })
+            ->values();
 
         // Priority counts — exclude terminal stages so completed work doesn't
         // inflate the alta/media/baixa cards.
@@ -528,13 +787,20 @@ class ProcessManagementController extends Controller
             'Crédito Aprovado',
             'Escrituras Agendada',
         ];
+        $stagesHiddenWhenEmpty = ['Novo', 'RGPD Submetido'];
 
-        $stages = collect($activeStages)->map(function ($stage) use ($baseQuery) {
-            return [
-                'label' => $stage,
-                'count' => (clone $baseQuery)->where('stage', $stage)->count(),
-            ];
-        });
+        $stages = collect($activeStages)
+            ->map(function ($stage) use ($baseQuery) {
+                return [
+                    'label' => $stage,
+                    'count' => (clone $baseQuery)->where('stage', $stage)->count(),
+                ];
+            })
+            ->reject(function ($row) use ($stagesHiddenWhenEmpty) {
+                return in_array($row['label'], $stagesHiddenWhenEmpty, true)
+                    && (int) $row['count'] === 0;
+            })
+            ->values();
 
         // Add mock processes for Trainee users in mock mode
         if ($user_role == 'Trainee' && MockModeService::isMockModeEnabled()) {
@@ -986,11 +1252,20 @@ class ProcessManagementController extends Controller
 
             if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
                 foreach ($proposal->proposalDetails->accountHolders as $holder) {
-                    // Regular documents
+                    // Regular documents.
+                    //
+                    // Interim funding-required uploads (docs the client is still
+                    // adding via the public page) live in the same table but are
+                    // hidden from the staff UI until the client clicks "Submeter
+                    // documentos". Once docs_submitted_at is set, they surface
+                    // here so the gestor can validate them.
                     $holderDocuments[$holder->id] = Document::where('account_holder_id', $holder->id)
                         ->where(function($q) {
                             $q->where('document_type', '!=', 'cc')
                               ->orWhereNull('document_type');
+                        })
+                        ->when($proposal->docs_submitted_at === null, function ($q) {
+                            $q->whereNull('funding_required_document_id');
                         })
                         ->get()
                         ->map(function ($doc) {
@@ -1138,6 +1413,7 @@ class ProcessManagementController extends Controller
                     ];
                 })->toArray(),
             ],
+            // Legacy singular snapshot for any callers still reading it.
             'rgpdConsent' => $latestRgpdConsent ? [
                 'sent_at' => $latestRgpdConsent->sent_at?->toIso8601String(),
                 'sent_at_formatted' => $latestRgpdConsent->sent_at?->format('d-m-Y H:i'),
@@ -1145,14 +1421,99 @@ class ProcessManagementController extends Controller
                 'signed_at_formatted' => $latestRgpdConsent->signed_at?->format('d-m-Y H:i'),
                 'rejected_at' => $latestRgpdConsent->rejected_at?->toIso8601String(),
                 'rejected_at_formatted' => $latestRgpdConsent->rejected_at?->format('d-m-Y H:i'),
-                // True when the client clicked the "Recusar" button (ip captured).
-                // False when the cron set rejected_at after the 7-day timeout.
                 'rejected_explicit' => $latestRgpdConsent->rejected_at !== null
                     && $latestRgpdConsent->rejected_ip !== null,
                 'status' => $latestRgpdConsent->signed_at
                     ? 'signed'
                     : ($latestRgpdConsent->rejected_at ? 'rejected' : 'pending'),
             ] : null,
+            // One entry per account holder. Frontend uses this to render the
+            // per-holder status pill + resend button.
+            'rgpdConsentsByHolder' => (function () use ($proposal) {
+                $details = $proposal->proposalDetails;
+                if (!$details) {
+                    return [];
+                }
+
+                $holders = $details->accountHolders ?? collect();
+                // Active consents (non-superseded) take priority over superseded ones,
+                // so we can still surface a "superseded" state for holders whose only
+                // consent got invalidated by an email edit.
+                $allConsents = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                    ->latest('id')
+                    ->get()
+                    ->groupBy('account_holder_id');
+
+                return $holders->map(function ($holder) use ($allConsents) {
+                    $holderConsents = $allConsents->get($holder->id) ?? collect();
+                    $consent = $holderConsents->firstWhere('superseded_at', null)
+                        ?? $holderConsents->first();
+
+                    if (!$consent) {
+                        return [
+                            'account_holder_id' => $holder->id,
+                            'holder_name'       => $holder->name,
+                            'is_first_holder'   => (bool) $holder->first_holder,
+                            'status'            => 'missing',
+                            'sent_at_formatted' => null,
+                            'signed_at_formatted' => null,
+                            'rejected_at_formatted' => null,
+                            'rejected_explicit' => false,
+                        ];
+                    }
+
+                    if ($consent->signed_at) {
+                        $status = 'signed';
+                    } elseif ($consent->rejected_at) {
+                        $status = 'rejected';
+                    } elseif ($consent->superseded_at) {
+                        $status = 'superseded';
+                    } elseif ($consent->sent_at === null) {
+                        $status = 'email_invalid';
+                    } else {
+                        $status = 'pending';
+                    }
+
+                    return [
+                        'account_holder_id'     => $holder->id,
+                        'holder_name'           => $holder->name,
+                        'is_first_holder'       => (bool) $holder->first_holder,
+                        'status'                => $status,
+                        'sent_at_formatted'     => $consent->sent_at?->format('d-m-Y H:i'),
+                        'signed_at_formatted'   => $consent->signed_at?->format('d-m-Y H:i'),
+                        'rejected_at_formatted' => $consent->rejected_at?->format('d-m-Y H:i'),
+                        'rejected_explicit'     => $consent->rejected_at !== null
+                            && $consent->rejected_ip !== null,
+                    ];
+                })->values()->toArray();
+            })(),
+            // The docs-request payload (including the public URL with the
+            // upload token) carries client-side PII access — it shares the
+            // visibility rule with the other proposal documents instead of
+            // leaking into the Inertia payload of every staff role.
+            'docsRequest' => (function () use ($proposal, $canViewDocuments) {
+                if (!$canViewDocuments) {
+                    return null;
+                }
+                $rejectedByUser = $proposal->docs_last_rejection_by_user_id
+                    ? \App\Models\User::find($proposal->docs_last_rejection_by_user_id)
+                    : null;
+                return [
+                    // Boolean only — the actual token never leaves the backend
+                    // (it's a sensitive credential that should only live in
+                    // the client's inbox). The UI uses `has_token` to decide
+                    // whether to show the resend button + status messages.
+                    'has_token'                   => !empty($proposal->docs_request_token),
+                    'sent_at_formatted'           => $proposal->docs_request_sent_at?->format('d-m-Y H:i'),
+                    'send_failed'                 => (bool) $proposal->docs_request_send_failed,
+                    'submitted_at_formatted'      => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
+                    'approved_at_formatted'       => $proposal->docs_approved_at?->format('d-m-Y H:i'),
+                    'last_rejection_at_formatted' => $proposal->docs_last_rejection_at?->format('d-m-Y H:i'),
+                    'last_rejection_note'         => $proposal->docs_last_rejection_note,
+                    'last_rejection_by_name'      => $rejectedByUser?->name,
+                    'can_validate'                => $this->canManageDocsValidation(),
+                ];
+            })(),
             'documents' => $proposalDocuments->map(function ($doc) {
                 return [
                     'id' => $doc->id,
@@ -1312,6 +1673,9 @@ class ProcessManagementController extends Controller
             abort(403, 'Only Credit Manager, CEO and Operations Director can set final stages');
         }
 
+        $this->rejectIfAutoManagedTarget($proposal, $newStage);
+        $this->rejectIfEscrituradoWithoutDocs($proposal, $newStage);
+
         $this->ensureRgpdConsentAllowsStage($proposal, $newStage);
 
         if ($newStage === 'RGPD enviado') {
@@ -1410,6 +1774,9 @@ class ProcessManagementController extends Controller
         if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
             abort(403, 'Only Credit Manager, CEO and Operations Director can set final stages');
         }
+
+        $this->rejectIfAutoManagedTarget($proposal, $newStage);
+        $this->rejectIfEscrituradoWithoutDocs($proposal, $newStage);
 
         $this->ensureRgpdConsentAllowsStage($proposal, $newStage);
 
@@ -1524,10 +1891,24 @@ class ProcessManagementController extends Controller
         $proposal->loadProposalDetails();
 
         $holder = $proposal->proposalDetails->accountHolders()->findOrFail($holderId);
+        $oldEmail = $holder->email;
         $holder->name = $validated['name'];
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
         $holder->save();
+
+        // If the email changed AND there's a pending consent for this holder,
+        // invalidate it. The old token still resolves but the previous consent
+        // is now in the wrong inbox — the consultant must click "Reenviar pedido"
+        // to send a fresh request to the new address.
+        if (strcasecmp($oldEmail, $validated['email']) !== 0) {
+            \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                ->where('account_holder_id', $holder->id)
+                ->whereNull('signed_at')
+                ->whereNull('rejected_at')
+                ->whereNull('superseded_at')
+                ->update(['superseded_at' => now()]);
+        }
 
         return redirect()->back()->with('success', 'Account holder updated successfully');
     }
@@ -2377,6 +2758,16 @@ class ProcessManagementController extends Controller
                 ], $proposal);
             } catch (\Exception $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
+            }
+
+            // Dispatch RGPD consent request to every holder + advance stage.
+            // Best-effort: a failure here must never block the creation flow.
+            try {
+                \App\Models\ProposalRgpdConsent::dispatchForProposal($proposal);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to dispatch RGPD consent requests on staff create: ' . $e->getMessage(), [
+                    'proposal_id' => $proposal->id,
+                ]);
             }
 
             // Redirect to the detail page

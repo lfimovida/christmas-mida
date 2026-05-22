@@ -240,11 +240,11 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                                         </div>
                                     ))
                                 ) : (
-                                    // Show all stages with 0 count if no data
+                                    // Fallback when no data — backend already filters
+                                    // "Novo" / "RGPD Submetido" when count = 0, so we
+                                    // omit them here too for consistency.
                                     [
-                                        { label: "Novo", count: 0 },
                                         { label: "RGPD enviado", count: 0 },
-                                        { label: "RGPD Submetido", count: 0 },
                                         { label: "Documentos requisitados", count: 0 },
                                         { label: "Documentos Submetidos", count: 0 },
                                         { label: "Simulação banco", count: 0 },

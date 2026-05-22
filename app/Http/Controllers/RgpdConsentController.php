@@ -6,6 +6,7 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Services\EmailNotificationService;
+use App\Services\FundingDocumentRequestService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -47,34 +48,66 @@ class RgpdConsentController extends Controller
                 'signed_user_agent' => substr((string) $request->userAgent(), 0, 255),
             ]);
 
-            // Promote the funnel stage so the consultant/gestora see the consent
-            // status reflected. Only promote from pre-consent stages — never
-            // downgrade if the process is already further along (e.g. a legacy
-            // proposal whose consent was added later).
+            // Send the individual confirmation email to the holder that just signed,
+            // serving both as UX feedback and as RGPD evidence (Art. 7.1).
+            try {
+                $proposal = $consent->proposal;
+                $proposal?->loadProposalDetails();
+                $details = $proposal?->proposalDetails;
+                $pendingCount = $proposal
+                    ? $proposal->proposalRgpdConsents()
+                        ->whereNull('signed_at')->whereNull('rejected_at')->whereNull('superseded_at')
+                        ->count()
+                    : 0;
+
+                EmailNotificationService::send(
+                    'rgpd_consent_confirmed',
+                    [
+                        'client_name'           => $consent->client_name,
+                        'signed_at_formatted'   => optional($consent->fresh()->signed_at)->format('d-m-Y H:i:s'),
+                        'proposal_id'           => $consent->proposal_id,
+                        'proposal_number'       => $proposal?->number,
+                        'financing_type'        => $details?->financing_type,
+                        // Lets the template tailor the "next step" copy: if other
+                        // holders still need to sign, we say so; if it was the
+                        // last signature, we hint the docs request is coming.
+                        'remaining_signatures'  => $pendingCount,
+                    ],
+                    $proposal,
+                    $consent->client_email
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Failed to send rgpd_consent_confirmed', [
+                    'consent_id' => $consent->id,
+                    'error'      => $e->getMessage(),
+                ]);
+            }
+
+            // Only advance the funnel when EVERY active (non-superseded) consent
+            // for the proposal is signed. With multiple holders, the slowest one
+            // gates the transition.
             $proposal = $consent->proposal;
             if ($proposal && in_array($proposal->stage, ['Novo', 'RGPD enviado'], true)) {
-                $oldStage = $proposal->stage;
-                $proposal->stage = 'RGPD Submetido';
-                $proposal->save();
+                $pendingCount = $proposal->proposalRgpdConsents()
+                    ->whereNull('signed_at')
+                    ->whereNull('rejected_at')
+                    ->whereNull('superseded_at')
+                    ->count();
 
-                // Notify creator + CreditManager that the client just signed.
-                // Reuses the existing funding_stage_changed pipeline (same as
-                // when the gestora moves stages manually) so the recipients
-                // and admin toggles stay in one place. Best-effort — must
-                // never block the public consent page.
-                try {
-                    EmailNotificationService::send('funding_stage_changed', [
-                        'old_stage'       => $oldStage,
-                        'new_stage'       => 'RGPD Submetido',
-                        'proposal_id'     => $proposal->id,
-                        'proposal_number' => $proposal->number,
-                        'client_name'     => $consent->client_name,
-                    ], $proposal);
-                } catch (\Throwable $e) {
-                    Log::warning('Failed to dispatch funding_stage_changed on RGPD sign', [
-                        'proposal_id' => $proposal->id,
-                        'error'       => $e->getMessage(),
-                    ]);
+                if ($pendingCount === 0) {
+                    // All holders signed. We deliberately skip an intermediate
+                    // "RGPD Submetido" stage write — it would be overwritten in
+                    // the next call. The acceptance milestone is captured by the
+                    // signed_at timestamps on the consent rows plus the
+                    // ProposalStatusHistory entry added inside dispatch().
+                    try {
+                        FundingDocumentRequestService::dispatch($proposal);
+                    } catch (\Throwable $e) {
+                        Log::warning('Failed to dispatch docs request after RGPD complete', [
+                            'proposal_id' => $proposal->id,
+                            'error'       => $e->getMessage(),
+                        ]);
+                    }
                 }
             }
         }
