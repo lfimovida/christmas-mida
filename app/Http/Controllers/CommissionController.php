@@ -77,6 +77,7 @@ class CommissionController extends Controller
             return response()->json([
                 'success' => false,
                 'error'   => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro em "Comissões geradas".',
+                'message' => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro em "Comissões geradas".',
             ], 422);
         }
 
@@ -106,9 +107,13 @@ class CommissionController extends Controller
                 Log::info('Completed processing extract_pdf_file', $stats);
             } catch (\Throwable $e) {
                 Log::error('Error processing PDF extract: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
-                return redirect()->back()
-                    ->withErrors(['error' => "Erro ao processar o PDF do Extrato RVS: " . $e->getMessage()])
-                    ->withInput();
+                // Return a JSON error (not redirect) so the axios client surfaces
+                // the failure. A redirect()->back() resolves to a 200 page and the
+                // frontend mistakes it for success.
+                return response()->json([
+                    'success' => false,
+                    'message' => "Erro ao processar o PDF do Extrato RVS: " . $e->getMessage(),
+                ], 422);
             }
         }
 
@@ -166,9 +171,10 @@ class CommissionController extends Controller
                     Log::info("Completed processing {$fileKey}", $stats);
                 } catch (\Exception $e) {
                     Log::error("Error processing {$fileKey}: " . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
-                    return redirect()->back()
-                        ->withErrors(['error' => "Erro ao processar o ficheiro '{$fileKey}'. Verifique o formato e tente novamente."])
-                        ->withInput();
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Erro ao processar o ficheiro '{$fileKey}'. Verifique o formato e tente novamente.",
+                    ], 422);
                 }
             }
         }
@@ -176,9 +182,10 @@ class CommissionController extends Controller
         // Check for conflicts before proceeding
         if ($hasConflicts) {
             $conflictCount = ImportConflict::where('resolved', false)->count();
-            return redirect()->back()
-                ->with('warning', "Foram detectados {$conflictCount} conflitos nos dados importados. Por favor, reveja antes de continuar.")
-                ->withInput();
+            return response()->json([
+                'success' => false,
+                'message' => "Foram detectados {$conflictCount} conflitos nos dados importados. Por favor, reveja antes de continuar.",
+            ], 422);
         }
 
         // Collect matched policy user IDs across all importers (incl. PDF if it ran)
@@ -299,6 +306,7 @@ class CommissionController extends Controller
             return response()->json([
                 'success' => false,
                 'error'   => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro.',
+                'message' => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro.',
             ], 422);
         }
 

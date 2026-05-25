@@ -143,7 +143,10 @@ class ReconcileRvsExtract extends Command
 
     private function pdftotext(string $pdf): string
     {
-        $proc = new Process(['pdftotext', '-layout', $pdf, '-']);
+        // Explicit PATH: Symfony Process builds the child env from $_SERVER/$_ENV,
+        // which can lack PATH under php-fpm / built-in server, causing exit 127.
+        $path = trim((getenv('PATH') ?: '') . ':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', ':');
+        $proc = new Process(['pdftotext', '-layout', $pdf, '-'], null, ['PATH' => $path]);
         $proc->setTimeout(60);
         try {
             $proc->mustRun();

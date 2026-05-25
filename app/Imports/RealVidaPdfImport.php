@@ -136,7 +136,14 @@ class RealVidaPdfImport
 
     private function extractText(string $pdfPath): string
     {
-        $process = new Process(['pdftotext', '-layout', $pdfPath, '-']);
+        // Pass an explicit PATH to the subprocess. Symfony Process derives the
+        // child environment from $_SERVER/$_ENV, which under `php artisan serve`
+        // (and many php-fpm setups) does NOT carry PATH — so `pdftotext` fails
+        // with exit 127 "command not found" even when it is installed. We seed
+        // PATH from getenv() plus the usual binary locations as a fallback.
+        $path = getenv('PATH') ?: '';
+        $path = trim($path . ':/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', ':');
+        $process = new Process(['pdftotext', '-layout', $pdfPath, '-'], null, ['PATH' => $path]);
         $process->setTimeout(60);
         try {
             $process->mustRun();
