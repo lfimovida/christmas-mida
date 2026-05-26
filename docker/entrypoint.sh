@@ -1,0 +1,44 @@
+#!/bin/bash
+set -euo pipefail
+
+cd /var/www/html
+
+# Wait for the DB sidecar to be reachable. mariadb:11 finishes its first-boot
+# init in ~15s on a fresh volume; the app fails artisan migrate without this.
+echo "[entrypoint] waiting for database at ${DB_HOST:-db}:${DB_PORT:-3306}..."
+for i in $(seq 1 60); do
+    if mysqladmin ping -h "${DB_HOST:-db}" -P "${DB_PORT:-3306}" \
+            -u "${DB_USERNAME}" -p"${DB_PASSWORD}" --silent 2>/dev/null; then
+        echo "[entrypoint] database reachable"
+        break
+    fi
+    sleep 2
+done
+
+# Ensure runtime dirs exist on the named volume (Laravel auto-creates some,
+# but framework/{sessions,views,cache} sometimes drift on volume re-init).
+mkdir -p \
+    storage/framework/{sessions,views,cache,testing} \
+    storage/logs \
+    storage/app/{public,private,temp} \
+    bootstrap/cache
+chown -R www-data:www-data storage bootstrap/cache
+
+# storage symlink (idempotent — Laravel handles already-exists gracefully).
+php artisan storage:link 2>/dev/null || true
+
+# Run migrations on every boot. The team's deploy.sh runs them too; this keeps
+# Coolify rebuild parity with Bluehost's deploy.sh.
+echo "[entrypoint] running migrations..."
+php artisan migrate --force --no-interaction
+
+# Clear + warm caches with the live env from Coolify.
+php artisan config:clear
+php artisan route:clear
+php artisan view:clear
+php artisan config:cache
+php artisan route:cache
+php artisan view:cache
+
+# Hand control to apache.
+exec "$@"

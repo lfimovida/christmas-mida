@@ -1,0 +1,151 @@
+# LF Seguros — Coolify Docker Compose stack.
+#
+# All env vars come from Coolify's UI per environment. Coolify injects them at
+# build + run time. The compose file declares the shape; secrets live in Coolify.
+
+services:
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    environment:
+      # App
+      APP_NAME: ${APP_NAME}
+      APP_ENV: ${APP_ENV}
+      APP_KEY: ${APP_KEY}
+      APP_DEBUG: ${APP_DEBUG}
+      APP_URL: ${APP_URL}
+      APP_LOCALE: ${APP_LOCALE}
+      APP_FALLBACK_LOCALE: ${APP_FALLBACK_LOCALE}
+      APP_FAKER_LOCALE: ${APP_FAKER_LOCALE}
+      APP_TIMEZONE: ${APP_TIMEZONE}
+      APP_MAINTENANCE_DRIVER: ${APP_MAINTENANCE_DRIVER}
+      APP_MAINTENANCE_STORE: ${APP_MAINTENANCE_STORE}
+      BCRYPT_ROUNDS: ${BCRYPT_ROUNDS}
+      # Database
+      DB_CONNECTION: mysql
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      # Session / cache / queue
+      SESSION_DRIVER: ${SESSION_DRIVER}
+      SESSION_LIFETIME: ${SESSION_LIFETIME}
+      SESSION_ENCRYPT: ${SESSION_ENCRYPT}
+      SESSION_PATH: ${SESSION_PATH}
+      SESSION_DOMAIN: ${SESSION_DOMAIN}
+      CACHE_STORE: ${CACHE_STORE}
+      CACHE_PREFIX: ${CACHE_PREFIX}
+      QUEUE_CONNECTION: ${QUEUE_CONNECTION}
+      BROADCAST_CONNECTION: ${BROADCAST_CONNECTION}
+      FILESYSTEM_DISK: ${FILESYSTEM_DISK}
+      # Logging
+      LOG_CHANNEL: ${LOG_CHANNEL}
+      LOG_STACK: ${LOG_STACK}
+      LOG_DEPRECATIONS_CHANNEL: ${LOG_DEPRECATIONS_CHANNEL}
+      LOG_LEVEL_SENTRY: ${LOG_LEVEL_SENTRY}
+      # Mail (Bluehost SMTP retained — MAIL_OVERRIDE_RECIPIENT catches all sends)
+      MAIL_MAILER: ${MAIL_MAILER}
+      MAIL_HOST: ${MAIL_HOST}
+      MAIL_PORT: ${MAIL_PORT}
+      MAIL_USERNAME: ${MAIL_USERNAME}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME}
+      MAIL_OVERRIDE_RECIPIENT: ${MAIL_OVERRIDE_RECIPIENT}
+      MAIL_OVERRIDE_SUBJECT_PREFIX: ${MAIL_OVERRIDE_SUBJECT_PREFIX}
+      # PDF compression — image ships ghostscript at /usr/bin/gs (also linked at /bin/gs)
+      PDF_COMPRESSION_ENABLED: ${PDF_COMPRESSION_ENABLED}
+      GS_BINARY: ${GS_BINARY}
+      # Sentry
+      SENTRY_LARAVEL_DSN: ${SENTRY_LARAVEL_DSN}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT}
+      SENTRY_TRACES_SAMPLE_RATE: ${SENTRY_TRACES_SAMPLE_RATE}
+      VITE_APP_NAME: ${VITE_APP_NAME}
+      VITE_SENTRY_DSN: ${VITE_SENTRY_DSN}
+      VITE_SENTRY_ENVIRONMENT: ${VITE_SENTRY_ENVIRONMENT}
+      VITE_SENTRY_TRACES_SAMPLE_RATE: ${VITE_SENTRY_TRACES_SAMPLE_RATE}
+      # Feature flags / vendor creds
+      DASHBOARDS_AVAILABLE: ${DASHBOARDS_AVAILABLE}
+      RV_USERNAME_VH: ${RV_USERNAME_VH}
+      RV_PASSWORD_VH: ${RV_PASSWORD_VH}
+      RV_USERNAME_VP: ${RV_USERNAME_VP}
+      RV_PASSWORD_VP: ${RV_PASSWORD_VP}
+    volumes:
+      - storage:/var/www/html/storage
+    depends_on:
+      db:
+        condition: service_healthy
+
+  scheduler:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    restart: unless-stopped
+    command: php artisan schedule:work
+    environment:
+      APP_NAME: ${APP_NAME}
+      APP_ENV: ${APP_ENV}
+      APP_KEY: ${APP_KEY}
+      APP_DEBUG: ${APP_DEBUG}
+      APP_URL: ${APP_URL}
+      APP_LOCALE: ${APP_LOCALE}
+      APP_FALLBACK_LOCALE: ${APP_FALLBACK_LOCALE}
+      APP_TIMEZONE: ${APP_TIMEZONE}
+      DB_CONNECTION: mysql
+      DB_HOST: db
+      DB_PORT: 3306
+      DB_DATABASE: ${DB_DATABASE}
+      DB_USERNAME: ${DB_USERNAME}
+      DB_PASSWORD: ${DB_PASSWORD}
+      SESSION_DRIVER: ${SESSION_DRIVER}
+      CACHE_STORE: ${CACHE_STORE}
+      CACHE_PREFIX: ${CACHE_PREFIX}
+      QUEUE_CONNECTION: ${QUEUE_CONNECTION}
+      FILESYSTEM_DISK: ${FILESYSTEM_DISK}
+      MAIL_MAILER: ${MAIL_MAILER}
+      MAIL_HOST: ${MAIL_HOST}
+      MAIL_PORT: ${MAIL_PORT}
+      MAIL_USERNAME: ${MAIL_USERNAME}
+      MAIL_PASSWORD: ${MAIL_PASSWORD}
+      MAIL_ENCRYPTION: ${MAIL_ENCRYPTION}
+      MAIL_FROM_ADDRESS: ${MAIL_FROM_ADDRESS}
+      MAIL_FROM_NAME: ${MAIL_FROM_NAME}
+      MAIL_OVERRIDE_RECIPIENT: ${MAIL_OVERRIDE_RECIPIENT}
+      MAIL_OVERRIDE_SUBJECT_PREFIX: ${MAIL_OVERRIDE_SUBJECT_PREFIX}
+      PDF_COMPRESSION_ENABLED: ${PDF_COMPRESSION_ENABLED}
+      GS_BINARY: ${GS_BINARY}
+      SENTRY_LARAVEL_DSN: ${SENTRY_LARAVEL_DSN}
+      SENTRY_ENVIRONMENT: ${SENTRY_ENVIRONMENT}
+      DASHBOARDS_AVAILABLE: ${DASHBOARDS_AVAILABLE}
+      RV_USERNAME_VH: ${RV_USERNAME_VH}
+      RV_PASSWORD_VH: ${RV_PASSWORD_VH}
+      RV_USERNAME_VP: ${RV_USERNAME_VP}
+      RV_PASSWORD_VP: ${RV_PASSWORD_VP}
+    volumes:
+      - storage:/var/www/html/storage
+    depends_on:
+      - app
+
+  db:
+    image: mariadb:11
+    restart: unless-stopped
+    environment:
+      MARIADB_DATABASE: ${DB_DATABASE}
+      MARIADB_USER: ${DB_USERNAME}
+      MARIADB_PASSWORD: ${DB_PASSWORD}
+      MARIADB_ROOT_PASSWORD: ${DB_ROOT_PASSWORD}
+    volumes:
+      - dbdata:/var/lib/mysql
+    healthcheck:
+      test: ["CMD", "healthcheck.sh", "--connect", "--innodb_initialized"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  storage:
+  dbdata:
