@@ -97,6 +97,14 @@ WORKDIR /var/www/html
 # App code first, then vendored deps and final autoload optimization.
 COPY --chown=www-data:www-data . /var/www/html
 COPY --from=vendor --chown=www-data:www-data /app/vendor /var/www/html/vendor
+
+# Patch public/.htaccess force-HTTPS rule to also check X-Forwarded-Proto.
+# %{HTTPS} is only set by mod_ssl on direct SSL connections; behind Traefik
+# the connection to Apache is plain HTTP, so the rule would 301-loop. Adding
+# the proxy header check makes the rule a no-op when the edge already
+# terminated TLS.
+RUN sed -i '/^[[:space:]]*RewriteCond %{HTTPS} off/a\    RewriteCond %{HTTP:X-Forwarded-Proto} !=https' /var/www/html/public/.htaccess
+
 RUN composer dump-autoload --optimize --no-dev --no-interaction \
     && mkdir -p storage/framework/{sessions,views,cache,testing} storage/logs storage/app/{public,private,temp} bootstrap/cache \
     && chown -R www-data:www-data storage bootstrap/cache \
