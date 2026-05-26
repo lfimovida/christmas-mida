@@ -83,9 +83,9 @@ RUN { \
         echo 'opcache.revalidate_freq=2'; \
     } > /usr/local/etc/php/conf.d/zz-app.ini
 
-# Ghostscript on Debian lives at /usr/bin/gs. The Bluehost .env points at
-# /bin/gs (which is a symlink there). Both paths are honored.
-RUN ln -sf /usr/bin/gs /bin/gs
+# Ghostscript on Debian lives at /usr/bin/gs. Debian's merged-usr layout makes
+# /bin a symlink to /usr/bin, so /bin/gs already resolves to the same binary —
+# no extra symlink needed.
 
 WORKDIR /var/www/html
 
