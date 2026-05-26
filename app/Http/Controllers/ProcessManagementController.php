@@ -2334,8 +2334,14 @@ class ProcessManagementController extends Controller
         // scopes the download to that holder's documents. Without a holder_id it
         // falls back to every document in the process.
         $holderId = $request->query('holder_id');
+        // "Documentos comuns" download: scope to the non-per-holder required
+        // documents only (account_holder_id null + linked to a shared required
+        // doc), so it doesn't pull every holder's files or free-form attachments.
         $documents = Document::where('proposal_id', $proposal->id)
             ->when($holderId, fn ($q) => $q->where('account_holder_id', $holderId))
+            ->when($request->boolean('shared'), fn ($q) => $q
+                ->whereNull('account_holder_id')
+                ->whereIn('funding_required_document_id', FundingRequiredDocument::where('is_per_holder', false)->pluck('id')))
             ->with('fundingRequiredDocument')
             ->get();
 
@@ -2346,7 +2352,9 @@ class ProcessManagementController extends Controller
         $holderName = $holderId ? optional(AccountHolder::find($holderId))->name : null;
         $zipFileName = $holderName
             ? 'documentos-' . \Illuminate\Support\Str::slug($holderName) . '-processo-' . $proposalId . '.zip'
-            : 'documentos-processo-' . $proposalId . '.zip';
+            : ($request->boolean('shared')
+                ? 'documentos-comuns-processo-' . $proposalId . '.zip'
+                : 'documentos-processo-' . $proposalId . '.zip');
         $zipTempPath = tempnam(sys_get_temp_dir(), 'lf_zip_');
 
         if (!$zipTempPath) {

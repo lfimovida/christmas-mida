@@ -87,11 +87,14 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                 </p>
             )}
             {onFile ? (
-                <div className="flex items-center gap-2 bg-gray-100 border border-gray-200 rounded-md px-3 py-2">
-                    <span>📄</span>
-                    <span className="text-sm text-gray-700">
-                        <strong>{onFile.type_label}</strong> — já no processo
-                    </span>
+                <div className="flex items-start gap-2 bg-green-50 border border-green-200 rounded-md px-3 py-2">
+                    <span>✅</span>
+                    <div className="text-sm text-green-800">
+                        <strong>{onFile.type_label}</strong> — já recebido
+                        <p className="text-xs text-green-700 mt-0.5">
+                            Já entregaste este documento ao teu consultor no início do processo. Não precisas de o enviar novamente.
+                        </p>
+                    </div>
                 </div>
             ) : (
                 <div className="flex flex-col gap-2">

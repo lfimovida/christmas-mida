@@ -629,20 +629,23 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 
 // "Documentos pedidos" checklist — the documents the financing type requires,
 // shown only after the client has submitted (gated by the caller).
-function RequiredDocsChecklist({ title, documents = [], proposalId, holderId = null, canUpload = false, canDelete = false, downloadUrl = null }) {
+function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposalId, holderId = null, canUpload = false, canDelete = false, downloadUrl = null }) {
     if (!documents.length) return null;
     const done = documents.filter((d) => d.satisfied).length;
     return (
         <div className="mb-6">
-            <div className="flex items-center justify-between gap-2 mb-3">
-                <h4 className="text-primary font-extrabold text-base sm:text-lg">{title}</h4>
-                <div className="flex items-center gap-3">
+            <div className="flex items-start justify-between gap-2 mb-3">
+                <div>
+                    <h4 className="text-primary font-extrabold text-base sm:text-lg">{title}</h4>
+                    {subtitle && <p className="text-xs font-normal text-gray-500 mt-0.5">{subtitle}</p>}
+                </div>
+                <div className="flex items-center gap-3 shrink-0">
                     <span className="text-xs font-semibold text-gray-500">{done}/{documents.length} entregues</span>
                     {downloadUrl && (
                         <a
                             href={downloadUrl}
                             download
-                            title="Descarregar todos os documentos deste titular"
+                            title="Descarregar todos os documentos"
                             className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-green-100 text-green-700 hover:bg-green-200 transition-colors"
                         >
                             Descarregar todos
@@ -1176,7 +1179,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             header when the checklist is shown; for processes without
                             it (legacy / not-yet-submitted) it falls back here so the
                             button is never lost. */}
-                        {!docsSubmitted && hasDocuments && (
+                        {!docsSubmitted && holderDocuments.length > 0 && (
                             <a
                                 href={route('process.download-all', { proposalId, holder_id: holderId })}
                                 download
@@ -2835,6 +2838,26 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </section>
                         )}
 
+                        {/* Documentos do processo — documentos pedidos partilhados
+                            (não pertencem a um titular, ex.: escritura do imóvel).
+                            Agrupado logo a seguir aos titulares; só após submissão. */}
+                        {effectivePermissions.canViewDocuments && docsSubmitted && sharedRequiredDocuments.length > 0 && (
+                            <section className="mb-6 sm:mb-8">
+                                <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+                                    <RequiredDocsChecklist
+                                        title="Documentos comuns"
+                                        subtitle="Não pertencem a um titular específico — são comuns a todo o processo."
+                                        documents={sharedRequiredDocuments}
+                                        proposalId={proposal?.id}
+                                        holderId={null}
+                                        canUpload={effectivePermissions.canUploadDocuments && !docsApproved}
+                                        canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
+                                        downloadUrl={sharedRequiredDocuments.some((d) => (d.files?.length || 0) > 0) ? route('process.download-all', { proposalId: proposal?.id, shared: 1 }) : null}
+                                    />
+                                </div>
+                            </section>
+                        )}
+
                         {/* Client Documents Request Section — visible once a docs request
                             token has been generated (i.e., RGPD complete + request sent). */}
                         {effectivePermissions.canViewDocuments && docsRequest?.has_token && (
@@ -3018,24 +3041,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             />
                                         ))}
                                     </div>
-                                </div>
-                            </section>
-                        )}
-
-                        {/* Documentos do processo — documentos pedidos partilhados
-                            (não pertencem a um titular, ex.: escritura do imóvel).
-                            Só após submissão do cliente. */}
-                        {effectivePermissions.canViewDocuments && docsSubmitted && sharedRequiredDocuments.length > 0 && (
-                            <section className="mb-6 sm:mb-8">
-                                <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-                                    <RequiredDocsChecklist
-                                        title="Documentos do processo"
-                                        documents={sharedRequiredDocuments}
-                                        proposalId={proposal?.id}
-                                        holderId={null}
-                                        canUpload={effectivePermissions.canUploadDocuments && !docsApproved}
-                                        canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
-                                    />
                                 </div>
                             </section>
                         )}
