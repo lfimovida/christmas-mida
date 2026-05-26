@@ -32,6 +32,14 @@ php artisan storage:link 2>/dev/null || true
 echo "[entrypoint] running migrations..."
 php artisan migrate --force --no-interaction
 
+# Run the idempotent seeders deploy.sh runs (updateOrCreate / firstOrCreate
+# inside each, safe on every deploy — they only add NEW rows).
+echo "[entrypoint] running seeders..."
+php artisan seed:commission-settings --no-interaction || true
+php artisan seed:role-history --no-interaction || true
+php artisan db:seed --class=EmailNotificationTypesSeeder --force --no-interaction || true
+php artisan db:seed --class=ProposalStatusSeeder --force --no-interaction || true
+
 # Clear all caches so the live env from Coolify takes effect.
 # Match the team's deploy.sh: clear only, never cache. route:cache in particular
 # fails because two routes share the name admin.general-settings.update
