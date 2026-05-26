@@ -32,13 +32,14 @@ php artisan storage:link 2>/dev/null || true
 echo "[entrypoint] running migrations..."
 php artisan migrate --force --no-interaction
 
-# Clear + warm caches with the live env from Coolify.
+# Clear all caches so the live env from Coolify takes effect.
+# Match the team's deploy.sh: clear only, never cache. route:cache in particular
+# fails because two routes share the name admin.general-settings.update
+# (Portuguese + English paths). Route resolution still works fine uncached.
 php artisan config:clear
 php artisan route:clear
 php artisan view:clear
-php artisan config:cache
-php artisan route:cache
-php artisan view:cache
+php artisan cache:clear
 
 # Hand control to apache.
 exec "$@"
