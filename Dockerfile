@@ -11,12 +11,17 @@ WORKDIR /app
 COPY composer.json composer.lock ./
 COPY database/ ./database/
 COPY artisan ./
+# --ignore-platform-reqs because the composer:2 image bundles a newer PHP than
+# our final stage (8.5 vs 8.2) and ships without gd/intl/zip/soap. We only need
+# composer to lay out vendor/ here; the final stage's PHP 8.2 + installed
+# extensions are what actually run the app.
 RUN composer install \
     --no-dev \
     --no-scripts \
     --no-autoloader \
     --no-interaction \
-    --prefer-dist
+    --prefer-dist \
+    --ignore-platform-reqs
 
 
 FROM php:8.2-apache
