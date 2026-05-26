@@ -64,9 +64,14 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 COPY --from=composer:2 /usr/bin/composer /usr/bin/composer
 
 # Apache: DocumentRoot → /var/www/html/public, enable rewrite + headers.
+# Also honor X-Forwarded-Proto from Traefik so the repo's public/.htaccess
+# "Force HTTPS" rule sees HTTPS=on (otherwise it 301-loops via Traefik).
 RUN sed -ri -e 's!/var/www/html!/var/www/html/public!g' /etc/apache2/sites-available/*.conf \
     && sed -ri -e 's!/var/www/html!/var/www/html/public!g' /etc/apache2/apache2.conf /etc/apache2/conf-available/*.conf \
-    && a2enmod rewrite headers expires
+    && a2enmod rewrite headers expires remoteip \
+    && printf 'SetEnvIf X-Forwarded-Proto https HTTPS=on\nRemoteIPHeader X-Forwarded-For\nRemoteIPInternalProxy 10.0.0.0/8\nRemoteIPInternalProxy 172.16.0.0/12\n' \
+       > /etc/apache2/conf-available/zz-forward-proto.conf \
+    && a2enconf zz-forward-proto
 
 # PHP runtime tuning to match Bluehost test env php.ini.
 RUN { \
