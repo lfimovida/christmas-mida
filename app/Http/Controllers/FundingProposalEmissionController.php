@@ -271,8 +271,16 @@ class FundingProposalEmissionController extends Controller
 
                 $titularType = 'account_holder';
                 $titularIndex = $stepKey === 'proposal.first-holder' ? 0 : 1;
-                $docTypeStr = $step['identity_document_type'] ?? 'cc';
                 $titularName = $step['name'] ?? 'Titular ' . ($titularIndex + 1);
+
+                // The document type is whatever the consultant picked on the upload
+                // page — it lives in the cc_documents entries, not the holder step
+                // (the holder form never captures it). Fall back to the step / 'cc'.
+                $titularDoc = collect($ccDocuments)->first(fn ($d) =>
+                    ($d['titular_type'] ?? 'account_holder') === $titularType
+                    && (int)($d['titular_index'] ?? 0) === $titularIndex
+                );
+                $docTypeStr = $titularDoc['document_type'] ?? ($step['identity_document_type'] ?? 'cc');
 
                 try {
                     $docType = IdentityDocumentTypeEnum::from($docTypeStr);

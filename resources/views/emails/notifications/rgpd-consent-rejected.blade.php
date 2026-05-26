@@ -1,52 +1,50 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Proposta recusada</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo.png') }}" alt="Logo" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #333; font-weight: bold;">Proposta recusada</h2>
+@section('title', 'Proposta recusada')
+@section('preheader', 'A tua proposta de financiamento foi recusada.')
 
-        @if(!empty($data['client_name']))
-            <p>Olá {{ $data['client_name'] }},</p>
-        @else
-            <p>Olá,</p>
-        @endif
+@section('content')
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Tratamento de Dados</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Proposta</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Recusada</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        @if(($data['reason'] ?? null) === 'client_explicit')
-            <p>
-                Confirmamos que recusou o pedido de consentimento RGPD. A sua proposta
-                de financiamento foi, por isso, <strong>recusada</strong>.
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            @if(($data['reason'] ?? null) === 'client_explicit')
+                                Confirmamos que recusaste o pedido de consentimento RGPD. A tua proposta de financiamento foi, por isso, <strong>recusada</strong>.
+                            @else
+                                Não recebemos o teu consentimento RGPD nos 7 dias seguintes ao envio do pedido, pelo que a tua proposta de financiamento foi automaticamente <strong>recusada</strong>.
+                            @endif
+                        </p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+
+    {{-- ============ PRÓXIMO PASSO ============ --}}
+    <tr>
+        <td align="center" style="padding: 20px 32px 0;">
+            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                Se mudaste de ideias e ainda pretendes prosseguir, contacta o teu consultor para iniciar um novo processo.
             </p>
-
-            <p>
-                Se mudou de ideias e ainda pretende prosseguir, contacte o seu
-                consultor para que seja iniciado um novo processo.
-            </p>
-        @else
-            <p>
-                Não recebemos o seu consentimento RGPD nos 7 dias seguintes ao envio do
-                pedido, pelo que a sua proposta de financiamento foi automaticamente
-                <strong>recusada</strong>.
-            </p>
-
-            <p>
-                Se ainda pretende prosseguir, contacte o seu consultor para que seja
-                iniciado um novo processo.
-            </p>
-        @endif
-
-        <hr style="margin: 30px 0; border: none; border-top: 1px solid #eee;">
-
-        <p style="font-size: 12px; color: #999;">
-            Este aviso foi gerado automaticamente. Se já tinha respondido,
-            por favor ignore esta mensagem.
-        </p>
-    </div>
-</body>
-</html>
+        </td>
+    </tr>
+@endsection

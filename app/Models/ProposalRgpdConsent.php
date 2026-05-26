@@ -141,9 +141,11 @@ class ProposalRgpdConsent extends Model
             $emailSent = \App\Services\EmailNotificationService::send(
                 'rgpd_consent_request',
                 [
-                    'client_name' => $consent->client_name,
-                    'signing_url' => route('public.rgpd.show', ['token' => $consent->token]),
-                    'proposal_id' => $proposal->id,
+                    'client_name'     => $consent->client_name,
+                    'consultant_name' => $proposal->creator?->name,
+                    'financing_type'  => $details?->financing_type,
+                    'signing_url'     => route('public.rgpd.show', ['token' => $consent->token]),
+                    'proposal_id'     => $proposal->id,
                 ],
                 $proposal,
                 $consent->client_email

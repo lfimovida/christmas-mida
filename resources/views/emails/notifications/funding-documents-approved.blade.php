@@ -1,56 +1,59 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Documentação validada</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo-black.svg') }}" alt="Grupo L&amp;F" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #111; font-weight: bold; text-align: center; margin-bottom: 8px;">
-            ✅ Documentação validada
-        </h2>
+@section('title', 'Documentação validada')
+@section('preheader', 'A tua documentação foi validada e o processo avançou.')
 
-        @if(!empty($data['financing_type']))
-            <p style="text-align: center; color: #C5933A; font-weight: bold; margin: 0 0 24px; font-size: 14px;">
-                #{{ $data['financing_type'] }}
+@section('content')
+    @php
+        $financingType = !empty($data['financing_type']) ? $data['financing_type'] : 'Financiamento';
+    @endphp
+
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">{{ $financingType }}</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Documentação</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Validada</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Obrigado{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            A documentação que submeteste foi validada com sucesso pela nossa equipa. O teu processo avançou para a próxima fase de análise.
+                        </p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+
+    {{-- ============ PRÓXIMO PASSO ============ --}}
+    <tr>
+        <td align="center" style="padding: 20px 32px 0;">
+            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                Vamos manter-te informado nos próximos passos. Se tens dúvidas, contacta o consultor responsável pelo teu processo.
             </p>
-        @endif
+        </td>
+    </tr>
 
-        @if(!empty($data['client_name']))
-            <h3 style="text-align: center; color: #111; font-weight: bold; margin-bottom: 24px;">
-                Obrigado, {{ $data['client_name'] }}!
-            </h3>
-        @else
-            <h3 style="text-align: center; color: #111; font-weight: bold; margin-bottom: 24px;">
-                Obrigado!
-            </h3>
-        @endif
-
-        <p style="text-align: center; color: #333; line-height: 1.5;">
-            A documentação que submeteste foi validada com sucesso pela nossa equipa.
-            O teu processo avançou para a próxima fase de análise.
-        </p>
-
-        <p style="text-align: center; color: #333; line-height: 1.5;">
-            Vamos manter-te informado nos próximos passos. Se tens dúvidas, contacta o
-            consultor responsável pelo teu processo.
-        </p>
-
-        @if(!empty($data['approved_at_formatted']))
-            <p style="text-align: center; color: #999; font-size: 13px; margin-top: 30px;">
-                Validada em {{ $data['approved_at_formatted'] }}
-            </p>
-        @endif
-
-        <hr style="margin: 30px 0; border: none; border-top: 1px solid #eee;">
-
-        <p style="font-size: 12px; color: #999; text-align: center;">
-            Este aviso foi gerado automaticamente.
-        </p>
-    </div>
-</body>
-</html>
+    {{-- ============ DATA ============ --}}
+    @if(!empty($data['approved_at_formatted']))
+        <tr>
+            <td align="center" style="padding: 16px 32px 0;">
+                <p style="margin: 0; color: #888888; font-size: 13px;">Validada em {{ $data['approved_at_formatted'] }}</p>
+            </td>
+        </tr>
+    @endif
+@endsection

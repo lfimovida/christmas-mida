@@ -17,7 +17,7 @@ class RgpdConsentController extends Controller
 {
     public function show(string $token): Response
     {
-        $consent = ProposalRgpdConsent::where('token', $token)->firstOrFail();
+        $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
 
         $state = match (true) {
             $consent->isSigned() => 'accepted',
@@ -25,10 +25,21 @@ class RgpdConsentController extends Controller
             default => 'pending',
         };
 
+        $holder = $consent->accountHolder;
+
         return Inertia::render('Public/RgpdConsent', [
             'state' => $state,
             'token' => $consent->token,
             'clientName' => $consent->client_name,
+            // Editable identity fields the holder confirms before consenting.
+            // Pre-filled with the consultant's input (holder record); the
+            // consent snapshot wins once the holder has saved corrections.
+            'clientData' => [
+                'name'  => $consent->client_name ?? $holder?->name ?? '',
+                'email' => $consent->client_email ?? $holder?->email ?? '',
+                'nif'   => $consent->client_nif ?? $holder?->nif ?? '',
+                'phone' => $consent->client_phone ?? $holder?->phone_number ?? '',
+            ],
             'signedAt' => $consent->signed_at?->toIso8601String(),
             'rejectedAt' => $consent->rejected_at?->toIso8601String(),
             // True when the client actively pressed "Recusar" (ip captured).
@@ -39,14 +50,44 @@ class RgpdConsentController extends Controller
 
     public function accept(Request $request, string $token)
     {
-        $consent = ProposalRgpdConsent::where('token', $token)->firstOrFail();
+        $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
 
         if ($consent->isPending()) {
+            $validated = $request->validate([
+                'name'  => ['required', 'string', 'max:255'],
+                'email' => ['required', 'email', 'max:255'],
+                'nif'   => ['required', 'digits:9'],
+                'phone' => ['required', 'string', 'max:30'],
+            ], [
+                'name.required'  => 'Indica o teu nome.',
+                'email.required' => 'Indica o teu email.',
+                'email.email'    => 'Indica um email válido.',
+                'nif.required'   => 'Indica o teu NIF.',
+                'nif.digits'     => 'O NIF deve ter 9 dígitos.',
+                'phone.required' => 'Indica o teu contacto telefónico.',
+            ]);
+
             $consent->update([
+                'client_name'       => $validated['name'],
+                'client_email'      => $validated['email'],
+                'client_nif'        => $validated['nif'],
+                'client_phone'      => $validated['phone'],
                 'signed_at'         => now(),
                 'signed_ip'         => $request->ip(),
                 'signed_user_agent' => substr((string) $request->userAgent(), 0, 255),
             ]);
+
+            // Propagate the holder-confirmed data back to the account holder so
+            // the rest of the funding process (emails, document requests, staff
+            // views) uses the corrected/completed values rather than what the
+            // consultant originally typed.
+            if ($holder = $consent->accountHolder) {
+                $holder->name         = $validated['name'];
+                $holder->email        = $validated['email'];
+                $holder->phone_number = $validated['phone'];
+                $holder->nif          = $validated['nif'];
+                $holder->save();
+            }
 
             // Send the individual confirmation email to the holder that just signed,
             // serving both as UX feedback and as RGPD evidence (Art. 7.1).
@@ -64,6 +105,9 @@ class RgpdConsentController extends Controller
                     'rgpd_consent_confirmed',
                     [
                         'client_name'           => $consent->client_name,
+                        'client_email'          => $consent->client_email,
+                        'client_nif'            => $consent->client_nif,
+                        'client_phone'          => $consent->client_phone,
                         'signed_at_formatted'   => optional($consent->fresh()->signed_at)->format('d-m-Y H:i:s'),
                         'proposal_id'           => $consent->proposal_id,
                         'proposal_number'       => $proposal?->number,

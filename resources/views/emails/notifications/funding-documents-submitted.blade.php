@@ -1,64 +1,80 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Cliente submeteu documentos</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo-black.svg') }}" alt="Grupo L&amp;F" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #333; font-weight: bold;">Documentos para validação</h2>
+@section('title', 'Documentos para validação')
+@section('preheader', 'O cliente submeteu a documentação e aguarda validação da equipa.')
 
-        <p>
-            O cliente
-            @if(!empty($data['client_name']))
-                <strong>{{ $data['client_name'] }}</strong>
-            @endif
-            submeteu a documentação e está a aguardar a vossa validação. Revejam os
-            ficheiros no detalhe da proposta e aprovem (ou rejeitem com uma nota explicando
-            o que o cliente precisa de corrigir).
-        </p>
+@section('content')
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Documentos</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Documentos para</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Validação</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
-            @if(!empty($data['proposal_id']))
-                <p style="margin: 10px 0;"><strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}</p>
-            @endif
-            @if(!empty($data['financing_type']))
-                <p style="margin: 10px 0;"><strong>Tipo:</strong> {{ $data['financing_type'] }}</p>
-            @endif
-            @if(!empty($data['submitted_at_formatted']))
-                <p style="margin: 10px 0;"><strong>Submetido em:</strong> {{ $data['submitted_at_formatted'] }}</p>
-            @endif
-            @if(!empty($data['documents_count']))
-                <p style="margin: 10px 0;"><strong>Total de ficheiros:</strong> {{ $data['documents_count'] }}</p>
-            @endif
-        </div>
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            O cliente
+                            @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong>@endif
+                            submeteu a documentação e está a aguardar validação. Revejam os ficheiros no detalhe da proposta e aprovem (ou rejeitem com uma nota a explicar o que o cliente precisa de corrigir).
+                        </p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <p style="margin-top: 30px;">
-            O processo está em <strong>Documentos requisitados</strong> até confirmarem a
-            validação no detalhe da proposta. Após a aprovação, o estado passará a
-            <strong>Documentos Submetidos</strong> e o cliente será notificado automaticamente.
-        </p>
+    {{-- ============ DETALHES ============ --}}
+    @if(!empty($data['proposal_id']) || !empty($data['financing_type']) || !empty($data['submitted_at_formatted']) || !empty($data['documents_count']))
+        <tr>
+            <td style="padding: 14px 32px 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
+                    <tr>
+                        <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
+                            @if(!empty($data['proposal_id']))<strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}<br>@endif
+                            @if(!empty($data['financing_type']))<strong>Tipo:</strong> {{ $data['financing_type'] }}<br>@endif
+                            @if(!empty($data['submitted_at_formatted']))<strong>Submetido em:</strong> {{ $data['submitted_at_formatted'] }}<br>@endif
+                            @if(!empty($data['documents_count']))<strong>Total de ficheiros:</strong> {{ $data['documents_count'] }}@endif
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
 
-        @if(!empty($data['proposal_detail_url']))
-            <div style="text-align: center; margin: 30px 0;">
-                <a href="{{ $data['proposal_detail_url'] }}"
-                   style="background-color: #1E88E5; color: white; padding: 12px 28px;
-                          text-decoration: none; border-radius: 6px; font-weight: bold;
-                          display: inline-block;">
-                    Ver detalhe da proposta
-                </a>
-            </div>
-        @endif
+    {{-- ============ NOTA DE ESTADO ============ --}}
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
+                O processo está em <strong>Documentos requisitados</strong> até confirmarem a validação. Após a aprovação, passa a <strong>Documentos Submetidos</strong> e o cliente é notificado automaticamente.
+            </p>
+        </td>
+    </tr>
 
-        <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;">
-
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
-            Esta mensagem foi gerada automaticamente.
-        </p>
-    </div>
-</body>
-</html>
+    {{-- ============ BOTÃO ============ --}}
+    @if(!empty($data['proposal_detail_url']))
+        <tr>
+            <td align="center" style="padding: 22px 32px 0;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                    <tr>
+                        <td style="background-color: #E2A90C; border-radius: 30px;">
+                            <a href="{{ $data['proposal_detail_url'] }}" style="display: inline-block; padding: 14px 32px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Ver detalhe da proposta</a>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
+@endsection

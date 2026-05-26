@@ -128,8 +128,9 @@ class FundingDocumentRequestService
     }
 
     /**
-     * Store an uploaded file for a specific required-doc slot, replacing any
-     * existing upload for that (holder, slot) combination.
+     * Store an uploaded file for a specific required-doc slot. A slot can hold
+     * several files — each upload adds a new document; the client removes
+     * individual files via the public delete endpoint.
      */
     public static function storeUploadedDocument(
         UploadedFile $file,
@@ -137,26 +138,16 @@ class FundingDocumentRequestService
         FundingRequiredDocument $requiredDoc,
         ?int $accountHolderId
     ): Document {
+        // Unique suffix so several files in the same slot (uploaded within the
+        // same second) don't collide on the storage path.
         $timestamp = now()->format('YmdHis');
         $safeTitle = Str::slug($requiredDoc->title);
         $holderSegment = $accountHolderId ? "holder_{$accountHolderId}" : 'shared';
-        $filename = "{$safeTitle}_{$timestamp}." . strtolower($file->getClientOriginalExtension());
+        $filename = "{$safeTitle}_{$timestamp}_" . uniqid() . "." . strtolower($file->getClientOriginalExtension());
         $path = "proposals/{$proposal->id}/required_documents/{$holderSegment}/req_{$requiredDoc->id}/{$filename}";
 
         $fileContents = file_get_contents($file->getRealPath());
         $encryptedContents = Crypt::encrypt($fileContents);
-
-        // Remove the previous upload for the same slot+holder (re-upload until "Documentos Submetidos").
-        $previous = Document::where('proposal_id', $proposal->id)
-            ->where('funding_required_document_id', $requiredDoc->id)
-            ->where('account_holder_id', $accountHolderId)
-            ->get();
-        foreach ($previous as $oldDoc) {
-            if ($oldDoc->path && Storage::disk('private')->exists($oldDoc->path)) {
-                Storage::disk('private')->delete($oldDoc->path);
-            }
-            $oldDoc->delete();
-        }
 
         Storage::disk('private')->put($path, $encryptedContents);
         $fullPath = Storage::disk('private')->path($path);

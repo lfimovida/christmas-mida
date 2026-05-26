@@ -17,6 +17,7 @@ export default function CCUploader({
     titularId = null, // Explicit titular ID for existing proposals
     canDelete = false, // Allow deletion of existing files
     documentType: initialDocumentType = null, // If provided, use this and hide dropdown
+    onDocumentTypeChange = null, // Notify the parent when the user picks a document type
 }) {
     const [documentType, setDocumentType] = useState(initialDocumentType || 'cc'); // Use provided type or default to CC
     const [frontFile, setFrontFile] = useState(existingFront);
@@ -817,6 +818,7 @@ export default function CCUploader({
                         value={documentType}
                         onChange={(e) => {
                             setDocumentType(e.target.value);
+                            onDocumentTypeChange?.(e.target.value);
                             // Clear files when changing document type (only for new uploads, not existing)
                             if (!proposalId || (!existingFront && !existingBack)) {
                                 setFrontFile(null);

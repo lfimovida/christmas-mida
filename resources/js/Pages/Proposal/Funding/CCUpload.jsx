@@ -16,6 +16,14 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         });
         return initial;
     });
+    // Document type chosen per titular (key "{type}_{index}"); drives front/back
+    // vs single validation and the upload key.
+    const titKey = (t) => `${t.type}_${t.index}`;
+    const [docTypes, setDocTypes] = useState(() => {
+        const m = {};
+        titulars.forEach((t) => { m[titKey(t)] = t.identity_document_type || 'cc'; });
+        return m;
+    });
     const [isSubmitting, setIsSubmitting] = useState(false);
 
     const handleUploadSuccess = (titularKey, side, fileData) => {
@@ -37,7 +45,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
         if (!ccUploadMandatory) return [];
         const missing = [];
         for (const titular of titulars) {
-            const docType = titular.identity_document_type || 'cc';
+            const docType = docTypes[titKey(titular)] || 'cc';
             const titularKey = `${titular.type}_${titular.index}_${docType}`;
             if (docType === 'cc') {
                 if (!uploadedFiles[`${titularKey}_front`]) missing.push(`Frente do CC de ${titular.name}`);
@@ -152,21 +160,33 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                             <p>Nenhum titular encontrado. Por favor, volte e complete os dados dos titulares.</p>
                         </div>
                     ) : (
-                        titulars.map((titular, index) => (
-                            <CCUploader
-                                key={`${titular.type}_${titular.index}`}
-                                titularName={titular.name}
-                                titularType={titular.type}
-                                titularIndex={titular.index}
-                                documentType={titular.identity_document_type}
-                                onUploadSuccess={(side, fileData) =>
-                                    handleUploadSuccess(`${titular.type}_${titular.index}_${titular.identity_document_type || 'cc'}`, side, fileData)
-                                }
-                                onRemove={(side) =>
-                                    handleRemove(`${titular.type}_${titular.index}_${titular.identity_document_type || 'cc'}`, side)
-                                }
-                            />
-                        ))
+                        titulars.map((titular) => {
+                            const k = titKey(titular);
+                            const dtype = docTypes[k] || 'cc';
+                            return (
+                                <CCUploader
+                                    key={`${titular.type}_${titular.index}`}
+                                    titularName={titular.name}
+                                    titularType={titular.type}
+                                    titularIndex={titular.index}
+                                    onDocumentTypeChange={(newType) => {
+                                        setDocTypes((prev) => ({ ...prev, [k]: newType }));
+                                        // Type changed → drop this titular's staged files (the uploader clears its own too).
+                                        setUploadedFiles((prev) => {
+                                            const ns = { ...prev };
+                                            Object.keys(ns).forEach((key) => { if (key.startsWith(`${k}_`)) delete ns[key]; });
+                                            return ns;
+                                        });
+                                    }}
+                                    onUploadSuccess={(side, fileData) =>
+                                        handleUploadSuccess(`${k}_${dtype}`, side, fileData)
+                                    }
+                                    onRemove={(side) =>
+                                        handleRemove(`${k}_${dtype}`, side)
+                                    }
+                                />
+                            );
+                        })
                     )}
                 </div>
 

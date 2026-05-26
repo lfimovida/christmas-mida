@@ -1,72 +1,89 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Documentos a corrigir</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo-black.svg') }}" alt="Grupo L&amp;F" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #111; font-weight: bold; text-align: center; margin-bottom: 8px;">
-            Documentação devolvida
-        </h2>
+@section('title', 'Documentação devolvida')
+@section('preheader', 'Há documentos a corrigir antes de continuarmos com a análise.')
 
-        @if(!empty($data['financing_type']))
-            <p style="text-align: center; color: #C5933A; font-weight: bold; margin: 0 0 24px; font-size: 14px;">
-                #{{ $data['financing_type'] }}
+@section('content')
+    @php
+        $financingType = !empty($data['financing_type']) ? $data['financing_type'] : 'Financiamento';
+        $uploadUrl     = $data['upload_url'] ?? '#';
+    @endphp
+
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">{{ $financingType }}</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Documentação</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Devolvida</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            A nossa equipa reviu a documentação que submeteste e identificou algo que precisa de ser corrigido antes de continuarmos.
+                        </p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+
+    {{-- ============ NOTA DA EQUIPA ============ --}}
+    @if(!empty($data['rejection_note']))
+        <tr>
+            <td style="padding: 14px 32px 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E2A90C; border-radius: 12px;">
+                    <tr>
+                        <td style="padding: 16px 20px;">
+                            <p style="margin: 0 0 8px; font-size: 12px; color: #E2A90C; font-weight: 900; text-transform: uppercase;">Nota da nossa equipa</p>
+                            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6; white-space: pre-line;">{{ $data['rejection_note'] }}</p>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
+
+    {{-- ============ INSTRUÇÕES ============ --}}
+    <tr>
+        <td align="center" style="padding: 20px 32px 0;">
+            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                Acede novamente à página de documentos, substitui os ficheiros necessários e clica em <strong>"Submeter documentos"</strong>.
             </p>
-        @endif
+        </td>
+    </tr>
 
-        @if(!empty($data['client_name']))
-            <h3 style="text-align: center; color: #111; font-weight: bold; margin-bottom: 24px;">
-                Olá, {{ $data['client_name'] }}!
-            </h3>
-        @else
-            <h3 style="text-align: center; color: #111; font-weight: bold; margin-bottom: 24px;">
-                Olá!
-            </h3>
-        @endif
+    {{-- ============ BOTÃO ============ --}}
+    <tr>
+        <td align="center" style="padding: 22px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px;">
+                        <a href="{{ $uploadUrl }}" style="display: inline-block; padding: 14px 32px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Corrigir documentos</a>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <p style="text-align: center; color: #333; line-height: 1.5;">
-            A nossa equipa reviu a documentação que submeteste e identificou algo
-            que precisa de ser corrigido antes de continuarmos.
-        </p>
-
-        @if(!empty($data['rejection_note']))
-            <div style="background: #FFF3CD; border-left: 4px solid #C5933A; padding: 16px; margin: 24px 0; border-radius: 4px;">
-                <p style="margin: 0 0 8px; font-size: 13px; color: #666; font-weight: bold; text-transform: uppercase;">
-                    Nota da nossa equipa
-                </p>
-                <p style="margin: 0; color: #333; line-height: 1.5; white-space: pre-line;">{{ $data['rejection_note'] }}</p>
-            </div>
-        @endif
-
-        <p style="text-align: center; color: #333; line-height: 1.5;">
-            Acede novamente à página de documentos, substitui os ficheiros necessários
-            e clica em <strong>"Submeter documentos"</strong>.
-        </p>
-
-        <div style="text-align: center; margin: 32px 0 16px;">
-            <a href="{{ $data['upload_url'] ?? '#' }}"
-               style="background-color: #C5933A; color: #111; padding: 14px 32px;
-                      text-decoration: none; border-radius: 30px; font-weight: bold;
-                      display: inline-block;">
-                Corrigir documentos
-            </a>
-        </div>
-
-        <p style="text-align: center; color: #666; font-size: 13px;">
-            Se tens dúvidas, contacta o consultor responsável pelo teu processo.
-        </p>
-
-        <hr style="margin: 30px 0; border: none; border-top: 1px solid #eee;">
-
-        <p style="font-size: 12px; color: #999; text-align: center;">
-            Este aviso foi gerado automaticamente.
-        </p>
-    </div>
-</body>
-</html>
+    {{-- ============ AJUDA ============ --}}
+    <tr>
+        <td align="center" style="padding: 16px 32px 0;">
+            <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.5;">
+                Se tens dúvidas, contacta o consultor responsável pelo teu processo.
+            </p>
+        </td>
+    </tr>
+@endsection

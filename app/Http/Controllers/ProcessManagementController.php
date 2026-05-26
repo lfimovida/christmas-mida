@@ -6,6 +6,7 @@ use App\Models\AccountHolder;
 use App\Models\Document;
 use App\Models\Funding;
 use App\Models\FundingProposal;
+use App\Models\FundingRequiredDocument;
 use App\Models\FundingSimulationMap;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
@@ -13,6 +14,7 @@ use App\Models\ProposalStatusHistory;
 use App\Models\Role;
 use App\Models\User;
 use App\Services\DocumentStorageService;
+use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
@@ -333,9 +335,11 @@ class ProcessManagementController extends Controller
         $ok = \App\Services\EmailNotificationService::send(
             'rgpd_consent_request',
             [
-                'client_name' => $consent->client_name,
-                'signing_url' => route('public.rgpd.show', ['token' => $consent->token]),
-                'proposal_id' => $proposal->id,
+                'client_name'     => $consent->client_name,
+                'consultant_name' => $proposal->creator?->name,
+                'financing_type'  => $proposal->proposalDetails?->financing_type,
+                'signing_url'     => route('public.rgpd.show', ['token' => $consent->token]),
+                'proposal_id'     => $proposal->id,
             ],
             $proposal,
             $consent->client_email
@@ -419,9 +423,11 @@ class ProcessManagementController extends Controller
         $ok = \App\Services\EmailNotificationService::send(
             'rgpd_consent_request',
             [
-                'client_name' => $consent->client_name,
-                'signing_url' => route('public.rgpd.show', ['token' => $consent->token]),
-                'proposal_id' => $proposal->id,
+                'client_name'     => $consent->client_name,
+                'consultant_name' => $proposal->creator?->name,
+                'financing_type'  => $proposal->proposalDetails?->financing_type,
+                'signing_url'     => route('public.rgpd.show', ['token' => $consent->token]),
+                'proposal_id'     => $proposal->id,
             ],
             $proposal,
             $consent->client_email
@@ -494,6 +500,9 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::findOrFail($proposalId);
         if (!$proposal->docs_submitted_at) {
             return back()->withErrors(['docs_validate' => 'O cliente ainda não submeteu a documentação.']);
+        }
+        if (!$proposal->documentsSubmissionComplete()) {
+            return back()->withErrors(['docs_validate' => 'Faltam documentos obrigatórios — não é possível aprovar. Carrega os documentos em falta ou devolve ao cliente para os submeter.']);
         }
 
         $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user());
@@ -1242,6 +1251,8 @@ class ProcessManagementController extends Controller
         $proposalDocuments = collect();
         $holderDocuments = [];
         $ccDocuments = [];
+        $requiredChecklist = [];
+        $sharedChecklist = [];
 
         if ($canViewDocuments) {
             $proposalDocuments = Document::where('proposal_id', $proposal->id)
@@ -1250,22 +1261,86 @@ class ProcessManagementController extends Controller
                 ->whereNull('insured_person_id')
                 ->get();
 
+            // Required-documents checklist data. The financing type defines the
+            // expected documents; we group the actual uploads by slot + holder so
+            // each checklist row can show its files / "em falta" status.
+            $financingType = $proposal->proposalDetails?->financing_type ?? '';
+            $requiredDocs = FundingRequiredDocument::forType($financingType)->get();
+            if ($requiredDocs->isEmpty()) {
+                $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
+            }
+            $slotHolderIds = $proposal->proposalDetails?->accountHolders?->pluck('id') ?? collect();
+            $slotUploads = Document::where('proposal_id', $proposal->id)
+                ->whereNotNull('funding_required_document_id')
+                ->get()
+                ->groupBy(fn ($d) => $d->funding_required_document_id . ':' . ($d->account_holder_id ?? 'null'));
+            // Identity Cartão de Cidadão docs given at creation — they also satisfy
+            // (and show in) the CC slot, where staff can view/remove them. Legacy
+            // docs: null = cc.
+            $ccIdentityDocsByHolder = Document::whereIn('account_holder_id', $slotHolderIds)
+                ->where('document_type', 'cc')
+                ->where('is_sensitive', true)
+                ->where(fn ($q) => $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type'))
+                ->get()
+                ->groupBy('account_holder_id');
+
+            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $ccIdentityDocsByHolder) {
+                $key = $req->id . ':' . ($holderId ?? 'null');
+                $files = [];
+
+                // CC slot: include the identity CC (frente/verso) given at creation.
+                if ($req->title === 'Cartão de Cidadão' && $holderId) {
+                    foreach (($ccIdentityDocsByHolder->get($holderId) ?? collect()) as $idDoc) {
+                        $files[] = ['id' => $idDoc->id, 'name' => $idDoc->name, 'label' => $idDoc->identityLabel()];
+                    }
+                }
+
+                // Uploads into the slot (client or staff), numbered when several.
+                $docs = ($slotUploads->get($key) ?? collect())->values();
+                $count = $docs->count();
+                foreach ($docs as $idx => $d) {
+                    $base = $d->fieldLabel() ?: $d->name;
+                    $files[] = ['id' => $d->id, 'name' => $d->name, 'label' => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base];
+                }
+
+                return [
+                    'required_document_id' => $req->id,
+                    'title'        => $req->title,
+                    'subtitle'     => $req->subtitle,
+                    'order'        => $req->order,
+                    'is_per_holder' => (bool) $req->is_per_holder,
+                    'files'        => $files,
+                    'satisfied'    => !empty($files),
+                ];
+            };
+
+            // Shared (non-per-holder) required documents — rendered once.
+            foreach ($requiredDocs->where('is_per_holder', false) as $req) {
+                $sharedChecklist[] = $buildChecklistRow($req, null);
+            }
+
             if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
                 foreach ($proposal->proposalDetails->accountHolders as $holder) {
-                    // Regular documents.
-                    //
-                    // Interim funding-required uploads (docs the client is still
-                    // adding via the public page) live in the same table but are
-                    // hidden from the staff UI until the client clicks "Submeter
-                    // documentos". Once docs_submitted_at is set, they surface
-                    // here so the gestor can validate them.
+                    // "Outros documentos" — ad-hoc attachments + a safety net so no
+                    // document ever vanishes:
+                    //  - docs with no slot link (ad-hoc / legacy processes) always live here;
+                    //  - slot docs that the checklist can't show (e.g. the financing
+                    //    type changed after upload, so the slot no longer matches) fall
+                    //    back here once submitted.
+                    // Interim slot uploads on a not-yet-submitted process stay hidden
+                    // (the client is still working on them).
+                    $currentReqIds = $requiredDocs->pluck('id')->all();
+                    $docsSubmittedFlag = $proposal->docs_submitted_at !== null;
                     $holderDocuments[$holder->id] = Document::where('account_holder_id', $holder->id)
                         ->where(function($q) {
                             $q->where('document_type', '!=', 'cc')
                               ->orWhereNull('document_type');
                         })
-                        ->when($proposal->docs_submitted_at === null, function ($q) {
+                        ->where(function ($q) use ($docsSubmittedFlag, $currentReqIds) {
                             $q->whereNull('funding_required_document_id');
+                            if ($docsSubmittedFlag) {
+                                $q->orWhereNotIn('funding_required_document_id', $currentReqIds ?: [0]);
+                            }
                         })
                         ->get()
                         ->map(function ($doc) {
@@ -1295,6 +1370,9 @@ class ProcessManagementController extends Controller
                                 'name' => $doc->name,
                                 'size' => $doc->size,
                                 'cc_side' => $doc->cc_side,
+                                'document_side' => $doc->document_side,
+                                'identity_document_type' => $doc->identity_document_type,
+                                'label' => $doc->identityLabel(),
                             ];
                         });
 
@@ -1304,6 +1382,15 @@ class ProcessManagementController extends Controller
                         'titular_id' => $holder->id,
                         'documents' => $holderCCs,
                     ];
+
+                    // "Documentos pedidos" checklist for this titular (per-holder
+                    // required docs). Only meaningful after the client submits —
+                    // the frontend gates display on docsSubmitted.
+                    $requiredChecklist[$holder->id] = $requiredDocs
+                        ->where('is_per_holder', true)
+                        ->map(fn ($req) => $buildChecklistRow($req, $holder->id))
+                        ->values()
+                        ->all();
                 }
             }
         }
@@ -1394,7 +1481,7 @@ class ProcessManagementController extends Controller
                 'notes' => $proposal->proposalDetails->notes ?? null,
                 'down_payment' => $proposal->proposalDetails->down_payment ?? null,
                 'loan_capital' => $proposal->proposalDetails->loan_capital ?? $proposal->proposalDetails->requested_capital ?? null,
-                'accountHolders' => $proposal->proposalDetails->accountHolders->map(function ($holder) use ($holderDocuments, $isCoordinator) {
+                'accountHolders' => $proposal->proposalDetails->accountHolders->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator) {
                     // Anonymize holder name for Coordinator
                     $holderName = $holder->name;
                     if ($isCoordinator) {
@@ -1407,9 +1494,14 @@ class ProcessManagementController extends Controller
                         'email' => $isCoordinator ? 'anonymized@example.com' : $holder->email,
                         'phone' => $isCoordinator ? 'N/A' : $holder->phone_number,
                         'phone_number' => $isCoordinator ? 'N/A' : $holder->phone_number,
+                        'nif' => $isCoordinator ? 'N/A' : $holder->nif,
                         'birth_date' => $holder->birth_date,
                         'first_holder' => $holder->first_holder,
                         'documents' => $holderDocuments[$holder->id] ?? [],
+                        'required_documents' => $requiredChecklist[$holder->id] ?? [],
+                        // Any document belonging to this titular (identity + slot +
+                        // ad-hoc) — drives the "Descarregar todos" button.
+                        'has_documents' => Document::where('account_holder_id', $holder->id)->exists(),
                     ];
                 })->toArray(),
             ],
@@ -1498,7 +1590,21 @@ class ProcessManagementController extends Controller
                 $rejectedByUser = $proposal->docs_last_rejection_by_user_id
                     ? \App\Models\User::find($proposal->docs_last_rejection_by_user_id)
                     : null;
+                // Full rejection history (each "devolver ao cliente"), newest first.
+                // reject() records one ProposalStatusHistory row per rejection with
+                // the note embedded in the description.
+                $rejectionHistory = ProposalStatusHistory::where('proposal_id', $proposal->id)
+                    ->where('description', 'like', 'Documentação rejeitada%')
+                    ->with('user')
+                    ->orderByDesc('created_at')
+                    ->get()
+                    ->map(fn ($h) => [
+                        'at_formatted' => $h->created_at?->format('d-m-Y H:i'),
+                        'by_name'      => $h->user?->name,
+                        'note'         => \Illuminate\Support\Str::after($h->description, 'Nota: '),
+                    ])->values()->all();
                 return [
+                    'rejection_history'           => $rejectionHistory,
                     // Boolean only — the actual token never leaves the backend
                     // (it's a sensitive credential that should only live in
                     // the client's inbox). The UI uses `has_token` to decide
@@ -1571,6 +1677,10 @@ class ProcessManagementController extends Controller
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
             'permissions' => $permissions,
             'ccDocuments' => $ccDocuments,
+            'sharedRequiredDocuments' => $sharedChecklist,
+            'docsSubmitted' => $proposal->docs_submitted_at !== null,
+            'docsApproved' => $proposal->docs_approved_at !== null,
+            'docsComplete' => $proposal->documentsSubmissionComplete(),
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'assignableUsers' => $assignableUsers,
         ]);
@@ -1924,6 +2034,7 @@ class ProcessManagementController extends Controller
             'file' => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB max
             'holder_id' => 'nullable',
             'document_type' => 'nullable|string|max:255',
+            'funding_required_document_id' => 'nullable|integer|exists:funding_required_documents,id',
         ], [
             'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
             'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
@@ -2008,6 +2119,40 @@ class ProcessManagementController extends Controller
 
         if (!$this->canEditProposal($proposal, 'upload_document')) {
             abort(403, 'You do not have permission to upload documents to this process');
+        }
+
+        // Slot upload: the file is being assigned to one of the financing's
+        // required documents. Only allowed AFTER the client has submitted — the
+        // staff fills gaps / replaces during validation, never before the client
+        // has gone through their own document-submission phase.
+        if (!empty($validated['funding_required_document_id'])) {
+            if (!$proposal->docs_submitted_at) {
+                return back()->withErrors(['file' => 'Os documentos pedidos só podem ser geridos depois de o cliente submeter a documentação.']);
+            }
+
+            $requiredDoc = FundingRequiredDocument::findOrFail($validated['funding_required_document_id']);
+            $holderId = $requiredDoc->is_per_holder ? ($validated['holder_id'] ?? null) : null;
+
+            try {
+                FundingDocumentRequestService::storeUploadedDocument(
+                    $request->file('file'),
+                    $proposal,
+                    $requiredDoc,
+                    $holderId
+                );
+            } catch (\Throwable $e) {
+                Log::error('Failed to store staff slot document', [
+                    'proposal_id'  => $proposal->id,
+                    'required_doc' => $requiredDoc->id,
+                    'error'        => $e->getMessage(),
+                ]);
+                return back()->withErrors(['file' => 'Falha ao guardar o ficheiro. Tenta novamente.']);
+            }
+
+            if ($request->header('X-Inertia')) {
+                return redirect()->back();
+            }
+            return response()->json(['success' => true, 'message' => 'Document uploaded successfully']);
         }
 
         $file = $request->file('file');
@@ -2144,9 +2289,13 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to delete documents');
         }
 
-        // Delete file from storage
-        if (Storage::disk('public')->exists($document->path)) {
+        // Delete file from storage. Ad-hoc docs live on the public disk;
+        // slot/identity docs are encrypted on the private disk.
+        if ($document->path && Storage::disk('public')->exists($document->path)) {
             Storage::disk('public')->delete($document->path);
+        }
+        if ($document->path && Storage::disk('private')->exists($document->path)) {
+            Storage::disk('private')->delete($document->path);
         }
 
         $document->delete();
@@ -2181,13 +2330,23 @@ class ProcessManagementController extends Controller
             abort(403);
         }
 
-        $documents = Document::where('proposal_id', $proposal->id)->get();
+        // The "Descarregar todos" button lives inside each titular's card, so it
+        // scopes the download to that holder's documents. Without a holder_id it
+        // falls back to every document in the process.
+        $holderId = $request->query('holder_id');
+        $documents = Document::where('proposal_id', $proposal->id)
+            ->when($holderId, fn ($q) => $q->where('account_holder_id', $holderId))
+            ->with('fundingRequiredDocument')
+            ->get();
 
         if ($documents->isEmpty()) {
             abort(404, 'Sem documentos para descarregar.');
         }
 
-        $zipFileName = 'documentos-processo-' . $proposalId . '.zip';
+        $holderName = $holderId ? optional(AccountHolder::find($holderId))->name : null;
+        $zipFileName = $holderName
+            ? 'documentos-' . \Illuminate\Support\Str::slug($holderName) . '-processo-' . $proposalId . '.zip'
+            : 'documentos-processo-' . $proposalId . '.zip';
         $zipTempPath = tempnam(sys_get_temp_dir(), 'lf_zip_');
 
         if (!$zipTempPath) {
@@ -2205,10 +2364,35 @@ class ProcessManagementController extends Controller
             $tempFiles = []; // Track temp files for remote downloads
 
             foreach ($documents as $document) {
-                // Resolve unique name first
-                $name = $document->name;
+                // Use the system field name for slot-linked client uploads (not the
+                // filename the client picked); ad-hoc docs keep their filename.
+                // Several files in the same slot share a name, so number repeats:
+                // "Comprovativo de Morada.pdf", "Comprovativo de Morada (2).pdf", …
+                $name = $document->presentationFilename();
                 if (in_array($name, $addedNames)) {
-                    $name = pathinfo($name, PATHINFO_FILENAME) . '_' . $document->id . '.' . pathinfo($name, PATHINFO_EXTENSION);
+                    $ext = pathinfo($name, PATHINFO_EXTENSION);
+                    $base = pathinfo($name, PATHINFO_FILENAME);
+                    $i = 2;
+                    do {
+                        $name = $base . ' (' . $i . ')' . ($ext ? '.' . $ext : '');
+                        $i++;
+                    } while (in_array($name, $addedNames));
+                }
+
+                // Sensitive identity documents and client-submitted required
+                // documents live encrypted on the private disk — decrypt them
+                // in-memory before adding to the archive.
+                if ($document->path && Storage::disk('private')->exists($document->path)) {
+                    try {
+                        $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
+                        $addedNames[] = $name;
+                        continue;
+                    } catch (\Throwable $e) {
+                        \Log::warning('Download ZIP: falha ao desencriptar', [
+                            'document_id' => $document->id,
+                            'error' => $e->getMessage(),
+                        ]);
+                    }
                 }
 
                 // Try local storage first — use addFile() to avoid loading into memory
@@ -2250,8 +2434,10 @@ class ProcessManagementController extends Controller
             }
 
             if (empty($addedNames)) {
+                // Closing an archive with no entries makes ZipArchive delete the
+                // temp file, so guard the cleanup to avoid an unlink() warning.
                 $zip->close();
-                unlink($zipTempPath);
+                if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
                 foreach ($tempFiles as $tf) { @unlink($tf); }
                 abort(404, 'Nenhum ficheiro disponível para descarregar.');
             }

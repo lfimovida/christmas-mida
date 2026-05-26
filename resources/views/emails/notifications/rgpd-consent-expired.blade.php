@@ -1,54 +1,71 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>{{ ($data['reason'] ?? null) === 'client_explicit' ? 'Cliente recusou o RGPD' : 'Consentimento RGPD expirado' }}</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo.png') }}" alt="Logo" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        @php($isExplicit = ($data['reason'] ?? null) === 'client_explicit')
+@section('title', ($data['reason'] ?? null) === 'client_explicit' ? 'Cliente recusou o RGPD' : 'Consentimento RGPD expirado')
+@section('preheader', 'O consentimento RGPD não foi obtido e a proposta foi recusada.')
 
-        <h2 style="color: #333; font-weight: bold;">
-            {{ $isExplicit ? 'Cliente recusou o consentimento RGPD' : 'Consentimento RGPD expirado' }}
-        </h2>
+@section('content')
+    @php $isExplicit = ($data['reason'] ?? null) === 'client_explicit'; @endphp
 
-        <p>
-            O cliente
-            @if(!empty($data['client_name']))
-                <strong>{{ $data['client_name'] }}</strong>
-            @endif
-            @if(!empty($data['client_email']))
-                ({{ $data['client_email'] }})
-            @endif
-            @if($isExplicit)
-                recusou explicitamente o consentimento RGPD através do link enviado.
-            @else
-                não confirmou o consentimento RGPD nos 7 dias após a emissão da proposta.
-            @endif
-        </p>
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Tratamento de Dados</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Consentimento</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ $isExplicit ? 'Recusado' : 'Expirado' }}</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
-            @if(!empty($data['proposal_id']))
-                <p style="margin: 10px 0;"><strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}</p>
-            @endif
-            @if(!empty($data['sent_at']))
-                <p style="margin: 10px 0;"><strong>Pedido enviado em:</strong> {{ $data['sent_at'] }}</p>
-            @endif
-            @if(!empty($data['rejected_at']))
-                <p style="margin: 10px 0;"><strong>Recusada em:</strong> {{ $data['rejected_at'] }}</p>
-            @endif
-        </div>
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            O cliente
+                            @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong>@endif
+                            @if(!empty($data['client_email']))({{ $data['client_email'] }})@endif
+                            @if($isExplicit)
+                                recusou explicitamente o consentimento RGPD através do link enviado.
+                            @else
+                                não confirmou o consentimento RGPD nos 7 dias após a emissão da proposta.
+                            @endif
+                        </p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <p>
-            A proposta foi automaticamente marcada como
-            <strong>Recusada (RGPD não aceite)</strong>.
-            Pode alterar manualmente o estado no detalhe da proposta caso pretenda
-            iniciar um novo processo com o cliente.
-        </p>
-    </div>
-</body>
-</html>
+    {{-- ============ DETALHES ============ --}}
+    @if(!empty($data['proposal_id']) || !empty($data['sent_at']) || !empty($data['rejected_at']))
+        <tr>
+            <td style="padding: 14px 32px 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
+                    <tr>
+                        <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
+                            @if(!empty($data['proposal_id']))<strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}<br>@endif
+                            @if(!empty($data['sent_at']))<strong>Pedido enviado em:</strong> {{ $data['sent_at'] }}<br>@endif
+                            @if(!empty($data['rejected_at']))<strong>{{ $isExplicit ? 'Recusada em:' : 'Expirada em:' }}</strong> {{ $data['rejected_at'] }}@endif
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
+
+    {{-- ============ NOTA ============ --}}
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
+                A proposta foi automaticamente marcada como <strong>Recusada (RGPD não aceite)</strong>. Podes alterar o estado no detalhe da proposta caso pretendas iniciar um novo processo com o cliente.
+            </p>
+        </td>
+    </tr>
+@endsection

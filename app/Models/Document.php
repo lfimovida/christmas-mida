@@ -44,6 +44,81 @@ class Document extends Model
     }
 
     /**
+     * The funding required-document slot this file fills (for client uploads).
+     */
+    public function fundingRequiredDocument()
+    {
+        return $this->belongsTo(FundingRequiredDocument::class);
+    }
+
+    /**
+     * The system field/slot name this document fills (e.g. "Comprovativo de
+     * Morada") when it was submitted into a funding required-document slot.
+     * Null for ad-hoc documents that aren't tied to a slot.
+     */
+    public function fieldLabel(): ?string
+    {
+        if (!$this->funding_required_document_id) {
+            return null;
+        }
+        // Lazy loading is disabled app-wide (strict mode), so only touch the
+        // relation when it was eager-loaded; otherwise read the title with an
+        // explicit query. Keeps this safe regardless of how the doc was fetched.
+        if ($this->relationLoaded('fundingRequiredDocument')) {
+            return optional($this->fundingRequiredDocument)->title;
+        }
+        return FundingRequiredDocument::whereKey($this->funding_required_document_id)->value('title');
+    }
+
+    /**
+     * Human label for an identity document (Cartão de Cidadão / Passaporte /
+     * etc., with the side when applicable), or null if this isn't an identity
+     * document. Mirrors the labels used in the process-detail identity section.
+     */
+    public function identityLabel(): ?string
+    {
+        $isIdentity = $this->document_type === 'cc'
+            || in_array($this->identity_document_type, ['cc', 'passport', 'titulo_residencia', 'other'], true);
+        if (!$isIdentity) {
+            return null;
+        }
+
+        $labels = [
+            'cc' => 'Cartão de Cidadão',
+            'passport' => 'Passaporte',
+            'titulo_residencia' => 'Título de Residência',
+            'other' => 'Outro Documento',
+        ];
+        $base = $labels[$this->identity_document_type ?? 'cc'] ?? 'Documento de Identificação';
+
+        $side = $this->document_side ?: $this->cc_side;
+        if ($side === 'front') {
+            $base .= ' (frente)';
+        } elseif ($side === 'back') {
+            $base .= ' (verso)';
+        }
+        return $base;
+    }
+
+    /**
+     * The name to present/serve for this document: the system field name when
+     * the file fills a slot, the identity-document label for sensitive identity
+     * docs, otherwise the original filename (so the client's own filename is
+     * never shown in the credit process). Always carries the on-disk extension.
+     */
+    public function presentationFilename(): string
+    {
+        $extension = pathinfo($this->path, PATHINFO_EXTENSION);
+        $base = $this->fieldLabel()
+            ?: $this->identityLabel()
+            ?: ($this->name ?: pathinfo($this->path, PATHINFO_FILENAME));
+        if ($extension && !str_ends_with(strtolower($base), '.' . strtolower($extension))) {
+            $base .= '.' . $extension;
+        }
+        return $base;
+    }
+
+    /**
      * Get the policyholder this document belongs to (for insurance proposals)
      */
     public function policyholder()

@@ -46,47 +46,70 @@ class DocumentUploadController extends Controller
             }
         }
 
-        // Existing uploads grouped by required-doc id + holder id
+        // Existing uploads grouped by required-doc id + holder id. Includes
+        // shared (non-per-holder) docs, which have a null account_holder_id.
         $holderIds = $holders->pluck('id');
-        $uploads = Document::whereIn('account_holder_id', $holderIds)
+        $uploads = Document::where('proposal_id', $proposal->id)
             ->whereNotNull('funding_required_document_id')
             ->get()
             ->groupBy(fn ($d) => $d->funding_required_document_id . ':' . ($d->account_holder_id ?? 'null'));
+
+        // Identity documents collected at proposal creation, stored as sensitive
+        // identity docs not linked to a required-doc slot. The type the consultant
+        // chose (cc / passport / titulo_residencia / other) is recorded in
+        // identity_document_type. ONLY a Cartão de Cidadão pre-fills the CC slot.
+        // If the client used another identity document, the CC requirement is NOT
+        // satisfied — the slot stays open so the client uploads the actual CC.
+        // (Legacy docs predate identity_document_type and were always CC → null = cc.)
+        $identityDocs = Document::whereIn('account_holder_id', $holderIds)
+            ->where('document_type', 'cc')
+            ->where('is_sensitive', true)
+            ->get()
+            ->groupBy('account_holder_id');
+        $ccOnFileByHolder = $holderIds->mapWithKeys(function ($hid) use ($identityDocs) {
+            $docs = $identityDocs->get($hid) ?? collect();
+            $hasCC = $docs->contains(fn ($d) => in_array($d->identity_document_type, ['cc', null], true));
+            return [$hid => $hasCC];
+        })->all();
 
         $isSubmitted = $proposal->docs_submitted_at !== null;
         $isApproved = $proposal->docs_approved_at !== null;
         $wasRejected = $proposal->docs_last_rejection_at !== null;
         $canSubmit = !$isSubmitted && !$isApproved && $proposal->documentsSubmissionComplete();
 
-        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads) {
+        // Map a collection of uploaded docs for one slot into the payload shape.
+        $mapUploads = fn ($docs) => ($docs ?? collect())->map(fn ($d) => [
+            'id'   => $d->id,
+            'name' => $d->name,
+            'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+        ])->values()->all();
+
+        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccOnFileByHolder, $mapUploads) {
+            $isIdentityReq = $req->title === 'Cartão de Cidadão';
             $slots = [];
             if ($req->is_per_holder) {
                 foreach ($holders as $holder) {
                     $key = $req->id . ':' . $holder->id;
-                    $existing = $uploads->get($key)?->first();
+                    $uploaded = $mapUploads($uploads->get($key));
+                    // Pre-fill only when the client gave a Cartão de Cidadão at
+                    // creation. Other identity docs do NOT count — slot stays open.
+                    $onFileLabel = ($isIdentityReq && empty($uploaded) && ($ccOnFileByHolder[$holder->id] ?? false)) ? 'Cartão de Cidadão' : null;
                     $slots[] = [
                         'holder_id'   => $holder->id,
                         'holder_name' => $holder->name,
                         'holder_label' => $holder->first_holder ? '1º Titular' : '2º Titular',
-                        'uploaded'    => $existing ? [
-                            'id'   => $existing->id,
-                            'name' => $existing->name,
-                            'uploaded_at_formatted' => $existing->created_at?->format('d-m-Y H:i'),
-                        ] : null,
+                        'uploaded'    => $uploaded,
+                        'on_file'     => $onFileLabel ? ['type_label' => $onFileLabel] : null,
                     ];
                 }
             } else {
                 $key = $req->id . ':null';
-                $existing = $uploads->get($key)?->first();
                 $slots[] = [
                     'holder_id'   => null,
                     'holder_name' => null,
                     'holder_label' => null,
-                    'uploaded'    => $existing ? [
-                        'id'   => $existing->id,
-                        'name' => $existing->name,
-                        'uploaded_at_formatted' => $existing->created_at?->format('d-m-Y H:i'),
-                    ] : null,
+                    'uploaded'    => $mapUploads($uploads->get($key)),
+                    'on_file'     => null,
                 ];
             }
 
@@ -161,6 +184,43 @@ class DocumentUploadController extends Controller
 
         // Note: no auto-submit. The client must explicitly click "Submeter
         // documentos" via submit() below — that's what triggers staff review.
+        return back();
+    }
+
+    /**
+     * Remove one of the files the client uploaded into a slot. Only allowed
+     * while the documentation hasn't been submitted/approved, and only for
+     * funding-required documents belonging to this proposal.
+     */
+    public function deleteUpload(Request $request, string $token)
+    {
+        $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+
+        if ($proposal->docs_submitted_at !== null) {
+            return back()->withErrors(['file' => 'A documentação já foi submetida e está em validação. Não é possível alterar.']);
+        }
+        if ($proposal->docs_approved_at !== null) {
+            return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
+        }
+
+        $validated = $request->validate([
+            'document_id' => 'required|integer|exists:documents,id',
+        ]);
+
+        $document = Document::where('id', $validated['document_id'])
+            ->where('proposal_id', $proposal->id)
+            ->whereNotNull('funding_required_document_id')
+            ->first();
+
+        if (!$document) {
+            return back()->withErrors(['file' => 'Documento não encontrado.']);
+        }
+
+        if ($document->path && \Illuminate\Support\Facades\Storage::disk('private')->exists($document->path)) {
+            \Illuminate\Support\Facades\Storage::disk('private')->delete($document->path);
+        }
+        $document->delete();
+
         return back();
     }
 

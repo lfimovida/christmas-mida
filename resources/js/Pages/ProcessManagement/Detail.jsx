@@ -2,7 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef } from "react";
-import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes } from "react-icons/fa";
+import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye } from "react-icons/fa";
 import { Trash2 } from "lucide-react";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
@@ -402,7 +402,7 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
 
     if (isAddNew) {
         return (
-            <div className="flex flex-col items-center gap-2 flex-shrink-0 w-24 sm:w-28">
+            <div className="flex flex-col items-center gap-2 flex-shrink-0 w-28 sm:w-36">
                 <label className="bg-white border-2 border-accent rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center cursor-pointer hover:bg-accent/5 transition-colors relative">
                     <input
                         type="file"
@@ -426,17 +426,29 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
         );
     }
 
+    // Identity documents (CC/passaporte/etc.) are sensitive: they open via the
+    // encrypted route, show a lock and can't be deleted here — deletion stays in
+    // the dedicated "Documentos de Identificação" section.
+    const isSensitive = !!document.is_sensitive;
+    // Sensitive identity docs still open via the encrypted route, but render
+    // exactly like any other document (no special colour / "Sensível" tag).
+    const viewHref = isSensitive
+        ? route('documents.cc.view', { id: document.id })
+        : route('documents.view', document.id);
+    const displayTitle = document.label || document.name;
+    const displaySubtitle = document.name.split('.').pop().toUpperCase();
+
     return (
-        <div className="flex flex-col items-center gap-2 flex-shrink-0 w-24 sm:w-28 relative group">
+        <div className="flex flex-col items-center gap-2 flex-shrink-0 w-28 sm:w-36 relative group">
             <a
-                href={route('documents.view', document.id)}
+                href={viewHref}
                 target="_blank"
                 rel="noopener noreferrer"
-                className="bg-white rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below hover:bg-accent transition-colors cursor-pointer"
+                className="relative rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below transition-colors cursor-pointer bg-white hover:bg-accent"
             >
                 <FaFile className="w-6 h-6 sm:w-8 sm:h-8 text-accent group-hover:text-black transition-colors" />
             </a>
-            {canDelete && (
+            {canDelete && !isSensitive && (
                 <button
                     onClick={handleDeleteClick}
                     className="absolute -top-1 -right-1 bg-red-500 text-black rounded-full w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
@@ -445,12 +457,16 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
                     <FaTimes className="w-3 h-3" />
                 </button>
             )}
-            <div className="text-center">
-                <p className="text-xs sm:text-sm text-black font-medium leading-tight truncate w-full" title={document.name}>
-                    {document.name.length > 15 ? document.name.substring(0, 15) + '...' : document.name}
+            <div className="text-center w-full">
+                <p
+                    className="text-xs sm:text-sm text-black font-medium leading-tight w-full break-words"
+                    title={displayTitle}
+                    style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
+                >
+                    {displayTitle}
                 </p>
                 <p className="text-xs text-gray-500">
-                    {document.name.split('.').pop().toUpperCase()}
+                    {displaySubtitle}
                 </p>
             </div>
 
@@ -467,8 +483,196 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
     );
 }
 
+// One row of the "Documentos pedidos" checklist: a required document with its
+// status, uploaded files (open/remove) and a per-slot upload control.
+function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDelete }) {
+    const inputRef = useRef(null);
+    const [isUploading, setIsUploading] = useState(false);
+    const [removingId, setRemovingId] = useState(null);
+    // Adding/removing here touches the client's submitted documentation, so both
+    // actions go through a confirmation warning.
+    const [confirm, setConfirm] = useState(null);
+
+    const handleConfirm = () => {
+        if (confirm?.kind === 'add') {
+            setConfirm(null);
+            inputRef.current?.click();
+        } else if (confirm?.kind === 'remove') {
+            const id = confirm.id;
+            setConfirm(null);
+            removeFile(id);
+        }
+    };
+
+    const uploadFiles = async (fileList) => {
+        const files = Array.from(fileList || []);
+        if (!files.length) return;
+        setIsUploading(true);
+        for (const file of files) {
+            let toUpload = file;
+            try { toUpload = await maybeCompressImage(file); } catch { toUpload = file; }
+            await new Promise((resolve) => {
+                const fd = new FormData();
+                fd.append('file', toUpload);
+                fd.append('funding_required_document_id', row.required_document_id);
+                if (holderId) fd.append('holder_id', holderId);
+                router.post(route('process.upload-document', { proposalId }), fd, {
+                    forceFormData: true,
+                    preserveScroll: true,
+                    preserveState: false,
+                    onError: (errors) => handleToast({ message: errors?.file || 'Falha ao carregar o documento', type: 'error' }),
+                    onFinish: resolve,
+                });
+            });
+        }
+        setIsUploading(false);
+        if (inputRef.current) inputRef.current.value = '';
+    };
+
+    const removeFile = (id) => {
+        setRemovingId(id);
+        router.delete(route('process.delete-document', { documentId: id }), {
+            preserveScroll: true,
+            preserveState: false,
+            onSuccess: () => handleToast({ message: 'Documento removido', type: 'success' }),
+            onError: () => handleToast({ message: 'Falha ao remover o documento', type: 'error' }),
+            onFinish: () => setRemovingId(null),
+        });
+    };
+
+    const hasFiles = row.files.length > 0;
+
+    return (
+        <div className="border border-gray-200 rounded-lg p-3 bg-white">
+            <div className="flex items-center justify-between gap-2 mb-2">
+                <div className="flex items-center gap-2 min-w-0">
+                    <span className={row.satisfied ? 'text-green-600' : 'text-orange-500'}>
+                        {row.satisfied ? '✓' : '⚠'}
+                    </span>
+                    <span className="text-sm font-semibold text-gray-800 truncate" title={row.title}>{row.title}</span>
+                </div>
+                {!row.satisfied && (
+                    <span className="text-xs text-orange-600 font-medium whitespace-nowrap">Em falta</span>
+                )}
+            </div>
+
+            <>
+                    {hasFiles && (
+                        <div className="flex flex-col gap-1 mb-2">
+                            {row.files.map((f) => (
+                                <div key={f.id} className="flex items-center justify-between gap-2 bg-green-50 border border-green-200 rounded px-2 py-1">
+                                    <a
+                                        href={route('documents.view', f.id)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="flex items-center gap-1.5 min-w-0 text-xs text-green-800 hover:underline"
+                                        title={`Ver ${f.name}`}
+                                    >
+                                        <FaEye className="flex-shrink-0" size={12} />
+                                        <span className="truncate">{f.label}</span>
+                                    </a>
+                                    {canDelete && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setConfirm({ kind: 'remove', id: f.id })}
+                                            disabled={removingId === f.id}
+                                            className="text-xs text-red-600 hover:text-red-700 whitespace-nowrap disabled:opacity-50"
+                                            title="Remover documento"
+                                        >
+                                            {removingId === f.id ? '…' : '✕'}
+                                        </button>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    )}
+                    {canUpload && (
+                        <>
+                            <input
+                                ref={inputRef}
+                                type="file"
+                                multiple
+                                accept=".pdf,.jpg,.jpeg,.png"
+                                className="hidden"
+                                onChange={(e) => uploadFiles(e.target.files)}
+                            />
+                            <button
+                                type="button"
+                                onClick={() => setConfirm({ kind: 'add' })}
+                                disabled={isUploading}
+                                className={`text-xs font-semibold rounded px-3 py-1.5 disabled:opacity-50 ${
+                                    hasFiles
+                                        ? 'border border-dashed border-gray-300 text-gray-600 hover:border-primary hover:text-primary'
+                                        : 'bg-[#E2A90C] text-white hover:opacity-90'
+                                }`}
+                            >
+                                {isUploading ? 'A enviar…' : hasFiles ? '+ Adicionar' : 'Carregar'}
+                            </button>
+                        </>
+                    )}
+                </>
+
+            <DeleteConfirmationDialog
+                isOpen={!!confirm}
+                onClose={() => setConfirm(null)}
+                onConfirm={handleConfirm}
+                title={confirm?.kind === 'remove' ? 'Remover documento da submissão do cliente' : 'Adicionar documento à submissão do cliente'}
+                description={confirm?.kind === 'remove'
+                    ? 'Este ficheiro faz parte da documentação que o cliente submeteu. Se estiver errado ou ilegível, o normal é Rejeitar e devolver ao cliente com uma nota. Remove só em casos excecionais (ex.: duplicado ou carregado por engano). Esta ação não pode ser desfeita.'
+                    : 'Vais juntar um ficheiro à documentação que o cliente submeteu. Para pedir um documento em falta, o normal é Rejeitar com uma nota. Usa isto só em casos excecionais (ex.: documento recebido por email/presencialmente).'}
+                confirmText={confirm?.kind === 'remove' ? 'Remover' : 'Adicionar'}
+                loading={false}
+            />
+        </div>
+    );
+}
+
+// "Documentos pedidos" checklist — the documents the financing type requires,
+// shown only after the client has submitted (gated by the caller).
+function RequiredDocsChecklist({ title, documents = [], proposalId, holderId = null, canUpload = false, canDelete = false, downloadUrl = null }) {
+    if (!documents.length) return null;
+    const done = documents.filter((d) => d.satisfied).length;
+    return (
+        <div className="mb-6">
+            <div className="flex items-center justify-between gap-2 mb-3">
+                <h4 className="text-primary font-extrabold text-base sm:text-lg">{title}</h4>
+                <div className="flex items-center gap-3">
+                    <span className="text-xs font-semibold text-gray-500">{done}/{documents.length} entregues</span>
+                    {downloadUrl && (
+                        <a
+                            href={downloadUrl}
+                            download
+                            title="Descarregar todos os documentos deste titular"
+                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-green-100 text-green-700 hover:bg-green-200 transition-colors"
+                        >
+                            Descarregar todos
+                        </a>
+                    )}
+                </div>
+            </div>
+            {(canUpload || canDelete) && (
+                <div className="bg-amber-50 border-l-4 border-[#E2A90C] rounded-md p-3 mb-3 text-xs text-amber-900">
+                    ⚠️ Estes documentos foram submetidos pelo cliente. Se algo estiver errado ou em falta, o normal é <strong>Rejeitar</strong> e devolver ao cliente com uma nota. Só adiciona/remove aqui em casos excecionais (ex.: documento recebido por outro meio).
+                </div>
+            )}
+            <div className="grid sm:grid-cols-2 gap-3">
+                {documents.map((row) => (
+                    <RequiredDocChecklistRow
+                        key={row.required_document_id}
+                        row={row}
+                        proposalId={proposalId}
+                        holderId={holderId}
+                        canUpload={canUpload}
+                        canDelete={canDelete}
+                    />
+                ))}
+            </div>
+        </div>
+    );
+}
+
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderId, proposalId, documents = [], canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true }) {
     const [isEditing, setIsEditing] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
@@ -871,15 +1075,27 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                     />
                 </div>
 
-                {/* Birth Date Field */}
-                <div>
-                    <label className="block text-sm font-bold text-gray-700 mb-2">Data de Nascimento</label>
-                    <input
-                        type="date"
-                        value={birthDate || ''}
-                        disabled
-                        className="w-full px-4 py-2 border rounded-lg text-sm bg-gray-100 border-gray-300 text-gray-700"
-                    />
+                {/* Birth Date + NIF - Side by Side */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    <div>
+                        <label className="block text-sm font-bold text-gray-700 mb-2">Data de Nascimento</label>
+                        <input
+                            type="date"
+                            value={birthDate || ''}
+                            disabled
+                            className="w-full px-4 py-2 border rounded-lg text-sm bg-gray-100 border-gray-300 text-gray-700"
+                        />
+                    </div>
+                    <div>
+                        <label className="block text-sm font-bold text-gray-700 mb-2">NIF</label>
+                        <input
+                            type="text"
+                            value={nif || ''}
+                            disabled
+                            placeholder="Por preencher pelo cliente"
+                            className="w-full px-4 py-2 border rounded-lg text-sm bg-gray-100 border-gray-300 text-gray-700"
+                        />
+                    </div>
                 </div>
 
                 {/* Email and Phone - Side by Side */}
@@ -922,12 +1138,54 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                 </div>
             </div>
 
-            {/* Documents Section */}
+            {/* Documentos pedidos — checklist após submissão; antes disso, uma
+                mensagem contextual a explicar o estado (a aguardar / devolvido). */}
+            {canViewDocuments && docsSubmitted ? (
+                <RequiredDocsChecklist
+                    title="Documentos pedidos"
+                    documents={requiredDocuments}
+                    proposalId={proposalId}
+                    holderId={holderId}
+                    canUpload={canUpload && !docsApproved}
+                    canDelete={canDeleteDocuments && !docsApproved}
+                    downloadUrl={hasDocuments ? route('process.download-all', { proposalId, holder_id: holderId }) : null}
+                />
+            ) : (canViewDocuments && docsHasToken) ? (
+                <div className="border border-gray-200 rounded-xl p-4 mb-6 bg-gray-50 text-sm text-gray-700">
+                    <h4 className="text-primary font-extrabold text-base sm:text-lg mb-2">Documentos pedidos</h4>
+                    {docsReturnedAt ? (
+                        <p>
+                            <span className="font-semibold text-orange-700">↩️ Documentação devolvida ao cliente</span> em <strong>{docsReturnedAt}</strong>
+                            {docsReturnedNote ? <> (nota: “{docsReturnedNote}”)</> : null}. Aguarda o reenvio — a checklist de validação reaparece quando o cliente voltar a submeter.
+                        </p>
+                    ) : (
+                        <p>
+                            <span className="font-semibold">⏳ A aguardar a submissão dos documentos pelo cliente.</span> A checklist de validação aparece assim que ele submeter.
+                        </p>
+                    )}
+                </div>
+            ) : null}
+
+            {/* Outros documentos — anexos livres (não pertencem a um documento pedido). */}
             {canViewDocuments && (
             <div>
                 <div className="flex items-center justify-between mb-4">
-                    <h4 className="text-primary font-extrabold text-base sm:text-lg">Documentos</h4>
+                    <h4 className="text-primary font-extrabold text-base sm:text-lg">Outros documentos</h4>
                     <div className="flex gap-2">
+                        {/* "Descarregar todos" lives in the "Documentos pedidos"
+                            header when the checklist is shown; for processes without
+                            it (legacy / not-yet-submitted) it falls back here so the
+                            button is never lost. */}
+                        {!docsSubmitted && hasDocuments && (
+                            <a
+                                href={route('process.download-all', { proposalId, holder_id: holderId })}
+                                download
+                                title="Descarregar todos os documentos deste titular"
+                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-green-100 text-green-700 hover:bg-green-200 transition-colors"
+                            >
+                                Descarregar todos
+                            </a>
+                        )}
                         {/* Upload Folder (ZIP or Folder) */}
                         {canUpload && (
                             <div className="relative" ref={uploadMenuRef}>
@@ -980,16 +1238,6 @@ function HolderCard({ holderNumber, holderName, email, phone, birthDate, holderI
                                     </div>
                                 )}
                             </div>
-                        )}
-                        {/* Download All */}
-                        {holderDocuments.length > 0 && (
-                            <a
-                                href={route('process.download-all', { proposalId })}
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-green-100 text-green-700 hover:bg-green-200 transition-colors"
-                                download
-                            >
-                                Descarregar todos
-                            </a>
                         )}
                     </div>
                 </div>
@@ -1688,7 +1936,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false }) {
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import AssignmentCard from "@/Components/AssignmentCard";
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], isCoordinator = false, assignableUsers = [] }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, isCoordinator = false, assignableUsers = [] }) {
     // Use real data from backend
     const [pendingSide, setPendingSide] = useState(proposal?.pending_side || "Cliente");
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
@@ -2527,10 +2775,18 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             holderName={holder1Data.holderName || holder1Data.name}
                                             email={holder1Data.email}
                                             phone={holder1Data.phone || holder1Data.phone_number}
+                                            nif={holder1Data.nif}
                                             birthDate={holder1Data.birth_date}
                                             holderId={holder1Data.id}
                                             proposalId={proposal?.id}
                                             documents={holder1Data.documents || []}
+                                            requiredDocuments={holder1Data.required_documents || []}
+                                            docsSubmitted={docsSubmitted}
+                                            docsApproved={docsApproved}
+                                            hasDocuments={holder1Data.has_documents}
+                                            docsHasToken={docsRequest.has_token}
+                                            docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
+                                            docsReturnedNote={docsRequest.last_rejection_note}
                                             canEdit={effectivePermissions.canEditAccountHolder}
                                             canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                             canUpload={effectivePermissions.canUploadDocuments}
@@ -2551,10 +2807,18 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 holderName={holder2Data.holderName || holder2Data.name}
                                                 email={holder2Data.email}
                                                 phone={holder2Data.phone || holder2Data.phone_number}
+                                                nif={holder2Data.nif}
                                                 birthDate={holder2Data.birth_date}
                                                 holderId={holder2Data.id}
                                                 proposalId={proposal?.id}
                                                 documents={holder2Data.documents || []}
+                                                requiredDocuments={holder2Data.required_documents || []}
+                                                docsSubmitted={docsSubmitted}
+                                                docsApproved={docsApproved}
+                                                hasDocuments={holder2Data.has_documents}
+                                                docsHasToken={docsRequest.has_token}
+                                                docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
+                                                docsReturnedNote={docsRequest.last_rejection_note}
                                                 canEdit={effectivePermissions.canEditAccountHolder}
                                                 canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                                 canUpload={effectivePermissions.canUploadDocuments}
@@ -2586,9 +2850,31 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                     ✅ Documentação aprovada em <strong>{docsRequest.approved_at_formatted}</strong>
                                                 </p>
                                             ) : docsRequest.submitted_at_formatted ? (
-                                                <p className="text-blue-700 text-sm">
-                                                    🔵 Cliente submeteu em <strong>{docsRequest.submitted_at_formatted}</strong> — aguarda validação.
-                                                </p>
+                                                <>
+                                                    <p className="text-blue-700 text-sm">
+                                                        🔵 Cliente submeteu em <strong>{docsRequest.submitted_at_formatted}</strong> — aguarda validação.
+                                                    </p>
+                                                    <p className="text-gray-600 text-sm mt-1">
+                                                        Revê os documentos pedidos de cada titular antes de aprovar ou devolver:
+                                                    </p>
+                                                    <div className="flex flex-wrap gap-2 mt-2">
+                                                        {[holder1Data, holder2Data].filter((h) => h?.id).map((h) => (
+                                                            <button
+                                                                key={h.id}
+                                                                type="button"
+                                                                onClick={() => scrollToHolder(h.id)}
+                                                                className="inline-flex items-center gap-1 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-full px-3 py-1 text-xs font-medium border border-blue-200 transition-colors"
+                                                            >
+                                                                ↑ {h.name || h.holderName}
+                                                            </button>
+                                                        ))}
+                                                    </div>
+                                                    {!docsComplete && (
+                                                        <p className="text-orange-700 text-sm mt-2">
+                                                            ⚠️ Faltam documentos obrigatórios. Carrega-os nos respetivos slots ou <strong>devolve ao cliente</strong> para os submeter — só podes aprovar quando estiver tudo entregue.
+                                                        </p>
+                                                    )}
+                                                </>
                                             ) : docsRequest.send_failed ? (
                                                 <p className="text-red-700 text-sm">
                                                     ⚠️ Pedido de documentos não foi enviado. Verifica a configuração de email e reenvia.
@@ -2620,8 +2906,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                     <button
                                                         type="button"
                                                         onClick={handleDocsApprove}
-                                                        disabled={docsApproving}
-                                                        className="px-4 py-2 rounded-md bg-green-600 text-white text-sm font-semibold hover:bg-green-700 disabled:opacity-50"
+                                                        disabled={docsApproving || !docsComplete}
+                                                        title={!docsComplete ? 'Faltam documentos obrigatórios' : undefined}
+                                                        className="px-4 py-2 rounded-md bg-green-600 text-white text-sm font-semibold hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
                                                     >
                                                         {docsApproving ? 'A aprovar…' : '✓ Aprovar'}
                                                     </button>
@@ -2637,17 +2924,26 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         </div>
                                     </div>
 
-                                    {/* Previous rejection — surfaced so the consultor remembers what
-                                        was flagged before the client re-submits. */}
-                                    {docsRequest.last_rejection_at_formatted && !docsRequest.approved_at_formatted && (
-                                        <div className="bg-orange-50 border-l-4 border-orange-400 rounded-md p-3 mt-2">
-                                            <p className="text-xs text-orange-900 font-semibold mb-1">
-                                                Última rejeição em {docsRequest.last_rejection_at_formatted}
-                                                {docsRequest.last_rejection_by_name && ` por ${docsRequest.last_rejection_by_name}`}
+                                    {/* Full rejection history — every "devolver ao cliente", newest
+                                        first, so the gestor vê todas as notas e não só a última. */}
+                                    {(docsRequest.rejection_history?.length > 0) && !docsRequest.approved_at_formatted && (
+                                        <div className="mt-3">
+                                            <p className="text-xs font-bold text-gray-700 mb-2">
+                                                Histórico de devoluções ({docsRequest.rejection_history.length})
                                             </p>
-                                            <p className="text-sm text-orange-900 whitespace-pre-line">
-                                                {docsRequest.last_rejection_note}
-                                            </p>
+                                            <div className="flex flex-col gap-2">
+                                                {docsRequest.rejection_history.map((r, i) => (
+                                                    <div key={i} className="bg-orange-50 border-l-4 border-orange-400 rounded-md p-3">
+                                                        <p className="text-xs text-orange-900 font-semibold mb-1">
+                                                            Devolvida em {r.at_formatted}
+                                                            {r.by_name && ` por ${r.by_name}`}
+                                                        </p>
+                                                        <p className="text-sm text-orange-900 whitespace-pre-line">
+                                                            {r.note}
+                                                        </p>
+                                                    </div>
+                                                ))}
+                                            </div>
                                         </div>
                                     )}
                                 </div>
@@ -2706,7 +3002,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             <section className="mb-6 sm:mb-8">
                                 <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
                                     <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
-                                        Cartões de Cidadão
+                                        Documentos de Identificação
                                     </h3>
                                     <div className="space-y-4">
                                         {ccDocuments.map((ccDocGroup, index) => (
@@ -2722,6 +3018,24 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             />
                                         ))}
                                     </div>
+                                </div>
+                            </section>
+                        )}
+
+                        {/* Documentos do processo — documentos pedidos partilhados
+                            (não pertencem a um titular, ex.: escritura do imóvel).
+                            Só após submissão do cliente. */}
+                        {effectivePermissions.canViewDocuments && docsSubmitted && sharedRequiredDocuments.length > 0 && (
+                            <section className="mb-6 sm:mb-8">
+                                <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+                                    <RequiredDocsChecklist
+                                        title="Documentos do processo"
+                                        documents={sharedRequiredDocuments}
+                                        proposalId={proposal?.id}
+                                        holderId={null}
+                                        canUpload={effectivePermissions.canUploadDocuments && !docsApproved}
+                                        canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
+                                    />
                                 </div>
                             </section>
                         )}

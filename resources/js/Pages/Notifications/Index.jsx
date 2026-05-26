@@ -51,6 +51,11 @@ export default function NotificationsIndex({ auth, notifications }) {
             'pdeads_eligible': 'Consultor Elegível para PDEADS',
             'trainee_reproved': 'Formando Reprovado',
             'rgpd_consent_expired': 'Consentimento RGPD Expirado',
+            'rgpd_consent_confirmed': 'Consentimento RGPD Aceite',
+            'rgpd_consent_rejected': 'Consentimento RGPD Recusado',
+            'funding_documents_submitted': 'Documentos Submetidos',
+            'funding_documents_approved': 'Documentos Aprovados',
+            'funding_documents_rejected': 'Documentos Devolvidos',
         };
         return titles[type] || 'Notificação';
     };
@@ -111,6 +116,40 @@ export default function NotificationsIndex({ auth, notifications }) {
                 }
                 return `Consentimento RGPD não recebido a tempo na proposta ${ref}${who}. Proposta marcada como recusada.`;
             }
+            case 'rgpd_consent_confirmed': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const who = data.client_name ? ` — ${data.client_name}` : '';
+                return `Cliente aceitou o consentimento RGPD na proposta ${ref}${who}`;
+            }
+            case 'rgpd_consent_rejected': {
+                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const who = data.client_name ? ` — ${data.client_name}` : '';
+                return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}`;
+            }
+            case 'funding_documents_submitted': {
+                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const who = data.client_name ? ` de ${data.client_name}` : '';
+                const count = data.documents_count
+                    ? ` (${data.documents_count} documento${data.documents_count > 1 ? 's' : ''})`
+                    : '';
+                return `Cliente${who} submeteu os documentos da proposta ${ref}${count}`;
+            }
+            case 'funding_documents_approved': {
+                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const who = data.client_name ? ` de ${data.client_name}` : '';
+                return `Documentos aprovados na proposta ${ref}${who}`;
+            }
+            case 'funding_documents_rejected': {
+                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const who = data.client_name ? ` de ${data.client_name}` : '';
+                return `Documentos devolvidos ao cliente na proposta ${ref}${who}`;
+            }
+            case 'contact_form_submitted':
+                return `Nova mensagem de contacto de ${data.name || 'alguém'}${data.email ? ` (${data.email})` : ''}`;
+            case 'commission_generated':
+                return `Comissão gerada${data.month && data.year ? ` referente a ${data.month}/${data.year}` : ''}`;
+            case 'new_user_registered':
+                return `Novo utilizador registado: ${data.user_name || 'N/A'}${data.role ? ` (${data.role})` : ''}`;
             default:
                 return 'Nova notificação';
         }
@@ -179,7 +218,12 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'funding_stage_changed':
             case 'funding_created':
             case 'process_note_added':
-            case 'rgpd_consent_expired': {
+            case 'rgpd_consent_expired':
+            case 'rgpd_consent_confirmed':
+            case 'rgpd_consent_rejected':
+            case 'funding_documents_submitted':
+            case 'funding_documents_approved':
+            case 'funding_documents_rejected': {
                 // Navigate to the specific process if we have the ID
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {

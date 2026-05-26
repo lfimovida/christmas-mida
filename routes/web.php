@@ -123,6 +123,7 @@ Route::group(['prefix' => 'publico'], function () {
     // Funding documents upload (token-based, no auth)
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
+    Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
 });
 
@@ -524,11 +525,40 @@ Route::middleware('auth')->group(function () {
 
 if (app()->environment('local')) {
     Route::get('/_dev/email-preview/{view}', function (string $view) {
+        // Documentos do preview por tipo de financiamento (espelha o seeder).
+        $fdType = request('type', 'Crédito Pessoal');
+        $fdBase = [
+            ['title' => 'Cartão de Cidadão',                              'subtitle' => 'Atualizado e legível.'],
+            ['title' => 'Declaração de IRS + Nota de Liquidação',         'subtitle' => 'Disponível no Portal das Finanças.'],
+            ['title' => 'Mapa de Responsabilidades do Banco de Portugal', 'subtitle' => 'No portal do Banco de Portugal.'],
+            ['title' => 'Recibos de vencimento',                          'subtitle' => 'Últimos 3 meses.'],
+            ['title' => 'Declaração de efetividade',                      'subtitle' => 'Emitida pela entidade patronal.'],
+            ['title' => 'Extratos bancários',                             'subtitle' => 'Últimos 3 meses.'],
+        ];
+        $fdExtra = [
+            'Transferência' => [
+                ['title' => 'Escritura do imóvel', 'subtitle' => 'Documento necessário para análise do imóvel e crédito atual.'],
+            ],
+            'Financiamento a 100%' => [
+                ['title' => 'Certidão Predial Negativa – AT',                 'subtitle' => 'Documento emitido pela Autoridade Tributária.'],
+                ['title' => 'Certidão de Não Dívida – AT e Segurança Social', 'subtitle' => 'Necessária para validação da situação contributiva.'],
+                ['title' => 'Certidão de Domicílio Fiscal – AT',              'subtitle' => 'Documento disponível no Portal das Finanças.'],
+            ],
+            'Nova Aquisição' => [
+                ['title' => 'CPCV (Contrato Promessa de Compra e Venda)', 'subtitle' => 'Prova que o imóvel está em processo de aquisição.'],
+                ['title' => 'Caderneta Predial Urbana',                   'subtitle' => 'Documento fiscal do imóvel, disponível no Portal das Finanças.'],
+                ['title' => 'Certidão Permanente do Registo Predial',     'subtitle' => 'Documento legal do imóvel, disponível em irn.justica.gov.pt.'],
+            ],
+        ];
+        $fdDocs = array_merge($fdBase, $fdExtra[$fdType] ?? []);
+
         $samples = [
             'rgpd-consent-request' => [
-                'client_name' => 'Maria Silva',
-                'signing_url' => url('/public/rgpd/preview-token-1234'),
-                'proposal_id' => 9999,
+                'client_name'     => 'Maria Silva',
+                'consultant_name' => 'João Mendes',
+                'financing_type'  => 'Análise de Crédito',
+                'signing_url'     => url('/public/rgpd/preview-token-1234'),
+                'proposal_id'     => 9999,
             ],
             'rgpd-consent-rejected' => [
                 'client_name' => 'Maria Silva',
@@ -552,6 +582,9 @@ if (app()->environment('local')) {
             ],
             'rgpd-consent-confirmed' => [
                 'client_name'           => 'Maria Silva',
+                'client_email'          => 'maria@example.com',
+                'client_nif'            => '123456789',
+                'client_phone'          => '912 345 678',
                 'signed_at_formatted'   => now()->format('d-m-Y H:i:s'),
                 'proposal_id'           => 9999,
                 'proposal_number'       => 'GC-2026-0042',
@@ -563,17 +596,10 @@ if (app()->environment('local')) {
                 'client_name'        => 'Maria Silva',
                 'second_holder_name' => request('with_second') ? 'João Costa' : null,
                 'has_second_holder'  => (bool) request('with_second'),
-                'financing_type'     => 'Crédito Pessoal',
+                'financing_type'     => $fdType,
                 'proposal_id'        => 9999,
                 'upload_url'         => url('/public/docs/preview-token-1234'),
-                'documents'          => [
-                    ['title' => 'Cartão de Cidadão',                      'subtitle' => 'Atualizado e legível.'],
-                    ['title' => 'Declaração de IRS + Nota de Liquidação', 'subtitle' => 'Disponível no Portal das Finanças.'],
-                    ['title' => 'Mapa de Responsabilidades',              'subtitle' => 'No portal do Banco de Portugal.'],
-                    ['title' => 'Recibos de vencimento',                  'subtitle' => 'Últimos 3 meses.'],
-                    ['title' => 'Declaração de efetividade',              'subtitle' => 'Emitida pela entidade empregadora.'],
-                    ['title' => 'Extratos bancários',                     'subtitle' => 'Últimos 3 meses.'],
-                ],
+                'documents'          => $fdDocs,
             ],
             'funding-documents-submitted' => [
                 'proposal_id'             => 9999,
@@ -597,12 +623,87 @@ if (app()->environment('local')) {
                 'financing_type'        => 'Crédito Pessoal',
                 'approved_at_formatted' => now()->format('d-m-Y H:i'),
             ],
+            'funding-created' => [
+                'funding_number' => 'FIN-2026-0042',
+                'deed_date'      => '2026-05-20',
+                'deed_amount'    => 185000,
+                'proposal_id'    => 9999,
+            ],
+            'funding-stage-changed' => [
+                'proposal_id'     => 9999,
+                'proposal_number' => 'GC-2026-0042',
+                'client_name'     => 'Maria Silva',
+                'old_stage'       => 'Documentos requisitados',
+                'new_stage'       => 'Documentos Submetidos',
+            ],
         ];
 
         abort_unless(isset($samples[$view]), 404, 'No sample data for view: ' . $view);
 
         return view('emails.notifications.' . $view, ['data' => $samples[$view]]);
     })->name('dev.email-preview');
+
+    Route::get('/_dev/rgpd-preview/{state}', function (string $state) {
+        return \Inertia\Inertia::render('Public/RgpdConsent', [
+            'state'            => $state, // pending | accepted | expired
+            'token'            => 'preview-token-1234',
+            'clientName'       => 'Maria Silva',
+            'clientData'       => [
+                'name'  => 'Maria Silva',
+                'email' => 'maria@example.com',
+                // Vazio no pendente (cliente preenche); preenchido nos restantes (mostra o que foi consentido).
+                'nif'   => $state === 'pending' ? '' : '123456789',
+                'phone' => '912 345 678',
+            ],
+            'signedAt'         => now()->toIso8601String(),
+            'rejectedAt'       => now()->toIso8601String(),
+            'rejectedExplicit' => true,
+        ]);
+    })->name('dev.rgpd-preview');
+
+    Route::get('/_dev/docs-preview', function () {
+        $withSecond = request('with_second', true);
+        $mkSlots = function () use ($withSecond) {
+            $slots = [['holder_id' => 1, 'holder_label' => '1º Titular', 'holder_name' => 'Maria Silva', 'uploaded' => []]];
+            if ($withSecond) {
+                $slots[] = ['holder_id' => 2, 'holder_label' => '2º Titular', 'holder_name' => 'João Costa', 'uploaded' => []];
+            }
+            return $slots;
+        };
+        $docs = [
+            ['id' => 1, 'order' => 1, 'title' => 'Cartão de Cidadão',                      'subtitle' => 'Atualizado e legível.',              'slots' => $mkSlots()],
+            ['id' => 2, 'order' => 2, 'title' => 'Declaração de IRS + Nota de Liquidação', 'subtitle' => 'Disponível no Portal das Finanças.', 'slots' => $mkSlots()],
+            ['id' => 3, 'order' => 3, 'title' => 'Mapa de Responsabilidades',              'subtitle' => 'No portal do Banco de Portugal.',    'slots' => $mkSlots()],
+            ['id' => 4, 'order' => 4, 'title' => 'Recibos de vencimento',                  'subtitle' => 'Últimos 3 meses.',                   'slots' => $mkSlots()],
+            ['id' => 5, 'order' => 5, 'title' => 'Declaração de efetividade',              'subtitle' => 'Emitida pela entidade patronal.',    'slots' => $mkSlots()],
+            ['id' => 6, 'order' => 6, 'title' => 'Extratos bancários',                     'subtitle' => 'Últimos 3 meses.',                   'slots' => $mkSlots()],
+        ];
+        // 1.º titular entregou Cartão de Cidadão na criação → slot "já no processo" (só-leitura).
+        // 2.º titular entregou OUTRO documento (ex.: Passaporte) → o slot NÃO é pré-preenchido:
+        //    continua a pedir o Cartão de Cidadão na página de submissão.
+        $docs[0]['slots'][0]['on_file'] = ['type_label' => 'Cartão de Cidadão'];
+        // Demo do multi-ficheiro: o slot do 1.º titular dos recibos tem 2 ficheiros.
+        $docs[3]['slots'][0]['uploaded'] = [
+            ['id' => 901, 'name' => 'recibo-janeiro.pdf', 'uploaded_at_formatted' => now()->format('d-m-Y H:i')],
+            ['id' => 902, 'name' => 'recibo-fevereiro.pdf', 'uploaded_at_formatted' => now()->format('d-m-Y H:i')],
+        ];
+
+        return \Inertia\Inertia::render('Public/DocumentsRequest', [
+            'token'                => 'preview-token-1234',
+            'financingType'        => request('type', 'Crédito Pessoal'),
+            'isSubmitted'          => (bool) request('submitted'),
+            'isApproved'           => (bool) request('approved'),
+            'wasRejected'          => (bool) request('rejected'),
+            'canSubmit'            => true,
+            'submittedAtFormatted' => now()->format('d-m-Y H:i'),
+            'approvedAtFormatted'  => now()->format('d-m-Y H:i'),
+            'rejectionNote'        => request('rejected') ? 'O extrato bancário do 1º titular está incompleto — falta a página com o saldo final do último mês.' : null,
+            'rejectedAtFormatted'  => now()->format('d-m-Y H:i'),
+            'firstHolder'          => ['name' => 'Maria Silva'],
+            'hasSecondHolder'      => (bool) $withSecond,
+            'requiredDocuments'    => $docs,
+        ]);
+    })->name('dev.docs-preview');
 }
 
 require __DIR__ . '/auth.php';

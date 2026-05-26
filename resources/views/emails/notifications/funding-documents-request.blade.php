@@ -1,83 +1,137 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Documentos necessários</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo-black.svg') }}" alt="Grupo L&amp;F" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #111; font-weight: bold; text-align: center; margin-bottom: 8px;">
-            Documentos necessários
-        </h2>
+@section('title', 'Documentos necessários')
+@section('preheader', 'Reúne os documentos abaixo para avançarmos com a análise e simulações do teu financiamento.')
 
-        @if(!empty($data['financing_type']))
-            <p style="text-align: center; color: #C5933A; font-weight: bold; margin: 0 0 24px; font-size: 14px;">
-                #{{ $data['financing_type'] }}
-            </p>
-        @endif
+@section('content')
+    @php
+        $financingType = !empty($data['financing_type']) ? $data['financing_type'] : 'Financiamento';
+        $uploadUrl     = $data['upload_url'] ?? '#';
+        $documents     = (!empty($data['documents']) && is_array($data['documents'])) ? $data['documents'] : [];
 
-        @if(!empty($data['client_name']))
-            <h3 style="text-align: center; color: #111; font-weight: bold; margin-bottom: 24px;">
-                Olá, {{ $data['client_name'] }}!
-            </h3>
-        @else
-            <h3 style="text-align: center; color: #111; font-weight: bold; margin-bottom: 24px;">
-                Olá!
-            </h3>
-        @endif
+        // Pill e intro variam por tipo de financiamento (texto retirado do XD).
+        $byType = [
+            'Crédito Pessoal' => [
+                'pill'  => 'Análise de Crédito',
+                'intro' => 'Para avançarmos com a análise e simulações do teu financiamento, solicitamos o envio dos seguintes documentos.',
+            ],
+            'Financiamento a 100%' => [
+                'pill'  => 'Análise de Crédito',
+                'intro' => 'Após a submissão do RGPD, necessitamos agora da seguinte documentação para que possamos apresentar o processo às Instituições Bancárias e verificar o valor máximo de financiamento disponível.',
+            ],
+            'Transferência' => [
+                'pill'  => 'Transferência de Crédito',
+                'intro' => 'Para avançarmos com a transferência do teu crédito habitação e apresentarmos propostas junto das Instituições Bancárias, necessitamos da seguinte documentação.',
+            ],
+            'Nova Aquisição' => [
+                'pill'  => 'Análise de Crédito',
+                'intro' => 'Para avançarmos com a análise do teu crédito habitação para a aquisição do imóvel, solicitamos o envio dos seguintes documentos.',
+            ],
+        ];
+        $cfg       = $byType[$financingType] ?? $byType['Crédito Pessoal'];
+        $pillLabel = $cfg['pill'];
+        $intro     = $cfg['intro'];
+    @endphp
 
-        <p style="text-align: center; color: #333; line-height: 1.5;">
-            Para avançarmos com a análise e simulações do teu financiamento,
-            solicitamos o envio dos seguintes documentos.
-        </p>
+    {{-- ============ TÍTULO + TIPO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">{{ $financingType }}</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Documentos necessários para</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ $pillLabel }}</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        @if(!empty($data['has_second_holder']) && !empty($data['second_holder_name']))
-            <div style="background: #FFF3CD; border-left: 4px solid #C5933A; padding: 12px 16px; margin: 20px 0; border-radius: 4px;">
-                <p style="margin: 0; color: #333; font-size: 14px;">
-                    ⚠️ Esta proposta tem 2 titulares. Vais precisar de carregar os
-                    documentos do <strong>1º titular</strong> e do
-                    <strong>2º titular ({{ $data['second_holder_name'] }})</strong>.
-                </p>
-            </div>
-        @endif
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">{{ $intro }}</p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        @if(!empty($data['documents']) && is_array($data['documents']))
-            <ol style="color: #333; line-height: 1.6; padding-left: 20px;">
-                @foreach($data['documents'] as $doc)
-                    <li style="margin-bottom: 8px;">
-                        <strong>{{ $doc['title'] ?? '' }}</strong>
-                        @if(!empty($doc['subtitle']))
-                            <br><span style="color: #666; font-size: 13px;">{{ $doc['subtitle'] }}</span>
-                        @endif
-                    </li>
+    @if(!empty($data['has_second_holder']) && !empty($data['second_holder_name']))
+        {{-- ============ NOTA 2º TITULAR ============ --}}
+        <tr>
+            <td style="padding: 14px 32px 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E2A90C; border-radius: 12px;">
+                    <tr>
+                        <td style="padding: 12px 18px; color: #000000; font-size: 13px; line-height: 1.5;">
+                            Esta proposta tem <strong>2 titulares</strong>. Vais precisar de carregar os documentos do <strong>1º titular</strong> e do <strong>2º titular ({{ $data['second_holder_name'] }})</strong>.
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
+
+    {{-- ============ INTRO DA LISTA ============ --}}
+    <tr>
+        <td align="center" style="padding: 22px 32px 4px;">
+            <p style="margin: 0; color: #000000; font-size: 14px;">Reúne os documentos abaixo para iniciarmos as simulações:</p>
+        </td>
+    </tr>
+
+    {{-- ============ LISTA DE DOCUMENTOS ============ --}}
+    @if(count($documents))
+        <tr>
+            <td style="padding: 8px 32px 0;">
+                @foreach($documents as $i => $doc)
+                    <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-bottom: 10px;">
+                        <tr>
+                            <td width="46" style="vertical-align: middle; text-align: center;">
+                                <span style="font-size: 30px; font-weight: 900; color: #000000;">{{ $i + 1 }}</span>
+                            </td>
+                            <td style="vertical-align: middle;">
+                                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E2A90C; border-radius: 12px;">
+                                    <tr>
+                                        <td style="padding: 12px 18px;">
+                                            <p style="margin: 0; color: #000000; font-size: 14px; font-weight: bold;">{{ $doc['title'] ?? '' }}</p>
+                                            @if(!empty($doc['subtitle']))
+                                                <p style="margin: 3px 0 0; color: #000000; font-size: 12px;">{{ $doc['subtitle'] }}</p>
+                                            @endif
+                                        </td>
+                                    </tr>
+                                </table>
+                            </td>
+                        </tr>
+                    </table>
                 @endforeach
-            </ol>
-        @endif
+            </td>
+        </tr>
+    @endif
 
-        <div style="text-align: center; margin: 32px 0 16px;">
-            <a href="{{ $data['upload_url'] ?? '#' }}"
-               style="background-color: #C5933A; color: #111; padding: 14px 32px;
-                      text-decoration: none; border-radius: 30px; font-weight: bold;
-                      display: inline-block;">
-                Enviar documentos
-            </a>
-        </div>
+    {{-- ============ NOTA DE AJUDA ============ --}}
+    <tr>
+        <td align="center" style="padding: 16px 32px 0;">
+            <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.5;">
+                Sem este passo o teu pedido fica parado. Caso tenhas alguma dúvida na obtenção dos documentos, a nossa equipa pode ajudar.
+            </p>
+        </td>
+    </tr>
 
-        <p style="text-align: center; color: #666; font-size: 13px; line-height: 1.5;">
-            Sem este passo o teu pedido fica parado.
-            Caso tenhas alguma dúvida na obtenção dos documentos, a nossa equipa pode ajudar.
-        </p>
-
-        <hr style="margin: 30px 0; border: none; border-top: 1px solid #eee;">
-
-        <p style="font-size: 12px; color: #999; text-align: center;">
-            Este pedido foi gerado automaticamente.
-            Se recebeste este email por engano, ignora-o ou contacta o teu consultor.
-        </p>
-    </div>
-</body>
-</html>
+    {{-- ============ BOTÃO ============ --}}
+    <tr>
+        <td align="center" style="padding: 22px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px;">
+                        <a href="{{ $uploadUrl }}" style="display: inline-block; padding: 14px 32px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Enviar documentos</a>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+@endsection

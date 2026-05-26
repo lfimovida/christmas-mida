@@ -96,16 +96,54 @@ class Proposal extends Model
         $holderIds = $details->accountHolders()->pluck('id');
         $perHolderCount = $holderIds->count();
 
-        $uploaded = Document::whereIn('account_holder_id', $holderIds)
+        // All funding-required uploads for this proposal (a slot may now hold
+        // several files), grouped by required-doc id. Includes shared docs,
+        // which carry a null account_holder_id.
+        $uploaded = Document::where('proposal_id', $this->id)
             ->whereNotNull('funding_required_document_id')
             ->get()
             ->groupBy('funding_required_document_id');
 
+        // Holders that already provided a Cartão de Cidadão at creation satisfy
+        // the CC requirement without a second upload. Other identity documents
+        // (passport, título de residência, etc.) do NOT count — the CC is still
+        // required. (Legacy docs predate identity_document_type → null = cc.)
+        $identityHolderIds = Document::whereIn('account_holder_id', $holderIds)
+            ->where('document_type', 'cc')
+            ->where('is_sensitive', true)
+            ->where(function ($q) {
+                $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type');
+            })
+            ->pluck('account_holder_id')
+            ->unique();
+
         foreach ($requiredDocs as $req) {
-            $expected = $req->is_per_holder ? $perHolderCount : 1;
-            $actual = $uploaded->get($req->id)?->count() ?? 0;
-            if ($actual < $expected) {
-                return false;
+            $uploadedForReq = $uploaded->get($req->id) ?? collect();
+
+            if ($req->title === 'Cartão de Cidadão') {
+                // Each holder needs a CC upload OR a CC already on file.
+                $satisfied = $holderIds->filter(function ($hid) use ($uploadedForReq, $identityHolderIds) {
+                    return $uploadedForReq->contains('account_holder_id', $hid) || $identityHolderIds->contains($hid);
+                })->count();
+                if ($satisfied < $perHolderCount) {
+                    return false;
+                }
+                continue;
+            }
+
+            if ($req->is_per_holder) {
+                // Every holder needs at least one file for this slot.
+                $satisfied = $holderIds->filter(
+                    fn ($hid) => $uploadedForReq->contains('account_holder_id', $hid)
+                )->count();
+                if ($satisfied < $perHolderCount) {
+                    return false;
+                }
+            } else {
+                // Shared document — at least one file (account_holder_id null).
+                if ($uploadedForReq->isEmpty()) {
+                    return false;
+                }
             }
         }
 

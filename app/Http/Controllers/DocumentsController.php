@@ -132,22 +132,40 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para visualizar este documento.');
             }
 
-            // Check if file exists
-            if (!$document->path || !Storage::disk('public')->exists($document->path)) {
-                abort(404, 'Ficheiro não encontrado.');
+            // Plaintext documents live on the public disk.
+            if ($document->path && Storage::disk('public')->exists($document->path)) {
+                $filePath = Storage::disk('public')->path($document->path);
+                $mimeType = Storage::disk('public')->mimeType($document->path);
+
+                // Return inline response for preview. Filename includes the
+                // extension so a "Save As" from the browser preview keeps it,
+                // and the UTF-8 fallback covers accented names.
+                return response()->file($filePath, [
+                    'Content-Type' => $mimeType,
+                    'Content-Disposition' => $this->inlineDisposition($document),
+                ]);
             }
 
-            // Get file content and mime type
-            $filePath = Storage::disk('public')->path($document->path);
-            $mimeType = Storage::disk('public')->mimeType($document->path);
+            // Sensitive documents (identity docs + client-submitted required
+            // documents) live encrypted on the private disk — decrypt and stream
+            // them inline.
+            if ($document->path && Storage::disk('private')->exists($document->path)) {
+                $fileData = \App\Services\DocumentStorageService::getFileStream($document);
+                return response()->stream(function () use ($fileData) {
+                    echo $fileData['contents'];
+                }, 200, [
+                    'Content-Type' => $fileData['mime_type'],
+                    'Content-Length' => strlen($fileData['contents']),
+                    'Content-Disposition' => $this->inlineDisposition($document),
+                    'X-Content-Type-Options' => 'nosniff',
+                    'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+                ]);
+            }
 
-            // Return inline response for preview. Filename includes the
-            // extension so a "Save As" from the browser preview keeps it,
-            // and the UTF-8 fallback covers accented names.
-            return response()->file($filePath, [
-                'Content-Type' => $mimeType,
-                'Content-Disposition' => $this->inlineDisposition($document),
-            ]);
+            abort(404, 'Ficheiro não encontrado.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Let genuine 403/404 responses through instead of masking them as 500.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Document view error: ' . $e->getMessage(), [
                 'document_id' => $id,
@@ -171,12 +189,25 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para descarregar este documento.');
             }
 
-            // Check if file exists
-            if (!$document->path || !Storage::disk('public')->exists($document->path)) {
-                abort(404, 'Ficheiro não encontrado.');
+            // Plaintext documents live on the public disk.
+            if ($document->path && Storage::disk('public')->exists($document->path)) {
+                return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
             }
 
-            return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
+            // Sensitive documents live encrypted on the private disk — decrypt
+            // and stream them as a download.
+            if ($document->path && Storage::disk('private')->exists($document->path)) {
+                $fileData = \App\Services\DocumentStorageService::getFileStream($document);
+                return response()->streamDownload(function () use ($fileData) {
+                    echo $fileData['contents'];
+                }, $this->friendlyDownloadName($document), [
+                    'Content-Type' => $fileData['mime_type'],
+                ]);
+            }
+
+            abort(404, 'Ficheiro não encontrado.');
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Document download error: ' . $e->getMessage(), [
                 'document_id' => $id,
@@ -528,16 +559,13 @@ class DocumentsController extends Controller
     }
 
     /**
-     * Build the user-facing filename: `$document->name` plus the on-disk
-     * extension if the name doesn't already carry one.
+     * Build the user-facing filename. For documents submitted into a system
+     * slot this is the field name (e.g. "Comprovativo de Morada.pdf"), not the
+     * filename the client picked; otherwise the original filename. Extension is
+     * always appended. See Document::presentationFilename().
      */
     private function friendlyDownloadName(Document $document): string
     {
-        $extension = pathinfo($document->path, PATHINFO_EXTENSION);
-        $name = $document->name ?: pathinfo($document->path, PATHINFO_FILENAME);
-        if ($extension && !str_ends_with(strtolower($name), '.' . strtolower($extension))) {
-            $name .= '.' . $extension;
-        }
-        return $name;
+        return $document->presentationFilename();
     }
 }
