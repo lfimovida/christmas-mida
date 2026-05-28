@@ -134,4 +134,23 @@
             </table>
         </td>
     </tr>
+
+    {{-- ============ LINK DE FALLBACK ============ --}}
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <p style="margin: 0 0 10px; color: #000000; font-size: 13px; font-weight: bold;">Se o botão não funcionar, utiliza o link abaixo:</p>
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 12px;">
+                <tr>
+                    <td width="40" align="center" style="padding: 10px 0 10px 14px; vertical-align: middle;">
+                        <a href="{{ route('public.copy-link', ['url' => $uploadUrl]) }}" target="_blank" rel="noopener noreferrer" style="display: block;">
+                            <img src="{{ asset('img/email/copy.png') }}" alt="Copiar link" width="20" style="display: block; width: 20px; height: auto; border: 0;">
+                        </a>
+                    </td>
+                    <td style="padding: 10px 14px; vertical-align: middle;">
+                        <a href="{{ $uploadUrl }}" style="color: #555555; font-size: 12px; text-decoration: none; word-break: break-all;">{{ $uploadUrl }}</a>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 @endsection

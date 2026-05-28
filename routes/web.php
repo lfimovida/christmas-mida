@@ -54,6 +54,15 @@ Route::get('/imobiliario/search', [RealEstateController::class, 'search'])->name
 Route::get('/imobiliario/{id}', [RealEstateController::class, 'show'])->name('property-details');
 Route::get('/favoritos', [RealEstateController::class, 'favorites'])->name('favorites');
 
+// Email copy-link helper — auto-copies a URL to clipboard when opened in browser
+Route::get('/copiar-link', function (\Illuminate\Http\Request $request) {
+    $url = $request->query('url', '');
+    if (!filter_var($url, FILTER_VALIDATE_URL) || !in_array(parse_url($url, PHP_URL_SCHEME), ['http', 'https'])) {
+        abort(400);
+    }
+    return view('copy-link', ['url' => $url]);
+})->name('public.copy-link');
+
 // API routes for real estate leads (public, no auth required)
 Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
 
