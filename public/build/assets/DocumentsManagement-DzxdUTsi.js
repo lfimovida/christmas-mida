@@ -1,0 +1,1 @@
+import{j as t}from"./app-DCPWRNp4.js";import{z as n}from"./AuthenticatedLayout-6pJKs_S5.js";import{R as r}from"./ResponsibilityCard-D3mesuog.js";function i({...o}){return t.jsx(r,{title:"Gerir Documentos",Icon:n,onClick:route("documents.manage"),...o})}export{i as D};
