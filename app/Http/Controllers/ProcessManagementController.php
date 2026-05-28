@@ -1521,7 +1521,7 @@ class ProcessManagementController extends Controller
             ] : null,
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.
-            'rgpdConsentsByHolder' => (function () use ($proposal) {
+            'rgpdConsentsByHolder' => (function () use ($proposal, $isCoordinator) {
                 $details = $proposal->proposalDetails;
                 if (!$details) {
                     return [];
@@ -1536,7 +1536,7 @@ class ProcessManagementController extends Controller
                     ->get()
                     ->groupBy('account_holder_id');
 
-                return $holders->map(function ($holder) use ($allConsents) {
+                return $holders->map(function ($holder) use ($allConsents, $isCoordinator) {
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
                     $consent = $holderConsents->firstWhere('superseded_at', null)
                         ?? $holderConsents->first();
@@ -1551,6 +1551,7 @@ class ProcessManagementController extends Controller
                             'signed_at_formatted' => null,
                             'rejected_at_formatted' => null,
                             'rejected_explicit' => false,
+                            'proof'             => null,
                         ];
                     }
 
@@ -1566,6 +1567,18 @@ class ProcessManagementController extends Controller
                         $status = 'pending';
                     }
 
+                    // Proof-of-consent snapshot, only relevant once signed.
+                    // Coordinator roles see PII anonymized — same rule applied to
+                    // accountHolders above. signed_ip/signed_user_agent stay in
+                    // the DB for audit but aren't surfaced to the UI.
+                    $proof = $consent->signed_at ? [
+                        'client_name'  => $isCoordinator ? 'Titular' : $consent->client_name,
+                        'client_email' => $isCoordinator ? 'anonymized@example.com' : $consent->client_email,
+                        'client_nif'   => $isCoordinator ? 'N/A' : $consent->client_nif,
+                        'client_phone' => $isCoordinator ? 'N/A' : $consent->client_phone,
+                        'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
+                    ] : null;
+
                     return [
                         'account_holder_id'     => $holder->id,
                         'holder_name'           => $holder->name,
@@ -1576,6 +1589,7 @@ class ProcessManagementController extends Controller
                         'rejected_at_formatted' => $consent->rejected_at?->format('d-m-Y H:i'),
                         'rejected_explicit'     => $consent->rejected_at !== null
                             && $consent->rejected_ip !== null,
+                        'proof'                 => $proof,
                     ];
                 })->values()->toArray();
             })(),

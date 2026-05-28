@@ -16,7 +16,7 @@ import axios from "axios";
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
 // for a 2nd holder of an old proposal — we never backfill those).
-function RgpdHolderStatusPill({ consent, onResend, resending }) {
+function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
     if (!consent || consent.status === 'missing') {
         return (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs sm:text-sm">
@@ -27,11 +27,29 @@ function RgpdHolderStatusPill({ consent, onResend, resending }) {
     }
 
     if (consent.status === 'signed') {
+        // Clickable when proof is available so the gestor can see exactly which
+        // data the client consented to (RGPD Art. 7.1 — burden of proof on us).
+        const canOpenProof = !!(consent.proof && onShowProof);
         return (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-green-50 text-green-700 text-xs sm:text-sm">
-                <span>✅</span>
-                <span>RGPD aceite em <strong>{consent.signed_at_formatted}</strong></span>
-            </div>
+            <button
+                type="button"
+                onClick={canOpenProof ? onShowProof : undefined}
+                disabled={!canOpenProof}
+                title={canOpenProof ? 'Ver dados consentidos' : undefined}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2 rounded-lg bg-green-50 text-green-700 text-xs sm:text-sm text-left ${
+                    canOpenProof ? 'hover:bg-green-100 cursor-pointer' : 'cursor-default'
+                }`}
+            >
+                <span className="flex items-center gap-2">
+                    <span>✅</span>
+                    <span>RGPD aceite em <strong>{consent.signed_at_formatted}</strong></span>
+                </span>
+                {canOpenProof && (
+                    <span className="text-green-700/70 font-semibold whitespace-nowrap">
+                        Ver prova →
+                    </span>
+                )}
+            </button>
         );
     }
 
@@ -74,6 +92,130 @@ function RgpdHolderStatusPill({ consent, onResend, resending }) {
                     {resending ? 'A enviar…' : (isSuperseded || isEmailInvalid ? 'Enviar novo pedido' : 'Reenviar pedido')}
                 </button>
             )}
+        </div>
+    );
+}
+
+// Proof-of-consent modal. Opens when the gestor clicks the green "RGPD aceite"
+// pill. Surfaces exactly the data the client confirmed when signing, plus the
+// technical evidence (timestamp + IP) so it can serve as record-keeping per
+// RGPD Art. 7.1 (burden of proof). "Imprimir" uses the browser's native print
+// dialog so the gestor can save a PDF locally without server-side generation.
+function RgpdConsentProofModal({ consent, onClose }) {
+    if (!consent?.proof) return null;
+    const { proof, holder_name, is_first_holder } = consent;
+    const holderLabel = is_first_holder ? '1º titular' : '2º titular';
+
+    const handlePrint = () => {
+        window.print();
+    };
+
+    return (
+        <div
+            className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+            onClick={onClose}
+        >
+            {/* Print-only CSS: when the user prints, hide everything except the
+                proof card so the output is a clean one-page document — no
+                sidebar, no overlay, no other process chrome. */}
+            <style>{`
+                @media print {
+                    body * { visibility: hidden !important; }
+                    #rgpd-proof-printable, #rgpd-proof-printable * { visibility: visible !important; }
+                    #rgpd-proof-printable {
+                        position: absolute !important;
+                        left: 0; top: 0; width: 100%;
+                        box-shadow: none !important;
+                        border-radius: 0 !important;
+                        max-width: none !important;
+                    }
+                }
+            `}</style>
+            <div
+                className="bg-white rounded-xl max-w-lg w-full shadow-xl"
+                onClick={(e) => e.stopPropagation()}
+                id="rgpd-proof-printable"
+            >
+                <div className="p-6 sm:p-8">
+                    <div className="flex items-start justify-between gap-4 mb-4">
+                        <div>
+                            <h3 className="text-lg font-bold text-gray-900">
+                                Prova de consentimento RGPD
+                            </h3>
+                            <p className="text-sm text-gray-600 mt-1">
+                                {holderLabel}{holder_name ? ` — ${holder_name}` : ''}
+                            </p>
+                        </div>
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="text-gray-400 hover:text-gray-600 print:hidden"
+                            aria-label="Fechar"
+                        >
+                            <FaTimes className="w-4 h-4" />
+                        </button>
+                    </div>
+
+                    <div className="rounded-lg bg-gray-50 p-4 mb-4">
+                        <p className="text-xs font-bold text-gray-700 mb-3 uppercase tracking-wide">
+                            Dados que o cliente autorizou a tratar
+                        </p>
+                        <dl className="space-y-2 text-sm text-gray-900">
+                            {proof.client_name && (
+                                <div className="flex justify-between gap-3">
+                                    <dt className="font-semibold text-gray-700">Nome</dt>
+                                    <dd className="text-right break-all">{proof.client_name}</dd>
+                                </div>
+                            )}
+                            {proof.client_email && (
+                                <div className="flex justify-between gap-3">
+                                    <dt className="font-semibold text-gray-700">Email</dt>
+                                    <dd className="text-right break-all">{proof.client_email}</dd>
+                                </div>
+                            )}
+                            {proof.client_nif && (
+                                <div className="flex justify-between gap-3">
+                                    <dt className="font-semibold text-gray-700">NIF</dt>
+                                    <dd className="text-right">{proof.client_nif}</dd>
+                                </div>
+                            )}
+                            {proof.client_phone && (
+                                <div className="flex justify-between gap-3">
+                                    <dt className="font-semibold text-gray-700">Contacto telefónico</dt>
+                                    <dd className="text-right">{proof.client_phone}</dd>
+                                </div>
+                            )}
+                        </dl>
+                    </div>
+
+                    <p className="text-sm text-gray-700 mb-4">
+                        Aceite em <strong>{proof.signed_at_formatted}</strong>
+                    </p>
+
+                    <p className="text-xs text-gray-500 leading-relaxed">
+                        Este registo serve como prova do consentimento dado pelo cliente
+                        ao abrigo do RGPD (Art. 7.1). Os dados acima foram os submetidos
+                        e confirmados pelo cliente no momento da assinatura.
+                    </p>
+
+                    <div className="flex justify-end gap-2 mt-6 print:hidden">
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+                        >
+                            Fechar
+                        </button>
+                        <button
+                            type="button"
+                            onClick={handlePrint}
+                            className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:opacity-90"
+                        >
+                            Imprimir / Guardar PDF
+                        </button>
+                    </div>
+                </div>
+            </div>
         </div>
     );
 }
@@ -2308,6 +2450,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         );
     }, [proposal?.id]);
 
+    // Which holder's RGPD consent proof modal is currently open (null = closed).
+    const [rgpdProofConsent, setRgpdProofConsent] = useState(null);
+
     const [docsResending, setDocsResending] = useState(false);
     const handleDocsResend = useCallback(() => {
         if (!proposal?.id) return;
@@ -2800,6 +2945,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 consent={getRgpdConsentForHolder(holder1Data.id)}
                                                 onResend={() => handleRgpdResend(holder1Data.id)}
                                                 resending={!!rgpdResending[holder1Data.id]}
+                                                onShowProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder1Data.id))}
                                             />
                                         )}
                                     </div>
@@ -2831,6 +2977,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 consent={getRgpdConsentForHolder(holder2Data.id)}
                                                 onResend={() => handleRgpdResend(holder2Data.id)}
                                                 resending={!!rgpdResending[holder2Data.id]}
+                                                onShowProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder2Data.id))}
                                             />
                                         </div>
                                     )}
@@ -2948,8 +3095,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     </div>
 
                                     {/* Full rejection history — every "devolver ao cliente", newest
-                                        first, so the gestor vê todas as notas e não só a última. */}
-                                    {(docsRequest.rejection_history?.length > 0) && !docsRequest.approved_at_formatted && (
+                                        first, so the gestor vê todas as notas e não só a última.
+                                        Mantém-se visível mesmo após aprovação para preservar o registo. */}
+                                    {(docsRequest.rejection_history?.length > 0) && (
                                         <div className="mt-3">
                                             <p className="text-xs font-bold text-gray-700 mb-2">
                                                 Histórico de devoluções ({docsRequest.rejection_history.length})
@@ -2971,6 +3119,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     )}
                                 </div>
                             </section>
+                        )}
+
+                        {/* RGPD consent proof modal — opens from the green
+                            "RGPD aceite" pill so the gestor can see the exact
+                            data the client confirmed when signing. */}
+                        {rgpdProofConsent && (
+                            <RgpdConsentProofModal
+                                consent={rgpdProofConsent}
+                                onClose={() => setRgpdProofConsent(null)}
+                            />
                         )}
 
                         {/* Reject docs modal */}
