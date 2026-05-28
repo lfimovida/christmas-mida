@@ -105,4 +105,6 @@
             </p>
         </td>
     </tr>
+
+    @include('emails.partials.rgpd-withdraw-footer')
 @endsection

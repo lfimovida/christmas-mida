@@ -88,12 +88,5 @@
         </td>
     </tr>
 
-    {{-- ============ DIREITO DE RETIRADA ============ --}}
-    <tr>
-        <td align="center" style="padding: 18px 32px 0;">
-            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">
-                Podes <strong style="color: #E2A90C;">retirar o teu consentimento</strong> a qualquer momento, contactando o consultor responsável pelo teu processo. A retirada não afeta a licitude do tratamento já efetuado.
-            </p>
-        </td>
-    </tr>
+    @include('emails.partials.rgpd-withdraw-footer')
 @endsection

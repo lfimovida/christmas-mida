@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Document;
 use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -71,6 +72,7 @@ class FundingDocumentRequestService
                         'title'    => $d->title,
                         'subtitle' => $d->subtitle,
                     ])->toArray(),
+                    'rgpd_withdraw_url'  => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
                 ],
                 $proposal,
                 $firstHolder->email
@@ -169,10 +171,8 @@ class FundingDocumentRequestService
 
     /**
      * Client explicitly clicked "Submeter documentos" on the public page.
-     * Sets docs_submitted_at and notifies staff to review.
-     *
-     * Note: stage stays at "Documentos requisitados" — only staff approval
-     * moves it to "Documentos Submetidos" (see approve()).
+     * Sets docs_submitted_at, advances the proposal to "Documentos em validação"
+     * (so it's visible as pending review to the credit team) and notifies staff.
      */
     public static function submitForReview(Proposal $proposal): bool
     {
@@ -186,7 +186,15 @@ class FundingDocumentRequestService
 
         DB::transaction(function () use ($proposal) {
             $proposal->docs_submitted_at = now();
+            $proposal->stage = 'Documentos em validação';
             $proposal->save();
+
+            \App\Models\ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $proposal->creator_id,
+                'description'        => 'Cliente submeteu documentação — aguarda validação.',
+            ]);
         });
 
         try {
@@ -223,7 +231,7 @@ class FundingDocumentRequestService
 
     /**
      * Staff approved the submitted documentation. Closes the validation cycle:
-     * stage moves to "Documentos Submetidos", a positive notification fires to
+     * stage moves to "Documentos Aprovados", a positive notification fires to
      * the client. Clears any previous rejection state.
      */
     public static function approve(Proposal $proposal, ?\App\Models\User $approver = null): bool
@@ -237,7 +245,7 @@ class FundingDocumentRequestService
 
         DB::transaction(function () use ($proposal) {
             $proposal->docs_approved_at = now();
-            $proposal->stage = 'Documentos Submetidos';
+            $proposal->stage = 'Documentos Aprovados';
             $proposal->save();
         });
 
@@ -269,6 +277,7 @@ class FundingDocumentRequestService
                         'proposal_id'           => $proposal->id,
                         'financing_type'        => $details?->financing_type,
                         'approved_at_formatted' => $proposal->docs_approved_at?->format('d-m-Y H:i'),
+                        'rgpd_withdraw_url'     => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
                     ],
                     $proposal,
                     $firstHolder->email
@@ -287,7 +296,7 @@ class FundingDocumentRequestService
     /**
      * Staff rejected the submitted documentation with a note. The note is
      * forwarded to the client by email, the upload page becomes editable
-     * again, and the proposal stays in "Documentos requisitados" so the
+     * again, and the proposal rolls back to "Documentos requisitados" so the
      * client can fix the flagged items and re-submit.
      */
     public static function reject(Proposal $proposal, \App\Models\User $rejecter, string $note): bool
@@ -304,6 +313,7 @@ class FundingDocumentRequestService
             $proposal->docs_last_rejection_at = now();
             $proposal->docs_last_rejection_note = $note;
             $proposal->docs_last_rejection_by_user_id = $rejecter->id;
+            $proposal->stage = 'Documentos requisitados';
             $proposal->save();
         });
 
@@ -321,22 +331,28 @@ class FundingDocumentRequestService
             ]);
         }
 
-        // Notify client with the rejection note.
+        // Notify client with the rejection note, and the responsible consultor
+        // via a separate notification type (with its own template + admin toggle).
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
+            ?? $details?->accountHolders()->first();
+
+        $sharedPayload = [
+            'client_name'           => $firstHolder?->name,
+            'proposal_id'           => $proposal->id,
+            'financing_type'        => $details?->financing_type,
+            'rejection_note'        => $note,
+            'rejected_at_formatted' => $proposal->docs_last_rejection_at?->format('d-m-Y H:i'),
+        ];
+
         try {
-            $proposal->loadProposalDetails();
-            $details = $proposal->proposalDetails;
-            $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
-                ?? $details?->accountHolders()->first();
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
                 EmailNotificationService::send(
                     'funding_documents_rejected',
-                    [
-                        'client_name'           => $firstHolder->name,
-                        'proposal_id'           => $proposal->id,
-                        'financing_type'        => $details?->financing_type,
-                        'rejection_note'        => $note,
-                        'rejected_at_formatted' => $proposal->docs_last_rejection_at?->format('d-m-Y H:i'),
-                        'upload_url'            => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                    $sharedPayload + [
+                        'upload_url'        => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                        'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
                     ],
                     $proposal,
                     $firstHolder->email
@@ -344,6 +360,23 @@ class FundingDocumentRequestService
             }
         } catch (\Throwable $e) {
             Log::warning('Failed to send funding_documents_rejected notification', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        // Internal copy for the consultor. Recipient resolved via creator_id
+        // by EmailNotificationService — admin can disable this in the settings.
+        try {
+            EmailNotificationService::send(
+                'funding_documents_rejected_consultant',
+                $sharedPayload + [
+                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                ],
+                $proposal
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send funding_documents_rejected_consultant notification', [
                 'proposal_id' => $proposal->id,
                 'error'       => $e->getMessage(),
             ]);

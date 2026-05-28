@@ -58,7 +58,7 @@
     <tr>
         <td align="center" style="padding: 18px 32px 0;">
             <p style="margin: 0; color: #888888; font-size: 13px; line-height: 1.6;">
-                O processo está em <strong>Documentos requisitados</strong> até confirmarem a validação. Após a aprovação, passa a <strong>Documentos Submetidos</strong> e o cliente é notificado automaticamente.
+                O processo está em <strong>Documentos em validação</strong> até confirmarem a aprovação. Após aprovação, passa a <strong>Documentos Aprovados</strong> e o cliente é notificado automaticamente.
             </p>
         </td>
     </tr>

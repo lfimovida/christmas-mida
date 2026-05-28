@@ -101,7 +101,8 @@ function ProcessManagementSideMenu({
     const defaultStages = [
         { number: 0, label: "RGPD enviado" },
         { number: 0, label: "Documentos requisitados" },
-        { number: 0, label: "Documentos Submetidos" },
+        { number: 0, label: "Documentos em validação" },
+        { number: 0, label: "Documentos Aprovados" },
         { number: 0, label: "Simulação banco" },
         { number: 0, label: "Simulação de Bancos Enviada" },
         { number: 0, label: "Banco Selecionado" },

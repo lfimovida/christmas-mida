@@ -563,11 +563,12 @@ if (app()->environment('local')) {
 
         $samples = [
             'rgpd-consent-request' => [
-                'client_name'     => 'Maria Silva',
-                'consultant_name' => 'João Mendes',
-                'financing_type'  => 'Análise de Crédito',
-                'signing_url'     => url('/public/rgpd/preview-token-1234'),
-                'proposal_id'     => 9999,
+                'client_name'       => 'Maria Silva',
+                'consultant_name'   => 'João Mendes',
+                'financing_type'    => 'Análise de Crédito',
+                'signing_url'       => url('/public/rgpd/preview-token-1234'),
+                'rgpd_withdraw_url' => url('/public/rgpd/preview-token-1234'),
+                'proposal_id'       => 9999,
             ],
             'rgpd-consent-rejected' => [
                 'client_name' => 'Maria Silva',
@@ -600,6 +601,7 @@ if (app()->environment('local')) {
                 'financing_type'        => 'Crédito Pessoal',
                 // Toggle via ?remaining=1 to preview the two-holder pending variant.
                 'remaining_signatures'  => (int) request('remaining', 0),
+                'rgpd_withdraw_url'     => url('/public/rgpd/preview-token-1234'),
             ],
             'funding-documents-request' => [
                 'client_name'        => 'Maria Silva',
@@ -609,6 +611,7 @@ if (app()->environment('local')) {
                 'proposal_id'        => 9999,
                 'upload_url'         => url('/public/docs/preview-token-1234'),
                 'documents'          => $fdDocs,
+                'rgpd_withdraw_url'  => url('/public/rgpd/preview-token-1234'),
             ],
             'funding-documents-submitted' => [
                 'proposal_id'             => 9999,
@@ -625,12 +628,14 @@ if (app()->environment('local')) {
                 'rejection_note'        => "O recibo de vencimento do 2º titular está ilegível na parte do salário base.\n\nE o extrato bancário do 1º titular está incompleto — falta a página com o saldo final do último mês. Por favor substitui esses dois ficheiros.",
                 'rejected_at_formatted' => now()->format('d-m-Y H:i'),
                 'upload_url'            => url('/publico/docs/preview-token-1234'),
+                'rgpd_withdraw_url'     => url('/public/rgpd/preview-token-1234'),
             ],
             'funding-documents-approved' => [
                 'client_name'           => 'Maria Silva',
                 'proposal_id'           => 9999,
                 'financing_type'        => 'Crédito Pessoal',
                 'approved_at_formatted' => now()->format('d-m-Y H:i'),
+                'rgpd_withdraw_url'     => url('/public/rgpd/preview-token-1234'),
             ],
             'funding-created' => [
                 'funding_number' => 'FIN-2026-0042',
@@ -642,8 +647,8 @@ if (app()->environment('local')) {
                 'proposal_id'     => 9999,
                 'proposal_number' => 'GC-2026-0042',
                 'client_name'     => 'Maria Silva',
-                'old_stage'       => 'Documentos requisitados',
-                'new_stage'       => 'Documentos Submetidos',
+                'old_stage'       => 'Documentos em validação',
+                'new_stage'       => 'Documentos Aprovados',
             ],
         ];
 

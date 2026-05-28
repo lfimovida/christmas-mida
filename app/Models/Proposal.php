@@ -23,6 +23,54 @@ class Proposal extends Model
         'docs_request_send_failed' => 'boolean',
     ];
 
+    /**
+     * Maps each workflow stage to the side responsible for the next action
+     * (Cliente, GC = gestão de crédito, Banco, C = consultor). Terminal stages
+     * map to null — the pending_side is frozen at whatever it was when the
+     * process closed, since there's no further pending action.
+     */
+    public const STAGE_TO_PENDING_SIDE = [
+        'Novo'                          => 'C',
+        'RGPD enviado'                  => 'Cliente',
+        'RGPD Submetido'                => 'GC',
+        'Documentos requisitados'       => 'Cliente',
+        'Documentos em validação'       => 'GC',
+        'Documentos Aprovados'          => 'GC',
+        'Simulação banco'               => 'Banco',
+        'Simulação de Bancos Enviada'   => 'Cliente',
+        'Banco Selecionado'             => 'Banco',
+        'Crédito Aprovado'              => 'Cliente',
+        'Escrituras Agendada'           => 'Banco',
+        'Escriturado'                   => null,
+        'Cancelado'                     => null,
+        'Descontinuado'                 => null,
+        'Recusado RGPD'                 => null,
+    ];
+
+    public static function pendingSideForStage(?string $stage): ?string
+    {
+        return self::STAGE_TO_PENDING_SIDE[$stage] ?? null;
+    }
+
+    /**
+     * Keep pending_side in sync with stage. Whenever the stage column changes
+     * (via service, controller or any other path), the side flips automatically
+     * to whoever owns the next action — without anyone having to click on the
+     * cartão "De que lado estão as pendências?". Terminal stages leave the
+     * existing pending_side untouched.
+     */
+    protected static function booted(): void
+    {
+        static::saving(function (Proposal $proposal) {
+            if ($proposal->isDirty('stage')) {
+                $side = self::pendingSideForStage($proposal->stage);
+                if ($side !== null) {
+                    $proposal->pending_side = $side;
+                }
+            }
+        });
+    }
+
     public function businessSector()
     {
         return $this->belongsTo(BusinessSector::class);

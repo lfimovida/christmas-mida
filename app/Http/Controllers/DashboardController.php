@@ -1761,7 +1761,7 @@ class DashboardController extends Controller
 
         // Count by stage to match processos workflow
         $pendingDeedCount = (clone $baseQuery)->where('stage', 'Escrituras Agendada')->count();
-        $pendingValidationCount = (clone $baseQuery)->where('stage', 'Documentos Submetidos')->count();
+        $pendingValidationCount = (clone $baseQuery)->where('stage', 'Documentos em validação')->count();
         $pendingAcceptanceCount = (clone $baseQuery)->where('stage', 'Crédito Aprovado')->count();
         $deededCount = (clone $baseQuery)->where('stage', 'Escriturado')->count();
         $discontinuedCount = (clone $baseQuery)->where('stage', 'Descontinuado')->count();
@@ -1840,7 +1840,7 @@ class DashboardController extends Controller
             'stages' => [
                 'deeded' => 'Escriturado',
                 'pending_deed' => 'Escrituras Agendada',
-                'pending_validation' => 'Documentos Submetidos',
+                'pending_validation' => 'Documentos em validação',
                 'pending_acceptance' => 'Crédito Aprovado',
                 'discontinued' => 'Descontinuado',
                 'refused' => 'Cancelado',

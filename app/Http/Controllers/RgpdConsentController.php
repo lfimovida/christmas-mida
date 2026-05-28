@@ -7,6 +7,7 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Services\EmailNotificationService;
 use App\Services\FundingDocumentRequestService;
+use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -19,10 +20,21 @@ class RgpdConsentController extends Controller
     {
         $consent = ProposalRgpdConsent::with('accountHolder')->where('token', $token)->firstOrFail();
 
+        // Already-funded proposals can't be retired under RGPD because legal
+        // retention duties (AML 7y, fiscal 10y) take precedence over Art. 17.
+        // Surface that as its own state so the page renders a clear message
+        // instead of an inviting "Retirar" button that would 4xx anyway.
+        $isBlockedByFunding = $consent->isSigned()
+            && $consent->proposal
+            && $consent->proposal->funding()->exists();
+
+        // isRejected() takes precedence over isSigned() because a retired
+        // consent still has signed_at set (we only stamp rejected_at on top).
         $state = match (true) {
-            $consent->isSigned() => 'accepted',
-            $consent->isRejected() => 'expired',
-            default => 'pending',
+            $isBlockedByFunding     => 'withdrawal_blocked',
+            $consent->isRejected()  => 'expired',
+            $consent->isSigned()    => 'accepted',
+            default                 => 'pending',
         };
 
         $holder = $consent->accountHolder;
@@ -116,6 +128,7 @@ class RgpdConsentController extends Controller
                         // holders still need to sign, we say so; if it was the
                         // last signature, we hint the docs request is coming.
                         'remaining_signatures'  => $pendingCount,
+                        'rgpd_withdraw_url'     => route('public.rgpd.show', ['token' => $consent->token]),
                     ],
                     $proposal,
                     $consent->client_email
@@ -162,6 +175,29 @@ class RgpdConsentController extends Controller
     public function reject(Request $request, string $token)
     {
         $consent = ProposalRgpdConsent::where('token', $token)->firstOrFail();
+
+        // Post-acceptance withdrawal: defer to the dedicated service which
+        // handles document purge + PII anonymisation + staff notifications.
+        // Pre-acceptance refusal keeps the original (lighter) path below.
+        if ($consent->isSigned()) {
+            $validated = $request->validate([
+                'nif' => ['required', 'string'],
+            ], [
+                'nif.required' => 'Indica o NIF do titular para confirmares a retirada.',
+            ]);
+
+            $result = RgpdConsentWithdrawalService::withdraw($consent, $validated['nif'], $request);
+
+            return match ($result) {
+                RgpdConsentWithdrawalService::RESULT_OK,
+                RgpdConsentWithdrawalService::RESULT_ALREADY_WITHDRAWN =>
+                    redirect()->route('public.rgpd.show', ['token' => $consent->token]),
+                RgpdConsentWithdrawalService::RESULT_NIF_MISMATCH =>
+                    back()->withErrors(['nif' => 'NIF não confere com o titular deste consentimento.']),
+                RgpdConsentWithdrawalService::RESULT_BLOCKED_FUNDING =>
+                    back()->withErrors(['rgpd_withdraw' => 'Este processo já foi escriturado. Por obrigações legais (anti-branqueamento 7 anos, contabilidade 10 anos) não é possível apagar os dados. Contacta o consultor para outras questões.']),
+            };
+        }
 
         if ($consent->isPending()) {
             $rejectedStatusId = ProposalStatus::where('slug', 'funding-rgpd-rejected')->value('id');

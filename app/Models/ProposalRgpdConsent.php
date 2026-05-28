@@ -39,6 +39,39 @@ class ProposalRgpdConsent extends Model
         return $token;
     }
 
+    /**
+     * Public URL the client should follow to retire (or revisit) their RGPD
+     * consent. We resolve it from the first holder's active (non-superseded)
+     * consent — that's the canonical entry point the client received in the
+     * original signing email. Returns null for legacy proposals that never
+     * went through the consent flow, so callers can skip injection silently.
+     */
+    public static function withdrawUrlForProposal(?\App\Models\Proposal $proposal): ?string
+    {
+        if (!$proposal) {
+            return null;
+        }
+
+        $consent = self::where('proposal_id', $proposal->id)
+            ->whereNull('superseded_at')
+            ->whereHas('accountHolder', fn ($q) => $q->where('first_holder', true))
+            ->latest('id')
+            ->first();
+
+        if (!$consent) {
+            // Fall back to any active consent on the proposal — covers older
+            // proposals where first_holder wasn't flagged.
+            $consent = self::where('proposal_id', $proposal->id)
+                ->whereNull('superseded_at')
+                ->latest('id')
+                ->first();
+        }
+
+        return $consent
+            ? route('public.rgpd.show', ['token' => $consent->token])
+            : null;
+    }
+
     public function proposal()
     {
         return $this->belongsTo(Proposal::class);
@@ -138,14 +171,16 @@ class ProposalRgpdConsent extends Model
                 continue;
             }
 
+            $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
             $emailSent = \App\Services\EmailNotificationService::send(
                 'rgpd_consent_request',
                 [
-                    'client_name'     => $consent->client_name,
-                    'consultant_name' => $proposal->creator?->name,
-                    'financing_type'  => $details?->financing_type,
-                    'signing_url'     => route('public.rgpd.show', ['token' => $consent->token]),
-                    'proposal_id'     => $proposal->id,
+                    'client_name'        => $consent->client_name,
+                    'consultant_name'    => $proposal->creator?->name,
+                    'financing_type'     => $details?->financing_type,
+                    'signing_url'        => $signingUrl,
+                    'rgpd_withdraw_url'  => $signingUrl,
+                    'proposal_id'        => $proposal->id,
                 ],
                 $proposal,
                 $consent->client_email

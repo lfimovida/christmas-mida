@@ -295,77 +295,63 @@ function ResponsibleCard({ responsible, isAlsoSubmitter = false, emissionDate })
 }
 
 // Pending Side Card Component
-function PendingSideCard({ pendingSide, onSideChange, proposalId, canEdit = true }) {
+// Now driven automatically by the stage (Proposal::STAGE_TO_PENDING_SIDE on the
+// backend). The cartão is read-only — the side reflects whoever owns the next
+// action and updates whenever the stage moves. Manual click handlers were
+// removed by design. GC/C are abbreviations that surface on chips but the full
+// names appear in the active label, the chip tooltips and a small legend, so
+// someone new to the platform doesn't have to guess.
+function PendingSideCard({ pendingSide }) {
     const allSides = [
-        { id: "Cliente", label: "Cliente", icon: PersonIcon },
-        { id: "GC", label: "GC", icon: PersonIcon },
-        { id: "Banco", label: "Banco", icon: PersonIcon },
-        { id: "C", label: "C", icon: PersonIcon },
+        { id: "Cliente", label: "Cliente", fullLabel: "Cliente",            icon: PersonIcon },
+        { id: "GC",      label: "GC",      fullLabel: "Gestão de Crédito",  icon: PersonIcon },
+        { id: "Banco",   label: "Banco",   fullLabel: "Banco",              icon: PersonIcon },
+        { id: "C",       label: "C",       fullLabel: "Consultor",          icon: PersonIcon },
     ];
 
     const activeSide = allSides.find(s => s.id === pendingSide) || allSides[0];
     const otherSides = allSides.filter(s => s.id !== pendingSide);
 
-    const handleSideClick = async (newSide) => {
-        if (newSide === pendingSide || !proposalId || !canEdit) return;
-
-        try {
-            await router.patch(route('process.update-pending-side', { id: proposalId }), {
-                pending_side: newSide
-            }, {
-                preserveScroll: true,
-                preserveState: false,
-                onSuccess: () => {
-                    onSideChange(newSide);
-                    handleToast({ message: 'Pendência atualizada', type: 'success' });
-                },
-                onError: (errors) => {
-                    handleToast({
-                        message: 'Não foi possível atualizar a pendência',
-                        description: Object.values(errors)[0] || 'Tente novamente.',
-                        type: 'error',
-                    });
-                },
-            });
-        } catch (error) {
-            handleToast({
-                message: 'Não foi possível atualizar a pendência',
-                description: 'Ocorreu um erro inesperado. Tente novamente.',
-                type: 'error',
-            });
-        }
-    };
-
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
+            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-2">
                 De que lado estão as pendências?
             </h3>
+            <p className="text-gray-500 text-xs sm:text-sm mb-4">
+                Atualizado automaticamente conforme a etapa do processo.
+            </p>
             <div className="flex flex-col items-center flex-1">
                 {/* Active side on top */}
                 <div
-                    className={`bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4 ${canEdit ? 'cursor-pointer hover:scale-105' : 'cursor-not-allowed opacity-50'} transition-transform`}
-                    onClick={() => canEdit && handleSideClick(activeSide.id)}
+                    className="bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4"
+                    title="Atualizado automaticamente conforme a etapa do processo"
                 >
                     <PersonIcon className="w-12 h-12 sm:w-16 sm:h-16 text-black" />
                 </div>
-                <p className="text-black font-medium text-base sm:text-lg mb-6">{activeSide.label}</p>
+                <p className="text-black font-medium text-base sm:text-lg mb-6">{activeSide.fullLabel}</p>
 
-                {/* Other sides on bottom */}
+                {/* Other sides on bottom — read-only indicators */}
                 <div className="flex gap-3 sm:gap-4">
                     {otherSides.map((side) => (
                         <div
                             key={side.id}
-                            className={`flex flex-col items-center ${canEdit ? 'cursor-pointer' : 'cursor-not-allowed opacity-50'}`}
-                            onClick={() => canEdit && handleSideClick(side.id)}
+                            className="flex flex-col items-center opacity-50"
+                            title={side.fullLabel}
                         >
-                            <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center hover:bg-accent/80 transition-colors">
+                            <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center">
                                 <side.icon className="w-6 h-6 text-black" />
                             </div>
                             <span className="mt-2 text-xs sm:text-sm text-black">{side.label}</span>
                         </div>
                     ))}
                 </div>
+
+                {/* Legend so new gestores don't have to hover to decode GC / C. */}
+                <p className="mt-6 text-[11px] sm:text-xs text-gray-500 text-center leading-relaxed">
+                    <span className="font-semibold text-gray-700">GC</span> = Gestão de Crédito
+                    {' · '}
+                    <span className="font-semibold text-gray-700">C</span> = Consultor
+                </p>
             </div>
         </div>
     );
@@ -387,7 +373,8 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
         "RGPD enviado",
         "RGPD Submetido",
         "Documentos requisitados",
-        "Documentos Submetidos",
+        "Documentos em validação",
+        "Documentos Aprovados",
         "Simulação banco",
         "Simulação de Bancos Enviada",
         "Banco Selecionado",
@@ -405,14 +392,17 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
     //     when all holders accept RGPD (it also generates the upload token and
     //     emails the client). Setting it manually leaves the workflow silently
     //     broken — no token, no email.
-    //   - "Documentos Submetidos" is set by FundingDocumentRequestService::markSubmittedIfComplete
-    //     when every required doc has been uploaded. Setting it manually fakes
-    //     a state the documents table doesn't actually reflect.
+    //   - "Documentos em validação" is set by FundingDocumentRequestService::submitForReview
+    //     when the client finishes the public upload flow. Moves to
+    //     "Documentos Aprovados" on staff approval.
+    //   - "Documentos Aprovados" is set by FundingDocumentRequestService::approve
+    //     when the gestor de crédito approves the submitted documentation.
     // We surface them in the list (so the consultor sees the current state when
     // the proposta IS in one of them), but disable selection and explain why.
     const autoManagedStages = {
         "Documentos requisitados": "Definido automaticamente quando todos os titulares aceitam o RGPD. Não pode ser setado manualmente.",
-        "Documentos Submetidos": "Definido automaticamente quando o cliente termina o upload de documentos. Não pode ser setado manualmente.",
+        "Documentos em validação": "Definido automaticamente quando o cliente termina a submissão dos documentos. Move-se quando o gestor de crédito aprova ou rejeita.",
+        "Documentos Aprovados": "Definido automaticamente quando o gestor de crédito aprova a documentação submetida pelo cliente.",
     };
 
     return (
@@ -2082,8 +2072,9 @@ import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import AssignmentCard from "@/Components/AssignmentCard";
 
 export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, isCoordinator = false, assignableUsers = [] }) {
-    // Use real data from backend
-    const [pendingSide, setPendingSide] = useState(proposal?.pending_side || "Cliente");
+    // Use real data from backend. pending_side is read-only here — the backend
+    // auto-syncs it from the stage (Proposal::STAGE_TO_PENDING_SIDE).
+    const pendingSide = proposal?.pending_side || "Cliente";
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
@@ -2483,7 +2474,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             {
                 preserveScroll: true,
                 // Force a fresh fetch of proposal + side menu so the new
-                // stage (Documentos Submetidos), approved_at timestamp and
+                // stage (Documentos Aprovados), approved_at timestamp and
                 // updated counts render without a manual refresh.
                 preserveState: false,
                 onFinish: () => setDocsApproving(false),
@@ -2868,9 +2859,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <div className="w-full lg:w-[30%] flex">
                                         <PendingSideCard
                                             pendingSide={pendingSide}
-                                            onSideChange={setPendingSide}
-                                            proposalId={proposal?.id}
-                                            canEdit={effectivePermissions.canEditPendingSide}
                                         />
                                     </div>
                                     <div className="w-full lg:w-[70%] flex">

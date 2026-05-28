@@ -63,7 +63,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'key' => 'new_funding_proposal',
                 'name' => 'Nova Proposta de Financiamento',
                 'description' => 'Quando uma proposta de financiamento é criada (pública ou interna)',
-                'category' => 'proposals',
+                'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
@@ -121,7 +121,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'key' => 'rgpd_consent_request',
                 'name' => 'Pedido de Consentimento RGPD ao Cliente',
                 'description' => 'Email enviado ao cliente com link para aceitar o RGPD após emissão de proposta de financiamento.',
-                'category' => 'proposals',
+                'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
@@ -135,7 +135,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'key' => 'rgpd_consent_rejected',
                 'name' => 'Proposta Recusada (RGPD não aceite)',
                 'description' => 'Email enviado ao cliente quando 7 dias passam sem aceitação do RGPD.',
-                'category' => 'proposals',
+                'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
@@ -147,9 +147,9 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'rgpd_consent_expired',
-                'name' => 'Consentimento RGPD Expirado (Notificação ao Consultor e Gestora de Crédito)',
-                'description' => 'Notificação enviada ao consultor que emitiu a proposta e à Gestora de Crédito quando o consentimento RGPD expira sem aceitação.',
-                'category' => 'proposals',
+                'name' => 'Consentimento RGPD Expirado',
+                'description' => 'Dispara quando o consentimento RGPD expira sem aceitação (após 7 dias sem resposta do cliente).',
+                'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
@@ -163,7 +163,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'key' => 'rgpd_consent_confirmed',
                 'name' => 'Confirmação de Consentimento RGPD ao Cliente',
                 'description' => 'Email enviado ao cliente como prova/recibo de que o consentimento RGPD foi registado com sucesso. Disparado individualmente por titular.',
-                'category' => 'proposals',
+                'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
@@ -177,7 +177,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'key' => 'funding_documents_request',
                 'name' => 'Pedido de Documentos ao Cliente (Pós-RGPD)',
                 'description' => 'Email automático ao 1º titular com link para a página pública de upload dos documentos necessários à análise de crédito.',
-                'category' => 'proposals',
+                'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
@@ -190,8 +190,8 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'funding_documents_submitted',
                 'name' => 'Cliente Submeteu Documentos para Validação (Notificação ao Staff)',
-                'description' => 'Notificação aos CreditManager + CEO + criador quando o cliente clica "Submeter documentos" e a documentação fica a aguardar validação manual.',
-                'category' => 'proposals',
+                'description' => 'Dispara quando o cliente clica "Submeter documentos" e a documentação fica a aguardar validação manual.',
+                'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
@@ -205,7 +205,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'key' => 'funding_documents_rejected',
                 'name' => 'Documentação Rejeitada (Notificação ao Cliente)',
                 'description' => 'Email ao cliente quando a equipa de crédito rejeita a documentação submetida. Inclui a nota explicativa para o cliente saber o que corrigir.',
-                'category' => 'proposals',
+                'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
@@ -216,10 +216,24 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'funding_documents_rejected_consultant',
+                'name' => 'Documentação Devolvida (Notificação ao Consultor)',
+                'description' => 'Email ao consultor responsável quando a equipa de crédito devolve a documentação submetida pelo seu cliente. Cópia interna do aviso enviado ao cliente, com link para o detalhe do processo.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
                 'key' => 'funding_documents_approved',
                 'name' => 'Documentação Validada (Notificação ao Cliente)',
                 'description' => 'Email ao cliente quando a equipa de crédito aprova a documentação submetida, fechando o ciclo de validação positivamente.',
-                'category' => 'proposals',
+                'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
@@ -511,7 +525,7 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'post_training_followup_form_submitted',
                 'name' => 'Formulário de Acompanhamento Pós-Formação Submetido',
-                'description' => 'Notificação enviada ao diretor quando um formulário de acompanhamento pós-formação é submetido.',
+                'description' => 'Dispara quando um formando submete o formulário de acompanhamento pós-formação.',
                 'category' => 'academy',
                 'is_active' => true,
                 'default_setting' => [

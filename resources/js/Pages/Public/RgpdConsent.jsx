@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 
@@ -8,6 +9,11 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
         nif: clientData?.nif || "",
         phone: clientData?.phone || "",
     });
+
+    // Modal-only form for the post-acceptance withdrawal flow. NIF acts as a
+    // confirmation factor to mitigate token-via-email leak vectors.
+    const withdrawForm = useForm({ nif: "" });
+    const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
 
     const submit = (e) => {
         e.preventDefault();
@@ -21,6 +27,14 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
         );
         if (!ok) return;
         post(route("public.rgpd.reject", { token }));
+    };
+
+    const submitWithdrawal = (e) => {
+        e.preventDefault();
+        withdrawForm.post(route("public.rgpd.reject", { token }), {
+            preserveScroll: true,
+            onSuccess: () => setWithdrawModalOpen(false),
+        });
     };
 
     const formatDate = (iso) => {
@@ -207,13 +221,21 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 </dl>
                             </div>
 
-                            {/* Retirada do consentimento (RGPD Art. 7.3) — texto fino, como no design */}
-                            <p className="mx-auto mt-6 max-w-xl text-xs leading-relaxed text-neutral-500">
-                                Podes{" "}
-                                <strong className="font-bold text-[#E2A90C]">retirar o teu consentimento</strong>{" "}
-                                a qualquer momento a partir deste link, através do email de confirmação
-                                ou contactando o consultor responsável pelo teu processo.
-                            </p>
+                            {/* Retirada do consentimento (RGPD Art. 7.3) */}
+                            <div className="mx-auto mt-7 max-w-xl text-center">
+                                <p className="text-xs leading-relaxed text-neutral-500">
+                                    Já não pretendes que tratemos os teus dados? Podes retirar
+                                    o teu consentimento. Esta ação é irreversível e cancela o
+                                    processo de financiamento.
+                                </p>
+                                <button
+                                    type="button"
+                                    onClick={() => setWithdrawModalOpen(true)}
+                                    className="mt-4 inline-block rounded-full border border-[#E2A90C] px-6 py-2 text-sm font-bold text-[#E2A90C] hover:bg-[#E2A90C] hover:text-black transition-colors"
+                                >
+                                    Retirar consentimento
+                                </button>
+                            </div>
 
                             {signedAt && (
                                 <p className="mt-10 text-sm text-neutral-400">
@@ -244,7 +266,86 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                             )}
                         </>
                     )}
+
+                    {state === "withdrawal_blocked" && (
+                        <>
+                            <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">
+                                Retirada de consentimento indisponível
+                            </h1>
+                            <p className="mx-auto mb-4 max-w-lg leading-relaxed text-neutral-700">
+                                Este processo já foi escriturado. Por obrigações legais — em
+                                particular as regras anti-branqueamento de capitais (7 anos) e
+                                a retenção fiscal/contabilística (10 anos) — não nos é possível
+                                apagar os dados deste processo, mesmo a teu pedido.
+                            </p>
+                            <p className="mx-auto max-w-lg leading-relaxed text-neutral-700">
+                                Para outras questões relacionadas com os teus dados, contacta o
+                                consultor responsável pelo teu processo.
+                            </p>
+                        </>
+                    )}
                 </div>
+
+            {/* Modal de retirada — só aparece em state='accepted' depois de clicar no botão */}
+            {withdrawModalOpen && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+                    onClick={() => !withdrawForm.processing && setWithdrawModalOpen(false)}
+                >
+                    <div
+                        className="w-full max-w-md rounded-2xl bg-white p-6 shadow-xl sm:p-8"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <h3 className="mb-2 text-lg font-black text-black">
+                            Retirar consentimento RGPD
+                        </h3>
+                        <p className="mb-4 text-sm leading-relaxed text-neutral-700">
+                            Esta ação é <strong>irreversível</strong>. Ao retirar o consentimento, o
+                            processo de financiamento será cancelado e os teus dados pessoais e
+                            documentos serão apagados ou anonimizados conforme o RGPD Art. 17.
+                        </p>
+                        <p className="mb-4 text-xs leading-relaxed text-neutral-500">
+                            Para confirmares que és tu, indica o teu NIF (o mesmo que registaste no consentimento).
+                        </p>
+                        <form onSubmit={submitWithdrawal}>
+                            <input
+                                type="text"
+                                inputMode="numeric"
+                                maxLength={9}
+                                placeholder="NIF (9 dígitos)"
+                                value={withdrawForm.data.nif}
+                                onChange={(e) => withdrawForm.setData("nif", e.target.value.replace(/\D/g, ""))}
+                                className="w-full rounded-full bg-[#E6E6E6] px-6 py-3 text-center text-sm text-black placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-[#E2A90C]"
+                                required
+                                autoFocus
+                            />
+                            {withdrawForm.errors.nif && (
+                                <p className="mt-2 text-center text-xs text-red-600">{withdrawForm.errors.nif}</p>
+                            )}
+                            {withdrawForm.errors.rgpd_withdraw && (
+                                <p className="mt-2 text-center text-xs text-red-600">{withdrawForm.errors.rgpd_withdraw}</p>
+                            )}
+                            <div className="mt-5 flex flex-col gap-2 sm:flex-row sm:justify-end">
+                                <button
+                                    type="button"
+                                    onClick={() => setWithdrawModalOpen(false)}
+                                    disabled={withdrawForm.processing}
+                                    className="rounded-full border border-neutral-300 px-5 py-2 text-sm font-semibold text-neutral-700 hover:bg-neutral-50 disabled:opacity-50"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={withdrawForm.processing || withdrawForm.data.nif.length !== 9}
+                                    className="rounded-full bg-red-600 px-5 py-2 text-sm font-bold text-white hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-50"
+                                >
+                                    {withdrawForm.processing ? "A retirar…" : "Confirmar retirada"}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

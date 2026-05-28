@@ -53,7 +53,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             'rgpd_consent_expired': 'Consentimento RGPD Expirado',
             'rgpd_consent_confirmed': 'Consentimento RGPD Aceite',
             'rgpd_consent_rejected': 'Consentimento RGPD Recusado',
-            'funding_documents_submitted': 'Documentos Submetidos',
+            'funding_documents_submitted': 'Documentos em validação',
             'funding_documents_approved': 'Documentos Aprovados',
             'funding_documents_rejected': 'Documentos Devolvidos',
         };

@@ -50,7 +50,8 @@ class ProcessManagementController extends Controller
      */
     private const AUTO_MANAGED_STAGES = [
         'Documentos requisitados'  => 'Este estado é definido automaticamente quando todos os titulares aceitam o RGPD. Para o atingir, garante que o pedido RGPD foi enviado e aceite por todos os titulares.',
-        'Documentos Submetidos'    => 'Este estado é definido automaticamente quando o cliente termina o upload de documentos. Não pode ser setado manualmente.',
+        'Documentos em validação'  => 'Este estado é definido automaticamente quando o cliente termina a submissão dos documentos. Move-se quando o gestor de crédito aprova ou rejeita.',
+        'Documentos Aprovados'     => 'Este estado é definido automaticamente quando o gestor de crédito aprova a documentação submetida pelo cliente.',
     ];
 
     private function rejectIfAutoManagedTarget(Proposal $proposal, string $newStage): void
@@ -71,9 +72,9 @@ class ProcessManagementController extends Controller
      * documentation-submitted milestone. Going to "Escriturado" before that
      * would skip the docs flow entirely (no audit, no actual documents on
      * file). The check is stage-based so it works for both new-flow proposals
-     * (which transition through "Documentos Submetidos" automatically) and
-     * legacy proposals (which typically rest at later stages by the time the
-     * gestor tries to escriturate them).
+     * (which transition through "Documentos em validação" and "Documentos
+     * Aprovados" automatically) and legacy proposals (which typically rest at
+     * later stages by the time the gestor tries to escriturate them).
      */
     private const STAGES_BEFORE_DOCS_SUBMITTED = [
         'Novo',
@@ -93,7 +94,7 @@ class ProcessManagementController extends Controller
         if (in_array($proposal->stage, self::STAGES_BEFORE_DOCS_SUBMITTED, true)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'Não é possível escriturar enquanto o cliente não submeter a documentação. '
-                    . 'Avança o processo até "Documentos Submetidos" e tenta novamente.',
+                    . 'Avança o processo até "Documentos Aprovados" e tenta novamente.',
             ]);
         }
     }
@@ -332,14 +333,16 @@ class ProcessManagementController extends Controller
             ]);
         }
 
+        $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
         $ok = \App\Services\EmailNotificationService::send(
             'rgpd_consent_request',
             [
-                'client_name'     => $consent->client_name,
-                'consultant_name' => $proposal->creator?->name,
-                'financing_type'  => $proposal->proposalDetails?->financing_type,
-                'signing_url'     => route('public.rgpd.show', ['token' => $consent->token]),
-                'proposal_id'     => $proposal->id,
+                'client_name'        => $consent->client_name,
+                'consultant_name'    => $proposal->creator?->name,
+                'financing_type'     => $proposal->proposalDetails?->financing_type,
+                'signing_url'        => $signingUrl,
+                'rgpd_withdraw_url'  => $signingUrl,
+                'proposal_id'        => $proposal->id,
             ],
             $proposal,
             $consent->client_email
@@ -420,14 +423,16 @@ class ProcessManagementController extends Controller
             ]);
         }
 
+        $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
         $ok = \App\Services\EmailNotificationService::send(
             'rgpd_consent_request',
             [
-                'client_name'     => $consent->client_name,
-                'consultant_name' => $proposal->creator?->name,
-                'financing_type'  => $proposal->proposalDetails?->financing_type,
-                'signing_url'     => route('public.rgpd.show', ['token' => $consent->token]),
-                'proposal_id'     => $proposal->id,
+                'client_name'        => $consent->client_name,
+                'consultant_name'    => $proposal->creator?->name,
+                'financing_type'     => $proposal->proposalDetails?->financing_type,
+                'signing_url'        => $signingUrl,
+                'rgpd_withdraw_url'  => $signingUrl,
+                'proposal_id'        => $proposal->id,
             ],
             $proposal,
             $consent->client_email
@@ -610,7 +615,8 @@ class ProcessManagementController extends Controller
             'RGPD enviado',
             'RGPD Submetido',
             'Documentos requisitados',
-            'Documentos Submetidos',
+            'Documentos em validação',
+            'Documentos Aprovados',
             'Simulação banco',
             'Simulação de Bancos Enviada',
             'Banco Selecionado',
@@ -789,7 +795,8 @@ class ProcessManagementController extends Controller
             'RGPD enviado',
             'RGPD Submetido',
             'Documentos requisitados',
-            'Documentos Submetidos',
+            'Documentos em validação',
+            'Documentos Aprovados',
             'Simulação banco',
             'Simulação de Bancos Enviada',
             'Banco Selecionado',
@@ -1766,7 +1773,8 @@ class ProcessManagementController extends Controller
             'RGPD enviado',
             'RGPD Submetido',
             'Documentos requisitados',
-            'Documentos Submetidos',
+            'Documentos em validação',
+            'Documentos Aprovados',
             'Simulação banco',
             'Simulação de Bancos Enviada',
             'Banco Selecionado',
@@ -1867,7 +1875,8 @@ class ProcessManagementController extends Controller
             'RGPD enviado',
             'RGPD Submetido',
             'Documentos requisitados',
-            'Documentos Submetidos',
+            'Documentos em validação',
+            'Documentos Aprovados',
             'Simulação banco',
             'Simulação de Bancos Enviada',
             'Banco Selecionado',
