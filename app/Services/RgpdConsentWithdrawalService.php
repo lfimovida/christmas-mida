@@ -24,8 +24,8 @@ use Throwable;
  */
 class RgpdConsentWithdrawalService
 {
-    public const PURGED_PLACEHOLDER       = '[expurgado]';
-    public const PURGED_DESCRIPTION_NOTE  = '[descrição expurgada — cliente retirou consentimento RGPD]';
+    public const PURGED_PLACEHOLDER       = 'Removido';
+    public const PURGED_DESCRIPTION_NOTE  = 'Descrição removida — cliente retirou consentimento RGPD.';
     public const RESULT_OK                = 'ok';
     public const RESULT_BLOCKED_FUNDING   = 'blocked_funding';
     public const RESULT_NIF_MISMATCH      = 'nif_mismatch';
@@ -129,7 +129,7 @@ class RgpdConsentWithdrawalService
         AccountHolder::where('funding_proposal_id', $proposal->proposalDetails->id)
             ->each(function ($holder) {
                 $holder->name         = self::PURGED_PLACEHOLDER;
-                $holder->email        = self::PURGED_PLACEHOLDER . '@expurgado.local';
+                $holder->email        = 'removido@removido.local';
                 $holder->phone_number = self::PURGED_PLACEHOLDER;
                 $holder->nif          = null;
                 $holder->birth_date   = null;
@@ -244,7 +244,7 @@ class RgpdConsentWithdrawalService
             'proposal_id'        => $proposal->id,
             'proposal_status_id' => $statusId,
             'user_id'            => $consent->consultant_id,
-            'description'        => 'Cliente retirou consentimento RGPD. Dados pessoais e documentos expurgados conforme RGPD Art. 17.',
+            'description'        => 'Cliente retirou consentimento RGPD. Dados pessoais e documentos removidos conforme RGPD Art. 17.',
         ]);
     }
 

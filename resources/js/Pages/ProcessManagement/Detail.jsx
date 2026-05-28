@@ -570,6 +570,27 @@ function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUpload
     const displayTitle = document.label || document.name;
     const displaySubtitle = document.name.split('.').pop().toUpperCase();
 
+    // Purged after an RGPD withdrawal — the actual file no longer exists on
+    // disk. Show a disabled tile instead of an inviting card that would 404.
+    if (document.purged) {
+        return (
+            <div
+                className="flex flex-col items-center gap-2 flex-shrink-0 w-28 sm:w-36 relative opacity-60"
+                title="Documento removido após retirada de consentimento RGPD"
+            >
+                <div className="relative rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center bg-gray-100 border border-dashed border-gray-300">
+                    <span className="text-2xl">🗑️</span>
+                </div>
+                <div className="text-center w-full">
+                    <p className="text-xs sm:text-sm text-gray-600 font-medium leading-tight italic">
+                        Documento removido
+                    </p>
+                    <p className="text-[10px] text-gray-400">RGPD</p>
+                </div>
+            </div>
+        );
+    }
+
     return (
         <div className="flex flex-col items-center gap-2 flex-shrink-0 w-28 sm:w-36 relative group">
             <a
@@ -691,7 +712,21 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
             <>
                     {hasFiles && (
                         <div className="flex flex-col gap-1 mb-2">
-                            {row.files.map((f) => (
+                            {row.files.map((f) => f.purged ? (
+                                // Document was purged after RGPD withdrawal — file no longer
+                                // exists on disk; show a disabled marker instead of an invite
+                                // to view/download something the server can't serve.
+                                <div
+                                    key={f.id}
+                                    className="flex items-center justify-between gap-2 bg-gray-100 border border-gray-200 rounded px-2 py-1 text-gray-500"
+                                    title="Documento removido após retirada de consentimento RGPD"
+                                >
+                                    <span className="flex items-center gap-1.5 min-w-0 text-xs italic">
+                                        <span className="flex-shrink-0">🗑️</span>
+                                        <span className="truncate">Documento removido (RGPD)</span>
+                                    </span>
+                                </div>
+                            ) : (
                                 <div key={f.id} className="flex items-center justify-between gap-2 bg-green-50 border border-green-200 rounded px-2 py-1">
                                     <a
                                         href={route('documents.view', f.id)}
@@ -2126,9 +2161,26 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const rejectedHolderLabel = rejectedHolderConsent
         ? `${rejectedHolderConsent.is_first_holder ? '1º' : '2º'} titular (${rejectedHolderConsent.holder_name})`
         : 'O cliente';
-    const rgpdRejectionReason = (rejectedHolderConsent?.rejected_explicit ?? rgpdConsent?.rejected_explicit)
-        ? `${rejectedHolderLabel} recusou explicitamente o consentimento RGPD`
-        : `${rejectedHolderLabel} não confirmou o consentimento RGPD dentro do prazo de 7 dias`;
+    // Three distinct paths land in "Recusado RGPD" — backend tells us which
+    // one so the banner doesn't fall back to the wrong copy (specifically the
+    // "7 days timeout" line, which is misleading when the client actually
+    // withdrew after signing).
+    const rgpdRejectionKind = proposal?.rgpdRejectionKind;
+    const rgpdRejectionReason = (() => {
+        switch (rgpdRejectionKind) {
+            case 'withdrawn_post_acceptance':
+                return `${rejectedHolderLabel} aceitou o RGPD e depois retirou o consentimento`;
+            case 'rejected_pre_acceptance':
+                return `${rejectedHolderLabel} recusou o consentimento RGPD antes de aceitar`;
+            case 'expired_timeout':
+                return `${rejectedHolderLabel} não confirmou o consentimento RGPD dentro do prazo de 7 dias`;
+            default:
+                // Fallback for legacy data without the new flag.
+                return (rejectedHolderConsent?.rejected_explicit ?? rgpdConsent?.rejected_explicit)
+                    ? `${rejectedHolderLabel} recusou o consentimento RGPD`
+                    : `${rejectedHolderLabel} não confirmou o consentimento RGPD dentro do prazo de 7 dias`;
+        }
+    })();
 
     // Helper to look up the per-holder consent by holder id.
     const getRgpdConsentForHolder = (holderId) =>

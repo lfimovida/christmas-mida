@@ -171,6 +171,14 @@ export default function CCDocumentDisplay({
                             <div className="flex items-center gap-1 text-xs text-gray-500 px-2 py-1">
                                 <span>Documento de Treino</span>
                             </div>
+                        ) : doc.purged ? (
+                            <div
+                                className="flex items-center gap-1 text-xs text-gray-500 italic px-2 py-1"
+                                title="Documento removido após retirada de consentimento RGPD"
+                            >
+                                <span>🗑️</span>
+                                <span>Documento removido (RGPD)</span>
+                            </div>
                         ) : (
                             <>
                                 <a
@@ -192,7 +200,7 @@ export default function CCDocumentDisplay({
                                 </a>
                             </>
                         )}
-                        {canDelete && (
+                        {canDelete && !doc.purged && (
                             <button
                                 onClick={() => setDeleteTarget({ id: doc.id, label })}
                                 disabled={isDeleting[doc.id]}

@@ -173,10 +173,10 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                             </p>
 
                             <p className="mx-auto mt-3 max-w-xl text-xs leading-relaxed text-neutral-500">
-                                Poderás{" "}
+                                Depois de autorizares, podes{" "}
                                 <strong className="font-bold text-[#E2A90C]">retirar o teu consentimento</strong>{" "}
-                                através do email de confirmação ou contactando o consultor responsável
-                                pelo teu processo.
+                                quando quiseres. Em todos os emails que enviarmos vais ter um link para isso,
+                                ou podes contactar o consultor responsável.
                             </p>
 
                             <button

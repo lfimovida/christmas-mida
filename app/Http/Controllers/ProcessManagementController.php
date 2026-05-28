@@ -1298,7 +1298,12 @@ class ProcessManagementController extends Controller
                 // CC slot: include the identity CC (frente/verso) given at creation.
                 if ($req->title === 'Cartão de Cidadão' && $holderId) {
                     foreach (($ccIdentityDocsByHolder->get($holderId) ?? collect()) as $idDoc) {
-                        $files[] = ['id' => $idDoc->id, 'name' => $idDoc->name, 'label' => $idDoc->identityLabel()];
+                        $files[] = [
+                            'id'     => $idDoc->id,
+                            'name'   => $idDoc->name,
+                            'label'  => $idDoc->identityLabel(),
+                            'purged' => $idDoc->purged_at !== null,
+                        ];
                     }
                 }
 
@@ -1307,7 +1312,12 @@ class ProcessManagementController extends Controller
                 $count = $docs->count();
                 foreach ($docs as $idx => $d) {
                     $base = $d->fieldLabel() ?: $d->name;
-                    $files[] = ['id' => $d->id, 'name' => $d->name, 'label' => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base];
+                    $files[] = [
+                        'id'     => $d->id,
+                        'name'   => $d->name,
+                        'label'  => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base,
+                        'purged' => $d->purged_at !== null,
+                    ];
                 }
 
                 return [
@@ -1356,6 +1366,7 @@ class ProcessManagementController extends Controller
                                 'name' => $doc->name,
                                 'url' => $doc->url,
                                 'size' => $doc->size,
+                                'purged' => $doc->purged_at !== null,
                             ];
                         })
                         ->toArray();
@@ -1380,6 +1391,7 @@ class ProcessManagementController extends Controller
                                 'document_side' => $doc->document_side,
                                 'identity_document_type' => $doc->identity_document_type,
                                 'label' => $doc->identityLabel(),
+                                'purged' => $doc->purged_at !== null,
                             ];
                         });
 
@@ -1526,6 +1538,32 @@ class ProcessManagementController extends Controller
                     ? 'signed'
                     : ($latestRgpdConsent->rejected_at ? 'rejected' : 'pending'),
             ] : null,
+            // Discriminates between the three ways a proposal can end in
+            // 'Recusado RGPD'. Looks at every consent on the proposal — not
+            // just the latest — because in a two-holder setup only the one
+            // that withdrew has rejected_at set.
+            'rgpdRejectionKind' => (function () use ($proposal) {
+                if ($proposal->stage !== 'Recusado RGPD') {
+                    return null;
+                }
+                $rejected = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                    ->whereNotNull('rejected_at')
+                    ->latest('rejected_at')
+                    ->first();
+                if (!$rejected) {
+                    return null;
+                }
+                // Withdrew after signing → signed_at and rejected_at both set.
+                if ($rejected->signed_at !== null) {
+                    return 'withdrawn_post_acceptance';
+                }
+                // Explicit refusal before signing → rejected_ip is captured.
+                if ($rejected->rejected_ip !== null) {
+                    return 'rejected_pre_acceptance';
+                }
+                // Cron-driven timeout after 7 days.
+                return 'expired_timeout';
+            })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.
             'rgpdConsentsByHolder' => (function () use ($proposal, $isCoordinator) {
