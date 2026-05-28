@@ -161,7 +161,9 @@ class DocumentUploadController extends Controller
         $validated = $request->validate([
             'required_document_id' => 'required|integer|exists:funding_required_documents,id',
             'account_holder_id'    => 'nullable|integer|exists:account_holders,id',
-            'file'                 => 'required|file|mimes:pdf,jpg,jpeg,png|max:10240', // 10MB
+            'file'                 => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB
+        ], [
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
         ]);
 
         $requiredDoc = FundingRequiredDocument::findOrFail($validated['required_document_id']);

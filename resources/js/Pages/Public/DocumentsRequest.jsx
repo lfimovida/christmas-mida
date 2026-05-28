@@ -3,6 +3,10 @@ import { useRef, useState } from "react";
 import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
+import { maybeCompressImage } from "@/lib/compressImage";
+
+const MAX_UPLOAD_BYTES = 16 * 1024 * 1024; // 16MB — matches server max:16384 and PHP upload_max_filesize
+const SIZE_ERROR_MESSAGE = "O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.";
 
 // "Como obter" guidance for documents the client has to fetch from official
 // portals, keyed by the exact required-document title (see the seeder). Add
@@ -44,12 +48,34 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
     const [errorMessage, setErrorMessage] = useState(null);
 
     // A slot can hold several files — upload each selected file in turn.
+    // Images are compressed client-side (large phone photos shrink from ~8MB
+    // to ~1MB JPEG); non-images are size-checked against the same 16MB cap
+    // the server enforces, so the user gets a fast, clear error instead of a
+    // 422 after the bytes are already on the wire.
     const uploadFiles = async (fileList) => {
         const files = Array.from(fileList || []);
         if (!files.length || disabled) return;
         setErrorMessage(null);
         setIsUploading(true);
-        for (const file of files) {
+        for (const original of files) {
+            let file = original;
+
+            if (file.type.startsWith("image/")) {
+                try {
+                    file = await maybeCompressImage(file);
+                } catch (err) {
+                    if (err?.imageTooLarge) {
+                        setErrorMessage(SIZE_ERROR_MESSAGE);
+                        continue;
+                    }
+                    // Other compression errors fall through — maybeCompressImage
+                    // already returns the original file in that case.
+                }
+            } else if (file.size > MAX_UPLOAD_BYTES) {
+                setErrorMessage(SIZE_ERROR_MESSAGE);
+                continue;
+            }
+
             await new Promise((resolve) => {
                 const formData = new FormData();
                 formData.append("required_document_id", requiredDocId);
@@ -303,6 +329,12 @@ export default function DocumentsRequest({
                                 <span className="leading-none">💾</span>
                                 <p>
                                     Os documentos ficam <strong>guardados automaticamente</strong>. Podes fechar e voltar pelo mesmo link, sem perder nada — só clicas em <strong>«Submeter documentos»</strong> quando tiveres tudo.
+                                </p>
+                            </div>
+                            <div className="flex items-start gap-2">
+                                <span className="leading-none">📎</span>
+                                <p>
+                                    Aceitamos <strong>PDF, JPG ou PNG</strong>. Os PDFs têm de ter até <strong>16MB</strong>; as <strong>fotos</strong> (JPG/PNG) são <strong>otimizadas automaticamente</strong>, por isso podes carregá-las direto do telemóvel sem te preocupares com o tamanho.
                                 </p>
                             </div>
                             {hasSecondHolder && (
