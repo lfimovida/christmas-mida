@@ -20,12 +20,12 @@
                 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width: 100%; max-width: 600px; background-color: #FFFFFF; font-family: 'BwModelica', Arial, Helvetica, sans-serif;">
 
                     {{-- ============ CABEÇALHO (gold + logo + nuvens) ============ --}}
-                    {{-- header-email.jpg: artwork flattened over white (no alpha) so the
+                    {{-- email-header.png: artwork flattened over white (no alpha) so the
                          clouds stay white in any client. Rename the file on each art change
                          to bust the webmail/browser image cache. --}}
                     <tr>
                         <td bgcolor="#FFFFFF" style="padding: 0; font-size: 0; line-height: 0;">
-                            <img src="{{ asset('img/email/header-email.jpg') }}" alt="Grupo L&amp;F" width="600" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic;">
+                            <img src="{{ asset('img/email/email-header.png') }}" alt="Grupo L&amp;F" width="600" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic;">
                         </td>
                     </tr>
 
