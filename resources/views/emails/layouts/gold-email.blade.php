@@ -22,7 +22,7 @@
                     {{-- ============ CABEÇALHO (gold + logo + nuvens) ============ --}}
                     <tr>
                         <td style="padding: 0; font-size: 0; line-height: 0;">
-                            <img src="{{ asset('img/email/header.png') }}" alt="Grupo L&amp;F" width="600" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0;">
+                            <img src="{{ asset('img/email/header.png') }}" alt="Grupo L&amp;F" width="600" height="323" style="display: block; width: 600px; max-width: 100%; height: auto; border: 0;">
                         </td>
                     </tr>
 
