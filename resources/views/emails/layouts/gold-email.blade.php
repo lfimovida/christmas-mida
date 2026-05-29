@@ -24,7 +24,7 @@
                          transparency in email = fringes/halos in Outlook and webmail when resizing. --}}
                     <tr>
                         <td bgcolor="#FFFFFF" style="padding: 0; font-size: 0; line-height: 0;">
-                            <img src="{{ asset('img/email/header-banner.png') }}" alt="Grupo L&amp;F" width="600" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic;">
+                            <img src="{{ asset('img/email/header-clouds.png') }}" alt="Grupo L&amp;F" width="600" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic;">
                         </td>
                     </tr>
 
