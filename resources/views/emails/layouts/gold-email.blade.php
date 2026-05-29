@@ -20,9 +20,11 @@
                 <table role="presentation" width="600" cellpadding="0" cellspacing="0" border="0" style="width: 100%; max-width: 600px; background-color: #FFFFFF; font-family: 'BwModelica', Arial, Helvetica, sans-serif;">
 
                     {{-- ============ CABEÇALHO (gold + logo + nuvens) ============ --}}
+                    {{-- header.png is a PNG-24 flattened over white (no alpha channel, on purpose):
+                         transparency in email = fringes/halos in Outlook and webmail when resizing. --}}
                     <tr>
-                        <td style="padding: 0; font-size: 0; line-height: 0;">
-                            <img src="{{ asset('img/email/header.png') }}" alt="Grupo L&amp;F" width="600" height="323" style="display: block; width: 600px; max-width: 100%; height: auto; border: 0;">
+                        <td bgcolor="#FFFFFF" style="padding: 0; font-size: 0; line-height: 0;">
+                            <img src="{{ asset('img/email/header.png') }}" alt="Grupo L&amp;F" width="600" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0; outline: none; text-decoration: none; -ms-interpolation-mode: bicubic;">
                         </td>
                     </tr>
 
