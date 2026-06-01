@@ -1,0 +1,1 @@
+import{j as s}from"./app-ChnfTSFY.js";import{v as r}from"./AuthenticatedLayout-C3n042Q2.js";import{R as t}from"./ResponsibilityCard-D5jvtUoT.js";function m({...o}){return s.jsx(t,{Icon:r,title:"Emitir Propostas",onClick:route("proposal.business-sector"),...o})}export{m as E};
