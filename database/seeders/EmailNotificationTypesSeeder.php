@@ -115,6 +115,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'creator_id',
                 ],
             ],
+            [
+                'key' => 'proposal_assigned',
+                'name' => 'Proposta de Seguro Atribuída',
+                'description' => 'Quando um responsável é atribuído (ou reatribuído) a uma proposta de seguro, notifica o novo responsável, o CEO e o seu superior hierárquico.',
+                'category' => 'proposals',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_id',
+                ],
+            ],
 
             // RGPD consent flow (funding proposals)
             [
@@ -154,7 +168,7 @@ class EmailNotificationTypesSeeder extends Seeder
                 'default_setting' => [
                     'is_enabled' => true,
                     'recipient_type' => 'mixed',
-                    'recipient_roles' => ['CreditManager'],
+                    'recipient_roles' => ['CreditManager', 'CEO'],
                     'recipient_emails' => [],
                     'user_related_field' => 'creator_id',
                 ],
@@ -295,10 +309,24 @@ class EmailNotificationTypesSeeder extends Seeder
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'roles',
-                    'recipient_roles' => ['CreditManager'],
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CreditManager', 'CEO'],
                     'recipient_emails' => [],
-                    'user_related_field' => null,
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
+                'key' => 'process_assigned',
+                'name' => 'Processo de Financiamento Atribuído',
+                'description' => 'Quando um responsável é atribuído (ou reatribuído) a um processo de financiamento, notifica o novo responsável, o CEO e o seu superior hierárquico.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_id',
                 ],
             ],
 
@@ -314,19 +342,19 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_type' => 'mixed',
                     'recipient_roles' => ['AdministrativeCoordinator', 'FinancialDirector'],
                     'recipient_emails' => [],
-                    'user_related_field' => 'creator_id',
+                    'user_related_field' => 'user_id',
                 ],
             ],
             [
                 'key' => 'policy_status_changed',
                 'name' => 'Estado da Apólice Alterado',
-                'description' => 'Quando o estado de uma apólice é alterado',
+                'description' => 'Quando o estado de uma apólice é alterado (cancelamento/reativação)',
                 'category' => 'policies',
                 'is_active' => true,
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'user_related',
-                    'recipient_roles' => [],
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['AdministrativeCoordinator', 'CEO'],
                     'recipient_emails' => [],
                     'user_related_field' => 'user_id',
                 ],
@@ -538,6 +566,28 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
         ];
 
+        // Internal process notifications (seguros + financiamentos) that should
+        // also notify the direct supervisor (responsável hierárquico) of the
+        // process consultant. Client-facing and out-of-scope types are excluded.
+        $supervisorKeys = [
+            'new_funding_proposal',
+            'funding_stage_changed',
+            'funding_cancelled',
+            'funding_created',
+            'funding_documents_submitted',
+            'funding_documents_rejected_consultant',
+            'rgpd_consent_expired',
+            'process_note_added',
+            'new_insurance_proposal',
+            'proposal_status_changed',
+            'proposal_approved',
+            'proposal_rejected',
+            'policy_created',
+            'policy_status_changed',
+            'process_assigned',
+            'proposal_assigned',
+        ];
+
         foreach ($notificationTypes as $typeData) {
             $defaultSetting = $typeData['default_setting'];
             unset($typeData['default_setting']);
@@ -557,6 +607,7 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => $defaultSetting['recipient_roles'],
                     'recipient_emails' => $defaultSetting['recipient_emails'],
                     'user_related_field' => $defaultSetting['user_related_field'],
+                    'include_supervisor' => in_array($typeData['key'], $supervisorKeys, true),
                 ]
             );
         }

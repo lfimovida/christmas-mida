@@ -1965,6 +1965,27 @@ class ProposalsController extends Controller
             'description' => "Proposta reatribuída de {$previousName} para {$newName}",
         ]));
 
+        // Notify the new responsible + CEO + their direct supervisor (best-effort,
+        // excludes whoever performed the assignment).
+        try {
+            $detailUrl = null;
+            try {
+                $detailUrl = route('proposal.review-insurance-specific', ['id' => $proposal->id]);
+            } catch (\Throwable $e) {
+            }
+
+            \App\Services\EmailNotificationService::send('proposal_assigned', [
+                'proposal_id' => $proposal->id,
+                'proposal_number' => $proposal->number,
+                'client_name' => $proposal->proposalDetails?->policyholder?->name,
+                'assigned_to_name' => $newName,
+                'assigned_by_name' => $user->name,
+                'detail_url' => $detailUrl,
+            ], $proposal, null, $user->id);
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send proposal assigned notification: ' . $e->getMessage());
+        }
+
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
             return redirect()->back()->with('success', 'Proposta reatribuída com sucesso');

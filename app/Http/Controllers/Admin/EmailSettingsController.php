@@ -54,6 +54,7 @@ class EmailSettingsController extends Controller
                         'recipient_roles' => $setting->recipient_roles ?? [],
                         'recipient_emails' => $setting->recipient_emails ?? [],
                         'user_related_field' => $setting->user_related_field,
+                        'include_supervisor' => $setting->include_supervisor,
                     ] : null,
                 ];
             });
@@ -70,6 +71,7 @@ class EmailSettingsController extends Controller
         $userRelatedFields = [
             'creator_id' => 'Criador da Proposta/Processo',
             'user_id' => 'Utilizador Associado',
+            'assigned_id' => 'Responsável Atribuído',
             'assigned_to_id' => 'Atribuído a',
             'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
@@ -97,6 +99,7 @@ class EmailSettingsController extends Controller
             'recipient_emails' => 'nullable|array',
             'recipient_emails.*' => 'email',
             'user_related_field' => 'nullable|string',
+            'include_supervisor' => 'nullable|boolean',
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
@@ -112,6 +115,7 @@ class EmailSettingsController extends Controller
         $setting->recipient_roles = $validated['recipient_roles'] ?? null;
         $setting->recipient_emails = $validated['recipient_emails'] ?? null;
         $setting->user_related_field = $validated['user_related_field'] ?? null;
+        $setting->include_supervisor = $validated['include_supervisor'] ?? false;
         $setting->save();
 
         return redirect()->back()->with('success', 'Configuração de email atualizada com sucesso.');
@@ -294,6 +298,7 @@ class EmailSettingsController extends Controller
             'settings.*.recipient_roles' => 'nullable|array',
             'settings.*.recipient_emails' => 'nullable|array',
             'settings.*.user_related_field' => 'nullable|string',
+            'settings.*.include_supervisor' => 'nullable|boolean',
         ]);
 
         foreach ($validated['settings'] as $settingData) {
@@ -310,6 +315,7 @@ class EmailSettingsController extends Controller
             $setting->recipient_roles = $settingData['recipient_roles'] ?? null;
             $setting->recipient_emails = $settingData['recipient_emails'] ?? null;
             $setting->user_related_field = $settingData['user_related_field'] ?? null;
+            $setting->include_supervisor = $settingData['include_supervisor'] ?? false;
             $setting->save();
         }
 

@@ -3,7 +3,7 @@ import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye } from "react-icons/fa";
+import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye, FaGlobe } from "react-icons/fa";
 import { Trash2 } from "lucide-react";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
@@ -308,13 +308,14 @@ function ContactCard({ title, name, phone, email, emissionDate }) {
 function WebsiteSubmissionCard() {
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
-            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">Submetido através do website</h3>
-            <div className="flex items-center gap-3">
+            <h3 className="text-primary font-extrabold text-sm sm:text-base mb-4">Origem do pedido</h3>
+            <div className="flex items-start gap-3">
                 <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
-                    <PersonIcon className="w-6 h-6 text-black" />
+                    <FaGlobe className="w-5 h-5 text-black" />
                 </div>
                 <div className="flex flex-col gap-1">
-                    <p className="text-black font-medium text-sm sm:text-base">Website</p>
+                    <p className="text-black font-medium text-sm sm:text-base">Formulário público do website</p>
+                    <p className="text-gray-500 text-xs">Pedido submetido pelo próprio cliente — sem consultor associado.</p>
                 </div>
             </div>
         </div>
@@ -891,7 +892,10 @@ function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposa
                         key={row.required_document_id}
                         row={row}
                         proposalId={proposalId}
-                        holderId={holderId}
+                        // Shared (non-per-holder) rows always upload unscoped
+                        // (holder_id null), even when shown inside a holder's
+                        // checklist — so their slot keeps matching.
+                        holderId={row.is_per_holder === false ? null : holderId}
                         canUpload={canUpload}
                         canDelete={canDelete}
                     />
@@ -902,7 +906,7 @@ function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposa
 }
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
@@ -1378,7 +1382,13 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                     holderId={holderId}
                     canUpload={canUpload && !docsApproved}
                     canDelete={canDeleteDocuments && !docsApproved}
-                    downloadUrl={hasDocuments ? route('process.download-all', { proposalId, holder_id: holderId }) : null}
+                    downloadUrl={
+                        includeSharedInDownload
+                            ? (requiredDocuments.some((d) => (d.files?.length || 0) > 0)
+                                ? route('process.download-all', { proposalId, holder_id: holderId, include_shared: 1 })
+                                : null)
+                            : (hasDocuments ? route('process.download-all', { proposalId, holder_id: holderId }) : null)
+                    }
                 />
             ) : (canViewDocuments && docsHasToken) ? (
                 <div className="border border-gray-200 rounded-xl p-4 mb-6 bg-gray-50 text-sm text-gray-700">
@@ -2527,6 +2537,17 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         holder2Data.documents = holder2Data.documents;
     }
 
+    const hasSecondHolder = !!holder2Data.id;
+
+    // The "Documentos comuns" section only makes sense with two holders (to
+    // distinguish shared docs from each holder's). With a single holder there is
+    // nothing to distinguish, so the shared required documents are folded into
+    // that holder's checklist instead (they still upload unscoped — see the
+    // per-row holderId logic in RequiredDocsChecklist).
+    const holder1RequiredDocuments = hasSecondHolder
+        ? (holder1Data.required_documents || [])
+        : [...(holder1Data.required_documents || []), ...sharedRequiredDocuments];
+
     // Process notes
     const [processNotes, setProcessNotes] = useState(
         typeof proposal?.process_notes === 'string' ? proposal.process_notes : ""
@@ -2896,6 +2917,36 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </div>
                         </section>
 
+                        {/* Needs-responsible banner — a process submitted through the
+                            public website has no owner. Surfaced at the very top so the
+                            Gestora de Crédito / CEO see it immediately, and only shown to
+                            users who can actually assign one. */}
+                        {!isRgpdRejected && isPublicSubmission && !hasResponsible && effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
+                            <section className="mb-6 sm:mb-8">
+                                <div className="bg-orange-50 border-l-4 border-orange-500 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3">
+                                    <div className="text-2xl leading-none">👤</div>
+                                    <div className="flex-1">
+                                        <h3 className="text-orange-800 font-bold text-base sm:text-lg mb-1">
+                                            Processo sem responsável
+                                        </h3>
+                                        <p className="text-orange-700 text-sm sm:text-base">
+                                            Este pedido foi submetido pelo cliente através do website e ainda não tem responsável atribuído.{' '}
+                                            <button
+                                                type="button"
+                                                onClick={() => {
+                                                    const el = document.getElementById('assignment-section');
+                                                    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+                                                }}
+                                                className="underline font-semibold hover:opacity-80 cursor-pointer"
+                                            >
+                                                Atribuir responsável
+                                            </button>.
+                                        </p>
+                                    </div>
+                                </div>
+                            </section>
+                        )}
+
                         {/* Status banner — shows whatever needs attention at the top so
                             the consultor doesn't have to scroll to know what's pending.
                             Returns null when nothing actionable is going on (terminal
@@ -3001,13 +3052,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                         {/* Assignment Section - Only show for users with reassign permission */}
                         {!isRgpdRejected && effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
-                            <section className="mb-6 sm:mb-8">
+                            <section id="assignment-section" className="mb-6 sm:mb-8">
                                 <AssignmentCard
                                     itemId={proposal?.id}
                                     currentAssignedId={proposal?.responsible?.id || null}
                                     assignableUsers={assignableUsers}
                                     routeName="process.update-assignment"
-                                    title="Reatribuir Processo"
+                                    title={proposal?.responsible?.id ? "Reatribuir Processo" : "Atribuir Responsável"}
                                     itemType="processo"
                                 />
                             </section>
@@ -3028,7 +3079,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             holderId={holder1Data.id}
                                             proposalId={proposal?.id}
                                             documents={holder1Data.documents || []}
-                                            requiredDocuments={holder1Data.required_documents || []}
+                                            requiredDocuments={holder1RequiredDocuments}
                                             docsSubmitted={docsSubmitted}
                                             docsApproved={docsApproved}
                                             hasDocuments={holder1Data.has_documents}
@@ -3039,6 +3090,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                             canUpload={effectivePermissions.canUploadDocuments}
                                             canViewDocuments={effectivePermissions.canViewDocuments}
+                                            includeSharedInDownload={!hasSecondHolder}
                                         />
                                         {holder1Data.id && (
                                             <RgpdHolderStatusPill
@@ -3087,8 +3139,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                         {/* Documentos do processo — documentos pedidos partilhados
                             (não pertencem a um titular, ex.: escritura do imóvel).
-                            Agrupado logo a seguir aos titulares; só após submissão. */}
-                        {effectivePermissions.canViewDocuments && docsSubmitted && sharedRequiredDocuments.length > 0 && (
+                            Agrupado logo a seguir aos titulares; só após submissão.
+                            Só faz sentido com dois titulares — com um só, estes
+                            documentos são fundidos na checklist do único titular. */}
+                        {hasSecondHolder && effectivePermissions.canViewDocuments && docsSubmitted && sharedRequiredDocuments.length > 0 && (
                             <section className="mb-6 sm:mb-8">
                                 <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
                                     <RequiredDocsChecklist

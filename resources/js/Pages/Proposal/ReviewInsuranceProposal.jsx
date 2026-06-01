@@ -527,7 +527,7 @@ export default function ReviewInsuranceProposal({
                                 currentAssignedId={proposal?.assigned_id || null}
                                 assignableUsers={assignableUsers}
                                 routeName="proposals.update-assignment"
-                                title="Reatribuir Proposta"
+                                title={proposal?.assigned_id ? "Reatribuir Proposta" : "Atribuir Responsável"}
                                 itemType="proposta"
                             />
                         )}

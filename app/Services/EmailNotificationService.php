@@ -194,6 +194,27 @@ class EmailNotificationService
                 break;
         }
 
+        // Add the direct supervisor (responsável hierárquico) when enabled. The
+        // base person is the notification's main user-related recipient — usually
+        // the consultant (creator_id) or policy owner (user_id), and the newly
+        // assigned responsible (assigned_id) for assignment notifications. Falls
+        // back to creator/user/assignee when no user field is configured.
+        // Never applied to client-facing emails (form_email recipient).
+        if ($setting->include_supervisor
+            && $relatedModel
+            && $setting->user_related_field !== 'form_email') {
+            $field = $setting->user_related_field;
+            $baseUserId = ($field && $relatedModel->{$field})
+                ? $relatedModel->{$field}
+                : ($relatedModel->creator_id ?? $relatedModel->user_id ?? $relatedModel->assigned_id ?? null);
+            if ($baseUserId) {
+                $supervisor = optional(User::find($baseUserId))->supervisor;
+                if ($supervisor) {
+                    $recipients[] = $supervisor;
+                }
+            }
+        }
+
         // Remove duplicates
         $uniqueRecipients = [];
         $seenEmails = [];

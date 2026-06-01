@@ -6,7 +6,9 @@ use App\Models\AccountHolder;
 use App\Models\FundingProposal;
 use App\Models\GeneralSetting;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
+use App\Models\ProposalStatusHistory;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -61,6 +63,15 @@ class FinanciamentoController extends Controller
 
             $proposal->save();
 
+            // Initial status-history entry (parity with the staff create flow).
+            // No user_id: the public form has no associated collaborator — the
+            // description carries the origin instead.
+            $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id' => null,
+                'description' => 'Pedido submetido pelo cliente através do formulário público',
+            ]));
+
             // Create funding proposal
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $validated['requested_capital'];
@@ -88,6 +99,17 @@ class FinanciamentoController extends Controller
                 ], $proposal);
             } catch (\Exception $e) {
                 Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
+            }
+
+            // Dispatch RGPD consent to every holder + advance stage, keeping the
+            // public form in lockstep with the staff create flow. Best-effort:
+            // a failure here must never block the submission.
+            try {
+                ProposalRgpdConsent::dispatchForProposal($proposal);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to dispatch RGPD consent requests on public funding submission: ' . $e->getMessage(), [
+                    'proposal_id' => $proposal->id,
+                ]);
             }
 
             return back()->with('success', 'O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.');

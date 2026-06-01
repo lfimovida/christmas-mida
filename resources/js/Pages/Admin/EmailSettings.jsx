@@ -27,6 +27,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 recipient_roles: type.setting?.recipient_roles ?? [],
                 recipient_emails: type.setting?.recipient_emails ?? [],
                 user_related_field: type.setting?.user_related_field ?? null,
+                include_supervisor: type.setting?.include_supervisor ?? false,
             };
             
             // Auto-convert old form_email recipient_type to new format (user_related with form_email field)
@@ -55,7 +56,8 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                 current.recipient_type !== original.recipient_type ||
                 JSON.stringify(current.recipient_roles?.sort()) !== JSON.stringify(original.recipient_roles?.sort()) ||
                 JSON.stringify(current.recipient_emails?.sort()) !== JSON.stringify(original.recipient_emails?.sort()) ||
-                current.user_related_field !== original.user_related_field
+                current.user_related_field !== original.user_related_field ||
+                current.include_supervisor !== original.include_supervisor
             );
         });
         setHasChanges(changed);
@@ -145,6 +147,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             recipient_roles: settings[typeId].recipient_roles,
             recipient_emails: settings[typeId].recipient_emails,
             user_related_field: settings[typeId].user_related_field,
+            include_supervisor: settings[typeId].include_supervisor,
         }));
 
         router.post(
@@ -506,6 +509,41 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                         </select>
                                                                     </div>
                                                                 )}
+
+                                                                {/* Responsável Hierárquico — só nas notificações de processo (Financiamentos, Propostas, Apólices) */}
+                                                                {["financing", "proposals", "policies"].includes(type.category) && (
+                                                                    setting.user_related_field === "form_email" ? (
+                                                                    <div className="border-t pt-4">
+                                                                        <p className="text-xs text-gray-500 italic">
+                                                                            Esta notificação é enviada ao cliente, por isso a opção de incluir o responsável hierárquico não está disponível.
+                                                                        </p>
+                                                                    </div>
+                                                                ) : (
+                                                                    <div className="border-t pt-4">
+                                                                        <label className="flex items-start gap-3 cursor-pointer">
+                                                                            <input
+                                                                                type="checkbox"
+                                                                                checked={setting.include_supervisor || false}
+                                                                                onChange={(e) => {
+                                                                                    updateSetting(
+                                                                                        type.id,
+                                                                                        "include_supervisor",
+                                                                                        e.target.checked
+                                                                                    );
+                                                                                }}
+                                                                                className="mt-1"
+                                                                            />
+                                                                            <span>
+                                                                                <span className="block text-sm font-medium text-gray-700">
+                                                                                    Incluir responsável hierárquico
+                                                                                </span>
+                                                                                <span className="block text-xs text-gray-500">
+                                                                                    Notifica também o superior direto do responsável pelo processo.
+                                                                                </span>
+                                                                            </span>
+                                                                        </label>
+                                                                    </div>
+                                                                ))}
 
                                                             </div>
                                                         )}

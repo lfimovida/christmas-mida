@@ -2422,14 +2422,27 @@ class ProcessManagementController extends Controller
         // scopes the download to that holder's documents. Without a holder_id it
         // falls back to every document in the process.
         $holderId = $request->query('holder_id');
+        // Single-holder processes fold the "Documentos comuns" into the holder's
+        // card, so that holder's "Descarregar todos" should include them too.
+        $includeShared = $request->boolean('include_shared');
+        $sharedReqIds = FundingRequiredDocument::where('is_per_holder', false)->pluck('id');
         // "Documentos comuns" download: scope to the non-per-holder required
         // documents only (account_holder_id null + linked to a shared required
         // doc), so it doesn't pull every holder's files or free-form attachments.
         $documents = Document::where('proposal_id', $proposal->id)
-            ->when($holderId, fn ($q) => $q->where('account_holder_id', $holderId))
-            ->when($request->boolean('shared'), fn ($q) => $q
+            ->when($holderId, function ($q) use ($holderId, $includeShared, $sharedReqIds) {
+                $q->where(function ($inner) use ($holderId, $includeShared, $sharedReqIds) {
+                    $inner->where('account_holder_id', $holderId);
+                    if ($includeShared) {
+                        $inner->orWhere(fn ($s) => $s
+                            ->whereNull('account_holder_id')
+                            ->whereIn('funding_required_document_id', $sharedReqIds));
+                    }
+                });
+            })
+            ->when(!$holderId && $request->boolean('shared'), fn ($q) => $q
                 ->whereNull('account_holder_id')
-                ->whereIn('funding_required_document_id', FundingRequiredDocument::where('is_per_holder', false)->pluck('id')))
+                ->whereIn('funding_required_document_id', $sharedReqIds))
             ->with('fundingRequiredDocument')
             ->get();
 
@@ -3165,6 +3178,25 @@ class ProcessManagementController extends Controller
         $proposal->assigned_id = $validated['assigned_id'];
         $proposal->assigned_at = now();
         $proposal->save();
+
+        // Notify the new responsible + CEO + their direct supervisor (best-effort,
+        // excludes whoever performed the assignment).
+        try {
+            $proposal->loadProposalDetails();
+            $holders = $proposal->proposalDetails?->accountHolders;
+            $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+
+            \App\Services\EmailNotificationService::send('process_assigned', [
+                'proposal_id' => $proposal->id,
+                'proposal_number' => $proposal->number,
+                'client_name' => $firstHolder?->name,
+                'assigned_to_name' => User::find($proposal->assigned_id)?->name,
+                'assigned_by_name' => $user->name,
+                'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+            ], $proposal, null, $user->id);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send process assigned notification: ' . $e->getMessage());
+        }
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {

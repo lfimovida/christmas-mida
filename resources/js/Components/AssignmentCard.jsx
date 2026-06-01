@@ -68,7 +68,7 @@ export default function AssignmentCard({
             <div className="space-y-4">
                 <div>
                     <label className="block text-sm font-bold text-gray-700 mb-2">
-                        Novo Responsável
+                        {currentAssignedId ? 'Novo Responsável' : 'Responsável'}
                     </label>
                     <select
                         value={selectedUserId}
@@ -91,10 +91,10 @@ export default function AssignmentCard({
                     {isSaving ? (
                         <>
                             <FaSpinner className="animate-spin" />
-                            A reatribuir...
+                            {currentAssignedId ? 'A reatribuir...' : 'A atribuir...'}
                         </>
                     ) : (
-                        "Reatribuir"
+                        currentAssignedId ? 'Reatribuir' : 'Atribuir'
                     )}
                 </button>
             </div>

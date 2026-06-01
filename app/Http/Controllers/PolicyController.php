@@ -191,6 +191,25 @@ class PolicyController extends Controller
                 'cancel_date' => $policy->cancel_date,
             ]);
 
+            // Notify consultant + Admin + CEO of the status change (best effort, excludes the actor)
+            try {
+                \App\Services\EmailNotificationService::send(
+                    'policy_status_changed',
+                    [
+                        'policy_number' => $policy->number,
+                        'proposal_number' => $policy->proposal?->number,
+                        'agent_name' => $policy->user?->name,
+                        'old_status' => 'Ativa',
+                        'new_status' => 'Cancelada',
+                    ],
+                    $policy,
+                    null,
+                    $user->id
+                );
+            } catch (\Exception $e) {
+                Log::warning('Failed to send policy status changed (cancel) notification: ' . $e->getMessage());
+            }
+
             if (request()->header('X-Inertia')) {
                 return redirect()->back()->with('success', 'Apólice cancelada com sucesso.');
             }
@@ -301,6 +320,25 @@ class PolicyController extends Controller
                 'was_in_commissions' => $wasInCommissions,
                 'is_reactivated' => $policy->is_reactivated,
             ]);
+
+            // Notify consultant + Admin + CEO of the status change (best effort, excludes the actor)
+            try {
+                \App\Services\EmailNotificationService::send(
+                    'policy_status_changed',
+                    [
+                        'policy_number' => $policy->number,
+                        'proposal_number' => $policy->proposal?->number,
+                        'agent_name' => $policy->user?->name,
+                        'old_status' => 'Cancelada',
+                        'new_status' => 'Reativada',
+                    ],
+                    $policy,
+                    null,
+                    $user->id
+                );
+            } catch (\Exception $e) {
+                Log::warning('Failed to send policy status changed (reactivate) notification: ' . $e->getMessage());
+            }
 
             if (request()->header('X-Inertia')) {
                 return redirect()->back()->with('success', 'Apólice reativada com sucesso.');
