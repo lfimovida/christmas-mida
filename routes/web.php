@@ -650,6 +650,11 @@ if (app()->environment('local')) {
                 'old_stage'       => 'Documentos em validação',
                 'new_stage'       => 'Documentos Aprovados',
             ],
+            'new-insurance-proposal' => [
+                'proposal_id'    => 9999,
+                'insurance_type' => 'Seguro de Vida',
+                'submitted_by'   => 'João Mendes',
+            ],
         ];
 
         abort_unless(isset($samples[$view]), 404, 'No sample data for view: ' . $view);

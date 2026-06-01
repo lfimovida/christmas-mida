@@ -773,6 +773,10 @@ class InsuranceProposalEmissionController extends Controller
                     $insuranceTypeName = $freshProposal->proposalDetails->insuranceType?->name ?? 'N/A';
                 }
 
+                // Name of the person who submitted the proposal. Usually a consultant,
+                // but may be any other role (e.g. a coordinator creating on someone's behalf).
+                $submittedBy = $freshProposal->creator?->name ?? 'N/A';
+
                 // Unload all relationships from the model before passing to notification
                 // This prevents serialization issues with dynamic relationships that can return null
                 $freshProposal->unsetRelations();
@@ -783,6 +787,7 @@ class InsuranceProposalEmissionController extends Controller
                     [
                         'proposal_id' => $freshProposal->id,
                         'insurance_type' => $insuranceTypeName,
+                        'submitted_by' => $submittedBy,
                     ],
                     $freshProposal,
                     null,
