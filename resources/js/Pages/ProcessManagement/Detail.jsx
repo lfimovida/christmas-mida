@@ -2,6 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef } from "react";
+import { createPortal } from "react-dom";
 import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye } from "react-icons/fa";
 import { Trash2 } from "lucide-react";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
@@ -110,24 +111,30 @@ function RgpdConsentProofModal({ consent, onClose }) {
         window.print();
     };
 
-    return (
+    // Rendered through a portal to <body> (sibling of Inertia's #app) so the
+    // print stylesheet can collapse the whole app to a single proof page.
+    return createPortal(
         <div
-            className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+            className="rgpd-print-overlay fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
             onClick={onClose}
         >
-            {/* Print-only CSS: when the user prints, hide everything except the
-                proof card so the output is a clean one-page document — no
-                sidebar, no overlay, no other process chrome. */}
+            {/* Print-only CSS: hide the entire app (the multi-page process
+                detail behind this modal) and neutralise the fixed overlay so
+                the output is a single clean proof page — not 5 repeats of it. */}
             <style>{`
                 @media print {
-                    body * { visibility: hidden !important; }
-                    #rgpd-proof-printable, #rgpd-proof-printable * { visibility: visible !important; }
+                    #app { display: none !important; }
+                    .rgpd-print-overlay {
+                        position: static !important;
+                        background: none !important;
+                        padding: 0 !important;
+                        display: block !important;
+                    }
                     #rgpd-proof-printable {
-                        position: absolute !important;
-                        left: 0; top: 0; width: 100%;
                         box-shadow: none !important;
                         border-radius: 0 !important;
                         max-width: none !important;
+                        width: 100% !important;
                     }
                 }
             `}</style>
@@ -216,7 +223,8 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     </div>
                 </div>
             </div>
-        </div>
+        </div>,
+        document.body
     );
 }
 

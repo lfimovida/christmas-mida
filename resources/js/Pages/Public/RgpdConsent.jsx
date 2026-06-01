@@ -3,7 +3,7 @@ import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 
 export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit }) {
-    const { data, setData, post, processing, errors } = useForm({
+    const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
         nif: clientData?.nif || "",
@@ -15,8 +15,34 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
     const withdrawForm = useForm({ nif: "" });
     const [withdrawModalOpen, setWithdrawModalOpen] = useState(false);
 
+    // Validação no cliente em JS (sem validação nativa do HTML), para
+    // mostrarmos as mensagens com o nosso próprio estilo em vez do popup do browser.
+    const validate = () => {
+        const next = {};
+        if (!data.name.trim()) next.name = "Indica o teu nome.";
+        if (!data.email.trim()) {
+            next.email = "Indica o teu email.";
+        } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(data.email.trim())) {
+            next.email = "Indica um email válido.";
+        }
+        if (!data.nif.trim()) {
+            next.nif = "Indica o teu NIF.";
+        } else if (data.nif.length !== 9) {
+            next.nif = "O NIF deve ter 9 dígitos.";
+        }
+        if (!data.phone.trim()) next.phone = "Indica o teu contacto telefónico.";
+        return next;
+    };
+
     const submit = (e) => {
         e.preventDefault();
+        const clientErrors = validate();
+        if (Object.keys(clientErrors).length > 0) {
+            clearErrors();
+            Object.entries(clientErrors).forEach(([field, message]) => setError(field, message));
+            return;
+        }
+        clearErrors();
         post(route("public.rgpd.accept", { token }));
     };
 
@@ -84,7 +110,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 Lista de dados que vais consentir que tratemos:
                             </p>
 
-                            <form onSubmit={submit}>
+                            <form onSubmit={submit} noValidate>
                                 <div className="mx-auto grid max-w-lg grid-cols-1 gap-3 sm:grid-cols-2">
                                     <div>
                                         <input
@@ -92,7 +118,6 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             type="text"
                                             aria-label="Nome"
                                             placeholder="Nome"
-                                            required
                                             value={data.name}
                                             onChange={(e) => setData("name", e.target.value)}
                                             className={pillClass}
@@ -103,10 +128,9 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     <div>
                                         <input
                                             id="email"
-                                            type="email"
+                                            type="text"
                                             aria-label="Email"
                                             placeholder="Email"
-                                            required
                                             value={data.email}
                                             onChange={(e) => setData("email", e.target.value)}
                                             className={pillClass}
@@ -120,11 +144,8 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             type="text"
                                             inputMode="numeric"
                                             maxLength={9}
-                                            minLength={9}
                                             aria-label="NIF"
                                             placeholder="NIF"
-                                            required
-                                            title="O NIF deve ter 9 dígitos."
                                             value={data.nif}
                                             onChange={(e) => setData("nif", e.target.value.replace(/\D/g, ""))}
                                             className={pillClass}
@@ -138,7 +159,6 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             type="tel"
                                             aria-label="Contacto Telefónico"
                                             placeholder="Contacto Telefónico"
-                                            required
                                             value={data.phone}
                                             onChange={(e) => setData("phone", e.target.value)}
                                             className={pillClass}
