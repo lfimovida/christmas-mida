@@ -210,6 +210,17 @@ class Proposal extends Model
             : null;
     }
 
+    /**
+     * Static counterpart to proposalDetails() for insurance proposals.
+     * proposalDetails() resolves dynamically from business_sector_id, so it
+     * returns null in a query context and can't be used with whereHas(); this
+     * relationship can (e.g. searching by the policyholder/client name).
+     */
+    public function insuranceProposal()
+    {
+        return $this->hasOne(InsuranceProposal::class);
+    }
+
     public function loadProposalDetails()
     {
         $mapping = [

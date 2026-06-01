@@ -39,6 +39,12 @@ class ProposalsController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
+        // Free-text search from the search bar. When present it searches across
+        // ALL months (the date range is ignored on purpose) and also matches the
+        // client/policyholder name — not just the proposal/policy number.
+        $search = trim((string) $request->input('search', ''));
+        $hasSearch = $search !== '';
+
         $businessSector = null;
         $statuses = [];
         $proposals = collect();
@@ -105,7 +111,13 @@ class ProposalsController extends Controller
         // Build proposals query (skip for Trainee users - they only see mock data)
         if ($user_role != 'Trainee') {
             $proposalsQuery = Proposal::query()
-                ->with(['status', 'creator', 'businessSector'])
+                ->with([
+                    'status',
+                    'creator',
+                    'businessSector',
+                    'insuranceProposal:id,proposal_id',
+                    'insuranceProposal.policyHolder:id,insurance_proposal_id,name',
+                ])
                 ->byBusinessSectorSlug($businessSector->slug);
 
             // Apply user filter
@@ -163,7 +175,14 @@ class ProposalsController extends Controller
             $endDate = $request->end_date ?? now()->endOfMonth()->format('Y-m-d');
             $isDefaultDateRange = !$request->has('start_date') && !$request->has('end_date');
 
-            if ($isDefaultDateRange) {
+            if ($hasSearch) {
+                $proposalsQuery->where(function ($q) use ($search) {
+                    $q->where('id', 'like', "%{$search}%")
+                      ->orWhereHas('creator', fn ($cq) => $cq->where('name', 'like', "%{$search}%"))
+                      ->orWhereHas('status', fn ($sq) => $sq->where('name', 'like', "%{$search}%"))
+                      ->orWhereHas('insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                });
+            } else if ($isDefaultDateRange) {
                 // Default: current month proposals + open/pending proposals from previous months
                 $proposalsQuery->where(function ($q) use ($startDate, $endDate) {
                     $q->where(function ($dateQ) use ($startDate, $endDate) {
@@ -188,7 +207,14 @@ class ProposalsController extends Controller
 
             // Build policies query (consolidated view)
             $policiesQuery = Policy::query()
-                ->with(['policyStatus', 'user', 'proposal', 'insuranceType'])
+                ->with([
+                    'policyStatus',
+                    'user',
+                    'proposal',
+                    'insuranceType',
+                    'proposal.insuranceProposal:id,proposal_id',
+                    'proposal.insuranceProposal.policyHolder:id,insurance_proposal_id,name',
+                ])
                 ->whereHas('insuranceType', function($q) use ($businessSector) {
                     // Only insurance policies (not funding policies)
                     $q->where('business_sector_id', $businessSector->id);
@@ -252,21 +278,42 @@ class ProposalsController extends Controller
                 $policiesQuery->where('policy_status_id', $request->policy_status_id);
             }
 
-            // Clone before date filters to count hidden policies
-            $policiesWithoutDateQuery = clone $policiesQuery;
+            if ($hasSearch) {
+                // Search bar: match across all months by policy number, consultant,
+                // status or client/policyholder name. No date filter, no hidden count.
+                $policiesQuery->where(function ($q) use ($search) {
+                    $q->where('number', 'like', "%{$search}%")
+                      ->orWhereHas('user', fn ($uq) => $uq->where('name', 'like', "%{$search}%"))
+                      ->orWhereHas('policyStatus', fn ($sq) => $sq->where('name', 'like', "%{$search}%"))
+                      ->orWhereHas('proposal.insuranceProposal.policyHolder', fn ($pq) => $pq->where('name', 'like', "%{$search}%"));
+                });
 
-            // Apply date range filter
-            $policiesQuery->whereDate('start_date', '>=', $startDate);
-            $policiesQuery->whereDate('start_date', '<=', $endDate);
+                $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
+                $hiddenPoliciesCount = 0;
+                $earliestPolicyDate = null;
+            } else {
+                // Clone before date filters to count hidden policies
+                $policiesWithoutDateQuery = clone $policiesQuery;
 
-            $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
+                // Apply date range filter
+                $policiesQuery->whereDate('start_date', '>=', $startDate);
+                $policiesQuery->whereDate('start_date', '<=', $endDate);
 
-            // Detect policies hidden by the date filter
-            $totalPoliciesWithoutDate = $policiesWithoutDateQuery->count();
-            $hiddenPoliciesCount = max(0, $totalPoliciesWithoutDate - $policies->count());
-            $earliestPolicyDate = $hiddenPoliciesCount > 0
-                ? $policiesWithoutDateQuery->min('start_date')
-                : null;
+                $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
+
+                // Detect policies hidden by the date filter
+                $totalPoliciesWithoutDate = $policiesWithoutDateQuery->count();
+                $hiddenPoliciesCount = max(0, $totalPoliciesWithoutDate - $policies->count());
+                $earliestPolicyDate = $hiddenPoliciesCount > 0
+                    ? $policiesWithoutDateQuery->min('start_date')
+                    : null;
+            }
+
+            // Flatten the client/policyholder name (via the linked proposal) so the
+            // frontend can show and search it without digging through nested relations.
+            $policies->each(function ($policy) {
+                $policy->client_name = $policy->proposal?->insuranceProposal?->policyHolder?->name;
+            });
 
             // Get proposal IDs that have policies - these proposals should not be shown
             $proposalIdsWithPolicies = $policies->pluck('proposal_id')->filter()->toArray();
@@ -276,9 +323,11 @@ class ProposalsController extends Controller
                 return in_array($proposal->id, $proposalIdsWithPolicies);
             })->values();
 
-            // Build old pending proposal groups for the alert banner — only on the default date range
+            // Build old pending proposal groups for the alert banner — only on the
+            // default date range and never while a search is active (search spans
+            // all months, so the "previous months" grouping would be misleading).
             $oldPendingProposalsGroups = [];
-            if ($isDefaultDateRange) {
+            if ($isDefaultDateRange && !$hasSearch) {
                 $monthNames = [
                     1 => 'Janeiro', 2 => 'Fevereiro', 3 => 'Março', 4 => 'Abril',
                     5 => 'Maio', 6 => 'Junho', 7 => 'Julho', 8 => 'Agosto',
@@ -300,6 +349,12 @@ class ProposalsController extends Controller
                     ->values()
                     ->toArray();
             }
+
+            // Flatten the client/policyholder name so the frontend can show and
+            // search it without digging through nested relations.
+            $filteredProposals->each(function ($proposal) {
+                $proposal->client_name = $proposal->insuranceProposal?->policyHolder?->name;
+            });
 
             $proposals = $filteredProposals->toArray();
         }
@@ -374,6 +429,7 @@ class ProposalsController extends Controller
             'selectedStatusId' => $request->status_id,
             'selectedUserId' => $request->user_id,
             'selectedPolicyStatusId' => $request->policy_status_id,
+            'search' => $search,
             'startDate' => $startDate,
             'endDate' => $endDate,
             'userRole' => $user_role,

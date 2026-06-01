@@ -2,8 +2,8 @@ import { useState } from "react";
 import TextInput from "@/Components/TextInput";
 import { FaSearch } from "react-icons/fa";
 
-export default function SearchInput({ placeholder, onSearch, bgColor = "bg-white" }) {
-    const [query, setQuery] = useState("");
+export default function SearchInput({ placeholder, onSearch, bgColor = "bg-white", initialValue = "" }) {
+    const [query, setQuery] = useState(initialValue);
 
     const handleSearch = (e) => {
         const value = e.target.value;

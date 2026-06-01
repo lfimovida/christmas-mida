@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect, useRef } from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import SearchInput from "@/Components/SearchInput";
@@ -58,13 +58,14 @@ export default function ReviewProposals({
     earliestPolicyDate = null,
     oldPendingProposalsGroups = [],
     isDefaultDateRange = true,
+    search = "",
 }) {
     const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
 
     // Drive viewMode from the URL (via the `view` prop) instead of local state,
     // so the tab visually reflects what the backend is actually filtering on.
     const viewMode = view === 'policies' ? 'policies' : 'proposals';
-    const [searchQuery, setSearchQuery] = useState("");
+    const [searchQuery, setSearchQuery] = useState(search || "");
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 10;
     const [displayMode, setDisplayMode] = useState(() => {
@@ -125,12 +126,43 @@ export default function ReviewProposals({
         ? {}
         : { start_date: startDate, end_date: endDate };
 
+    // Debounced server-side search. Typing in the search bar queries across ALL
+    // months (the backend ignores the date range while a search is active) and
+    // matches the client name too — not just the proposal/policy number.
+    const didMountSearch = useRef(false);
+    useEffect(() => {
+        if (!didMountSearch.current) {
+            didMountSearch.current = true;
+            return;
+        }
+        // Skip the round-trip when nothing changed versus what the server has.
+        if ((searchQuery || "") === (search || "")) return;
+
+        const handler = setTimeout(() => {
+            const params = buildFilterParams({
+                status_id: selectedStatusId,
+                user_id: selectedUserId,
+                policy_status_id: selectedPolicyStatusId,
+                ...currentDateParams,
+                search: searchQuery || null,
+                view: viewMode === 'policies' ? 'policies' : null,
+            });
+            router.get(route("proposal.review"), params, {
+                preserveState: true,
+                preserveScroll: true,
+            });
+        }, 350);
+
+        return () => clearTimeout(handler);
+    }, [searchQuery]);
+
     const handleStatusFilter = (statusId) => {
         const params = buildFilterParams({
             status_id: statusId && statusId !== 0 ? statusId : null,
             user_id: selectedUserId,
             policy_status_id: selectedPolicyStatusId,
             ...currentDateParams,
+            search: searchQuery || null,
             view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
@@ -145,6 +177,7 @@ export default function ReviewProposals({
             user_id: userId && userId !== 0 ? userId : null,
             policy_status_id: selectedPolicyStatusId,
             ...currentDateParams,
+            search: searchQuery || null,
             view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
@@ -159,6 +192,7 @@ export default function ReviewProposals({
             user_id: selectedUserId,
             policy_status_id: policyStatusId && policyStatusId !== 0 ? policyStatusId : null,
             ...currentDateParams,
+            search: searchQuery || null,
             view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
@@ -174,6 +208,7 @@ export default function ReviewProposals({
             policy_status_id: selectedPolicyStatusId,
             start_date: range?.startDate ? format(range.startDate, "yyyy-MM-dd") : null,
             end_date: range?.endDate ? format(range.endDate, "yyyy-MM-dd") : null,
+            search: searchQuery || null,
             view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
@@ -189,6 +224,7 @@ export default function ReviewProposals({
         const params = buildFilterParams({
             user_id: selectedUserId,
             ...currentDateParams,
+            search: searchQuery || null,
             view: mode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
@@ -202,6 +238,7 @@ export default function ReviewProposals({
             status_id: selectedStatusId,
             user_id: selectedUserId,
             policy_status_id: selectedPolicyStatusId,
+            search: searchQuery || null,
             view: viewMode === 'policies' ? 'policies' : null,
         });
         router.get(route("proposal.review"), params, {
@@ -258,7 +295,8 @@ export default function ReviewProposals({
         return (
             item.id?.toString().includes(query) ||
             item.creator?.name?.toLowerCase().includes(query) ||
-            item.status?.name?.toLowerCase().includes(query)
+            item.status?.name?.toLowerCase().includes(query) ||
+            item.client_name?.toLowerCase().includes(query)
         );
     });
 
@@ -268,7 +306,8 @@ export default function ReviewProposals({
         return (
             item.number?.toLowerCase().includes(query) ||
             item.user?.name?.toLowerCase().includes(query) ||
-            item.policyStatus?.name?.toLowerCase().includes(query)
+            item.policyStatus?.name?.toLowerCase().includes(query) ||
+            item.client_name?.toLowerCase().includes(query)
         );
     });
 
@@ -384,10 +423,11 @@ export default function ReviewProposals({
                             <div className="flex-1 max-w-md min-w-[240px]">
                                 <SearchInput
                                     onSearch={setSearchQuery}
+                                    initialValue={search || ""}
                                     placeholder={
                                         viewMode === "policies"
-                                            ? "Pesquisar nº de apólice..."
-                                            : "Pesquisar nº da proposta..."
+                                            ? "Pesquisar nº de apólice ou cliente..."
+                                            : "Pesquisar nº de proposta ou cliente..."
                                     }
                                 />
                             </div>
