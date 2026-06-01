@@ -103,7 +103,8 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                             <p className="mx-auto mb-6 max-w-lg leading-relaxed text-neutral-700">
                                 Para podermos analisar e dar seguimento ao teu pedido de
                                 análise de crédito, precisamos da tua autorização para
-                                tratar os teus dados pessoais.
+                                tratar os teus dados pessoais e os documentos que venhas a
+                                fornecer para esta análise.
                             </p>
 
                             <p className="mb-4 text-neutral-700">
@@ -167,6 +168,16 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     </div>
                                 </div>
 
+                                {/* Documentos como item explícito da lista de consentimento —
+                                    pill no mesmo estilo dos campos para o cliente perceber que
+                                    também ficam abrangidos. */}
+                                <div className="mx-auto mt-3 max-w-lg">
+                                    <div className={pillClass}>Documentos para a análise do crédito</div>
+                                    <p className="mt-2 px-3 text-center text-xs text-neutral-500">
+                                        Ex.: cartão de cidadão, comprovativos de rendimento, extratos bancários e certidões.
+                                    </p>
+                                </div>
+
                                 <button
                                     type="submit"
                                     disabled={processing}
@@ -179,7 +190,8 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                             <p className="mx-auto mt-7 max-w-xl text-xs leading-relaxed text-neutral-500">
                                 Ao clicar em "Autorizar e avançar", permites que a{" "}
                                 <strong className="font-bold text-black">Liberdade Financeira Lda.</strong> utilize
-                                as tuas informações exclusivamente para os fins desta proposta de crédito
+                                as tuas informações e os documentos que nos venhas a entregar
+                                exclusivamente para os fins desta proposta de crédito
                                 — incluindo a partilha com os mutuantes parceiros indicados no rodapé —
                                 de acordo com a nossa{" "}
                                 <a
@@ -239,6 +251,14 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                         <div><dt className="inline font-bold">Contacto Telefónico: </dt><dd className="inline">{clientData.phone}</dd></div>
                                     )}
                                 </dl>
+
+                                {/* Documentos como item explícito da prova — fica claro
+                                    que o consentimento abrange também os documentos. */}
+                                <p className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black">
+                                    <span className="font-bold">Documentos: </span>
+                                    os que enviares para a análise do crédito (ex.: cartão de cidadão,
+                                    comprovativos de rendimento, extratos bancários e certidões).
+                                </p>
                             </div>
 
                             {/* Retirada do consentimento (RGPD Art. 7.3) */}

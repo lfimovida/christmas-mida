@@ -28,7 +28,8 @@
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Obrigado{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
                             O teu consentimento RGPD foi registado com sucesso e fica como prova
-                            de que autorizaste o tratamento dos teus dados pessoais para este processo.
+                            de que autorizaste o tratamento dos teus dados pessoais e dos documentos
+                            que venhas a fornecer para este processo.
                         </p>
                     </td>
                 </tr>

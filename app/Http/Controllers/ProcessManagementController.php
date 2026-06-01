@@ -1566,7 +1566,7 @@ class ProcessManagementController extends Controller
             })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.
-            'rgpdConsentsByHolder' => (function () use ($proposal, $isCoordinator) {
+            'rgpdConsentsByHolder' => (function () use ($proposal, $isCoordinator, $requiredChecklist, $sharedChecklist) {
                 $details = $proposal->proposalDetails;
                 if (!$details) {
                     return [];
@@ -1581,7 +1581,7 @@ class ProcessManagementController extends Controller
                     ->get()
                     ->groupBy('account_holder_id');
 
-                return $holders->map(function ($holder) use ($allConsents, $isCoordinator) {
+                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist) {
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
                     $consent = $holderConsents->firstWhere('superseded_at', null)
                         ?? $holderConsents->first();
@@ -1622,6 +1622,33 @@ class ProcessManagementController extends Controller
                         'client_nif'   => $isCoordinator ? 'N/A' : $consent->client_nif,
                         'client_phone' => $isCoordinator ? 'N/A' : $consent->client_phone,
                         'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
+                        // Documentos abrangidos por este consentimento: os documentos
+                        // exigidos do tipo de financiamento (âmbito conhecido à partida,
+                        // mesmo antes da submissão) + os partilhados. Vista ao vivo —
+                        // mostra os ficheiros reais assim que o cliente os submete.
+                        'documents' => collect($sharedChecklist)
+                            ->merge($requiredChecklist[$holder->id] ?? [])
+                            ->sortBy('order')
+                            ->map(function ($row) use ($isCoordinator) {
+                                // Purgados (retirada RGPD) deixam de ser tratados → fora da prova.
+                                $liveFiles = array_values(array_filter(
+                                    $row['files'] ?? [],
+                                    fn ($f) => empty($f['purged'])
+                                ));
+                                return [
+                                    'title'     => $row['title'],
+                                    'satisfied' => !empty($liveFiles),
+                                    // Nomes de ficheiro podem conter PII → ocultos para
+                                    // coordenadores, que só veem se foi entregue.
+                                    'files'     => $isCoordinator
+                                        ? []
+                                        : array_map(fn ($f) => $f['name'], $liveFiles),
+                                ];
+                            })
+                            ->values()
+                            ->all(),
+                        'docs_submitted' => $proposal->docs_submitted_at !== null,
+                        'docs_submitted_at_formatted' => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
                     ] : null;
 
                     return [

@@ -38,7 +38,8 @@
                             @else
                                 pelo teu consultor,
                             @endif
-                            necessitamos do teu consentimento para tratamento dos teus dados pessoais.
+                            necessitamos do teu consentimento para tratamento dos teus dados pessoais
+                            e dos documentos que venhas a fornecer para esta análise.
                             Sem este consentimento, não poderemos prosseguir com a análise do teu processo.
                         </p>
                     </td>

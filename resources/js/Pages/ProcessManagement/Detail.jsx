@@ -195,14 +195,66 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         </dl>
                     </div>
 
+                    {/* Documentos abrangidos por este consentimento. Antes da
+                        submissão mostra o âmbito (docs exigidos do tipo) marcado
+                        "a submeter"; depois mostra os ficheiros reais entregues. */}
+                    {Array.isArray(proof.documents) && proof.documents.length > 0 && (
+                        <div className="rounded-lg bg-gray-50 p-4 mb-4">
+                            <p className="text-xs font-bold text-gray-700 mb-3 uppercase tracking-wide">
+                                Documentos abrangidos por este consentimento
+                            </p>
+                            {!proof.docs_submitted ? (
+                                <>
+                                    <p className="text-xs text-gray-500 mb-2">
+                                        ⏳ A submeter (ainda não entregues):
+                                    </p>
+                                    <ul className="space-y-1 text-sm text-gray-900">
+                                        {proof.documents.map((doc, i) => (
+                                            <li key={i} className="flex items-start gap-2">
+                                                <span className="text-gray-400">•</span>
+                                                <span>{doc.title}</span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                </>
+                            ) : (
+                                <>
+                                    <ul className="space-y-2 text-sm text-gray-900">
+                                        {proof.documents.map((doc, i) => (
+                                            <li key={i} className="flex items-start gap-2">
+                                                <span>{doc.satisfied ? '✅' : '⚠️'}</span>
+                                                <span>
+                                                    <strong>{doc.title}</strong>
+                                                    {doc.files && doc.files.length > 0 ? (
+                                                        <span className="text-gray-600"> — {doc.files.join(', ')}</span>
+                                                    ) : doc.satisfied ? (
+                                                        <span className="text-gray-500"> — entregue</span>
+                                                    ) : (
+                                                        <span className="text-gray-500"> — em falta</span>
+                                                    )}
+                                                </span>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                    {proof.docs_submitted_at_formatted && (
+                                        <p className="text-xs text-gray-500 mt-3">
+                                            Documentos submetidos em <strong>{proof.docs_submitted_at_formatted}</strong>
+                                        </p>
+                                    )}
+                                </>
+                            )}
+                        </div>
+                    )}
+
                     <p className="text-sm text-gray-700 mb-4">
                         Aceite em <strong>{proof.signed_at_formatted}</strong>
                     </p>
 
                     <p className="text-xs text-gray-500 leading-relaxed">
                         Este registo serve como prova do consentimento dado pelo cliente
-                        ao abrigo do RGPD (Art. 7.1). Os dados acima foram os submetidos
-                        e confirmados pelo cliente no momento da assinatura.
+                        ao abrigo do RGPD (Art. 7.1). Os dados pessoais foram confirmados
+                        pelo cliente no momento da assinatura; os documentos indicados são
+                        os abrangidos por este consentimento.
                     </p>
 
                     <div className="flex justify-end gap-2 mt-6 print:hidden">
