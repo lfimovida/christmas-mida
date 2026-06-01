@@ -45,7 +45,8 @@
                         @if(isset($data['client_email']))<strong>Email:</strong> {{ $data['client_email'] }}<br>@endif
                         @if(isset($data['client_phone']))<strong>Telefone:</strong> {{ $data['client_phone'] }}<br>@endif
                         @if(isset($data['requested_capital']))<strong>Capital Solicitado:</strong> {{ number_format($data['requested_capital'], 2, ',', '.') }} €<br>@endif
-                        @if(isset($data['priority']))<strong>Prioridade:</strong> {{ ucfirst($data['priority']) }}@endif
+                        @if(isset($data['priority']))<strong>Prioridade:</strong> {{ ucfirst($data['priority']) }}<br>@endif
+                        @if(isset($data['submitted_by']))<strong>Submetido por:</strong> {{ $data['submitted_by'] }}@endif
                     </td>
                 </tr>
             </table>

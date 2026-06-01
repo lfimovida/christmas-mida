@@ -3010,6 +3010,9 @@ class ProcessManagementController extends Controller
                     'requested_capital' => $validated['requested_capital'],
                     'priority' => $validated['priority'] ?? 'media',
                     'proposal_id' => $proposal->id,
+                    // Name of whoever submitted the process (may be a consultant or
+                    // any other role, e.g. a coordinator creating on someone's behalf).
+                    'submitted_by' => $proposal->creator?->name ?? 'N/A',
                 ], $proposal);
             } catch (\Exception $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());

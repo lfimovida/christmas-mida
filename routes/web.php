@@ -589,6 +589,7 @@ if (app()->environment('local')) {
                 'client_phone'      => '912345678',
                 'requested_capital' => 150000,
                 'priority'          => 'alta',
+                'submitted_by'      => 'João Mendes',
             ],
             'rgpd-consent-confirmed' => [
                 'client_name'           => 'Maria Silva',
@@ -649,11 +650,6 @@ if (app()->environment('local')) {
                 'client_name'     => 'Maria Silva',
                 'old_stage'       => 'Documentos em validação',
                 'new_stage'       => 'Documentos Aprovados',
-            ],
-            'new-insurance-proposal' => [
-                'proposal_id'    => 9999,
-                'insurance_type' => 'Seguro de Vida',
-                'submitted_by'   => 'João Mendes',
             ],
         ];
 
