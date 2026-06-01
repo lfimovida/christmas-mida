@@ -543,6 +543,7 @@ class ProposalsController extends Controller
                 'statuses' => ProposalStatus::insuranceStatuses(),
                 'statusHistory' => $statusHistory,
                 'policy' => null,
+                'numberHistory' => [],
                 'userRole' => 'Formando',
                 'canEdit' => true,
                 'canEditCC' => false,
@@ -909,11 +910,22 @@ class ProposalsController extends Controller
             }
         }
 
+        // History of policy-number changes (same source the dedicated policy
+        // page uses), so the editor on this page can show it too.
+        $numberHistory = $policy
+            ? \Illuminate\Support\Facades\DB::table('policy_number_changes as pnc')
+                ->leftJoin('users as u', 'u.id', '=', 'pnc.changed_by_user_id')
+                ->where('pnc.policy_id', $policy->id)
+                ->orderByDesc('pnc.id')
+                ->get(['pnc.old_number', 'pnc.new_number', 'pnc.reason', 'pnc.created_at', 'u.name as changed_by'])
+            : [];
+
         return Inertia::render("Proposal/ReviewInsuranceProposal", [
             'proposal' => $proposal,
             'statuses' => $statuses,
             'statusHistory' => $proposalStatusHistories,
             'policy' => $policy,
+            'numberHistory' => $numberHistory,
             'userRole' => $user_role,
             'canEdit' => in_array($user_role, ['AdministrativeCoordinator', 'CEO']) && !$policy,
             'canEditCC' => $canEditCC,

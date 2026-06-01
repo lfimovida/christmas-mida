@@ -2,7 +2,7 @@ import React from "react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { IoMdDownload } from "react-icons/io";
-import { Trash2 } from "lucide-react";
+import { Trash2, Pencil } from "lucide-react";
 import DetailsProposal from "@/Components/Proposals/Review/Details";
 import SingleSelectionInput from "@/Components/SingleSelectionInput";
 import TextAreaInput from "@/Components/TextAreaInput";
@@ -18,6 +18,7 @@ import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { handleToast } from "@/Components/toast";
 import AssignmentCard from "@/Components/AssignmentCard";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
+import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
 
 export default function ReviewInsuranceProposal({
     auth,
@@ -25,6 +26,7 @@ export default function ReviewInsuranceProposal({
     statuses,
     statusHistory,
     policy,
+    numberHistory = [],
     userRole,
     canEdit = true,
     canEditCC = false,
@@ -91,6 +93,46 @@ export default function ReviewInsuranceProposal({
         return false;
     };
     const canManagePolicy = checkCanManagePolicy();
+
+    // Edit the policy number (CEO / AdministrativeCoordinator only). The rule is
+    // enforced again server-side in PolicyController::update, which also records
+    // the change in policy_number_changes and cascades it to commissions.
+    const canEditNumber = canManagePolicy;
+    const [isEditNumberOpen, setIsEditNumberOpen] = useState(false);
+    const [newNumber, setNewNumber] = useState(policy?.number || "");
+    const [editReason, setEditReason] = useState("");
+    const [savingNumber, setSavingNumber] = useState(false);
+    const [editNumberError, setEditNumberError] = useState("");
+
+    const submitNumberEdit = (e) => {
+        e.preventDefault();
+        const trimmed = newNumber.trim();
+        if (!trimmed) {
+            setEditNumberError("O número não pode estar vazio.");
+            return;
+        }
+        if (trimmed === (policy?.number || "")) {
+            setIsEditNumberOpen(false);
+            return;
+        }
+        setSavingNumber(true);
+        setEditNumberError("");
+        router.patch(route("policy.update", policy.id), {
+            number: trimmed,
+            reason: editReason.trim() || null,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setIsEditNumberOpen(false);
+                setEditReason("");
+                handleToast({ message: "Número da apólice atualizado.", type: "success" });
+            },
+            onError: (errors) => {
+                setEditNumberError(errors.number || errors.reason || "Erro ao atualizar.");
+            },
+            onFinish: () => setSavingNumber(false),
+        });
+    };
 
     const { data, setData, post, processing, errors, reset } = useForm({
         new_status: proposal.status?.id || '',
@@ -304,6 +346,72 @@ export default function ReviewInsuranceProposal({
                 cancelText="Voltar"
             />
 
+            {/* Edit policy number modal */}
+            {isEditNumberOpen && policy && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+                    onClick={() => !savingNumber && setIsEditNumberOpen(false)}
+                >
+                    <div
+                        className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <h3 className="text-lg font-semibold text-accent mb-1">Editar número da apólice</h3>
+                        <p className="text-xs text-gray-500 mb-4">
+                            A alteração também atualiza as comissões existentes ligadas a este número e fica registada no histórico.
+                        </p>
+                        <form onSubmit={submitNumberEdit} className="space-y-3">
+                            <div>
+                                <label className="block text-xs font-medium text-gray-700 mb-1">Número actual</label>
+                                <div className="text-sm text-gray-800">{policy.number || "—"}</div>
+                            </div>
+                            <div>
+                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-number">Novo número</label>
+                                <input
+                                    id="policy-new-number"
+                                    type="text"
+                                    value={newNumber}
+                                    onChange={(e) => setNewNumber(e.target.value)}
+                                    autoFocus
+                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-edit-reason">Motivo (opcional)</label>
+                                <input
+                                    id="policy-edit-reason"
+                                    type="text"
+                                    value={editReason}
+                                    onChange={(e) => setEditReason(e.target.value)}
+                                    placeholder="Ex.: correção de erro na importação, renumeração da seguradora"
+                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                />
+                            </div>
+                            {editNumberError && (
+                                <div className="text-sm text-red-600">{editNumberError}</div>
+                            )}
+                            <div className="flex justify-end gap-2 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsEditNumberOpen(false)}
+                                    disabled={savingNumber}
+                                    className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={savingNumber}
+                                    className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent/90 disabled:opacity-60"
+                                >
+                                    {savingNumber ? "A guardar..." : "Guardar"}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
                 {/* Mock Mode Banner */}
                 {isMock && (
@@ -444,6 +552,17 @@ export default function ReviewInsuranceProposal({
                                                 disabled
                                                 className="mt-2 w-full rounded-lg bg-primary-light text-accent p-3 border-none font-semibold"
                                             />
+                                            {canEditNumber && (
+                                                <button
+                                                    type="button"
+                                                    onClick={() => { setNewNumber(policy.number || ""); setEditNumberError(""); setIsEditNumberOpen(true); }}
+                                                    title="Editar número da apólice"
+                                                    className="mt-2 inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
+                                                >
+                                                    <Pencil size={14} />
+                                                    Editar número
+                                                </button>
+                                            )}
                                         </div>
                                         <div>
                                             <label className="uppercase text-sm font-semibold mb-2 block">
@@ -512,6 +631,7 @@ export default function ReviewInsuranceProposal({
                                         </div>
                                     </div>
                                     <PolicyPriceHistory priceHistory={policy.price_history} />
+                                    <PolicyNumberHistory numberHistory={numberHistory} />
                                 </div>
                             </div>
                         )}

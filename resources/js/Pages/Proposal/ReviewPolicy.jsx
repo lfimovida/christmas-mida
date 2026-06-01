@@ -3,8 +3,9 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, Link, router } from "@inertiajs/react";
 import InputReadOnly from "@/Components/Proposals/Review/InputReadOnly";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
+import PolicyNumberHistory from "@/Components/PolicyNumberHistory";
 import { handleToast } from "@/Components/toast";
-import { Pencil, History } from "lucide-react";
+import { Pencil } from "lucide-react";
 
 const statusColors = {
     active: "bg-green-100 text-green-800",
@@ -24,19 +25,6 @@ function formatCurrency(value) {
         minimumFractionDigits: 2,
         maximumFractionDigits: 2,
     }) + " €";
-}
-
-function formatDateTime(dateStr) {
-    if (!dateStr) return "—";
-    const d = new Date(dateStr.replace(" ", "T"));
-    if (isNaN(d.getTime())) return "—";
-    return d.toLocaleString("pt-PT", {
-        day: "2-digit",
-        month: "2-digit",
-        year: "numeric",
-        hour: "2-digit",
-        minute: "2-digit",
-    });
 }
 
 export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [] }) {
@@ -180,34 +168,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                 {/* Number-change history */}
                 {numberHistory.length > 0 && (
                     <div className="bg-white rounded-xl shadow p-6 mb-6">
-                        <h2 className="text-lg font-semibold text-accent mb-4 flex items-center gap-2">
-                            <History size={18} />
-                            Histórico de alterações ao número
-                        </h2>
-                        <div className="overflow-x-auto">
-                            <table className="w-full text-sm">
-                                <thead>
-                                    <tr className="text-left text-xs uppercase text-gray-500 border-b">
-                                        <th className="py-2 pr-4 font-medium">Data</th>
-                                        <th className="py-2 pr-4 font-medium">Número anterior</th>
-                                        <th className="py-2 pr-4 font-medium">Novo número</th>
-                                        <th className="py-2 pr-4 font-medium">Alterado por</th>
-                                        <th className="py-2 font-medium">Motivo</th>
-                                    </tr>
-                                </thead>
-                                <tbody>
-                                    {numberHistory.map((row, idx) => (
-                                        <tr key={idx} className="border-b last:border-b-0">
-                                            <td className="py-2 pr-4 text-gray-700 whitespace-nowrap">{formatDateTime(row.created_at)}</td>
-                                            <td className="py-2 pr-4 font-mono text-gray-800">{row.old_number}</td>
-                                            <td className="py-2 pr-4 font-mono text-gray-800">{row.new_number}</td>
-                                            <td className="py-2 pr-4 text-gray-700">{row.changed_by || "—"}</td>
-                                            <td className="py-2 text-gray-600">{row.reason || "—"}</td>
-                                        </tr>
-                                    ))}
-                                </tbody>
-                            </table>
-                        </div>
+                        <PolicyNumberHistory numberHistory={numberHistory} />
                     </div>
                 )}
 
@@ -257,7 +218,7 @@ export default function ReviewPolicy({ auth, policy, userRole, numberHistory = [
                                     type="text"
                                     value={reason}
                                     onChange={(e) => setReason(e.target.value)}
-                                    placeholder="Ex.: typo na importação, renumeração da seguradora"
+                                    placeholder="Ex.: correção de erro na importação, renumeração da seguradora"
                                     className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
                                 />
                             </div>
