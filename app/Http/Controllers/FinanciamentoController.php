@@ -35,6 +35,9 @@ class FinanciamentoController extends Controller
         $request->merge(['client_email' => $request->client_email ? Str::lower($request->client_email) : '']);
         $validated = $request->validate([
             'requested_capital' => 'required|numeric|min:0',
+            'financing_type' => ['required', 'string', \Illuminate\Validation\Rule::in([
+                'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal',
+            ])],
             'client_name' => 'required|string|max:255',
             'client_email' => 'required|string|email|max:255',
             'client_phone' => 'required|string|max:255',
@@ -76,6 +79,7 @@ class FinanciamentoController extends Controller
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $validated['requested_capital'];
             $fundingProposal->loan_capital = $validated['requested_capital']; // Set initially to requested capital
+            $fundingProposal->financing_type = $validated['financing_type'];
             $proposal->proposalDetails()->save($fundingProposal);
 
             // Create first account holder

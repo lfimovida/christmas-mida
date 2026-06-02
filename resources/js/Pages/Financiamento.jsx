@@ -15,6 +15,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
 
     const { data, setData, post, processing, errors, reset } = useForm({
         requested_capital: "",
+        financing_type: "",
         client_name: "",
         client_email: "",
         client_phone: "",
@@ -186,23 +187,46 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
                             {/* Funding Information */}
                             <div className="bg-secondary rounded-2xl p-6 sm:p-8">
                                 <h3 className="text-primary font-bold text-xl mb-6">Informações do Financiamento</h3>
-                                <div>
-                                    <label htmlFor="requested_capital" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
-                                        Capital Requisitado (€) *
-                                    </label>
-                                    <input
-                                        type="number"
-                                        id="requested_capital"
-                                        name="requested_capital"
-                                        step="0.01"
-                                        min="0"
-                                        value={data.requested_capital}
-                                        onChange={(e) => setData('requested_capital', e.target.value)}
-                                        required
-                                        className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
-                                        placeholder="Ex: 50000"
-                                    />
-                                    <InputError message={errors.requested_capital} />
+                                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
+                                    <div>
+                                        <label htmlFor="financing_type" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                            Tipo de Financiamento *
+                                        </label>
+                                        <select
+                                            id="financing_type"
+                                            name="financing_type"
+                                            value={data.financing_type}
+                                            onChange={(e) => setData('financing_type', e.target.value)}
+                                            required
+                                            className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                        >
+                                            <option value="" disabled>Selecione o tipo de financiamento</option>
+                                            <option value="Financiamento a 100%">Financiamento a 100%</option>
+                                            <option value="Nova Aquisição">Nova Aquisição</option>
+                                            <option value="Transferência">Transferência</option>
+                                            <option value="Crédito Pessoal">Crédito Pessoal</option>
+                                        </select>
+                                        <InputError message={errors.financing_type} />
+                                    </div>
+
+                                    <div>
+                                        <label htmlFor="requested_capital" className="block text-sm sm:text-base font-medium text-neutral-900 mb-2">
+                                            Capital Requisitado (€) *
+                                        </label>
+                                        <input
+                                            type="number"
+                                            id="requested_capital"
+                                            name="requested_capital"
+                                            step="0.01"
+                                            min="0"
+                                            value={data.requested_capital}
+                                            onChange={(e) => setData('requested_capital', e.target.value)}
+                                            required
+                                            className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
+                                            placeholder="Ex: 50000"
+                                        />
+                                        <InputError message={errors.requested_capital} />
+                                    </div>
                                 </div>
                             </div>
 

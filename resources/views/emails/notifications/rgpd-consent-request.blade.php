@@ -7,6 +7,7 @@
     @php
         $financingType = !empty($data['financing_type']) ? $data['financing_type'] : 'Análise de Crédito';
         $signingUrl    = $data['signing_url'] ?? '#';
+        $hasConsultant = !empty($data['consultant_name']);
     @endphp
 
     {{-- ============ TÍTULO + TIPO DE FINANCIAMENTO ============ --}}
@@ -32,16 +33,24 @@
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            No âmbito do teu pedido de análise de crédito, submetido
-                            @if(!empty($data['consultant_name']))
+                            @if($hasConsultant)
+                                No âmbito do teu pedido de análise de crédito, submetido
                                 pelo consultor <strong>{{ $data['consultant_name'] }}</strong>,
+                                necessitamos
                             @else
-                                pelo teu consultor,
+                                Recebemos o teu pedido de análise de crédito, submetido por ti
+                                através do nosso site. Para darmos seguimento, necessitamos
                             @endif
-                            necessitamos do teu consentimento para tratamento dos teus dados pessoais
+                            do teu consentimento para tratamento dos teus dados pessoais
                             e dos documentos que venhas a fornecer para esta análise.
                             Sem este consentimento, não poderemos prosseguir com a análise do teu processo.
                         </p>
+                        @unless($hasConsultant)
+                            <p style="margin: 12px 0 0; color: #000000; font-size: 13px; line-height: 1.6;">
+                                O teu pedido será atribuído a um <strong>consultor especialista</strong>,
+                                que ficará responsável por te acompanhar ao longo de todo o processo.
+                            </p>
+                        @endunless
                     </td>
                 </tr>
             </table>
