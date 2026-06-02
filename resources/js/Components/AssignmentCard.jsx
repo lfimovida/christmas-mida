@@ -1,6 +1,7 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { router, usePage } from "@inertiajs/react";
 import { FaSpinner } from "react-icons/fa";
+import { BiChevronDown } from "react-icons/bi";
 import { handleToast } from "@/Components/toast";
 
 /**
@@ -25,12 +26,48 @@ export default function AssignmentCard({
 }) {
     const [selectedUserId, setSelectedUserId] = useState(currentAssignedId ? String(currentAssignedId) : "");
     const [isSaving, setIsSaving] = useState(false);
+    const [isOpen, setIsOpen] = useState(false);
+    const [searchTerm, setSearchTerm] = useState("");
+    const dropdownRef = useRef(null);
     const { auth } = usePage().props;
     const authUserId = auth?.user?.id;
 
     useEffect(() => {
         setSelectedUserId(currentAssignedId ? String(currentAssignedId) : "");
     }, [currentAssignedId]);
+
+    // Close the dropdown when clicking outside of it
+    useEffect(() => {
+        const handleClickOutside = (event) => {
+            if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+                setIsOpen(false);
+                setSearchTerm("");
+            }
+        };
+        document.addEventListener("mousedown", handleClickOutside);
+        return () => document.removeEventListener("mousedown", handleClickOutside);
+    }, []);
+
+    // Filter by name OR email — two distinct users can legitimately share a name,
+    // so searching by email is what lets the GC tell them apart.
+    const term = searchTerm.trim().toLowerCase();
+    const filteredUsers = term
+        ? assignableUsers.filter((user) =>
+            (user.name || "").toLowerCase().includes(term) ||
+            (user.email || "").toLowerCase().includes(term)
+        )
+        : assignableUsers;
+
+    const selectedUser = assignableUsers.find((u) => String(u.id) === String(selectedUserId));
+
+    const labelFor = (user) =>
+        `${user.name}${user.id === authUserId ? ' (eu)' : ''} (${user.email})`;
+
+    const handleSelect = (userId) => {
+        setSelectedUserId(String(userId));
+        setIsOpen(false);
+        setSearchTerm("");
+    };
 
     const handleAssign = () => {
         if (!itemId || !selectedUserId || String(selectedUserId) === String(currentAssignedId)) return;
@@ -70,18 +107,56 @@ export default function AssignmentCard({
                     <label className="block text-sm font-bold text-gray-700 mb-2">
                         {currentAssignedId ? 'Novo Responsável' : 'Responsável'}
                     </label>
-                    <select
-                        value={selectedUserId}
-                        onChange={(e) => setSelectedUserId(e.target.value)}
-                        className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
-                    >
-                        <option value="">Selecione um utilizador...</option>
-                        {assignableUsers.map((user) => (
-                            <option key={user.id} value={user.id}>
-                                {user.name}{user.id === authUserId ? ' (eu)' : ''} ({user.email})
-                            </option>
-                        ))}
-                    </select>
+                    <div className="relative" ref={dropdownRef}>
+                        <button
+                            type="button"
+                            onClick={() => setIsOpen((open) => !open)}
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg text-sm bg-white text-left flex items-center justify-between gap-2 focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
+                        >
+                            <span className={selectedUser ? "text-gray-700 truncate" : "text-gray-500"}>
+                                {selectedUser ? labelFor(selectedUser) : 'Selecione um utilizador...'}
+                            </span>
+                            <BiChevronDown
+                                className={`text-accent flex-shrink-0 transition-transform ${isOpen ? "rotate-180" : ""}`}
+                                size="20"
+                            />
+                        </button>
+
+                        {isOpen && (
+                            <div className="absolute z-50 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg overflow-hidden">
+                                <div className="p-2 border-b border-gray-200">
+                                    <input
+                                        type="text"
+                                        placeholder="Pesquisar por nome ou email..."
+                                        value={searchTerm}
+                                        onChange={(e) => setSearchTerm(e.target.value)}
+                                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                                        autoFocus
+                                    />
+                                </div>
+                                <div className="max-h-60 overflow-y-auto">
+                                    {filteredUsers.length > 0 ? (
+                                        filteredUsers.map((user) => (
+                                            <button
+                                                key={user.id}
+                                                type="button"
+                                                onClick={() => handleSelect(user.id)}
+                                                className={`w-full text-left px-4 py-2 text-sm hover:bg-primary-light transition-colors ${
+                                                    String(selectedUserId) === String(user.id) ? "bg-primary-light font-semibold" : ""
+                                                }`}
+                                            >
+                                                {labelFor(user)}
+                                            </button>
+                                        ))
+                                    ) : (
+                                        <div className="px-4 py-3 text-gray-500 text-sm">
+                                            Nenhum utilizador encontrado
+                                        </div>
+                                    )}
+                                </div>
+                            </div>
+                        )}
+                    </div>
                 </div>
                 <button
                     onClick={handleAssign}
