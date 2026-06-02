@@ -1,1 +1,0 @@
-import{j as e}from"./app-D8NK0ubo.js";function t({className:r="",...o}){return e.jsx("input",{...o,type:"checkbox",className:"rounded border-gray-300 text-primary shadow-sm focus:ring-primary "+r})}export{t as C};
