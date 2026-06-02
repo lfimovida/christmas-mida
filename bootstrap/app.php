@@ -124,13 +124,42 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
-            // Let benign HTTP exceptions (404, 405, 403, 419, 429, …) render with
-            // their natural status code instead of being masked as a 500 and logged
-            // as "Application Error" (which the `sentry` log channel forwards to
-            // GlitchTip). These are typically bots/scanners probing the app — e.g.
-            // a POST to "/" carrying a Next.js `next-action` header — not real bugs.
+            // Benign HTTP exceptions (403, 405, 429, 503, …) must render with their
+            // natural status code — not be masked as a 500 and logged as "Application
+            // Error" (which the `sentry` log channel forwards to GlitchTip). These are
+            // deliberate aborts or bots/scanners probing the app — e.g. a POST to "/"
+            // carrying a Next.js `next-action` header — not real bugs. (404/419 are
+            // already handled by the dedicated render callbacks above.)
             if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
-                return null;
+                $status = $e->getStatusCode();
+
+                $titles = [
+                    403 => 'Acesso Negado',
+                    404 => 'Página Não Encontrada',
+                    405 => 'Método Não Permitido',
+                    429 => 'Demasiados Pedidos',
+                    503 => 'Serviço Indisponível',
+                ];
+                $messages = [
+                    403 => 'Não tem permissão para aceder a este recurso.',
+                    404 => 'A página que procura não existe ou foi movida.',
+                    405 => 'O pedido efetuado não é suportado por este endereço.',
+                    429 => 'Foram efetuados demasiados pedidos. Aguarde um momento e tente novamente.',
+                    503 => 'O serviço está temporariamente indisponível. Tente novamente mais tarde.',
+                ];
+
+                $title = $titles[$status] ?? 'Ocorreu um Erro';
+                $message = $messages[$status] ?? 'Não foi possível processar o pedido.';
+
+                if ($request->expectsJson() || $request->is('api/*')) {
+                    return response()->json(['message' => $message], $status);
+                }
+
+                return response()->view('errors.generic', [
+                    'status' => $status,
+                    'title' => $title,
+                    'message' => $message,
+                ], $status);
             }
 
             // Only hide errors in production (when APP_DEBUG is false)
