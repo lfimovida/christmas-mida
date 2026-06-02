@@ -4,9 +4,13 @@ import { Head, Link, router, useForm } from '@inertiajs/react';
 import SecondaryButton from '@/Components/SecondaryButton';
 import PrimaryButton from '@/Components/PrimaryButton';
 import DangerButton from '@/Components/DangerButton';
+import Modal from '@/Components/Modal';
+import { handleToast } from '@/Components/toast';
 
 export default function Show({ auth, class: classItem, availableTrainees = [], isTrainer = false, isAcademyDirector = false }) {
     const [showEnrollForm, setShowEnrollForm] = useState(false);
+    // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
+    const [confirmState, setConfirmState] = useState(null);
     const { data, setData, post, processing, reset } = useForm({
         trainee_ids: [],
     });
@@ -58,7 +62,7 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
     const handleEnroll = (e) => {
         e.preventDefault();
         if (data.trainee_ids.length === 0) {
-            alert('Selecione pelo menos um formando.');
+            handleToast({ message: 'Selecione pelo menos um formando.', type: 'warning' });
             return;
         }
         const enrollRoute = isTrainer ? 'academy.trainer.classes.enroll' : 'academy.classes.enroll';
@@ -71,10 +75,16 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
     };
 
     const handleUnenroll = (enrollmentId) => {
-        if (confirm('Tem certeza que deseja remover este formando da turma?')) {
-            const unenrollRoute = isTrainer ? 'academy.trainer.classes.unenroll' : 'academy.classes.unenroll';
-            router.delete(route(unenrollRoute, { id: classItem.id, enrollmentId }));
-        }
+        setConfirmState({
+            title: 'Remover formando',
+            message: 'Tem a certeza que deseja remover este formando da turma?',
+            confirmText: 'Remover',
+            danger: true,
+            onConfirm: () => {
+                const unenrollRoute = isTrainer ? 'academy.trainer.classes.unenroll' : 'academy.classes.unenroll';
+                router.delete(route(unenrollRoute, { id: classItem.id, enrollmentId }));
+            },
+        });
     };
 
     return (
@@ -261,6 +271,40 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                     </div>
                 </div>
             </div>
+
+            {/* Confirmation modal (replaces native confirm()) */}
+            <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
+                {confirmState && (
+                    <div className="p-6">
+                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <div className="flex justify-end gap-4">
+                            <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
+                            {confirmState.danger ? (
+                                <DangerButton
+                                    onClick={() => {
+                                        const cb = confirmState.onConfirm;
+                                        setConfirmState(null);
+                                        cb && cb();
+                                    }}
+                                >
+                                    {confirmState.confirmText || 'Continuar'}
+                                </DangerButton>
+                            ) : (
+                                <PrimaryButton
+                                    onClick={() => {
+                                        const cb = confirmState.onConfirm;
+                                        setConfirmState(null);
+                                        cb && cb();
+                                    }}
+                                >
+                                    {confirmState.confirmText || 'Continuar'}
+                                </PrimaryButton>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

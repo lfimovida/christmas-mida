@@ -218,6 +218,9 @@ Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function 
     
     // Quiz Attempts
     Route::post('/quizzes/{quizId}/iniciar', [AcademyQuizAttemptsController::class, 'start'])->name('academy.trainee.quizzes.start');
+    // GET page to actually answer an in-progress attempt. start() redirects here so the
+    // browser URL is GET-able (refreshing the answering page no longer 405s on the POST route).
+    Route::get('/tentativas/{attemptId}/responder', [AcademyQuizAttemptsController::class, 'take'])->name('academy.trainee.quiz-attempts.take');
     Route::post('/tentativas/{attemptId}/submeter', [AcademyQuizAttemptsController::class, 'submit'])->name('academy.trainee.quiz-attempts.submit');
     Route::get('/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])->name('academy.trainee.quiz-attempts.show');
 });

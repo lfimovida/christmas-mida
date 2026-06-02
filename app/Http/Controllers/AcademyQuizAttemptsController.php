@@ -15,6 +15,25 @@ use Inertia\Inertia;
 
 class AcademyQuizAttemptsController extends Controller
 {
+    /**
+     * Remove the answer key (which option is correct) from a quiz before it is
+     * sent to a trainee. Trainees must not be able to see the correct answers —
+     * neither while taking the quiz nor on the results page — even via dev tools.
+     */
+    private function stripAnswerKeyForTrainee(AcademyQuiz $quiz): void
+    {
+        $quiz->loadMissing(['questions.options', 'sections.questions.options']);
+
+        $hide = function ($questions) {
+            foreach ($questions as $question) {
+                $question->options->each->makeHidden('is_correct');
+            }
+        };
+
+        $hide($quiz->questions);
+        $quiz->sections->each(fn ($section) => $hide($section->questions));
+    }
+
     public function start($quizId)
     {
         $user = Auth::user();
@@ -63,8 +82,40 @@ class AcademyQuizAttemptsController extends Controller
             ]);
         }
 
+        // Redirect to the GET answering page so the browser URL is GET-able.
+        // (Rendering inline here left the URL on the POST-only route, so a page
+        // refresh fired a GET against it and 500'd — LF log "GET .../iniciar".)
+        return redirect()->route('academy.trainee.quiz-attempts.take', $attempt->id);
+    }
+
+    /**
+     * GET page to answer an in-progress attempt. Reached via redirect from start()
+     * so the answering page survives a browser refresh.
+     */
+    public function take($attemptId)
+    {
+        $user = Auth::user();
+        $trainee = AcademyTrainee::where('user_id', $user->id)->firstOrFail();
+
+        $attempt = AcademyQuizAttempt::with([
+            'quiz.sections.questions.options',
+            'quiz.questions.options',
+        ])->findOrFail($attemptId);
+
+        if ((int) $attempt->trainee_id !== (int) $trainee->id) {
+            abort(403);
+        }
+
+        // Already submitted/graded → send to the results page instead.
+        if ($attempt->status !== 'in_progress') {
+            return redirect()->route('academy.trainee.quiz-attempts.show', $attempt->id);
+        }
+
+        // Never ship the answer key to the trainee taking the quiz.
+        $this->stripAnswerKeyForTrainee($attempt->quiz);
+
         return Inertia::render('Academy/Trainee/QuizAttempt', [
-            'quiz' => $quiz,
+            'quiz' => $attempt->quiz,
             'attempt' => $attempt,
         ]);
     }
@@ -168,6 +219,16 @@ class AcademyQuizAttemptsController extends Controller
 
         // Use different views based on user role
         if ($isTrainee) {
+            // Hide the answer key from the trainee: which option is correct and
+            // whether each given answer was right/wrong. Points are still shown.
+            $this->stripAnswerKeyForTrainee($attempt->quiz);
+            $attempt->answers->each(function ($answer) {
+                $answer->makeHidden('is_correct');
+                if ($answer->selectedOption) {
+                    $answer->selectedOption->makeHidden('is_correct');
+                }
+            });
+
             return Inertia::render('Academy/Trainee/QuizResults', [
                 'attempt' => $attempt,
                 'isTrainee' => $isTrainee,

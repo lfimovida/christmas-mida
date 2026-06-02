@@ -4,6 +4,7 @@ import { Head, useForm, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
+import Modal from '@/Components/Modal';
 
 export default function Attempt({ auth, quiz, attempt }) {
     const { data, setData, post, processing, errors } = useForm({
@@ -12,6 +13,8 @@ export default function Attempt({ auth, quiz, attempt }) {
 
     const [currentSectionIndex, setCurrentSectionIndex] = useState(0);
     const [timeRemaining, setTimeRemaining] = useState(null);
+    // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
+    const [confirmState, setConfirmState] = useState(null);
 
     // Initialize answers structure
     useEffect(() => {
@@ -38,7 +41,7 @@ export default function Attempt({ auth, quiz, attempt }) {
                 
                 if (remaining === 0) {
                     clearInterval(interval);
-                    handleSubmit();
+                    doSubmit(); // Time is up — auto-submit without confirmation.
                 } else {
                     const minutes = Math.floor(remaining / 60000);
                     const seconds = Math.floor((remaining % 60000) / 1000);
@@ -68,14 +71,20 @@ export default function Attempt({ auth, quiz, attempt }) {
         setData('answers', updatedAnswers);
     };
 
+    const doSubmit = () => {
+        post(route('academy.trainee.quiz-attempts.submit', attempt.id));
+    };
+
     const handleSubmit = (e) => {
         if (e) e.preventDefault();
-        
-        if (!confirm('Tem a certeza que deseja submeter o teste de avaliação? Não poderá alterar as respostas depois.')) {
-            return;
-        }
 
-        post(route('academy.trainee.quiz-attempts.submit', attempt.id));
+        setConfirmState({
+            title: 'Submeter teste',
+            message: 'Tem a certeza que deseja submeter o teste de avaliação? Não poderá alterar as respostas depois.',
+            confirmText: 'Submeter',
+            danger: false,
+            onConfirm: doSubmit,
+        });
     };
 
     const getQuestionTypeLabel = (tipo) => {
@@ -303,6 +312,28 @@ export default function Attempt({ auth, quiz, attempt }) {
                     )}
                 </div>
             </div>
+
+            {/* Confirmation modal (replaces native confirm()) */}
+            <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
+                {confirmState && (
+                    <div className="p-6">
+                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <div className="flex justify-end gap-4">
+                            <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
+                            <PrimaryButton
+                                onClick={() => {
+                                    const cb = confirmState.onConfirm;
+                                    setConfirmState(null);
+                                    cb && cb();
+                                }}
+                            >
+                                {confirmState.confirmText || 'Continuar'}
+                            </PrimaryButton>
+                        </div>
+                    </div>
+                )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

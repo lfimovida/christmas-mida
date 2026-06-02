@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 
 class AcademyQuizDraft extends Model
 {
@@ -48,51 +49,61 @@ class AcademyQuizDraft extends Model
      */
     public function convertToFinalQuiz()
     {
-        // Create the final quiz
-        $quiz = AcademyQuiz::create([
-            'module_id' => $this->module_id,
-            'formador_id' => $this->formador_id,
-            'titulo' => $this->titulo,
-            'descricao' => $this->descricao,
-            'pontuacao_maxima' => $this->pontuacao_maxima,
-            'is_active' => true,
-        ]);
+        // Eager-load the nested relations up front. The app runs with
+        // Model::preventLazyLoading() in non-production, so iterating these
+        // relations lazily (e.g. $draftQuestion->options) throws a
+        // LazyLoadingViolationException → 500 mid-conversion.
+        $this->loadMissing(['sections', 'questions.options']);
 
-        // Map section IDs
-        $sectionMap = [];
-        foreach ($this->sections as $draftSection) {
-            $section = $quiz->sections()->create([
-                'titulo' => $draftSection->titulo,
-                'descricao' => $draftSection->descricao,
-                'ordem' => $draftSection->ordem,
-            ]);
-            $sectionMap[$draftSection->id] = $section->id;
-        }
-
-        // Map question and option IDs
-        foreach ($this->questions as $draftQuestion) {
-            $question = $quiz->questions()->create([
-                'pergunta' => $draftQuestion->pergunta,
-                'tipo' => $draftQuestion->tipo,
-                'pontuacao' => $draftQuestion->pontuacao,
-                'ordem' => $draftQuestion->ordem,
-                'section_id' => $sectionMap[$draftQuestion->draft_section_id] ?? null,
+        // Wrap the whole conversion in a transaction so a failure never leaves
+        // a half-built quiz behind (and the draft is only removed on success).
+        return DB::transaction(function () {
+            // Create the final quiz
+            $quiz = AcademyQuiz::create([
+                'module_id' => $this->module_id,
+                'formador_id' => $this->formador_id,
+                'titulo' => $this->titulo,
+                'descricao' => $this->descricao,
+                'pontuacao_maxima' => $this->pontuacao_maxima,
+                'is_active' => true,
             ]);
 
-            // Create options
-            foreach ($draftQuestion->options as $draftOption) {
-                $question->options()->create([
-                    'opcao' => $draftOption->opcao,
-                    'is_correct' => $draftOption->is_correct,
-                    'is_other_option' => $draftOption->is_other_option,
-                    'ordem' => $draftOption->ordem,
+            // Map section IDs
+            $sectionMap = [];
+            foreach ($this->sections as $draftSection) {
+                $section = $quiz->sections()->create([
+                    'titulo' => $draftSection->titulo,
+                    'descricao' => $draftSection->descricao,
+                    'ordem' => $draftSection->ordem,
                 ]);
+                $sectionMap[$draftSection->id] = $section->id;
             }
-        }
 
-        // Delete the draft
-        $this->delete();
+            // Map question and option IDs
+            foreach ($this->questions as $draftQuestion) {
+                $question = $quiz->questions()->create([
+                    'pergunta' => $draftQuestion->pergunta,
+                    'tipo' => $draftQuestion->tipo,
+                    'pontuacao' => $draftQuestion->pontuacao,
+                    'ordem' => $draftQuestion->ordem,
+                    'section_id' => $sectionMap[$draftQuestion->draft_section_id] ?? null,
+                ]);
 
-        return $quiz;
+                // Create options
+                foreach ($draftQuestion->options as $draftOption) {
+                    $question->options()->create([
+                        'opcao' => $draftOption->opcao ?? '',
+                        'is_correct' => $draftOption->is_correct,
+                        'is_other_option' => $draftOption->is_other_option,
+                        'ordem' => $draftOption->ordem,
+                    ]);
+                }
+            }
+
+            // Delete the draft
+            $this->delete();
+
+            return $quiz;
+        });
     }
 }
