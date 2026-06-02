@@ -16,6 +16,13 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Idempotent: some environments were provisioned from a DB dump that
+        // already contained this column without the matching migration record,
+        // which made `migrate` fail with "Duplicate column name 'purged_at'".
+        if (Schema::hasColumn('documents', 'purged_at')) {
+            return;
+        }
+
         Schema::table('documents', function (Blueprint $table) {
             $table->timestamp('purged_at')->nullable()->after('encrypted');
         });
@@ -23,6 +30,10 @@ return new class extends Migration
 
     public function down(): void
     {
+        if (! Schema::hasColumn('documents', 'purged_at')) {
+            return;
+        }
+
         Schema::table('documents', function (Blueprint $table) {
             $table->dropColumn('purged_at');
         });
