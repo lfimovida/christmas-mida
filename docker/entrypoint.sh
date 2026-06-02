@@ -1,5 +1,4 @@
 #!/bin/bash
-# auto-deploy webhook smoke test marker: 2026-05-27T09:21:40Z
 set -euo pipefail
 
 cd /var/www/html
