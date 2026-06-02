@@ -124,6 +124,15 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
+            // Let benign HTTP exceptions (404, 405, 403, 419, 429, …) render with
+            // their natural status code instead of being masked as a 500 and logged
+            // as "Application Error" (which the `sentry` log channel forwards to
+            // GlitchTip). These are typically bots/scanners probing the app — e.g.
+            // a POST to "/" carrying a Next.js `next-action` header — not real bugs.
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpExceptionInterface) {
+                return null;
+            }
+
             // Only hide errors in production (when APP_DEBUG is false)
             if (!config('app.debug')) {
                 // Log the error for debugging purposes
