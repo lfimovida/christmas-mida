@@ -34,24 +34,6 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
         }
     };
 
-    // Helper function to get score badge color based on percentage
-    const getScoreBadgeColor = (pointsObtained, maxPoints, questionType) => {
-        // For text questions, use percentage-based colors
-        if (questionType === 'text') {
-            const percentage = maxPoints > 0 ? (pointsObtained / maxPoints) * 100 : 0;
-            if (percentage >= 80) {
-                return 'bg-green-100 text-green-800'; // 80-100% = Verde (boa nota)
-            } else if (percentage >= 50) {
-                return 'bg-yellow-100 text-yellow-800'; // 50-79% = Amarelo (nota média)
-            } else {
-                return 'bg-red-100 text-red-800'; // 0-49% = Vermelho (nota baixa)
-            }
-        }
-        // For option-based questions, use isCorrect boolean
-        // This will be handled separately where isCorrect is available
-        return 'bg-gray-100 text-gray-800';
-    };
-
     const statusBadge = getStatusBadge();
     const maxScore = quiz.questions?.reduce((sum, q) => sum + parseFloat(q.pontuacao || 0), 0) || 0;
     const percentage = maxScore > 0 ? Math.round((attempt.score / maxScore) * 100) : 0;
@@ -147,8 +129,6 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                     <div className="space-y-4 mt-4">
                                         {section.questions.map((question, qIndex) => {
                                             const answer = getAnswerForQuestion(question.id);
-                                            const isCorrect = answer?.is_correct;
-                                            const pointsObtained = answer?.pontuacao_obtida || 0;
 
                                             return (
                                                 <div key={question.id} className="border border-gray-200 rounded-lg p-4 bg-white">
@@ -159,19 +139,8 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                 {getQuestionTypeLabel(question.tipo)}
                                                             </span>
                                                             <span className="text-xs bg-gray-100 text-gray-800 px-2 py-1 rounded">
-                                                                {question.pontuacao} pts
+                                                                Vale {question.pontuacao} pts
                                                             </span>
-                                                            {attempt.status === 'graded' && (
-                                                                <span className={`text-xs px-2 py-1 rounded ${
-                                                                    question.tipo === 'text'
-                                                                        ? getScoreBadgeColor(pointsObtained, question.pontuacao, question.tipo)
-                                                                        : (isCorrect
-                                                                            ? 'bg-green-100 text-green-800'
-                                                                            : 'bg-red-100 text-red-800')
-                                                                }`}>
-                                                                    {pointsObtained} / {question.pontuacao} pts
-                                                                </span>
-                                                            )}
                                                         </div>
                                                     </div>
                                                     <p className="font-medium mb-3">{question.pergunta}</p>
@@ -184,54 +153,32 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                 <div className="bg-gray-50 border border-gray-200 rounded p-3">
                                                                     <p className="text-gray-800">{answer?.text_answer || 'Sem resposta'}</p>
                                                                 </div>
-                                                                {attempt.status === 'graded' && (
-                                                                    <p className="text-sm text-gray-600 mt-2">
-                                                                        Pontuação obtida: {pointsObtained} / {question.pontuacao} pontos
-                                                                    </p>
-                                                                )}
                                                             </div>
                                                         ) : (
                                                             <div>
                                                                 <p className="text-sm font-medium text-gray-700 mb-2">Sua Resposta:</p>
                                                                 <div className="space-y-2 ml-4">
                                                                     {(() => {
-                                                                        const isGraded = attempt.status === 'graded';
                                                                         return question.options && question.options.sort((a, b) => a.ordem - b.ordem).map((option) => {
                                                                             const isSelected = answer?.selected_option_id === option.id;
-                                                                            const isCorrectOption = option.is_correct;
 
                                                                             // Skip rendering "Other" option in the list - will show below with text
                                                                             if (option.is_other_option && isSelected) {
                                                                                 return null;
                                                                             }
 
+                                                                            // Trainees only see which option they picked — never which one is correct.
                                                                             return (
                                                                                 <div
                                                                                     key={option.id}
-                                                                                    className={`flex items-center gap-2 p-2 rounded ${
-                                                                                        // Only show colors when graded
-                                                                                        isGraded && isSelected && isCorrectOption
-                                                                                            ? 'bg-green-50 border border-green-200'
-                                                                                            : isGraded && isSelected && !isCorrectOption
-                                                                                            ? 'bg-red-50 border border-red-200'
-                                                                                            : isGraded && isCorrectOption && !isSelected
-                                                                                            ? 'bg-blue-50 border border-blue-200'
-                                                                                            : isSelected
-                                                                                            ? 'bg-blue-50 border border-blue-200'
-                                                                                            : 'bg-gray-50'
-                                                                                    }`}
+                                                                                    className={`flex items-center gap-2 p-2 rounded ${isSelected ? 'bg-blue-50 border border-blue-200' : 'bg-gray-50'}`}
                                                                                 >
-                                                                                    <span className={`w-2 h-2 rounded-full ${
-                                                                                        isGraded && isCorrectOption ? 'bg-green-500' : isSelected ? 'bg-blue-500' : 'bg-gray-300'
-                                                                                    }`}></span>
-                                                                                    <span className={isSelected || (isGraded && isCorrectOption) ? 'font-medium' : ''}>
+                                                                                    <span className={`w-2 h-2 rounded-full ${isSelected ? 'bg-blue-500' : 'bg-gray-300'}`}></span>
+                                                                                    <span className={isSelected ? 'font-medium' : ''}>
                                                                                         {option.opcao}
                                                                                     </span>
                                                                                     {isSelected && (
                                                                                         <span className="text-xs ml-auto">✓ Selecionada</span>
-                                                                                    )}
-                                                                                    {isGraded && isCorrectOption && (
-                                                                                        <span className="text-xs text-green-600 ml-auto">Correta</span>
                                                                                     )}
                                                                                 </div>
                                                                             );
@@ -256,25 +203,6 @@ export default function Results({ auth, attempt, isTrainee, isFormador }) {
                                                                         </div>
                                                                     )}
                                                                 </div>
-                                                                {attempt.status === 'graded' && (() => {
-                                                                    const selectedOption = question.options?.find(opt => opt.id === answer?.selected_option_id);
-                                                                    const isOtherOption = selectedOption?.is_other_option;
-
-                                                                    // For "Other" options, show points like text questions (no correct/incorrect label)
-                                                                    if (isOtherOption) {
-                                                                        return (
-                                                                            <p className="text-sm text-gray-600 mt-2">
-                                                                                Pontuação obtida: {pointsObtained} / {question.pontuacao} pontos
-                                                                            </p>
-                                                                        );
-                                                                    }
-
-                                                                    return (
-                                                                        <p className={`text-sm font-medium mt-2 ${isCorrect ? 'text-green-600' : 'text-red-600'}`}>
-                                                                            {(isCorrect ? '✓ Resposta Correta' : '✗ Resposta Incorreta') + ` - ${pointsObtained} / ${question.pontuacao} pontos`}
-                                                                        </p>
-                                                                    );
-                                                                })()}
                                                             </div>
                                                         )}
                                                     </div>

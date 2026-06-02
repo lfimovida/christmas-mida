@@ -4,9 +4,12 @@ import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import DangerButton from '@/Components/DangerButton';
+import Modal from '@/Components/Modal';
 
 export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer = false }) {
     const [showActionsMenu, setShowActionsMenu] = useState(false);
+    // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
+    const [confirmState, setConfirmState] = useState(null);
     const menuRef = useRef(null);
 
     // Detect if we're in the trainer context based on URL
@@ -30,16 +33,24 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
     const handleToggleArchive = () => {
         setShowActionsMenu(false);
         const action = quiz.is_active ? 'arquivar' : 'ativar';
-        if (confirm(`Tem certeza que deseja ${action} este teste de avaliação?`)) {
-            router.patch(route(`${routePrefix}.toggle-archive`, quiz.id));
-        }
+        setConfirmState({
+            title: quiz.is_active ? 'Arquivar teste' : 'Ativar teste',
+            message: `Tem a certeza que deseja ${action} este teste de avaliação?`,
+            confirmText: quiz.is_active ? 'Arquivar' : 'Ativar',
+            danger: false,
+            onConfirm: () => router.patch(route(`${routePrefix}.toggle-archive`, quiz.id)),
+        });
     };
 
     const handleDelete = () => {
         setShowActionsMenu(false);
-        if (confirm('Tem certeza que deseja eliminar permanentemente este teste de avaliação? Esta ação não pode ser revertida.')) {
-            router.delete(route(`${routePrefix}.destroy`, quiz.id));
-        }
+        setConfirmState({
+            title: 'Eliminar teste',
+            message: 'Tem a certeza que deseja eliminar permanentemente este teste de avaliação? Esta ação é irreversível.',
+            confirmText: 'Eliminar',
+            danger: true,
+            onConfirm: () => router.delete(route(`${routePrefix}.destroy`, quiz.id)),
+        });
     };
     
     // Determine creator display text
@@ -336,6 +347,40 @@ export default function Show({ auth, quiz, isAcademyDirector = false, isTrainer 
                     </div>
                 </div>
             </div>
+
+            {/* Confirmation modal (replaces native confirm()) */}
+            <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
+                {confirmState && (
+                    <div className="p-6">
+                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <div className="flex justify-end gap-4">
+                            <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
+                            {confirmState.danger ? (
+                                <DangerButton
+                                    onClick={() => {
+                                        const cb = confirmState.onConfirm;
+                                        setConfirmState(null);
+                                        cb && cb();
+                                    }}
+                                >
+                                    {confirmState.confirmText || 'Continuar'}
+                                </DangerButton>
+                            ) : (
+                                <PrimaryButton
+                                    onClick={() => {
+                                        const cb = confirmState.onConfirm;
+                                        setConfirmState(null);
+                                        cb && cb();
+                                    }}
+                                >
+                                    {confirmState.confirmText || 'Continuar'}
+                                </PrimaryButton>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

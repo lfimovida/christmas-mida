@@ -8,6 +8,7 @@ import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 import SelectInput from '@/Components/SelectInput';
+import Modal from '@/Components/Modal';
 import { MdOutlineFileUpload, MdClose, MdCheckCircle, MdDelete } from 'react-icons/md';
 import { handleToast } from '@/Components/toast';
 import { maybeCompressImage } from '@/lib/compressImage';
@@ -33,6 +34,8 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
     const [newNote, setNewNote] = useState("");
     const [isSavingNote, setIsSavingNote] = useState(false);
     const [validationErrors, setValidationErrors] = useState({});
+    // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
+    const [confirmState, setConfirmState] = useState(null);
 
     // Update notes when initialNotes changes (after reload)
     useEffect(() => {
@@ -60,58 +63,76 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
     });
 
     const handleRegister = () => {
-        if (confirm('Tem certeza que deseja inscrever este candidato? Será criada uma conta de acesso e o candidato passará ao estado Inscrito.')) {
-            router.post(route('academy.candidates.register', candidate.id), {}, {
-                onSuccess: () => {
-                    handleToast({ message: 'Candidato inscrito com sucesso!', type: 'success' });
-                },
-                onError: (errors) => {
-                    console.error('Registration error:', errors);
-                    handleToast({
-                        message: 'Erro ao registar candidato',
-                        type: 'error',
-                        description: errors.error || 'Por favor, tente novamente.'
-                    });
-                },
-            });
-        }
+        setConfirmState({
+            title: 'Inscrever candidato',
+            message: 'Tem a certeza que deseja inscrever este candidato? Será criada uma conta de acesso e o candidato passará ao estado Inscrito.',
+            confirmText: 'Inscrever',
+            danger: false,
+            onConfirm: () => {
+                router.post(route('academy.candidates.register', candidate.id), {}, {
+                    onSuccess: () => {
+                        handleToast({ message: 'Candidato inscrito com sucesso!', type: 'success' });
+                    },
+                    onError: (errors) => {
+                        console.error('Registration error:', errors);
+                        handleToast({
+                            message: 'Erro ao registar candidato',
+                            type: 'error',
+                            description: errors.error || 'Por favor, tente novamente.'
+                        });
+                    },
+                });
+            },
+        });
     };
 
     const handleReject = () => {
-        if (confirm('Tem certeza que deseja recusar este candidato?')) {
-            router.post(route('academy.candidates.reject', candidate.id), {}, {
-                onSuccess: () => {
-                    handleToast({ message: 'Candidato recusado com sucesso.', type: 'success' });
-                },
-                onError: (errors) => {
-                    console.error('Rejection error:', errors);
-                    handleToast({
-                        message: 'Erro ao recusar candidato',
-                        type: 'error',
-                        description: errors.error || 'Por favor, tente novamente.'
-                    });
-                },
-            });
-        }
+        setConfirmState({
+            title: 'Recusar candidato',
+            message: 'Tem a certeza que deseja recusar este candidato?',
+            confirmText: 'Recusar',
+            danger: true,
+            onConfirm: () => {
+                router.post(route('academy.candidates.reject', candidate.id), {}, {
+                    onSuccess: () => {
+                        handleToast({ message: 'Candidato recusado com sucesso.', type: 'success' });
+                    },
+                    onError: (errors) => {
+                        console.error('Rejection error:', errors);
+                        handleToast({
+                            message: 'Erro ao recusar candidato',
+                            type: 'error',
+                            description: errors.error || 'Por favor, tente novamente.'
+                        });
+                    },
+                });
+            },
+        });
     };
 
     const handleDelete = () => {
-        if (confirm('Tem certeza que deseja eliminar permanentemente este candidato? Esta ação não pode ser desfeita.')) {
-            router.delete(route('academy.candidates.destroy', candidate.id), {
-                onSuccess: () => {
-                    handleToast({ message: 'Candidato eliminado com sucesso.', type: 'success' });
-                    router.visit(route('academy.candidates.index'));
-                },
-                onError: (errors) => {
-                    console.error('Delete error:', errors);
-                    handleToast({
-                        message: 'Erro ao eliminar candidato',
-                        type: 'error',
-                        description: errors.error || 'Por favor, tente novamente.'
-                    });
-                },
-            });
-        }
+        setConfirmState({
+            title: 'Eliminar candidato',
+            message: 'Tem a certeza que deseja eliminar permanentemente este candidato? Esta ação é irreversível.',
+            confirmText: 'Eliminar',
+            danger: true,
+            onConfirm: () => {
+                router.delete(route('academy.candidates.destroy', candidate.id), {
+                    onSuccess: () => {
+                        handleToast({ message: 'Candidato eliminado com sucesso.', type: 'success' });
+                        router.visit(route('academy.candidates.index'));
+                    },
+                    onError: (errors) => {
+                        console.error('Delete error:', errors);
+                        handleToast({
+                            message: 'Erro ao eliminar candidato',
+                            type: 'error',
+                            description: errors.error || 'Por favor, tente novamente.'
+                        });
+                    },
+                });
+            },
+        });
     };
 
     // Validate phone number using libphonenumber-js
@@ -337,11 +358,17 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
     };
 
     const handleDeleteDocument = (docId) => {
-        if (confirm('Tem certeza que deseja eliminar este documento?')) {
-            router.delete(route('academy.documents.destroy', docId), {
-                preserveScroll: true,
-            });
-        }
+        setConfirmState({
+            title: 'Eliminar documento',
+            message: 'Tem a certeza que deseja eliminar este documento?',
+            confirmText: 'Eliminar',
+            danger: true,
+            onConfirm: () => {
+                router.delete(route('academy.documents.destroy', docId), {
+                    preserveScroll: true,
+                });
+            },
+        });
     };
 
     const handleAddNote = async () => {
@@ -1025,6 +1052,40 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                     )}
                 </div>
             </div>
+
+            {/* Confirmation modal (replaces native confirm()) */}
+            <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
+                {confirmState && (
+                    <div className="p-6">
+                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <div className="flex justify-end gap-4">
+                            <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
+                            {confirmState.danger ? (
+                                <DangerButton
+                                    onClick={() => {
+                                        const cb = confirmState.onConfirm;
+                                        setConfirmState(null);
+                                        cb && cb();
+                                    }}
+                                >
+                                    {confirmState.confirmText || 'Continuar'}
+                                </DangerButton>
+                            ) : (
+                                <PrimaryButton
+                                    onClick={() => {
+                                        const cb = confirmState.onConfirm;
+                                        setConfirmState(null);
+                                        cb && cb();
+                                    }}
+                                >
+                                    {confirmState.confirmText || 'Continuar'}
+                                </PrimaryButton>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

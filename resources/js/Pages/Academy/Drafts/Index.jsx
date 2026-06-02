@@ -1,12 +1,16 @@
-import React from 'react';
+import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import DangerButton from '@/Components/DangerButton';
+import Modal from '@/Components/Modal';
 import { router } from '@inertiajs/react';
 
 export default function Index({ auth, drafts, isTrainer }) {
+    // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
+    const [confirmState, setConfirmState] = useState(null);
+
     // Helper function to check if user has a specific role
     const hasRole = (roleName) => {
         const user = auth.user;
@@ -22,9 +26,13 @@ export default function Index({ auth, drafts, isTrainer }) {
     const quizzesPrefix = hasRole('Trainer') ? 'academy.trainer.quizzes' : 'academy.quizzes';
 
     const handleDelete = (draftId) => {
-        if (confirm('Tem a certeza que deseja eliminar este rascunho?')) {
-            router.delete(route(`${routePrefix}.destroy`, draftId));
-        }
+        setConfirmState({
+            title: 'Eliminar rascunho',
+            message: 'Tem a certeza que deseja eliminar este rascunho?',
+            confirmText: 'Eliminar',
+            danger: true,
+            onConfirm: () => router.delete(route(`${routePrefix}.destroy`, draftId)),
+        });
     };
 
     return (
@@ -172,6 +180,28 @@ export default function Index({ auth, drafts, isTrainer }) {
                     )}
                 </div>
             </div>
+
+            {/* Confirmation modal (replaces native confirm()) */}
+            <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
+                {confirmState && (
+                    <div className="p-6">
+                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <div className="flex justify-end gap-4">
+                            <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
+                            <DangerButton
+                                onClick={() => {
+                                    const cb = confirmState.onConfirm;
+                                    setConfirmState(null);
+                                    cb && cb();
+                                }}
+                            >
+                                {confirmState.confirmText || 'Continuar'}
+                            </DangerButton>
+                        </div>
+                    </div>
+                )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

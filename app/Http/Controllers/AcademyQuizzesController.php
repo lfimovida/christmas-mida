@@ -85,8 +85,8 @@ class AcademyQuizzesController extends Controller
         $formadorId = null;
         if ($trainer) {
             $formadorId = $trainer->id;
-        } elseif ($user->hasRole('AcademyDirector')) {
-            // AcademyDirector can specify a trainer or leave it null
+        } elseif ($user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin'])) {
+            // AcademyDirector / CEO / SuperAdmin can specify a trainer or leave it null
             $formadorId = $request->formador_id ?: null;
         } else {
             return redirect()->back()->withErrors(['error' => 'Apenas formadores ou diretores da academia podem criar testes de avaliação.']);
@@ -194,7 +194,7 @@ class AcademyQuizzesController extends Controller
                 if (in_array($questionData['tipo'], ['multiple_choice', 'true_false']) && isset($questionData['options'])) {
                     foreach ($questionData['options'] as $optionData) {
                         $question->options()->create([
-                            'opcao' => $optionData['opcao'],
+                            'opcao' => $optionData['opcao'] ?? '',
                             'is_correct' => $optionData['is_correct'],
                             'is_other_option' => $optionData['is_other_option'] ?? false,
                             'ordem' => $optionData['ordem'],
@@ -207,10 +207,6 @@ class AcademyQuizzesController extends Controller
         // Detect if we're in the trainer context based on the route name
         $isTrainerContext = $request->routeIs('academy.trainer.quizzes.*');
         $routePrefix = $isTrainerContext ? 'academy.trainer.quizzes' : 'academy.quizzes';
-
-        if ($isDraft) {
-            return redirect()->route($routePrefix . '.edit', $quiz->id)->with('success', 'Rascunho guardado com sucesso. Pode continuar a editar mais tarde.');
-        }
 
         return redirect()->route($routePrefix . '.show', $quiz->id)->with('success', 'Teste de avaliação criado com sucesso.');
     }
@@ -270,7 +266,7 @@ class AcademyQuizzesController extends Controller
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
         // Only allow edit if user is AcademyDirector or the trainer who created the quiz
-        if (!$user->hasRole('AcademyDirector') && (!$trainer || $quiz->formador_id !== $trainer->id)) {
+        if (!$user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin']) && (!$trainer || $quiz->formador_id !== $trainer->id)) {
             return redirect()->back()->withErrors(['error' => 'Não tem permissão para editar este quiz.']);
         }
 
@@ -423,7 +419,7 @@ class AcademyQuizzesController extends Controller
                             if (isset($optionData['id']) && in_array($optionData['id'], $existingOptionIds)) {
                                 $option = $question->options()->find($optionData['id']);
                                 $option->update([
-                                    'opcao' => $optionData['opcao'],
+                                    'opcao' => $optionData['opcao'] ?? '',
                                     'is_correct' => $optionData['is_correct'],
                                     'is_other_option' => $optionData['is_other_option'] ?? false,
                                     'ordem' => $optionData['ordem'],
@@ -431,7 +427,7 @@ class AcademyQuizzesController extends Controller
                                 $updatedOptionIds[] = $option->id;
                             } else {
                                 $newOption = $question->options()->create([
-                                    'opcao' => $optionData['opcao'],
+                                    'opcao' => $optionData['opcao'] ?? '',
                                     'is_correct' => $optionData['is_correct'],
                                     'is_other_option' => $optionData['is_other_option'] ?? false,
                                     'ordem' => $optionData['ordem'],
@@ -456,7 +452,7 @@ class AcademyQuizzesController extends Controller
                     if (in_array($questionData['tipo'], ['multiple_choice', 'true_false']) && isset($questionData['options'])) {
                         foreach ($questionData['options'] as $optionData) {
                             $question->options()->create([
-                                'opcao' => $optionData['opcao'],
+                                'opcao' => $optionData['opcao'] ?? '',
                                 'is_correct' => $optionData['is_correct'],
                                 'is_other_option' => $optionData['is_other_option'] ?? false,
                                 'ordem' => $optionData['ordem'],

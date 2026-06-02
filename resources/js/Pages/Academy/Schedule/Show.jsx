@@ -9,6 +9,7 @@ import TextAreaInput from '@/Components/TextAreaInput';
 import InputError from '@/Components/InputError';
 import SessionEditor from '@/Components/Academy/SessionEditor';
 import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
+import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
 
 export default function Show({ auth, schedule, classes, modules, trainers, trainees, enrollments = [], isTrainer = false, isAcademyDirector = false }) {
@@ -18,6 +19,8 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
     const [attendanceSaved, setAttendanceSaved] = useState(false);
     const [showDeleteDialog, setShowDeleteDialog] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
+    // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
+    const [confirmState, setConfirmState] = useState(null);
     const { flash } = usePage().props;
 
     useEffect(() => {
@@ -125,18 +128,25 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
         }
     };
 
-    const handleMarkAsComplete = () => {
-        const attendanceNotRecorded = !hasExistingAttendance && enrollments.length > 0;
-        const confirmMessage = attendanceNotRecorded
-            ? 'Atenção: as presenças ainda não foram registadas para esta aula.\n\nTem certeza que deseja marcar como concluída? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.'
-            : 'Tem certeza que deseja marcar esta aula como concluída? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.';
-        if (!confirm(confirmMessage)) {
-            return;
-        }
+    const performMarkAsComplete = () => {
         setMarkingComplete(true);
         const routeName = isTrainer ? 'academy.trainer.schedule.complete' : 'academy.schedule.complete';
         router.post(route(routeName, schedule.id), {}, {
             onFinish: () => setMarkingComplete(false),
+        });
+    };
+
+    const handleMarkAsComplete = () => {
+        const attendanceNotRecorded = !hasExistingAttendance && enrollments.length > 0;
+        const message = attendanceNotRecorded
+            ? 'Atenção: as presenças ainda não foram registadas para esta aula. Tem a certeza que deseja marcar como concluída? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.'
+            : 'Tem a certeza que deseja marcar esta aula como concluída? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.';
+        setConfirmState({
+            title: 'Marcar aula como concluída',
+            message,
+            confirmText: 'Marcar como concluída',
+            danger: false,
+            onConfirm: performMarkAsComplete,
         });
     };
 
@@ -727,6 +737,28 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                 description={`Esta ação irá eliminar permanentemente o agendamento "${schedule.title}" e todas as suas sessões, presenças e notificações associadas. Esta ação não pode ser desfeita.`}
                 loading={isDeleting}
             />
+
+            {/* Confirmation modal (replaces native confirm()) */}
+            <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
+                {confirmState && (
+                    <div className="p-6">
+                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <div className="flex justify-end gap-4">
+                            <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
+                            <PrimaryButton
+                                onClick={() => {
+                                    const cb = confirmState.onConfirm;
+                                    setConfirmState(null);
+                                    cb && cb();
+                                }}
+                            >
+                                {confirmState.confirmText || 'Continuar'}
+                            </PrimaryButton>
+                        </div>
+                    </div>
+                )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }

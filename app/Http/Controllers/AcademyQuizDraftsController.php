@@ -72,7 +72,7 @@ class AcademyQuizDraftsController extends Controller
         $formadorId = null;
         if ($trainer) {
             $formadorId = $trainer->id;
-        } elseif ($user->hasRole('AcademyDirector')) {
+        } elseif ($user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin'])) {
             $formadorId = $request->formador_id ?: null;
         } else {
             return redirect()->back()->withErrors(['error' => 'Apenas formadores ou diretores da academia podem criar rascunhos.']);
@@ -174,7 +174,7 @@ class AcademyQuizDraftsController extends Controller
                 if (in_array($questionData['tipo'], ['multiple_choice', 'true_false']) && isset($questionData['options'])) {
                     foreach ($questionData['options'] as $optionData) {
                         $question->options()->create([
-                            'opcao' => $optionData['opcao'],
+                            'opcao' => $optionData['opcao'] ?? '',
                             'is_correct' => $optionData['is_correct'],
                             'is_other_option' => $optionData['is_other_option'] ?? false,
                             'ordem' => $optionData['ordem'],
@@ -234,7 +234,7 @@ class AcademyQuizDraftsController extends Controller
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
         // Only allow edit if user is AcademyDirector or the trainer who created the draft
-        if (!$user->hasRole('AcademyDirector') && (!$trainer || $draft->formador_id !== $trainer->id)) {
+        if (!$user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin']) && (!$trainer || $draft->formador_id !== $trainer->id)) {
             return redirect()->back()->withErrors(['error' => 'Não tem permissão para editar este rascunho.']);
         }
 
@@ -370,7 +370,7 @@ class AcademyQuizDraftsController extends Controller
                             if (isset($optionData['id']) && in_array($optionData['id'], $existingOptionIds)) {
                                 $option = $question->options()->find($optionData['id']);
                                 $option->update([
-                                    'opcao' => $optionData['opcao'],
+                                    'opcao' => $optionData['opcao'] ?? '',
                                     'is_correct' => $optionData['is_correct'],
                                     'is_other_option' => $optionData['is_other_option'] ?? false,
                                     'ordem' => $optionData['ordem'],
@@ -378,7 +378,7 @@ class AcademyQuizDraftsController extends Controller
                                 $updatedOptionIds[] = $option->id;
                             } else {
                                 $newOption = $question->options()->create([
-                                    'opcao' => $optionData['opcao'],
+                                    'opcao' => $optionData['opcao'] ?? '',
                                     'is_correct' => $optionData['is_correct'],
                                     'is_other_option' => $optionData['is_other_option'] ?? false,
                                     'ordem' => $optionData['ordem'],
@@ -402,7 +402,7 @@ class AcademyQuizDraftsController extends Controller
                     if (in_array($questionData['tipo'], ['multiple_choice', 'true_false']) && isset($questionData['options'])) {
                         foreach ($questionData['options'] as $optionData) {
                             $question->options()->create([
-                                'opcao' => $optionData['opcao'],
+                                'opcao' => $optionData['opcao'] ?? '',
                                 'is_correct' => $optionData['is_correct'],
                                 'is_other_option' => $optionData['is_other_option'] ?? false,
                                 'ordem' => $optionData['ordem'],
@@ -428,7 +428,7 @@ class AcademyQuizDraftsController extends Controller
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
         // Only allow delete if user is AcademyDirector or the trainer who created the draft
-        if (!$user->hasRole('AcademyDirector') && (!$trainer || $draft->formador_id !== $trainer->id)) {
+        if (!$user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin']) && (!$trainer || $draft->formador_id !== $trainer->id)) {
             return redirect()->back()->withErrors(['error' => 'Não tem permissão para eliminar este rascunho.']);
         }
 
@@ -444,7 +444,7 @@ class AcademyQuizDraftsController extends Controller
         $trainer = AcademyTrainer::where('user_id', $user->id)->first();
 
         // Only allow complete if user is AcademyDirector or the trainer who created the draft
-        if (!$user->hasRole('AcademyDirector') && (!$trainer || $draft->formador_id !== $trainer->id)) {
+        if (!$user->hasAnyRole(['AcademyDirector', 'CEO', 'SuperAdmin']) && (!$trainer || $draft->formador_id !== $trainer->id)) {
             return redirect()->back()->withErrors(['error' => 'Não tem permissão para finalizar este rascunho.']);
         }
 
@@ -569,7 +569,7 @@ class AcademyQuizDraftsController extends Controller
                                 if (isset($optionData['id']) && in_array($optionData['id'], $existingOptionIds)) {
                                     $option = $question->options()->find($optionData['id']);
                                     $option->update([
-                                        'opcao' => $optionData['opcao'],
+                                        'opcao' => $optionData['opcao'] ?? '',
                                         'is_correct' => $optionData['is_correct'],
                                         'is_other_option' => $optionData['is_other_option'] ?? false,
                                         'ordem' => $optionData['ordem'],
@@ -577,7 +577,7 @@ class AcademyQuizDraftsController extends Controller
                                     $updatedOptionIds[] = $option->id;
                                 } else {
                                     $newOption = $question->options()->create([
-                                        'opcao' => $optionData['opcao'],
+                                        'opcao' => $optionData['opcao'] ?? '',
                                         'is_correct' => $optionData['is_correct'],
                                         'is_other_option' => $optionData['is_other_option'] ?? false,
                                         'ordem' => $optionData['ordem'],
@@ -600,7 +600,7 @@ class AcademyQuizDraftsController extends Controller
                         if (in_array($questionData['tipo'], ['multiple_choice', 'true_false']) && isset($questionData['options'])) {
                             foreach ($questionData['options'] as $optionData) {
                                 $question->options()->create([
-                                    'opcao' => $optionData['opcao'],
+                                    'opcao' => $optionData['opcao'] ?? '',
                                     'is_correct' => $optionData['is_correct'],
                                     'is_other_option' => $optionData['is_other_option'] ?? false,
                                     'ordem' => $optionData['ordem'],

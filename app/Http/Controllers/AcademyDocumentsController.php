@@ -430,6 +430,9 @@ class AcademyDocumentsController extends Controller
                     str_replace('%', '', Str::ascii($friendly))
                 ),
             ]);
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Let genuine 403/404 responses through instead of masking them as 500.
+            throw $e;
         } catch (\Exception $e) {
             \Log::error('Academy document view error: ' . $e->getMessage(), [
                 'document_id' => $id,

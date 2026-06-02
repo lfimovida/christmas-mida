@@ -6,6 +6,15 @@ import SecondaryButton from '@/Components/SecondaryButton';
 import DangerButton from '@/Components/DangerButton';
 import TextInput from '@/Components/TextInput';
 import InputError from '@/Components/InputError';
+import Modal from '@/Components/Modal';
+import { handleToast } from '@/Components/toast';
+
+// Stable client-side id for questions added in this session. Questions have no
+// DB id until saved, so matching the question being edited by `id` made
+// `undefined === undefined` true for every unsaved question — the edit form
+// (and its question) then rendered on all of them. We match by `_key` instead.
+let academyQuestionKeySeq = 0;
+const nextQuestionKey = () => `q_${++academyQuestionKeySeq}`;
 // Question Component
 function QuestionItem({
     question,
@@ -31,14 +40,14 @@ function QuestionItem({
     const [localQuestion, setLocalQuestion] = useState(question);
 
     React.useEffect(() => {
-        if (isEditing && editingQuestion && (editingQuestion.id === question.id || editingQuestion === question)) {
+        if (isEditing && editingQuestion && editingQuestion._key === question._key) {
             setLocalQuestion(editingQuestion);
         } else {
             setLocalQuestion(question);
         }
     }, [isEditing, editingQuestion, question]);
 
-    if (isEditing && editingQuestion && (editingQuestion.id === question.id || editingQuestion === question)) {
+    if (isEditing && editingQuestion && editingQuestion._key === question._key) {
         return (
             <div className="border-2 border-blue-400 rounded-lg p-4 bg-blue-50">
                 <div className="space-y-4">
@@ -455,7 +464,7 @@ function SectionItem({
                     );
                     return (
                         <QuestionItem
-                            key={question.id || `temp-${section.id}-${qIndex}`}
+                            key={question._key || question.id || `temp-${section.id}-${qIndex}`}
                             question={question}
                             index={qIndex}
                             globalIndex={questionGlobalIndex}
@@ -518,6 +527,8 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
     const [showAddSectionForm, setShowAddSectionForm] = useState(false);
     const [editingSection, setEditingSection] = useState(null);
     const [editingQuestion, setEditingQuestion] = useState(null);
+    // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
+    const [confirmState, setConfirmState] = useState(null);
 
     // Check if current question form has content
     const hasUnsubmittedQuestion = currentQuestion.pergunta.trim().length > 0;
@@ -530,7 +541,7 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
 
     const addSection = () => {
         if (!currentSection.titulo.trim()) {
-            alert('Por favor, insira um título para a secção.');
+            handleToast({ message: 'Por favor, insira um título para a secção.', type: 'warning' });
             return;
         }
 
@@ -557,33 +568,44 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
         setShowAddSectionForm(false);
     };
 
+    const performRemoveSection = (index) => {
+        const section = data.sections[index];
+        // Remove the section and any questions that belonged to it, in a single update.
+        const updatedQuestions = data.questions.filter(q => q.section_id !== section.id);
+        const updatedSections = data.sections.filter((_, i) => i !== index);
+        setData({
+            ...data,
+            questions: updatedQuestions,
+            sections: updatedSections.map((s, i) => ({ ...s, ordem: i })),
+        });
+    };
+
     const removeSection = (index) => {
         const section = data.sections[index];
-        // Check if section has questions
         const sectionQuestions = data.questions.filter(q => q.section_id === section.id);
 
         if (sectionQuestions.length > 0) {
-            if (!confirm(`Esta secção tem ${sectionQuestions.length} pergunta(s). Ao remover a secção, as perguntas também serão removidas. Deseja continuar?`)) {
-                return;
-            }
-            // Remove questions from this section
-            const updatedQuestions = data.questions.filter(q => q.section_id !== section.id);
-            setData('questions', updatedQuestions);
+            setConfirmState({
+                title: 'Remover Secção',
+                message: `Esta secção tem ${sectionQuestions.length} pergunta(s). Ao remover a secção, as perguntas também serão removidas. Deseja continuar?`,
+                confirmText: 'Remover Secção',
+                danger: true,
+                onConfirm: () => performRemoveSection(index),
+            });
+            return;
         }
 
-        // Remove section
-        const updatedSections = data.sections.filter((_, i) => i !== index);
-        setData('sections', updatedSections.map((s, i) => ({ ...s, ordem: i })));
+        performRemoveSection(index);
     };
 
     const addQuestion = () => {
         if (!currentQuestion.pergunta.trim()) {
-            alert('Por favor, insira a pergunta.');
+            handleToast({ message: 'Por favor, insira a pergunta.', type: 'warning' });
             return;
         }
 
         if (data.sections.length > 0 && !currentQuestion.section_id) {
-            alert('Por favor, selecione uma secção para a pergunta.');
+            handleToast({ message: 'Por favor, selecione uma secção para a pergunta.', type: 'warning' });
             return;
         }
 
@@ -592,11 +614,11 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
             const hasCorrect = currentQuestion.options.some(o => o.is_correct);
             const hasOptions = currentQuestion.options.some(o => o.opcao.trim());
             if (!hasCorrect) {
-                alert('Por favor, selecione pelo menos uma opção correta.');
+                handleToast({ message: 'Por favor, selecione pelo menos uma opção correta.', type: 'warning' });
                 return;
             }
             if (!hasOptions) {
-                alert('Por favor, preencha as opções.');
+                handleToast({ message: 'Por favor, preencha as opções.', type: 'warning' });
                 return;
             }
         }
@@ -607,6 +629,7 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
 
         const newQuestion = {
             ...currentQuestion,
+            _key: nextQuestionKey(),
             section_id: sectionId,
             ordem: sectionQuestions.length,
             options: currentQuestion.options.map((opt, i) => ({ ...opt, ordem: i })),
@@ -778,7 +801,7 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
 
     const updateSection = (updatedSection) => {
         if (!updatedSection.titulo || !updatedSection.titulo.trim()) {
-            alert('Por favor, insira um título para a secção.');
+            handleToast({ message: 'Por favor, insira um título para a secção.', type: 'warning' });
             return;
         }
 
@@ -801,12 +824,12 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
 
     const updateQuestion = (updatedQuestion) => {
         if (!updatedQuestion.pergunta || !updatedQuestion.pergunta.trim()) {
-            alert('Por favor, insira a pergunta.');
+            handleToast({ message: 'Por favor, insira a pergunta.', type: 'warning' });
             return;
         }
 
         if (data.sections.length > 0 && !updatedQuestion.section_id) {
-            alert('Por favor, selecione uma secção para a pergunta.');
+            handleToast({ message: 'Por favor, selecione uma secção para a pergunta.', type: 'warning' });
             return;
         }
 
@@ -815,11 +838,11 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
             const hasCorrect = updatedQuestion.options.some(o => o.is_correct);
             const hasOptions = updatedQuestion.options.some(o => o.opcao && o.opcao.trim());
             if (!hasCorrect) {
-                alert('Por favor, selecione pelo menos uma opção correta.');
+                handleToast({ message: 'Por favor, selecione pelo menos uma opção correta.', type: 'warning' });
                 return;
             }
             if (!hasOptions) {
-                alert('Por favor, preencha as opções.');
+                handleToast({ message: 'Por favor, preencha as opções.', type: 'warning' });
                 return;
             }
         }
@@ -830,24 +853,10 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
             options: updatedQuestion.options ? updatedQuestion.options.map((opt, i) => ({ ...opt, ordem: i })) : [],
         };
 
-        // Find the question in the array by comparing key properties
-        // For questions with IDs, match by ID. For new questions without IDs, match by section_id, ordem, and pergunta
-        const updatedQuestions = data.questions.map(q => {
-            // Match by id if both have ids
-            if (q.id && questionWithOrderedOptions.id && q.id === questionWithOrderedOptions.id) {
-                return questionWithOrderedOptions;
-            }
-            // For questions without ids (newly created), match by key properties
-            // Compare section_id, ordem, and pergunta to uniquely identify the question
-            if (editingQuestion && !q.id && !questionWithOrderedOptions.id) {
-                if (q.section_id === editingQuestion.section_id &&
-                    q.ordem === editingQuestion.ordem &&
-                    q.pergunta === editingQuestion.pergunta) {
-                    return questionWithOrderedOptions;
-                }
-            }
-            return q;
-        });
+        // Match the edited question by its stable client key.
+        const updatedQuestions = data.questions.map(q =>
+            q._key === questionWithOrderedOptions._key ? questionWithOrderedOptions : q
+        );
 
         setData('questions', updatedQuestions);
         setEditingQuestion(null);
@@ -915,7 +924,7 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
         e.preventDefault();
         // Save as draft - only title required
         if (!data.titulo.trim()) {
-            alert('Por favor, insira pelo menos um título para guardar o rascunho.');
+            handleToast({ message: 'Por favor, insira pelo menos um título para guardar o rascunho.', type: 'warning' });
             return;
         }
         // Post to draft routes immediately
@@ -924,37 +933,18 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
             onError: (errors) => {
                 console.error('Draft save errors:', errors);
                 if (errors.error) {
-                    alert(errors.error);
+                    handleToast({ message: errors.error, type: 'error' });
                 }
             }
         });
     };
 
-    const handleCreateTest = (e) => {
-        e.preventDefault();
-        // Full validation for creating final test
-        if (!data.titulo.trim()) {
-            alert('Por favor, insira um título para o teste de avaliação.');
-            return;
-        }
-        if (!data.module_id) {
-            alert('Por favor, selecione um módulo para o teste de avaliação.');
-            return;
-        }
-        if (data.questions.length === 0) {
-            setShowNoQuestionsWarning(true);
-            document.getElementById('add-question-section')?.scrollIntoView({ behavior: 'smooth' });
-            return;
-        }
-        if (hasUnsubmittedQuestion) {
-            if (!confirm('Tem uma pergunta por adicionar. Deseja continuar sem ela?')) {
-                return;
-            }
-        }
-        // Validate points match
+    // Final step of test creation: validate points and submit. Extracted so the
+    // "unsubmitted question" confirmation modal can resume the flow on confirm.
+    const submitCreateTest = () => {
         const currentTotal = calculateTotalPoints();
         if (currentTotal !== maxPoints) {
-            alert(`A soma das pontuações das perguntas (${currentTotal}) não corresponde à pontuação máxima definida (${maxPoints}). Por favor, ajuste as pontuações.`);
+            handleToast({ message: `A soma das pontuações das perguntas (${currentTotal}) não corresponde à pontuação máxima definida (${maxPoints}). Por favor, ajuste as pontuações.`, type: 'warning' });
             return;
         }
         // Post to draft routes with completion flag
@@ -966,10 +956,39 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
             onError: (errors) => {
                 console.error('Test creation errors:', errors);
                 if (errors.error) {
-                    alert(errors.error);
+                    handleToast({ message: errors.error, type: 'error' });
                 }
             }
         });
+    };
+
+    const handleCreateTest = (e) => {
+        e.preventDefault();
+        // Full validation for creating final test
+        if (!data.titulo.trim()) {
+            handleToast({ message: 'Por favor, insira um título para o teste de avaliação.', type: 'warning' });
+            return;
+        }
+        if (!data.module_id) {
+            handleToast({ message: 'Por favor, selecione um módulo para o teste de avaliação.', type: 'warning' });
+            return;
+        }
+        if (data.questions.length === 0) {
+            setShowNoQuestionsWarning(true);
+            document.getElementById('add-question-section')?.scrollIntoView({ behavior: 'smooth' });
+            return;
+        }
+        if (hasUnsubmittedQuestion) {
+            setConfirmState({
+                title: 'Pergunta por adicionar',
+                message: 'Tem uma pergunta por adicionar. Deseja continuar sem ela?',
+                confirmText: 'Continuar',
+                danger: false,
+                onConfirm: submitCreateTest,
+            });
+            return;
+        }
+        submitCreateTest();
     };
 
     const getQuestionTypeLabel = (tipo) => {
@@ -1189,7 +1208,7 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
                                             );
                                             return (
                                                 <QuestionItem
-                                                    key={question.id || `temp-no-section-${qIndex}`}
+                                                    key={question._key || question.id || `temp-no-section-${qIndex}`}
                                                     question={question}
                                                     index={qIndex}
                                                     globalIndex={globalIndex}
@@ -1461,6 +1480,40 @@ export default function Create({ auth, modules, trainer, isDraftOnly = false }) 
                     </form>
                 </div>
             </div>
+
+            {/* Confirmation modal (replaces native confirm()) */}
+            <Modal show={!!confirmState} onClose={() => setConfirmState(null)} maxWidth="md">
+                {confirmState && (
+                    <div className="p-6">
+                        <h3 className="text-lg font-semibold text-gray-900 mb-4">{confirmState.title}</h3>
+                        <p className="text-gray-600 mb-6">{confirmState.message}</p>
+                        <div className="flex justify-end gap-4">
+                            <SecondaryButton onClick={() => setConfirmState(null)}>Cancelar</SecondaryButton>
+                            {confirmState.danger ? (
+                                <DangerButton
+                                    onClick={() => {
+                                        const cb = confirmState.onConfirm;
+                                        setConfirmState(null);
+                                        cb && cb();
+                                    }}
+                                >
+                                    {confirmState.confirmText || 'Continuar'}
+                                </DangerButton>
+                            ) : (
+                                <PrimaryButton
+                                    onClick={() => {
+                                        const cb = confirmState.onConfirm;
+                                        setConfirmState(null);
+                                        cb && cb();
+                                    }}
+                                >
+                                    {confirmState.confirmText || 'Continuar'}
+                                </PrimaryButton>
+                            )}
+                        </div>
+                    </div>
+                )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }
