@@ -472,6 +472,13 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_resend' => 'A documentação já foi submetida pelo cliente.']);
         }
 
+        // Never (re)send a documents request unless RGPD is currently accepted by
+        // all holders. Guards against re-sending on a proposal whose consent was
+        // withdrawn/rejected after the docs request had already gone out.
+        if (!$proposal->rgpdFullyAccepted()) {
+            return back()->withErrors(['docs_resend' => 'O RGPD não está aceite por todos os titulares — não é possível enviar o pedido de documentos.']);
+        }
+
         $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal);
 
         if (!$ok) {
@@ -479,6 +486,97 @@ class ProcessManagementController extends Controller
         }
 
         return back()->with('success', 'Pedido de documentos reenviado ao cliente.');
+    }
+
+    /**
+     * Resend the docs-request email after the financing_type changed, so the
+     * client gets the document list matching the corrected type. Triggered from
+     * the proposal detail when staff edit the type and confirm the resend.
+     *
+     * If the client had already submitted (or the docs were already approved),
+     * the upload is reopened — mirroring the reject() flow — so the client can
+     * complete the updated list.
+     */
+    public function resendDocsForTypeChange(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $validated = $request->validate([
+            'old_financing_type' => 'nullable|string|max:255',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (!$this->canEditProposal($proposal, 'funding_details')) {
+            abort(403, 'Não tens permissão para esta acção nesta proposta.');
+        }
+
+        // Defensive: nothing to resend if the docs request never went out. In
+        // that case the correct list is sent automatically once RGPD is accepted.
+        if (empty($proposal->docs_request_token)) {
+            return back();
+        }
+
+        // Critical: never resend / re-advance to "Documentos requisitados" if RGPD
+        // is not currently accepted by all holders. The token can linger from an
+        // earlier acceptance (e.g. consent later withdrawn → stage "Recusado RGPD"),
+        // and resending would both resurrect the process and email a non-consented
+        // client. If RGPD is re-accepted later, dispatch() runs then with the
+        // already-corrected type.
+        if (!$proposal->rgpdFullyAccepted()) {
+            return back()->withErrors(['docs_resend' => 'O RGPD não está aceite por todos os titulares — o tipo foi guardado, mas o pedido de documentos não foi reenviado.']);
+        }
+
+        $proposal->loadProposalDetails();
+        $newType = $proposal->proposalDetails?->financing_type;
+
+        // Reopen the upload if the client had already submitted / it was approved.
+        if ($proposal->docs_submitted_at || $proposal->docs_approved_at) {
+            $proposal->docs_submitted_at = null;
+            $proposal->docs_approved_at = null;
+            $proposal->save();
+        }
+
+        // The type changed: discard the documents uploaded for the PREVIOUS type.
+        // Their slots (funding_required_document_id) belong to the old type and
+        // would otherwise surface under "Outros documentos". Genuine ad-hoc
+        // attachments (no slot, funding_required_document_id NULL) are kept.
+        if (($validated['old_financing_type'] ?? null) !== $newType) {
+            $staleDocs = \App\Models\Document::where('proposal_id', $proposal->id)
+                ->whereNotNull('funding_required_document_id')
+                ->get();
+            foreach ($staleDocs as $doc) {
+                if ($doc->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($doc->path)) {
+                    \Illuminate\Support\Facades\Storage::disk('public')->delete($doc->path);
+                }
+                if ($doc->path && \Illuminate\Support\Facades\Storage::disk('private')->exists($doc->path)) {
+                    \Illuminate\Support\Facades\Storage::disk('private')->delete($doc->path);
+                }
+                $doc->delete();
+            }
+        }
+
+        try {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => Auth::id(),
+                'description'        => 'Tipo de financiamento alterado de «' . ($validated['old_financing_type'] ?: '—')
+                    . '» para «' . ($newType ?: '—') . '»; pedido de documentos reenviado ao cliente com a lista atualizada.',
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write financing-type-change history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        $ok = \App\Services\FundingDocumentRequestService::dispatch($proposal);
+
+        if (!$ok) {
+            return back()->withErrors(['docs_resend' => 'Não foi possível reenviar o pedido de documentos. Verifica a configuração de email.']);
+        }
+
+        return back()->with('success', 'Pedido de documentos reenviado ao cliente com a lista atualizada.');
     }
 
     /**
@@ -1696,6 +1794,9 @@ class ProcessManagementController extends Controller
                     // the client's inbox). The UI uses `has_token` to decide
                     // whether to show the resend button + status messages.
                     'has_token'                   => !empty($proposal->docs_request_token),
+                    // Whether RGPD is currently accepted by all holders. The UI uses
+                    // this to only offer a docs-request resend when consent is live.
+                    'rgpd_accepted'               => $proposal->rgpdFullyAccepted(),
                     'sent_at_formatted'           => $proposal->docs_request_sent_at?->format('d-m-Y H:i'),
                     'send_failed'                 => (bool) $proposal->docs_request_send_failed,
                     'submitted_at_formatted'      => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
@@ -1705,6 +1806,31 @@ class ProcessManagementController extends Controller
                     'last_rejection_by_name'      => $rejectedByUser?->name,
                     'can_validate'                => $this->canManageDocsValidation(),
                 ];
+            })(),
+            // History of financing_type changes, newest first, for the detail page.
+            // Both the plain edit and the resend-on-type-change write an entry that
+            // starts with "Tipo de financiamento alterado de «X» para «Y»".
+            'typeChangeHistory' => (function () use ($proposal) {
+                return ProposalStatusHistory::where('proposal_id', $proposal->id)
+                    ->where('description', 'like', 'Tipo de financiamento alterado de %')
+                    ->with('user')
+                    ->orderByDesc('created_at')
+                    ->get()
+                    ->map(function ($h) {
+                        $from = null;
+                        $to = null;
+                        if (preg_match('/de «(.*?)» para «(.*?)»/u', $h->description, $m)) {
+                            $from = $m[1];
+                            $to = $m[2];
+                        }
+                        return [
+                            'at_formatted' => $h->created_at?->format('d-m-Y H:i'),
+                            'by_name'      => $h->user?->name,
+                            'from'         => $from,
+                            'to'           => $to,
+                            'resent'       => str_contains($h->description, 'reenviado'),
+                        ];
+                    })->values()->all();
             })(),
             'documents' => $proposalDocuments->map(function ($doc) {
                 return [
@@ -2651,11 +2777,20 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
-            'financing_type' => 'nullable|string|max:255',
+            'financing_type' => ['required', 'string', \Illuminate\Validation\Rule::in([
+                'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal',
+            ])],
             'notes' => 'nullable|string|max:5000',
             'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
             'loan_capital' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
+            // When true, a financing_type change is logged to the history. The
+            // frontend sets it only for FINAL changes (not for changes that will
+            // be followed by the resend flow, which logs its own entry, nor for a
+            // cancel/revert).
+            'log_type_change' => 'nullable|boolean',
         ], [
+            'financing_type.required' => 'O tipo de financiamento é obrigatório.',
+            'financing_type.in' => 'O tipo de financiamento selecionado é inválido.',
             'down_payment.max' => 'O valor de entrada não pode exceder 999.999,99 €.',
             'loan_capital.max' => 'O capital de empréstimo não pode exceder o limite.',
         ]);
@@ -2718,11 +2853,33 @@ class ProcessManagementController extends Controller
         }
 
         $fundingProposal = $proposal->proposalDetails;
+        $oldType = $fundingProposal->financing_type;
         $fundingProposal->financing_type = $validated['financing_type'] ?? null;
         $fundingProposal->notes = $validated['notes'] ?? null;
         $fundingProposal->down_payment = $validated['down_payment'] ?? null;
         $fundingProposal->loan_capital = $validated['loan_capital'] ?? null;
         $fundingProposal->save();
+
+        // Log a final financing_type change to the process history (visible on the
+        // detail page). Skipped when the change will be followed by the resend flow
+        // (which logs its own entry) or when it's a cancel/revert — the frontend
+        // controls this via log_type_change.
+        if ($request->boolean('log_type_change') && $oldType !== $fundingProposal->financing_type) {
+            try {
+                ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => Auth::id(),
+                    'description'        => 'Tipo de financiamento alterado de «' . ($oldType ?: '—')
+                        . '» para «' . ($fundingProposal->financing_type ?: '—') . '».',
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write financing-type-change history', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {

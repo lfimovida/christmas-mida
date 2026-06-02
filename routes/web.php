@@ -282,6 +282,11 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs-request/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRequest'])
             ->name('process.docs-request.resend');
 
+        // Resend the docs-request email after the financing_type was corrected,
+        // so the client gets the document list matching the new type.
+        Route::post('/{proposalId}/docs-request/resend-type-change', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsForTypeChange'])
+            ->name('process.docs-request.resend-type-change');
+
         // Approve / reject the client's docs submission (CreditManager + CEO only)
         Route::post('/{proposalId}/docs/approve', [\App\Http\Controllers\ProcessManagementController::class, 'approveDocs'])
             ->name('process.docs.approve');

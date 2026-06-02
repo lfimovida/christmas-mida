@@ -104,6 +104,30 @@ class Proposal extends Model
         return $this->hasMany(ProposalRgpdConsent::class);
     }
 
+    /**
+     * Whether RGPD is CURRENTLY fully accepted for this proposal: there is at
+     * least one active (non-superseded) consent, every active consent is signed,
+     * and none is rejected/withdrawn. Mirrors the "pendingCount === 0" check in
+     * RgpdConsentController::accept(), but also fails when a previously-signed
+     * consent was later withdrawn (rejected_at set) — so it can gate any action
+     * that must never run without a live consent (e.g. (re)sending the documents
+     * request). Returns false the moment consent lapses, even if docs_request_token
+     * lingers from an earlier acceptance.
+     */
+    public function rgpdFullyAccepted(): bool
+    {
+        $consents = $this->proposalRgpdConsents()->whereNull('superseded_at')->get();
+        if ($consents->isEmpty()) {
+            return false;
+        }
+        foreach ($consents as $consent) {
+            if ($consent->signed_at === null || $consent->rejected_at !== null) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     public function uploadedRequiredDocumentsQuery()
     {
         $details = $this->proposalDetails;

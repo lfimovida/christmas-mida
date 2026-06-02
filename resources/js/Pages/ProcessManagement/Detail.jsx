@@ -3,7 +3,7 @@ import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye, FaGlobe } from "react-icons/fa";
+import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye, FaGlobe, FaChevronDown } from "react-icons/fa";
 import { Trash2 } from "lucide-react";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
@@ -1995,9 +1995,19 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
 }
 
 // Details Card Component
-function DetailsCard({ details, onEdit, proposalId, canEdit = false }) {
+const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal'];
+
+function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest = {}, typeChangeHistory = [] }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const [resendModalOpen, setResendModalOpen] = useState(false);
+    const [isResending, setIsResending] = useState(false);
+    const [historyExpanded, setHistoryExpanded] = useState(false);
+    // The financing type as it was BEFORE this save — captured so the resend
+    // history note records the real previous value (Inertia refreshes props on
+    // save success, so `details.financingType` is already the new value by the
+    // time the modal's resend fires).
+    const [prevTypeForResend, setPrevTypeForResend] = useState("");
     const [formData, setFormData] = useState({
         financingType: details.financingType || "",
         notes: details.notes || "",
@@ -2005,33 +2015,119 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false }) {
         loanCapital: details.loanCapital ? details.loanCapital.replace('€', '').trim() : ""
     });
 
+    // Whether the client had already submitted (or had docs approved) for the
+    // previous type — drives the reinforced modal copy and the reopen behaviour.
+    const docsAlreadySubmitted = !!(docsRequest?.submitted_at_formatted || docsRequest?.approved_at_formatted);
+
     const handleEdit = () => {
         setIsEditing(true);
+    };
+
+    // Format numbers to max 2 decimal places (shared by save and revert).
+    const formatToTwoDecimals = (value) => {
+        if (!value) return null;
+        const num = parseFloat(value.toString().replace(/\s/g, '').replace(',', '.'));
+        if (isNaN(num)) return null;
+        return Math.round(num * 100) / 100;
+    };
+
+    // Confirm: reopen + resend the documents request with the new type's list.
+    const handleResendForTypeChange = () => {
+        if (!proposalId) return;
+        setIsResending(true);
+        router.post(route('process.docs-request.resend-type-change', { proposalId }), {
+            old_financing_type: prevTypeForResend,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setResendModalOpen(false);
+                handleToast({ message: 'Pedido de documentos reenviado ao cliente.', type: 'success' });
+            },
+            onError: (errors) => {
+                const firstError = Object.values(errors)[0];
+                handleToast({
+                    type: 'error',
+                    message: 'Não foi possível reenviar',
+                    description: firstError || 'Tente novamente.',
+                });
+            },
+            onFinish: () => setIsResending(false),
+        });
+    };
+
+    // Cancel: revert ONLY the financing_type to its previous value, so the
+    // change is never left half-done (type changed but client not re-notified).
+    // Either we change the type AND resend, or nothing changes at all.
+    const handleCancelTypeChange = () => {
+        // No previous type to revert to (legacy/first-time) — just close; keeping
+        // the new type is correct since a type is mandatory anyway.
+        if (!proposalId || !prevTypeForResend) {
+            setResendModalOpen(false);
+            return;
+        }
+        setIsResending(true);
+        router.patch(route('process.update-funding-details', { id: proposalId }), {
+            financing_type: prevTypeForResend,
+            notes: formData.notes,
+            down_payment: formatToTwoDecimals(formData.downPayment),
+            loan_capital: formatToTwoDecimals(formData.loanCapital),
+            log_type_change: false, // a revert/cancel is never logged
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setResendModalOpen(false);
+                setFormData((f) => ({ ...f, financingType: prevTypeForResend }));
+                handleToast({ message: 'Alteração do tipo cancelada', type: 'success' });
+            },
+            onError: () => {
+                handleToast({ type: 'error', message: 'Não foi possível cancelar a alteração do tipo' });
+            },
+            onFinish: () => setIsResending(false),
+        });
     };
 
     const handleSave = async () => {
         if (!proposalId) return;
 
-        setIsSaving(true);
-        try {
-            // Format numbers to max 2 decimal places
-            const formatToTwoDecimals = (value) => {
-                if (!value) return null;
-                const num = parseFloat(value.toString().replace(/\s/g, '').replace(',', '.'));
-                if (isNaN(num)) return null;
-                return Math.round(num * 100) / 100; // Round to 2 decimal places
-            };
+        // Financing type is mandatory — there must always be a type so the
+        // documents request targets the correct list.
+        if (!formData.financingType) {
+            handleToast({
+                type: 'error',
+                message: 'Tipo de financiamento obrigatório',
+                description: 'Selecione um tipo de financiamento antes de guardar.',
+            });
+            return;
+        }
 
+        setIsSaving(true);
+        // Capture the previous type before the save refreshes the props.
+        const previousType = details.financingType || "";
+        const typeChanged = previousType !== (formData.financingType || "");
+        const willPromptResend = typeChanged && docsRequest?.has_token && docsRequest?.rgpd_accepted;
+        try {
             await router.patch(route('process.update-funding-details', { id: proposalId }), {
                 financing_type: formData.financingType,
                 notes: formData.notes,
                 down_payment: formatToTwoDecimals(formData.downPayment),
-                loan_capital: formatToTwoDecimals(formData.loanCapital)
+                loan_capital: formatToTwoDecimals(formData.loanCapital),
+                // Log the change now only if it's final (no resend modal will follow,
+                // which would log its own entry).
+                log_type_change: typeChanged && !willPromptResend,
             }, {
                 preserveScroll: true,
                 onSuccess: () => {
                     setIsEditing(false);
                     handleToast({ message: 'Detalhes guardados', type: 'success' });
+                    // Only prompt to resend when the documents request already
+                    // went out AND RGPD is currently accepted by all holders.
+                    // Before acceptance (or if consent was withdrawn) we never
+                    // resend/advance — the correct list is sent automatically
+                    // when the client (re)accepts RGPD, reading the current type.
+                    if (willPromptResend) {
+                        setPrevTypeForResend(previousType);
+                        setResendModalOpen(true);
+                    }
                 },
                 onError: (errors) => {
                     const firstError = Object.values(errors)[0];
@@ -2076,12 +2172,17 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false }) {
                         Tipo de Financiamento
                     </label>
                     {isEditing ? (
-                        <input
-                            type="text"
+                        <select
                             value={formData.financingType}
                             onChange={(e) => setFormData({ ...formData, financingType: e.target.value })}
-                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary"
-                        />
+                            required
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                        >
+                            <option value="" disabled>Selecione o tipo de financiamento</option>
+                            {FINANCING_TYPES.map((t) => (
+                                <option key={t} value={t}>{t}</option>
+                            ))}
+                        </select>
                     ) : (
                         <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
                             {details.financingType || '\u00A0'}
@@ -2169,6 +2270,84 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false }) {
                     </div>
                 </div>
             </div>
+
+            {/* History of financing-type changes — kept on the process page so
+                there's always a record of when/who changed the type. Collapsed by
+                default; only shown when there's at least one change. */}
+            {typeChangeHistory.length > 0 && (
+                <div className="mt-6 pt-4 border-t border-gray-100">
+                    <button
+                        type="button"
+                        onClick={() => setHistoryExpanded((v) => !v)}
+                        aria-expanded={historyExpanded}
+                        className="w-full flex items-center justify-between text-left text-sm font-bold text-gray-700 hover:text-gray-900"
+                    >
+                        <span>Histórico de alterações do tipo ({typeChangeHistory.length})</span>
+                        <FaChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
+                    </button>
+                    {historyExpanded && (
+                        <ul className="space-y-2 mt-3">
+                            {typeChangeHistory.map((h, i) => (
+                                <li key={i} className="text-sm text-gray-600 flex flex-col sm:flex-row sm:items-center sm:gap-2">
+                                    <span className="text-xs text-gray-400 whitespace-nowrap">
+                                        {h.at_formatted}{h.by_name ? ` · ${h.by_name}` : ''}
+                                    </span>
+                                    <span className="text-gray-800">
+                                        {(h.from || '—')} <span className="text-gray-400">→</span> <strong>{h.to || '—'}</strong>
+                                        {h.resent && (
+                                            <span className="ml-2 text-xs text-gray-400">(documentos reenviados)</span>
+                                        )}
+                                    </span>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+            )}
+
+            {/* Confirm resending the docs request after a financing-type change.
+                Mandatory outcome: either change the type AND resend, or cancel and
+                revert the type — never leave it half-done. Backdrop click does not
+                dismiss (must choose). */}
+            {resendModalOpen && (
+                <div
+                    className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+                >
+                    <div className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl">
+                        <h3 className="text-lg font-bold text-gray-900 mb-2">Tipo de financiamento alterado</h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            {docsAlreadySubmitted ? (
+                                <>O cliente já tinha submetido documentos para o tipo anterior. Ao confirmar,
+                                o pedido será <strong>reaberto</strong> e reenviado, e o cliente terá de submeter a
+                                lista de documentos atualizada para o novo tipo. Se cancelar, o tipo volta ao valor
+                                anterior e nada muda.</>
+                            ) : (
+                                <>O pedido de documentos já tinha sido enviado ao cliente com a lista do tipo
+                                anterior. Ao confirmar, é reenviado com a <strong>lista atualizada</strong> para o
+                                novo tipo. Se cancelar, o tipo volta ao valor anterior e nada muda.</>
+                            )}
+                        </p>
+                        <div className="flex justify-end gap-2 mt-4">
+                            <button
+                                type="button"
+                                onClick={handleCancelTypeChange}
+                                disabled={isResending}
+                                className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50 disabled:opacity-50"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={handleResendForTypeChange}
+                                disabled={isResending}
+                                className="px-4 py-2 rounded-md bg-accent text-black text-sm font-semibold hover:bg-accent/90 disabled:opacity-50"
+                            >
+                                {isResending ? 'A processar…' : 'Confirmar e reenviar'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -2181,6 +2360,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // auto-syncs it from the stage (Proposal::STAGE_TO_PENDING_SIDE).
     const pendingSide = proposal?.pending_side || "Cliente";
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
+    // Keep the stage indicator in sync with the server after a partial reload
+    // (e.g. a docs resend that reopens the process), since useState only seeds
+    // the initial value. Fires only when the server-confirmed stage changes, so
+    // it never clobbers an unsaved local stage selection.
+    useEffect(() => {
+        setCurrentStage(proposal?.stage || "Novo");
+    }, [proposal?.stage]);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -3047,6 +3233,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 onEdit={() => {}}
                                 proposalId={proposal?.id}
                                 canEdit={effectivePermissions.canEditFundingDetails}
+                                docsRequest={docsRequest}
+                                typeChangeHistory={proposal?.typeChangeHistory || []}
                             />
                         </section>
 
