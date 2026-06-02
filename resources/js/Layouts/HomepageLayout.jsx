@@ -49,7 +49,7 @@ export default function Homepage({ auth, children }) {
                                 </span>
                             )}
                             {homepageWelcomeSection.title && (
-                                <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase break-words hyphens-auto" lang="pt">
+                                <span className="text-primary text-[26px]/[36px] sm:text-[32px]/[40px] md:text-[44px]/[48px] lg:text-[56px]/[60px] xl:text-[68px]/[72px] font-black uppercase break-words hyphens-auto" lang="pt">
                                     {homepageWelcomeSection.title}
                                 </span>
                             )}
@@ -82,7 +82,7 @@ export default function Homepage({ auth, children }) {
                                 </span>
                             )}
                             {homepageNewsSection.title && (
-                                <span className="text-primary text-3xl sm:text-4xl md:text-5xl lg:text-6xl xl:text-7xl font-black uppercase break-words hyphens-auto" lang="pt">
+                                <span className="text-primary text-[26px]/[36px] sm:text-[32px]/[40px] md:text-[44px]/[48px] lg:text-[56px]/[60px] xl:text-[68px]/[72px] font-black uppercase break-words hyphens-auto" lang="pt">
                                     {homepageNewsSection.title}
                                 </span>
                             )}
