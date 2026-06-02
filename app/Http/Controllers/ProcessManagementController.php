@@ -60,6 +60,12 @@ class ProcessManagementController extends Controller
         if ($proposal->stage === $newStage) {
             return;
         }
+        // Legacy processes (never entered the online RGPD/docs flow) have no
+        // automation to bypass — staff manage these stages manually, so the
+        // lock doesn't apply to them.
+        if (!$proposal->isManagedByOnlineDocsFlow()) {
+            return;
+        }
         if (array_key_exists($newStage, self::AUTO_MANAGED_STAGES)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => self::AUTO_MANAGED_STAGES[$newStage],
@@ -1807,6 +1813,9 @@ class ProcessManagementController extends Controller
                     'can_validate'                => $this->canManageDocsValidation(),
                 ];
             })(),
+            // Legacy processes (no RGPD consent records) aren't driven by the
+            // online docs flow, so the auto-managed docs stages can be set manually.
+            'isLegacyProcess' => !$proposal->isManagedByOnlineDocsFlow(),
             // History of financing_type changes, newest first, for the detail page.
             // Both the plain edit and the resend-on-type-change write an entry that
             // starts with "Tipo de financiamento alterado de «X» para «Y»".

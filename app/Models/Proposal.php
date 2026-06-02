@@ -114,6 +114,19 @@ class Proposal extends Model
      * request). Returns false the moment consent lapses, even if docs_request_token
      * lingers from an earlier acceptance.
      */
+    /**
+     * Whether this funding process is managed by the online RGPD/docs flow.
+     * The modern flow always creates one ProposalRgpdConsent per holder at the
+     * start, so a process with zero consents is a legacy one (predates the
+     * system) and is managed manually — including the docs stages, which are
+     * otherwise system-owned. Used to relax the auto-managed-stage lock for
+     * legacy processes.
+     */
+    public function isManagedByOnlineDocsFlow(): bool
+    {
+        return $this->proposalRgpdConsents()->exists();
+    }
+
     public function rgpdFullyAccepted(): bool
     {
         $consents = $this->proposalRgpdConsents()->whereNull('superseded_at')->get();

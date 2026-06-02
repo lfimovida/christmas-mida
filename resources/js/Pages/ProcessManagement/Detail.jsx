@@ -22,7 +22,7 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
         return (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs sm:text-sm">
                 <span>⚠️</span>
-                <span>Não foi enviado pedido de consentimento RGPD a este titular (processo antigo).</span>
+                <span>Sem pedido de RGPD — processo antigo, anterior ao fluxo online (a tratar manualmente com o cliente).</span>
             </div>
         );
     }
@@ -419,7 +419,7 @@ function PendingSideCard({ pendingSide }) {
 }
 
 // Process Stage Card Component
-function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false }) {
+function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange, onSave, isSaving = false, canEdit = true, canSetFinalStage = false, isLegacyProcess = false }) {
     // "Novo" and "RGPD Submetido" are transient/legacy under the new flow
     // (fresh proposals never rest at those stages — see ProposalStatusHistory
     // for the RGPD-complete audit instead). We hide them as DESTINATIONS, but
@@ -474,7 +474,10 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 flex-1">
                 {allStages.map((stage) => {
                     const isFinalStage = finalStages.includes(stage);
-                    const isAutoManaged = stage in autoManagedStages;
+                    // Auto-managed stages are only locked for processes driven by
+                    // the online flow. Legacy processes (no token/RGPD) are managed
+                    // manually, so these stages stay selectable for them.
+                    const isAutoManaged = (stage in autoManagedStages) && !isLegacyProcess;
                     const isCurrent = currentStage === stage;
                     // Auto-managed stages remain non-selectable even when the
                     // current value (you can't manually re-confirm them either).
@@ -1997,7 +2000,7 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
 // Details Card Component
 const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal'];
 
-function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest = {}, typeChangeHistory = [] }) {
+function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [resendModalOpen, setResendModalOpen] = useState(false);
@@ -2018,6 +2021,11 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
     // Whether the client had already submitted (or had docs approved) for the
     // previous type — drives the reinforced modal copy and the reopen behaviour.
     const docsAlreadySubmitted = !!(docsRequest?.submitted_at_formatted || docsRequest?.approved_at_formatted);
+
+    // Legacy process in the docs phase but without the online docs-request system
+    // (no token). Here a type change can't auto-resend — staff must contact the
+    // client manually. We surface a note while editing so it's not a surprise.
+    const isLegacyDocsNoResend = currentStage === 'Documentos requisitados' && !docsRequest?.has_token;
 
     const handleEdit = () => {
         setIsEditing(true);
@@ -2171,7 +2179,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
                     <label className="block text-sm font-bold text-gray-700 mb-2">
                         Tipo de Financiamento
                     </label>
-                    {isEditing ? (
+                    {isEditing && (
                         <select
                             value={formData.financingType}
                             onChange={(e) => setFormData({ ...formData, financingType: e.target.value })}
@@ -2183,7 +2191,15 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
                                 <option key={t} value={t}>{t}</option>
                             ))}
                         </select>
-                    ) : (
+                    )}
+                    {isEditing && isLegacyDocsNoResend && (
+                        <p className="mt-2 text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2">
+                            ⚠️ Processo anterior ao pedido de documentos online. Ao alterar o tipo, o pedido
+                            de documentos <strong>não é reenviado automaticamente</strong> — contacte o cliente
+                            para atualizar a documentação.
+                        </p>
+                    )}
+                    {!isEditing && (
                         <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
                             {details.financingType || '\u00A0'}
                         </div>
@@ -2477,7 +2493,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
                             </span>
                         ))}
-                        {' '}{missing.length > 1 ? 'não receberam' : 'não recebeu'} pedido de consentimento RGPD (processo antigo).
+                        {' '}{missing.length > 1 ? 'não receberam' : 'não recebeu'} pedido de consentimento RGPD.
+                        {' '}Este processo é <strong>anterior ao fluxo de RGPD e documentos online</strong>, por isso
+                        o pedido de RGPD <strong>não pode ser enviado nem reenviado pela plataforma</strong> — o
+                        consentimento e a documentação têm de ser tratados <strong>manualmente</strong> com o cliente.
                     </>
                 ),
             };
@@ -2514,7 +2533,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
                             </span>
                         ))}
-                        {' '}{missing.length > 1 ? 'não têm' : 'não tem'} pedido de RGPD registado (processo antigo).{' '}
+                        {' '}{missing.length > 1 ? 'não têm' : 'não tem'} pedido de RGPD registado — parte
+                        <strong> anterior ao fluxo online</strong>, que tem de ser tratada <strong>manualmente</strong>
+                        com o cliente (não é possível enviar o RGPD pela plataforma).{' '}
                         {origRender(HolderLink)}
                     </>
                 ),
@@ -3220,6 +3241,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             isSaving={isSaving}
                                             canEdit={effectivePermissions.canEditStage}
                                             canSetFinalStage={effectivePermissions.canSetFinalStage}
+                                            isLegacyProcess={!!proposal?.isLegacyProcess}
                                         />
                                     </div>
                                 </div>
@@ -3235,6 +3257,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 canEdit={effectivePermissions.canEditFundingDetails}
                                 docsRequest={docsRequest}
                                 typeChangeHistory={proposal?.typeChangeHistory || []}
+                                currentStage={currentStage}
                             />
                         </section>
 
