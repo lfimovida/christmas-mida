@@ -1,7 +1,9 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, usePage } from "@inertiajs/react";
-import { useState } from "react";
-import { IoChevronDown, IoChevronUp, IoPeople, IoPersonOutline, IoAdd, IoRemove, IoRefresh } from "react-icons/io5";
+import { Head, usePage, router } from "@inertiajs/react";
+import { useState, useMemo } from "react";
+import { IoChevronDown, IoChevronUp, IoPeople, IoPersonOutline, IoAdd, IoRemove, IoRefresh, IoMove } from "react-icons/io5";
+import Modal from "@/Components/Modal";
+import { handleToast } from "@/Components/toast";
 
 const ROLE_LABELS = {
     Consultant: "Consultor(a)",
@@ -47,18 +49,48 @@ const DEFAULT_STYLE = { bar: "bg-gray-300", tint: "bg-white", ring: "ring-gray-2
 const countDescendants = (node) =>
     (node.children || []).reduce((sum, c) => sum + 1 + countDescendants(c), 0);
 
-function NodeBox({ node, expanded, onToggle, authUserId }) {
+function NodeBox({ node, expanded, onToggle, authUserId, dnd }) {
     const hasChildren = node.children && node.children.length > 0;
     const style = ROLE_STYLE[node.role] || DEFAULT_STYLE;
     const roleLabel = ROLE_LABELS[node.role] || node.role;
     const isMe = node.id === authUserId;
 
+    const canEdit = dnd?.canEdit;
+    const beingDragged = dnd?.dragId === node.id;
+    const validTarget = canEdit && dnd?.dragId != null && dnd.isValidTarget(node.id);
+
+    let ringClass = "";
+    if (validTarget) ringClass = "ring-2 ring-green-500";
+    else if (isMe) ringClass = `ring-2 ${style.ring}`;
+
+    const dragProps = canEdit
+        ? {
+              draggable: true,
+              onDragStart: (e) => {
+                  e.stopPropagation();
+                  e.dataTransfer.effectAllowed = "move";
+                  e.dataTransfer.setData("text/plain", String(node.id));
+                  dnd.onDragStart(node.id);
+              },
+              onDragEnd: () => dnd.onDragEnd(),
+              onDragOver: (e) => {
+                  if (dnd.dragId != null && dnd.isValidTarget(node.id)) e.preventDefault();
+              },
+              onDrop: (e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  dnd.onDrop(node.id);
+              },
+          }
+        : {};
+
     return (
         <div
+            {...dragProps}
             onClick={() => hasChildren && onToggle()}
             className={`relative w-52 rounded-xl border border-gray-200 ${style.tint} shadow-sm overflow-hidden transition-all hover:shadow-md ${
-                hasChildren ? "cursor-pointer" : ""
-            } ${isMe ? `ring-2 ${style.ring}` : ""}`}
+                canEdit ? "cursor-grab active:cursor-grabbing" : hasChildren ? "cursor-pointer" : ""
+            } ${beingDragged ? "opacity-40" : ""} ${ringClass}`}
         >
             {/* Top accent bar coloured by role */}
             <div className={`h-1.5 w-full ${style.bar}`} />
@@ -68,6 +100,7 @@ function NodeBox({ node, expanded, onToggle, authUserId }) {
                     <img
                         src={`/storage/${node.photo}`}
                         alt={node.name}
+                        draggable={false}
                         className="w-10 h-10 rounded-full object-cover border-2 border-white shadow-sm flex-shrink-0"
                     />
                 ) : (
@@ -102,7 +135,7 @@ function NodeBox({ node, expanded, onToggle, authUserId }) {
     );
 }
 
-function OrgNode({ node, depth = 0, authUserId }) {
+function OrgNode({ node, depth = 0, authUserId, dnd }) {
     const [expanded, setExpanded] = useState(depth < 2);
     const hasChildren = node.children && node.children.length > 0;
     const showChildren = hasChildren && expanded;
@@ -114,6 +147,7 @@ function OrgNode({ node, depth = 0, authUserId }) {
                 expanded={expanded}
                 onToggle={() => setExpanded((e) => !e)}
                 authUserId={authUserId}
+                dnd={dnd}
             />
 
             {showChildren && (
@@ -134,7 +168,7 @@ function OrgNode({ node, depth = 0, authUserId }) {
                                     after:content-[''] after:absolute after:top-0 after:left-0 after:right-0 after:h-px after:bg-gray-300
                                     first:after:left-1/2 last:after:right-1/2 only:after:hidden"
                             >
-                                <OrgNode node={child} depth={depth + 1} authUserId={authUserId} />
+                                <OrgNode node={child} depth={depth + 1} authUserId={authUserId} dnd={dnd} />
                             </div>
                         ))}
                     </div>
@@ -148,17 +182,81 @@ const ZOOM_MIN = 0.4;
 const ZOOM_MAX = 1.4;
 const ZOOM_STEP = 0.1;
 
-export default function OrganogramaIndex({ tree, unlinked = [] }) {
+// Build, for every node, the set of ids in its own subtree (incl. itself), plus
+// a id -> name lookup. Used to block cycle-creating drops and label the dialog.
+function buildSubtreeIndex(tree) {
+    const subtree = {}; // id -> Set(ids in subtree incl self)
+    const names = {};
+    const walk = (node) => {
+        names[node.id] = node.name;
+        const set = new Set([node.id]);
+        (node.children || []).forEach((c) => {
+            walk(c);
+            subtree[c.id].forEach((x) => set.add(x));
+        });
+        subtree[node.id] = set;
+        return set;
+    };
+    (tree || []).forEach(walk);
+    return { subtree, names };
+}
+
+export default function OrganogramaIndex({ tree, unlinked = [], canEdit = false }) {
     const { auth } = usePage().props;
     const authUserId = auth?.user?.id;
     const [showUnlinked, setShowUnlinked] = useState(false);
     const [zoom, setZoom] = useState(1);
+
+    // Drag & drop state
+    const [dragId, setDragId] = useState(null);
+    const [pending, setPending] = useState(null); // { dragId, targetId }
+    const [saving, setSaving] = useState(false);
+
+    const { subtree, names } = useMemo(() => buildSubtreeIndex(tree), [tree]);
 
     const countNodes = (nodes) =>
         nodes.reduce((sum, n) => sum + 1 + countNodes(n.children || []), 0);
     const linkedCount = countNodes(tree || []);
 
     const clampZoom = (z) => Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(z * 10) / 10));
+
+    // A drop is valid when the target is neither the dragged node itself nor any
+    // of its descendants (which would create a cycle).
+    const isValidTarget = (targetId) =>
+        dragId != null && targetId !== dragId && !(subtree[dragId]?.has(targetId));
+
+    const dnd = canEdit
+        ? {
+              canEdit,
+              dragId,
+              isValidTarget,
+              onDragStart: (id) => setDragId(id),
+              onDragEnd: () => setDragId(null),
+              onDrop: (targetId) => {
+                  if (isValidTarget(targetId)) setPending({ dragId, targetId });
+                  setDragId(null);
+              },
+          }
+        : null;
+
+    const confirmDrop = () => {
+        if (!pending) return;
+        setSaving(true);
+        router.patch(
+            route("organograma.update-supervisor", { user: pending.dragId }),
+            { supervisor_id: pending.targetId },
+            {
+                preserveScroll: true,
+                onSuccess: () => handleToast({ message: "Supervisor atualizado com sucesso!", type: "success" }),
+                onError: (errors) =>
+                    handleToast({ message: Object.values(errors)[0] || "Erro ao atualizar supervisor", type: "error" }),
+                onFinish: () => {
+                    setSaving(false);
+                    setPending(null);
+                },
+            }
+        );
+    };
 
     return (
         <AuthenticatedLayout user={auth?.user}>
@@ -171,6 +269,11 @@ export default function OrganogramaIndex({ tree, unlinked = [] }) {
                             {linkedCount} membros na hierarquia
                             {unlinked.length > 0 && ` · ${unlinked.length} sem supervisor atribuído`}
                         </p>
+                        {canEdit && (
+                            <p className="text-xs text-accent mt-1 flex items-center gap-1">
+                                <IoMove /> Arrasta uma caixa para cima de outra para mudar o supervisor.
+                            </p>
+                        )}
                     </div>
 
                     {/* Zoom controls */}
@@ -216,7 +319,7 @@ export default function OrganogramaIndex({ tree, unlinked = [] }) {
                                 style={{ transform: `scale(${zoom})`, transformOrigin: "top center" }}
                             >
                                 {tree.map((root) => (
-                                    <OrgNode key={root.id} node={root} depth={0} authUserId={authUserId} />
+                                    <OrgNode key={root.id} node={root} depth={0} authUserId={authUserId} dnd={dnd} />
                                 ))}
                             </div>
                         </div>
@@ -253,6 +356,37 @@ export default function OrganogramaIndex({ tree, unlinked = [] }) {
                     </div>
                 )}
             </div>
+
+            {/* Confirm supervisor change */}
+            <Modal show={!!pending} onClose={() => !saving && setPending(null)} maxWidth="md">
+                {pending && (
+                    <div className="p-6">
+                        <h3 className="text-lg font-bold text-gray-900 mb-2">Mudar supervisor</h3>
+                        <p className="text-sm text-gray-600 mb-6">
+                            Tornar <span className="font-semibold text-gray-900">{names[pending.dragId]}</span> subordinado(a) de{" "}
+                            <span className="font-semibold text-gray-900">{names[pending.targetId]}</span>?
+                            <br />
+                            <span className="text-gray-500">O ramo inteiro acompanha esta mudança.</span>
+                        </p>
+                        <div className="flex justify-end gap-3">
+                            <button
+                                onClick={() => setPending(null)}
+                                disabled={saving}
+                                className="px-4 py-2 rounded-lg border border-gray-300 text-sm font-medium text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                onClick={confirmDrop}
+                                disabled={saving}
+                                className="px-5 py-2 rounded-lg bg-accent text-black text-sm font-semibold hover:bg-accent/90 disabled:opacity-50"
+                            >
+                                {saving ? "A guardar..." : "Confirmar"}
+                            </button>
+                        </div>
+                    </div>
+                )}
+            </Modal>
         </AuthenticatedLayout>
     );
 }
