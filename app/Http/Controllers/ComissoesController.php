@@ -266,6 +266,7 @@ class ComissoesController extends Controller
                     'user_id' => $commission->user_id,
                     'user_name' => $commission->user->name,
                     'user_email' => $commission->user->email,
+                    'agent_code' => $commission->user->agent_code,
                     'month' => $commission->month,
                     'year' => $commission->year,
                     'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
@@ -292,6 +293,7 @@ class ComissoesController extends Controller
                     'id' => $user->id,
                     'name' => $user->name,
                     'email' => $user->email,
+                    'agent_code' => $user->agent_code,
                     'role' => $user->roles->first()?->display_name ?? 'N/A',
                 ];
             })
