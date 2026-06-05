@@ -778,6 +778,7 @@ class ProcessManagementController extends Controller
             'stage' => $proposal->stage ?? 'Novo',
             'priority' => $proposal->priority ?? 'media',
             'requestedCapital' => $proposal->proposalDetails->requested_capital ?? null,
+            'createdAt' => $proposal->created_at?->toDateTimeString(),
         ];
     }
 
@@ -928,6 +929,7 @@ class ProcessManagementController extends Controller
                     'stage' => $mockProcess['stage'] ?? 'Novo',
                     'priority' => $mockProcess['priority'] ?? 'media',
                     'requestedCapital' => $mockProcess['proposal_details']['requested_capital'] ?? null,
+                    'createdAt' => $mockProcess['created_at'] ?? null,
                     'is_mock' => true,
                 ];
             })->toArray();
@@ -1013,6 +1015,7 @@ class ProcessManagementController extends Controller
                         'stage' => $mockProcess['stage'] ?? 'Novo',
                         'priority' => $mockProcess['priority'] ?? 'media',
                         'requestedCapital' => $mockProcess['proposal_details']['requested_capital'] ?? null,
+                        'createdAt' => $mockProcess['created_at'] ?? null,
                         'is_mock' => true,
                     ];
                 })->toArray();

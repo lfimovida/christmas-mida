@@ -6,6 +6,7 @@ import { useState, useEffect, useRef } from "react";
 import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import DropZone from "@/Components/ProcessManagement/DropZone";
+import SortSelect, { sortConsultants } from "@/Components/ProcessManagement/SortSelect";
 import { handleToast } from "@/Components/toast";
 
 // Priority Icon Components for Cards
@@ -407,6 +408,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
         submittedBy: proposal.submittedBy,
         status: statusLabel,
         priority: proposal.priority,
+        createdAt: proposal.createdAt,
     }));
 
     const [consultants, setConsultants] = useState(initialConsultants);
@@ -422,11 +424,13 @@ export default function Completed({ auth, status = "escriturados", proposals = [
             submittedBy: proposal.submittedBy,
             status: statusLabel,
             priority: proposal.priority,
+            createdAt: proposal.createdAt,
         }));
         setConsultants(updatedConsultants);
         setAllConsultants(updatedConsultants);
     }, [proposals, statusLabel]);
     const [searchQuery, setSearchQuery] = useState("");
+    const [sortBy, setSortBy] = useState("");
     const [draggedOverZone, setDraggedOverZone] = useState(null);
     const [draggedCard, setDraggedCard] = useState(null);
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
@@ -514,6 +518,9 @@ export default function Completed({ auth, status = "escriturados", proposals = [
         await handleDrop(consultant, targetType);
     };
 
+    // Apply the selected ordering on top of the (already search-filtered) list
+    const displayedConsultants = sortConsultants(consultants, sortBy);
+
     // Available zones for mobile menu (exclude current status)
     const availableZones = [
         { type: "alta", label: "Alta Prioridade", Icon: PriorityHighIconMenu },
@@ -580,9 +587,10 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                             {statusLabel.toUpperCase()}
                                         </span>
                                     </div>
-                                    {/* Search Bar Below */}
-                                    <div className="w-full">
+                                    {/* Search Bar + Sort Below */}
+                                    <div className="w-full flex flex-col gap-3">
                                         <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
+                                        <SortSelect value={sortBy} onChange={setSortBy} className="self-start" />
                                     </div>
                                 </div>
 
@@ -596,7 +604,8 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                             {statusLabel.toUpperCase()}
                                         </span>
                                     </div>
-                                    <div className="w-auto">
+                                    <div className="flex items-center gap-3">
+                                        <SortSelect value={sortBy} onChange={setSortBy} />
                                         <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
                                     </div>
                                 </div>
@@ -605,10 +614,10 @@ export default function Completed({ auth, status = "escriturados", proposals = [
 
                         {/* Consultants Cards Grid */}
                         <section className="mt-8 sm:mt-10 md:mt-12">
-                            {consultants.length > 0 ? (
+                            {displayedConsultants.length > 0 ? (
                                 <>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 items-stretch">
-                                        {(showAllCards ? consultants : consultants.slice(0, 9)).map((consultant) => (
+                                        {(showAllCards ? displayedConsultants : displayedConsultants.slice(0, 9)).map((consultant) => (
                                             <ConsultantCard
                                                 key={consultant.id}
                                                 consultant={consultant}
@@ -620,7 +629,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                             />
                                         ))}
                                     </div>
-                                    {!showAllCards && consultants.length > 9 && (
+                                    {!showAllCards && displayedConsultants.length > 9 && (
                                         <div className="mt-6 sm:mt-8 flex justify-center lg:justify-start">
                                             <button
                                                 onClick={() => setShowAllCards(true)}
