@@ -3,9 +3,11 @@ import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
 import { Head, Link, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import Modal from '@/Components/Modal';
 
 export default function Index({ auth, modules, isAcademyDirector = false, filters }) {
     const [tipo, setTipo] = useState(filters?.tipo || '');
+    const [estado, setEstado] = useState(filters?.estado || 'ativos');
     const isFirstRender = useRef(true);
 
     useEffect(() => {
@@ -13,12 +15,26 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
             isFirstRender.current = false;
             return;
         }
-        router.get(route('academy.modules.index'), { tipo: tipo || null }, {
+        router.get(route('academy.modules.index'), { tipo: tipo || null, estado }, {
             preserveState: true,
             preserveScroll: true,
             replace: true,
         });
-    }, [tipo]);
+    }, [tipo, estado]);
+
+    const [archiveModule, setArchiveModule] = useState(null);
+
+    const handleToggleArchive = (module) => {
+        setArchiveModule(module);
+    };
+
+    const confirmToggleArchive = () => {
+        if (!archiveModule) return;
+        router.patch(route('academy.modules.toggle-archive', archiveModule.id), {}, {
+            preserveScroll: true,
+            onFinish: () => setArchiveModule(null),
+        });
+    };
     return (
         <AuthenticatedLayout user={auth.user}>
             <Head title="Módulos" />
@@ -47,6 +63,15 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                 <option value="consultor">Consultor</option>
                                 <option value="diretor_equipa">Diretor de Equipa</option>
                                 <option value="diretor_distrito">Diretor Distrito</option>
+                            </select>
+                            <select
+                                value={estado}
+                                onChange={(e) => setEstado(e.target.value)}
+                                className="w-full sm:w-48 border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                            >
+                                <option value="ativos">Ativos</option>
+                                <option value="arquivados">Arquivados</option>
+                                <option value="todos">Todos</option>
                             </select>
                         </div>
                     </div>
@@ -83,7 +108,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                                 </span>
                                             ) : (
                                                 <span className="px-2 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-800">
-                                                    Inativo
+                                                    Arquivado
                                                 </span>
                                             )}
                                         </div>
@@ -97,9 +122,17 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                             <p><span className="font-medium">Ordem:</span> {module.ordem}</p>
                                         </div>
                                         {isAcademyDirector && (
-                                            <Link href={route('academy.modules.edit', module.id)}>
-                                                <SecondaryButton className="w-full text-sm">Editar</SecondaryButton>
-                                            </Link>
+                                            <div className="space-y-2">
+                                                <Link href={route('academy.modules.edit', module.id)}>
+                                                    <SecondaryButton className="w-full text-sm">Editar</SecondaryButton>
+                                                </Link>
+                                                <SecondaryButton
+                                                    className={`w-full text-sm ${module.is_active ? 'text-orange-600' : 'text-green-600'}`}
+                                                    onClick={() => handleToggleArchive(module)}
+                                                >
+                                                    {module.is_active ? 'Arquivar' : 'Desarquivar'}
+                                                </SecondaryButton>
+                                            </div>
                                         )}
                                     </div>
                                 ))}
@@ -139,15 +172,23 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                                             </span>
                                                         ) : (
                                                             <span className="px-2 py-1 rounded-full text-xs font-semibold bg-gray-100 text-gray-800">
-                                                                Inativo
+                                                                Arquivado
                                                             </span>
                                                         )}
                                                     </td>
                                                     {isAcademyDirector && (
                                                         <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
-                                                            <Link href={route('academy.modules.edit', module.id)}>
-                                                                <SecondaryButton className="text-sm">Editar</SecondaryButton>
-                                                            </Link>
+                                                            <div className="flex gap-2">
+                                                                <Link href={route('academy.modules.edit', module.id)}>
+                                                                    <SecondaryButton className="text-sm">Editar</SecondaryButton>
+                                                                </Link>
+                                                                <SecondaryButton
+                                                                    className={`text-sm ${module.is_active ? 'text-orange-600' : 'text-green-600'}`}
+                                                                    onClick={() => handleToggleArchive(module)}
+                                                                >
+                                                                    {module.is_active ? 'Arquivar' : 'Desarquivar'}
+                                                                </SecondaryButton>
+                                                            </div>
                                                         </td>
                                                     )}
                                                 </tr>
@@ -159,6 +200,29 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                         </>
                     )}
                 </div>
+
+                {/* Archive/Unarchive Confirmation Modal */}
+                <Modal show={!!archiveModule} onClose={() => setArchiveModule(null)} maxWidth="md">
+                    {archiveModule && (
+                        <div className="p-6">
+                            <h3 className="text-lg font-semibold text-gray-900 mb-4">
+                                {archiveModule.is_active ? 'Arquivar Módulo' : 'Desarquivar Módulo'}
+                            </h3>
+                            <p className="text-gray-600 mb-6">
+                                Tem a certeza que deseja {archiveModule.is_active ? 'arquivar' : 'desarquivar'} o módulo <strong>"{archiveModule.nome}"</strong>?
+                                {archiveModule.is_active && ' Módulos arquivados deixam de estar disponíveis no calendário e nos quizzes.'}
+                            </p>
+                            <div className="flex justify-end gap-4">
+                                <SecondaryButton onClick={() => setArchiveModule(null)}>
+                                    Cancelar
+                                </SecondaryButton>
+                                <PrimaryButton onClick={confirmToggleArchive}>
+                                    {archiveModule.is_active ? 'Arquivar' : 'Desarquivar'}
+                                </PrimaryButton>
+                            </div>
+                        </div>
+                    )}
+                </Modal>
             </div>
         </AuthenticatedLayout>
     );

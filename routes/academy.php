@@ -53,6 +53,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
     Route::get('/modulos/criar', [AcademyModulesController::class, 'create'])->name('academy.modules.create');
     Route::post('/modulos', [AcademyModulesController::class, 'store'])->name('academy.modules.store');
     Route::get('/modulos/{id}/editar', [AcademyModulesController::class, 'edit'])->name('academy.modules.edit');
+    Route::patch('/modulos/{id}/arquivar', [AcademyModulesController::class, 'toggleArchive'])->name('academy.modules.toggle-archive');
     Route::patch('/modulos/{id}', [AcademyModulesController::class, 'update'])->name('academy.modules.update');
 
     // Classes (Turmas) - management (specific routes before generic {id} routes)
