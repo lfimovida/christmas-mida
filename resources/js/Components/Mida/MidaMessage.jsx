@@ -1,0 +1,55 @@
+import ReactMarkdown from "react-markdown";
+import remarkGfm from "remark-gfm";
+
+/**
+ * A single Mida chat bubble. User turns render as plain text; assistant turns
+ * render markdown (tables, links, lists) since the system prompt asks Mida to
+ * answer in markdown.
+ */
+const markdownComponents = {
+    a: ({ node, ...props }) => (
+        <a {...props} className="text-accent underline underline-offset-2" />
+    ),
+    table: ({ node, ...props }) => (
+        <div className="overflow-x-auto my-2">
+            <table {...props} className="w-full text-xs border-collapse" />
+        </div>
+    ),
+    th: ({ node, ...props }) => (
+        <th {...props} className="border border-neutral-300 bg-neutral-100 px-2 py-1 text-left font-semibold" />
+    ),
+    td: ({ node, ...props }) => (
+        <td {...props} className="border border-neutral-200 px-2 py-1 align-top" />
+    ),
+    ul: ({ node, ...props }) => <ul {...props} className="list-disc pl-4 space-y-0.5" />,
+    ol: ({ node, ...props }) => <ol {...props} className="list-decimal pl-4 space-y-0.5" />,
+    code: ({ node, ...props }) => (
+        <code {...props} className="bg-neutral-100 rounded px-1 py-0.5 text-[0.8em]" />
+    ),
+};
+
+export default function MidaMessage({ role, content }) {
+    const isUser = role === "user";
+
+    return (
+        <div className={`flex ${isUser ? "justify-end" : "justify-start"}`}>
+            <div
+                className={`max-w-[85%] rounded-2xl px-3 py-2 text-sm leading-relaxed shadow-sm ${
+                    isUser
+                        ? "bg-neutral-900 text-white rounded-br-sm"
+                        : "bg-white text-primary border border-neutral-200 rounded-bl-sm"
+                }`}
+            >
+                {isUser ? (
+                    <p className="whitespace-pre-wrap break-words">{content}</p>
+                ) : (
+                    <div className="space-y-2 break-words [&_p]:m-0">
+                        <ReactMarkdown remarkPlugins={[remarkGfm]} components={markdownComponents}>
+                            {content || ""}
+                        </ReactMarkdown>
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}

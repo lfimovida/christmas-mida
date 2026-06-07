@@ -41,4 +41,25 @@ return [
         'gs_preset' => env('GS_PRESET', '/ebook'),
     ],
 
+    // Mida — internal AI agent for LF Seguros staff. Backed by Azure OpenAI.
+    // Disabled unless explicitly enabled AND a provider key/endpoint is set, so
+    // the widget never renders in environments that aren't wired up.
+    'mida' => [
+        'enabled' => env('MIDA_ENABLED', false),
+        'provider' => env('MIDA_PROVIDER', 'azure'),
+
+        'azure' => [
+            'endpoint' => env('MIDA_AZURE_ENDPOINT'),
+            'api_key' => env('MIDA_AZURE_API_KEY'),
+            'deployment' => env('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
+            'api_version' => env('MIDA_AZURE_API_VERSION', '2024-10-21'),
+        ],
+
+        'max_tokens' => (int) env('MIDA_MAX_TOKENS', 2048),
+        'temperature' => (float) env('MIDA_TEMPERATURE', 0.4),
+        // Hard ceilings on the agentic tool loop (mirrors TheCalendar guardrails).
+        'max_tool_iterations' => (int) env('MIDA_MAX_TOOL_ITERATIONS', 6),
+        'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
+    ],
+
 ];

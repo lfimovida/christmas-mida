@@ -43,6 +43,8 @@ class HandleInertiaRequests extends Middleware
                 ] : null,
             ],
             'unreadNotificationsCount' => $user ? $user->unreadNotifications->count() : 0,
+            // Mida AI agent: only expose the widget when configured + logged in.
+            'midaEnabled' => $user ? (bool) config('services.mida.enabled') : false,
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
