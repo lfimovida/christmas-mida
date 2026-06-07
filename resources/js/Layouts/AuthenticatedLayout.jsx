@@ -5,6 +5,7 @@ import { AiOutlineMenu } from "react-icons/ai";
 import { BellIcon } from "@/Components/Icons";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
+import MidaWidget from "@/Components/Mida/MidaWidget";
 import { useEffect, useState } from "react";
 
 export default function AuthenticatedLayout({ user, children, news = true, bgColor = "bg-secondary" }) {
@@ -138,6 +139,8 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
             <main>{children}</main>
 
             <br /><br />
+
+            <MidaWidget />
         </div>
     );
 }
