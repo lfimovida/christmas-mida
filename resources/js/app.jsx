@@ -8,6 +8,7 @@ import { resolvePageComponent } from 'laravel-vite-plugin/inertia-helpers';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/react-query';
 import { Toaster } from 'sonner';
+import MidaWidget from '@/Components/Mida/MidaWidget';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -46,6 +47,7 @@ createInertiaApp({
             <QueryClientProvider client={queryClient}>
                 <App {...props} />
                 <Toaster />
+                <MidaWidget enabled={!!props?.initialPage?.props?.midaEnabled} />
             </QueryClientProvider>
         )
 

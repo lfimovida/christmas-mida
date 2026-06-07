@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { usePage } from "@inertiajs/react";
 import { FaRobot } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/Components/ui/sheet";
@@ -7,14 +6,13 @@ import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
 
 /**
- * Mida — floating AI-agent widget. Mounted globally on authenticated pages
- * (gated on the shared `midaEnabled` prop). One active conversation per session;
- * "Nova conversa" resets it. Talks to /web-api/mida via the pre-configured
- * axios instance (session auth + CSRF handled globally).
+ * Mida — floating AI-agent widget. Mounted once at the app root so it appears
+ * on every page regardless of layout. `enabled` comes from the initial Inertia
+ * page props (midaEnabled), which is false for guests and only changes on a
+ * full reload (login/logout), so it never needs to be reactive. Talks to
+ * /web-api/mida via the pre-configured axios instance (session auth + CSRF).
  */
-export default function MidaWidget() {
-    const { midaEnabled } = usePage().props;
-
+export default function MidaWidget({ enabled = false }) {
     const [open, setOpen] = useState(false);
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
@@ -75,7 +73,7 @@ export default function MidaWidget() {
         }
     };
 
-    if (!midaEnabled) return null;
+    if (!enabled) return null;
 
     return (
         <>
