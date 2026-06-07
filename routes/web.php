@@ -183,6 +183,17 @@ Route::middleware('auth')->group(function () {
         Route::get('/news', [NewsController::class, 'apiIndex'])->name('web.news');
         Route::get('/commission-policies', [CommissionController::class, 'getCommissionPolicies'])->name('web.commission-policies');
         Route::get('/commission-summary/{commissionId}', [CommissionController::class, 'getCommissionSummary'])->name('web.commission-summary');
+
+        // Mida — internal AI agent. Each route is scoped to the current user's
+        // own conversations inside the controller.
+        Route::prefix('mida')->name('mida.')->group(function () {
+            Route::get('/conversations', [\App\Http\Controllers\MidaController::class, 'index'])->name('conversations');
+            Route::post('/conversations', [\App\Http\Controllers\MidaController::class, 'store'])->name('conversations.store');
+            Route::get('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'show'])->name('conversations.show');
+            Route::post('/conversations/{id}/messages', [\App\Http\Controllers\MidaController::class, 'sendMessage'])->name('conversations.messages');
+            Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->name('conversations.title');
+            Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->name('conversations.destroy');
+        });
     });
 
     Route::group([
