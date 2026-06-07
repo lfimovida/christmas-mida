@@ -151,6 +151,7 @@ class MidaToolRegistry
             $query->where(fn ($q) => $q->where('number', 'like', $term));
         }
 
+        $total = (clone $query)->count();
         $limit = min(max((int) ($args['limit'] ?? 20), 1), 50);
         $rows = $query->orderByDesc('updated_at')->limit($limit)->get();
 
@@ -167,7 +168,7 @@ class MidaToolRegistry
             'updated_at' => optional($p->updated_at)->toDateString(),
         ])->values();
 
-        return $this->ok(['count' => $data->count(), 'processes' => $data]);
+        return $this->ok(['returned' => $data->count(), 'total_matching' => $total, 'processes' => $data]);
     }
 
     private function getProcess(array $args, User $user): array
@@ -211,12 +212,13 @@ class MidaToolRegistry
             $query->where('number', 'like', '%' . $args['search'] . '%');
         }
 
+        $total = (clone $query)->count();
         $limit = min(max((int) ($args['limit'] ?? 20), 1), 50);
         $rows = $query->orderByDesc('updated_at')->limit($limit)->get();
 
         $data = $rows->map(fn ($p) => $this->policySummary($p))->values();
 
-        return $this->ok(['count' => $data->count(), 'policies' => $data]);
+        return $this->ok(['returned' => $data->count(), 'total_matching' => $total, 'policies' => $data]);
     }
 
     private function getPolicy(array $args, User $user): array
@@ -247,7 +249,14 @@ class MidaToolRegistry
             'created_at' => optional($n->created_at)->toDateTimeString(),
         ]);
 
-        return $this->ok(['count' => $rows->count(), 'notifications' => $rows]);
+        // Return the TRUE totals (not just the page size) so the model reports
+        // accurate counts even when more notifications exist than the limit.
+        return $this->ok([
+            'returned' => $rows->count(),
+            'total_unread' => $user->unreadNotifications()->count(),
+            'total' => $user->notifications()->count(),
+            'notifications' => $rows,
+        ]);
     }
 
     // ---------------------------------------------------------------- WRITE --
