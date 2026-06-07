@@ -19,7 +19,14 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // Mida AI agent: resolve the chat provider from config. Only Azure
+        // OpenAI is wired today; the contract keeps room for more providers.
+        $this->app->bind(
+            \App\Services\Mida\Contracts\MidaProvider::class,
+            fn () => match (config('services.mida.provider', 'azure')) {
+                default => new \App\Services\Mida\AzureOpenAIProvider(),
+            }
+        );
     }
 
     /**
