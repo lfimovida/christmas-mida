@@ -1,0 +1,1 @@
+import{j as g}from"./app-DCL-WwSF.js";function c({variant:o="black",alt:i="Grupo L&F",...t}){const s=o==="white"?"/img/logo-white.svg":"/img/logo-black.svg";return g.jsx("img",{src:s,alt:i,...t})}export{c as A};
