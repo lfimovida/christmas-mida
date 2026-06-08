@@ -1,18 +1,27 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { router } from "@inertiajs/react";
 import { FaRobot } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
 
+// Mida lives behind "god mode": it only appears when the URL carries
+// ?mode=god (mirrors TheCalendar's god-mode gate). This keeps the agent hidden
+// during rollout/testing while still reachable to anyone who knows the param.
+const isGodMode = () =>
+    new URLSearchParams(window.location.search).get("mode") === "god";
+
 /**
  * Mida — floating AI-agent widget. Mounted once at the app root so it appears
  * on every page regardless of layout. `enabled` comes from the initial Inertia
  * page props (midaEnabled), which is false for guests and only changes on a
- * full reload (login/logout), so it never needs to be reactive. Talks to
+ * full reload (login/logout). Visibility additionally requires god mode
+ * (?mode=god), tracked reactively across Inertia navigations. Talks to
  * /web-api/mida via the pre-configured axios instance (session auth + CSRF).
  */
 export default function MidaWidget({ enabled = false }) {
+    const [god, setGod] = useState(isGodMode());
     const [open, setOpen] = useState(false);
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
@@ -24,6 +33,21 @@ export default function MidaWidget({ enabled = false }) {
         const el = scrollRef.current;
         if (el) el.scrollTop = el.scrollHeight;
     }, [messages, loading]);
+
+    // Re-evaluate god mode whenever the URL changes (Inertia visit or back/forward).
+    useEffect(() => {
+        const sync = () => {
+            const on = isGodMode();
+            setGod(on);
+            if (!on) setOpen(false);
+        };
+        const off = router.on("navigate", sync);
+        window.addEventListener("popstate", sync);
+        return () => {
+            off();
+            window.removeEventListener("popstate", sync);
+        };
+    }, []);
 
     const ensureConversation = useCallback(async () => {
         if (conversationId) return conversationId;
@@ -73,7 +97,7 @@ export default function MidaWidget({ enabled = false }) {
         }
     };
 
-    if (!enabled) return null;
+    if (!enabled || !god) return null;
 
     return (
         <>
