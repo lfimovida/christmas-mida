@@ -60,6 +60,34 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         return (float) min($withThisMonth, round($remaining, 2));
     }
 
+    /**
+     * Constrain a fundings query to a commission month.
+     *
+     * Prefers the explicit commission_month/commission_year chosen by the financeira
+     * when marking the credit as available for commission. For older fundings that
+     * predate those columns (commission_month NULL), falls back to the legacy rule:
+     * the month the proposal's status changed to "funding-deeded". Keeps existing
+     * fundings behaving exactly as before while letting new ones pick their month.
+     *
+     * @param  \Illuminate\Database\Eloquent\Relations\Relation|\Illuminate\Database\Eloquent\Builder  $query
+     */
+    public static function applyFundingMonthFilter($query, $deededStatus, int $year, int $month)
+    {
+        return $query->where(function ($q) use ($deededStatus, $year, $month) {
+            $q->where(function ($explicit) use ($year, $month) {
+                $explicit->where('commission_year', $year)
+                    ->where('commission_month', $month);
+            })->orWhere(function ($legacy) use ($deededStatus, $year, $month) {
+                $legacy->whereNull('commission_month')
+                    ->whereHas('proposal.proposalStatusHistory', function ($h) use ($deededStatus, $year, $month) {
+                        $h->where('proposal_status_id', $deededStatus->id)
+                            ->whereYear('created_at', $year)
+                            ->whereMonth('created_at', $month);
+                    });
+            });
+        });
+    }
+
     public function __construct(User $user, int $month, int $year)
     {
         $this->user = $user;

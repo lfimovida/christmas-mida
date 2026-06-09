@@ -81,12 +81,20 @@ export default function Escriturados({ auth, proposals = [] }) {
 
         setIsProcessing(true);
 
-        const proposals_payload = Array.from(selectedIds).map(id => ({
-            proposal_id: id,
-            requested_capital: rowOverrides[id]?.requested_capital !== '' ? rowOverrides[id]?.requested_capital : undefined,
-            loan_capital: rowOverrides[id]?.loan_capital !== '' ? rowOverrides[id]?.loan_capital : undefined,
-            deed_date: rowOverrides[id]?.deed_date || undefined,
-        }));
+        const proposals_payload = Array.from(selectedIds).map(id => {
+            const ov = rowOverrides[id] || {};
+            // Commission month defaults to the deed date's month unless explicitly set.
+            const cmStr = ov.commission_month || (ov.deed_date || todayIso).slice(0, 7);
+            const [cYear, cMonth] = cmStr.split('-');
+            return {
+                proposal_id: id,
+                requested_capital: ov.requested_capital !== '' ? ov.requested_capital : undefined,
+                loan_capital: ov.loan_capital !== '' ? ov.loan_capital : undefined,
+                deed_date: ov.deed_date || undefined,
+                commission_month: cMonth ? parseInt(cMonth, 10) : undefined,
+                commission_year: cYear ? parseInt(cYear, 10) : undefined,
+            };
+        });
 
         router.post(route('financial.escriturados.bulk-update'), {
             proposals: proposals_payload,
@@ -189,6 +197,7 @@ export default function Escriturados({ auth, proposals = [] }) {
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Capital Solicitado</th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Capital Empréstimo</th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Escritura</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Mês Comissão</th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Criação</th>
                                                     </tr>
                                                 </thead>
@@ -252,6 +261,19 @@ export default function Escriturados({ auth, proposals = [] }) {
                                                                             value={overrides.deed_date || todayIso}
                                                                             onChange={e => handleOverrideChange(proposal.id, 'deed_date', e.target.value)}
                                                                             className="border border-gray-300 rounded px-2 py-1 text-sm"
+                                                                        />
+                                                                    ) : (
+                                                                        <span className="text-gray-400">—</span>
+                                                                    )}
+                                                                </td>
+                                                                <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
+                                                                    {isSelected ? (
+                                                                        <input
+                                                                            type="month"
+                                                                            value={overrides.commission_month || (overrides.deed_date || todayIso).slice(0, 7)}
+                                                                            onChange={e => handleOverrideChange(proposal.id, 'commission_month', e.target.value)}
+                                                                            className="border border-gray-300 rounded px-2 py-1 text-sm"
+                                                                            title="Mês em que o crédito conta para comissões"
                                                                         />
                                                                     ) : (
                                                                         <span className="text-gray-400">—</span>

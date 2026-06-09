@@ -89,6 +89,8 @@ class FinancialEscrituradosController extends Controller
             'proposals.*.requested_capital' => 'nullable|numeric|min:0',
             'proposals.*.loan_capital' => 'nullable|numeric|min:0',
             'proposals.*.deed_date' => 'nullable|date',
+            'proposals.*.commission_month' => 'nullable|integer|between:1,12',
+            'proposals.*.commission_year' => 'nullable|integer|between:2020,2100',
         ]);
 
         $proposalEntries = $validated['proposals'];
@@ -119,6 +121,8 @@ class FinancialEscrituradosController extends Controller
                 $overrideLoanCapital = isset($entry['loan_capital']) ? (float) $entry['loan_capital'] : null;
                 $overrideRequestedCapital = isset($entry['requested_capital']) ? (float) $entry['requested_capital'] : null;
                 $overrideDeedDate = $entry['deed_date'] ?? null;
+                $overrideCommissionMonth = isset($entry['commission_month']) ? (int) $entry['commission_month'] : null;
+                $overrideCommissionYear = isset($entry['commission_year']) ? (int) $entry['commission_year'] : null;
 
                 try {
                     $proposal = Proposal::where('business_sector_id', 2)
@@ -159,6 +163,12 @@ class FinancialEscrituradosController extends Controller
 
                     $deedDate = $overrideDeedDate ? Carbon::parse($overrideDeedDate) : Carbon::now();
 
+                    // Commission attribution month — defaults to the deed date's month,
+                    // but the financeira can override it explicitly. This is what the
+                    // commission engine uses to place the funding in the right month.
+                    $commissionMonth = $overrideCommissionMonth ?? (int) $deedDate->month;
+                    $commissionYear = $overrideCommissionYear ?? (int) $deedDate->year;
+
                     // Update proposal status to funding-deeded
                     $proposal->proposal_status_id = $deededStatus->id;
                     $proposal->save();
@@ -177,6 +187,8 @@ class FinancialEscrituradosController extends Controller
                         'user_id' => $proposal->creator_id,
                         'deed_date' => $deedDate,
                         'deed_amount' => $deedAmount,
+                        'commission_month' => $commissionMonth,
+                        'commission_year' => $commissionYear,
                         'proposal_id' => $proposal->id,
                     ]);
 
