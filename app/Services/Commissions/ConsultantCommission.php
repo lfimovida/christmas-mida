@@ -804,15 +804,12 @@ class ConsultantCommission implements CommissionInterface
             return;
         }
 
-        // Find fundings where the proposal status changed to "funding-deeded" in this month
-        // We check ProposalStatusHistory to see when the status changed to "funding-deeded"
-        $fundings = $this->consultant->fundings()
-            ->whereHas('proposal.proposalStatusHistory', function ($query) use ($deededStatus) {
-                $query->where('proposal_status_id', $deededStatus->id)
-                    ->whereYear('created_at', $this->date->year)
-                    ->whereMonth('created_at', $this->date->month);
-            })
-            ->get();
+        // Attribute fundings to this commission month: the explicit month chosen by
+        // the financeira when marking the credit deeded, or (for older fundings) the
+        // month the proposal became "funding-deeded".
+        $fundings = BaseCommissionCalculator::applyFundingMonthFilter(
+            $this->consultant->fundings(), $deededStatus, (int) $this->date->year, (int) $this->date->month
+        )->get();
 
         if ($fundings->isEmpty()) {
             return;
