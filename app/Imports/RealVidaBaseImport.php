@@ -151,14 +151,13 @@ abstract class RealVidaBaseImport implements ToCollection
         $premioComercial = $this->parseDecimal($this->getValue($row, 'Premio Comercial'));
         if ($premioComercial === null || $premioComercial <= 0) return;
 
-        // Annualize the per-receipt premium based on the policy's payment splitting
-        $multiplier = match ($policy->paymentSplitting?->name) {
-            'Mensal' => 12,
-            'Trimestral' => 4,
-            'Semestral' => 2,
-            'Anual' => 1,
-            default => 12, // default to monthly if unknown
-        };
+        // Annualize the per-receipt premium based on the real billing periodicity.
+        // The RVS files carry no "Fraccionamento" column — only the receipt period
+        // (Data Periodo De/Ate) — so we derive the periodicity from the period span
+        // and realign the policy's payment_splitting. This self-corrects policies
+        // whose stored splitting is stale/wrong (e.g. a quarterly policy marked
+        // "Mensal" was being annualized x12 instead of x4).
+        $multiplier = $this->resolveAnnualizationMultiplier($policy, $row);
 
         $annualizedApi = round($premioComercial * $multiplier, 2);
 
@@ -184,6 +183,47 @@ abstract class RealVidaBaseImport implements ToCollection
             $policy->complementary_api = $newComp;
             $policy->save();
         }
+    }
+
+    /**
+     * Annualization multiplier (periods per year) derived from the receipt's billing
+     * period span. The RVS files carry no fraccionamento column, so the period
+     * (Data Periodo De/Ate) is the only reliable signal. This corrects policies whose
+     * stored payment_splitting is wrong (e.g. a quarterly receipt was being x12'd to a
+     * 3x-inflated annualized API). Falls back to the stored splitting when the span is
+     * missing or irregular (e.g. a one-off catch-up receipt), preserving old behaviour.
+     *
+     * NOTE: we intentionally do NOT mutate the policy's payment_splitting here — the
+     * renewal-month filter in the commission engine is date-based and changing the
+     * splitting could wrongly drop a policy from a month it was actually charged in.
+     * Only the annualized API value is corrected.
+     */
+    protected function resolveAnnualizationMultiplier(Policy $policy, $row): int
+    {
+        $from = $this->getFormattedDate($row, 'Data Periodo De');
+        $to   = $this->getFormattedDate($row, 'Data Periodo Ate');
+
+        if ($from && $to) {
+            $days = Carbon::parse($from)->diffInDays(Carbon::parse($to));
+            $byPeriod = match (true) {
+                $days >= 25  && $days <= 45  => 12, // Mensal
+                $days >= 75  && $days <= 105 => 4,  // Trimestral
+                $days >= 160 && $days <= 200 => 2,  // Semestral
+                $days >= 330 && $days <= 400 => 1,  // Anual
+                default => null,
+            };
+            if ($byPeriod !== null) {
+                return $byPeriod;
+            }
+        }
+
+        // Irregular / unknown span: keep the historical behaviour (trust stored splitting).
+        return match ($policy->paymentSplitting?->name) {
+            'Trimestral' => 4,
+            'Semestral'  => 2,
+            'Anual'      => 1,
+            default      => 12,
+        };
     }
 
     protected function recordUnmatched($row, string $policyNumber): void

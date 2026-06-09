@@ -624,8 +624,11 @@ class TeamDirectorCommission implements CommissionInterface
             $cancelledApi = $policy->totalApiAt($cancelDate);
             $totalAPICancelled += $cancelledApi;
 
-            // Proportional clawback: unused months of the annual period
-            $monthsCompleted = min(12, max(1, $startDate->diffInMonths($cancelDate)));
+            // Proportional clawback: unused months of the annual period.
+            // floor() so a partial month does not count as fully paid (Carbon 3
+            // diffInMonths returns a float) — matches the Consultant path and
+            // reflects only the whole months whose receipts were actually paid.
+            $monthsCompleted = min(12, max(1, (int) floor($startDate->diffInMonths($cancelDate))));
             $monthsRemaining = 12 - $monthsCompleted;
 
             // Use the team rate in force WHEN THE POLICY WAS SOLD so the refund matches
