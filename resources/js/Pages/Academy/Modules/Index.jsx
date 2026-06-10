@@ -35,6 +35,10 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
             onFinish: () => setArchiveModule(null),
         });
     };
+
+    // A filter is narrowing the list whenever a tipo is chosen or the estado
+    // isn't "Todos" (the default "Ativos" already hides archived modules).
+    const hasActiveFilters = tipo !== '' || estado !== 'todos';
     return (
         <AuthenticatedLayout user={auth.user}>
             <Head title="Módulos" />
@@ -85,9 +89,15 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 6.253v13m0-13C10.832 5.477 9.246 5 7.5 5S4.168 5.477 3 6.253v13C4.168 18.477 5.754 18 7.5 18s3.332.477 4.5 1.253m0-13C13.168 5.477 14.754 5 16.5 5c1.747 0 3.332.477 4.5 1.253v13C19.832 18.477 18.247 18 16.5 18c-1.746 0-3.332.477-4.5 1.253" />
                                     </svg>
                                 </div>
-                                <h3 className="text-lg font-semibold text-gray-900 mb-2">Nenhum módulo criado</h3>
-                                <p className="text-gray-500 mb-6">Comece por criar o primeiro módulo de formação.</p>
-                                {isAcademyDirector && (
+                                <h3 className="text-lg font-semibold text-gray-900 mb-2">
+                                    {hasActiveFilters ? 'Nenhum módulo encontrado' : 'Nenhum módulo criado'}
+                                </h3>
+                                <p className="text-gray-500 mb-6">
+                                    {hasActiveFilters
+                                        ? 'Não existem módulos que correspondam aos filtros selecionados.'
+                                        : 'Comece por criar o primeiro módulo de formação.'}
+                                </p>
+                                {isAcademyDirector && !hasActiveFilters && (
                                     <Link href={route('academy.modules.create')}>
                                         <PrimaryButton>Criar Primeiro Módulo</PrimaryButton>
                                     </Link>
