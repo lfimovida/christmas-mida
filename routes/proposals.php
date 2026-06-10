@@ -16,6 +16,9 @@ Route::middleware(['auth'])->group(function () {
 
         Route::delete('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'deleteInsuranceProposal'])->name('proposal.delete-insurance');
 
+        Route::post('/revisao/proposta/seguros/{id}/cancelar', [ProposalsController::class, 'cancelInsuranceProposal'])->name('proposal.cancel');
+        Route::post('/revisao/proposta/seguros/{id}/reativar', [ProposalsController::class, 'reactivateInsuranceProposal'])->name('proposal.reactivate');
+
         Route::patch('/propostas/{id}/atribuir', [ProposalsController::class, 'updateAssignment'])
             ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('proposals.update-assignment');

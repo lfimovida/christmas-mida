@@ -2122,6 +2122,230 @@ class ProposalsController extends Controller
             'numberHistory' => $numberHistory,
         ]);
     }
+
+    /**
+     * Cancel an insurance proposal (before it becomes a policy).
+     * Only AdministrativeCoordinator and CEO can cancel.
+     */
+    public function cancelInsuranceProposal(Request $request, $id)
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+
+        if (!in_array($user_role, ['AdministrativeCoordinator', 'CEO'])) {
+            abort(403, 'Only administrative coordinators and CEO can cancel proposals');
+        }
+
+        $proposal = Proposal::findOrFail($id);
+
+        if ($proposal->business_sector_id != 1) {
+            abort(404, 'This is not an insurance proposal');
+        }
+
+        // Cannot cancel if a policy already exists — use policy cancel instead
+        if (\App\Models\Policy::where('proposal_id', $proposal->id)->exists()) {
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Esta proposta já tem uma apólice associada. Cancele a apólice em vez da proposta.']);
+            }
+            return response()->json(['success' => false, 'message' => 'Proposal already has a policy. Cancel the policy instead.'], 400);
+        }
+
+        $cancelledStatus = ProposalStatus::where('slug', 'insurance-cancelled')->first();
+        if (!$cancelledStatus) {
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Estado "Cancelada" não encontrado. Por favor contacte o administrador.']);
+            }
+            return response()->json(['success' => false, 'message' => 'Cancelled status not found.'], 500);
+        }
+
+        // Guard: already cancelled
+        if ($proposal->proposal_status_id === $cancelledStatus->id) {
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Esta proposta já se encontra cancelada.']);
+            }
+            return response()->json(['success' => false, 'message' => 'Proposal is already cancelled.'], 400);
+        }
+
+        $validated = $request->validate([
+            'notes' => 'nullable|string|max:1000',
+        ]);
+
+        // Capture old status name before the FK is changed — lazy-loading after save returns the new status
+        $oldStatusName = $proposal->status?->name ?? 'N/A';
+
+        try {
+            DB::beginTransaction();
+
+            $proposal->proposal_status_id = $cancelledStatus->id;
+            $proposal->save();
+
+            $description = !empty($validated['notes']) ? $validated['notes'] : 'Proposta cancelada.';
+
+            $proposal->proposalStatusHistory()->save(
+                \App\Models\ProposalStatusHistory::make([
+                    'proposal_status_id' => $cancelledStatus->id,
+                    'user_id'            => $user->id,
+                    'description'        => $description,
+                ])
+            );
+
+            DB::commit();
+
+            Log::info('Insurance proposal cancelled', [
+                'proposal_id' => $id,
+                'cancelled_by' => $user->id,
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Error cancelling insurance proposal: ' . $e->getMessage(), [
+                'proposal_id' => $id,
+                'user_id'     => $user->id,
+            ]);
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Erro ao cancelar proposta. Por favor tente novamente.']);
+            }
+            return response()->json(['success' => false, 'message' => 'Error cancelling proposal.'], 500);
+        }
+
+        // Best-effort email
+        try {
+            \App\Services\EmailNotificationService::send(
+                'proposal_status_changed',
+                [
+                    'old_status' => $oldStatusName,
+                    'new_status' => $cancelledStatus->name,
+                ],
+                $proposal,
+                null,
+                $user->id
+            );
+        } catch (\Exception $e) {
+            Log::warning('Failed to send proposal cancelled email: ' . $e->getMessage());
+        }
+
+        if (request()->header('X-Inertia')) {
+            return redirect()->back()->with('success', 'Proposta cancelada com sucesso.');
+        }
+
+        return response()->json(['success' => true, 'message' => 'Proposal cancelled successfully.']);
+    }
+
+    /**
+     * Reactivate a previously cancelled insurance proposal.
+     * Only AdministrativeCoordinator and CEO can reactivate.
+     */
+    public function reactivateInsuranceProposal(Request $request, $id)
+    {
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
+
+        if (!in_array($user_role, ['AdministrativeCoordinator', 'CEO'])) {
+            abort(403, 'Only administrative coordinators and CEO can reactivate proposals');
+        }
+
+        $proposal = Proposal::findOrFail($id);
+
+        if ($proposal->business_sector_id != 1) {
+            abort(404, 'This is not an insurance proposal');
+        }
+
+        if (\App\Models\Policy::where('proposal_id', $proposal->id)->exists()) {
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Esta proposta já tem uma apólice associada.']);
+            }
+            return response()->json(['success' => false, 'message' => 'Proposal already has a policy.'], 400);
+        }
+
+        $cancelledStatus = ProposalStatus::where('slug', 'insurance-cancelled')->first();
+        if (!$cancelledStatus) {
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Estado "Cancelada" não encontrado.']);
+            }
+            return response()->json(['success' => false, 'message' => 'Cancelled status not found.'], 500);
+        }
+
+        // Guard: must be currently cancelled
+        if ($proposal->proposal_status_id !== $cancelledStatus->id) {
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Esta proposta não está cancelada.']);
+            }
+            return response()->json(['success' => false, 'message' => 'Proposal is not cancelled.'], 400);
+        }
+
+        // Find the last status before the cancellation
+        $previousHistory = $proposal->proposalStatusHistory()
+            ->where('proposal_status_id', '!=', $cancelledStatus->id)
+            ->orderByDesc('created_at')
+            ->first();
+
+        $fallbackStatus = ProposalStatus::where('slug', 'insurance-pending-validation')->first();
+        $restoreStatusId = $previousHistory
+            ? $previousHistory->proposal_status_id
+            : ($fallbackStatus ? $fallbackStatus->id : null);
+
+        if (!$restoreStatusId || $restoreStatusId === $cancelledStatus->id) {
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Não foi possível determinar o estado anterior da proposta. Por favor contacte o administrador.']);
+            }
+            return response()->json(['success' => false, 'message' => 'Could not determine previous status to restore.'], 500);
+        }
+
+        try {
+            DB::beginTransaction();
+
+            $proposal->proposal_status_id = $restoreStatusId;
+            $proposal->save();
+
+            $proposal->proposalStatusHistory()->save(
+                \App\Models\ProposalStatusHistory::make([
+                    'proposal_status_id' => $restoreStatusId,
+                    'user_id'            => $user->id,
+                    'description'        => 'Proposta reativada.',
+                ])
+            );
+
+            DB::commit();
+
+            Log::info('Insurance proposal reactivated', [
+                'proposal_id'       => $id,
+                'reactivated_by'    => $user->id,
+                'restored_status_id' => $restoreStatusId,
+            ]);
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Error reactivating insurance proposal: ' . $e->getMessage(), [
+                'proposal_id' => $id,
+                'user_id'     => $user->id,
+            ]);
+            if (request()->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['error' => 'Erro ao reativar proposta. Por favor tente novamente.']);
+            }
+            return response()->json(['success' => false, 'message' => 'Error reactivating proposal.'], 500);
+        }
+
+        // Best-effort email
+        try {
+            $restoredStatus = ProposalStatus::find($restoreStatusId);
+            \App\Services\EmailNotificationService::send(
+                'proposal_status_changed',
+                [
+                    'old_status' => $cancelledStatus->name,
+                    'new_status' => $restoredStatus?->name ?? 'N/A',
+                ],
+                $proposal,
+                null,
+                $user->id
+            );
+        } catch (\Exception $e) {
+            Log::warning('Failed to send proposal reactivated email: ' . $e->getMessage());
+        }
+
+        if (request()->header('X-Inertia')) {
+            return redirect()->back()->with('success', 'Proposta reativada com sucesso.');
+        }
+
+        return response()->json(['success' => true, 'message' => 'Proposal reactivated successfully.']);
+    }
 }
 
 

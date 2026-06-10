@@ -15,6 +15,9 @@ import ApprovalSuccessModal from "@/Components/Proposals/Review/Modal/ApprovalSu
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import CCUploader from "@/Components/Proposals/CCUploader";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
+import { Dialog, DialogContent, DialogFooter, DialogHeader, DialogTitle, DialogDescription } from "@/Components/ui/dialog";
+import { Button } from "@/Components/ui/button";
+import { FaSpinner } from "react-icons/fa";
 import { handleToast } from "@/Components/toast";
 import AssignmentCard from "@/Components/AssignmentCard";
 import PolicyPriceHistory from "@/Components/PolicyPriceHistory";
@@ -51,6 +54,9 @@ export default function ReviewInsuranceProposal({
     const [isCancelDialogOpen, setIsCancelDialogOpen] = useState(false);
     const [isReactivateDialogOpen, setIsReactivateDialogOpen] = useState(false);
     const [isProcessingAction, setIsProcessingAction] = useState(false);
+    const [isCancelProposalDialogOpen, setIsCancelProposalDialogOpen] = useState(false);
+    const [isReactivateProposalDialogOpen, setIsReactivateProposalDialogOpen] = useState(false);
+    const [cancelProposalReason, setCancelProposalReason] = useState('');
 
     // Check for approval success flash data on component mount
     useEffect(() => {
@@ -60,8 +66,14 @@ export default function ReviewInsuranceProposal({
         }
     }, [flash]);
 
+    // Keep the status form in sync when proposal status changes via cancel/reactivate
+    useEffect(() => {
+        setData('new_status', proposal.status?.id || '');
+    }, [proposal.status?.id]);
+
     // Determine if editing should be disabled
-    const isReadOnly = !canEdit || !!policy;
+    const isCancelled = proposal?.status?.slug === 'insurance-cancelled';
+    const isReadOnly = !canEdit || !!policy || isCancelled;
 
     // Check if user is CEO - check both userRole prop and auth.user.roles
     // Handle both array of strings and array of objects
@@ -186,7 +198,7 @@ export default function ReviewInsuranceProposal({
     };
 
     // Sort statuses in the desired order
-    const sortedStatuses = statuses ? [...statuses].filter(s => s != null).sort((a, b) => {
+    const sortedStatuses = statuses ? [...statuses].filter(s => s != null && s?.slug !== 'insurance-cancelled').sort((a, b) => {
         // Safety check - if a or b is undefined/null, skip sorting
         if (!a || !b) return 0;
         
@@ -275,7 +287,7 @@ export default function ReviewInsuranceProposal({
 
     const handleReactivatePolicy = () => {
         if (!policy) return;
-        
+
         setIsProcessingAction(true);
         router.post(route('policy.reactivate', { id: policy.id }), {}, {
             preserveScroll: true,
@@ -295,6 +307,55 @@ export default function ReviewInsuranceProposal({
             onFinish: () => {
                 setIsProcessingAction(false);
                 setIsReactivateDialogOpen(false);
+            },
+        });
+    };
+
+    const handleCancelProposal = () => {
+        setIsProcessingAction(true);
+        router.post(route('proposal.cancel', { id: proposal.id }), { notes: cancelProposalReason }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({
+                    message: 'Proposta cancelada com sucesso',
+                    type: 'success',
+                });
+                setCancelProposalReason('');
+                router.reload({ only: ['proposal', 'flash'] });
+            },
+            onError: (errors) => {
+                handleToast({
+                    message: errors.error || errors.message || 'Erro ao cancelar proposta',
+                    type: 'error',
+                });
+            },
+            onFinish: () => {
+                setIsProcessingAction(false);
+                setIsCancelProposalDialogOpen(false);
+            },
+        });
+    };
+
+    const handleReactivateProposal = () => {
+        setIsProcessingAction(true);
+        router.post(route('proposal.reactivate', { id: proposal.id }), {}, {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({
+                    message: 'Proposta reativada com sucesso',
+                    type: 'success',
+                });
+                router.reload({ only: ['proposal', 'flash'] });
+            },
+            onError: (errors) => {
+                handleToast({
+                    message: errors.error || errors.message || 'Erro ao reativar proposta',
+                    type: 'error',
+                });
+            },
+            onFinish: () => {
+                setIsProcessingAction(false);
+                setIsReactivateProposalDialogOpen(false);
             },
         });
     };
@@ -345,6 +406,92 @@ export default function ReviewInsuranceProposal({
                 confirmText="Reativar Apólice"
                 cancelText="Voltar"
             />
+
+            {/* Cancel Proposal Dialog */}
+            <Dialog open={isCancelProposalDialogOpen} onOpenChange={(open) => { if (!open && !isProcessingAction) { setIsCancelProposalDialogOpen(false); setCancelProposalReason(''); } }}>
+                <DialogContent className="sm:max-w-[500px]">
+                    <DialogHeader>
+                        <DialogTitle className="text-xl font-semibold text-primary">
+                            Cancelar Proposta
+                        </DialogTitle>
+                    </DialogHeader>
+                    <div className="py-4 space-y-4">
+                        <DialogDescription className="text-base text-gray-700">
+                            Tem a certeza que deseja cancelar a proposta <strong>{proposal.number || `#${proposal.id}`}</strong>? A proposta ficará como "Cancelada" e poderá ser reativada posteriormente se necessário.
+                        </DialogDescription>
+                        <div>
+                            <label className="block text-sm font-medium text-gray-700 mb-1">
+                                Motivo (opcional)
+                            </label>
+                            <textarea
+                                value={cancelProposalReason}
+                                onChange={(e) => setCancelProposalReason(e.target.value)}
+                                placeholder="Indique o motivo do cancelamento..."
+                                rows={3}
+                                maxLength={1000}
+                                className="w-full rounded-lg border border-gray-300 p-3 text-sm text-gray-800 focus:outline-none focus:ring-2 focus:ring-red-400 resize-none"
+                                disabled={isProcessingAction}
+                            />
+                        </div>
+                    </div>
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => { setIsCancelProposalDialogOpen(false); setCancelProposalReason(''); }}
+                            disabled={isProcessingAction}
+                        >
+                            Voltar
+                        </Button>
+                        <Button
+                            type="button"
+                            className="bg-primary hover:bg-primary-hover text-white"
+                            onClick={handleCancelProposal}
+                            disabled={isProcessingAction}
+                        >
+                            {isProcessingAction ? (
+                                <><FaSpinner size={16} className="mr-2 animate-spin" />A processar...</>
+                            ) : 'Cancelar Proposta'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
+
+            {/* Reactivate Proposal Dialog */}
+            <Dialog open={isReactivateProposalDialogOpen} onOpenChange={(open) => { if (!open && !isProcessingAction) setIsReactivateProposalDialogOpen(false); }}>
+                <DialogContent className="sm:max-w-[500px]">
+                    <DialogHeader>
+                        <DialogTitle className="text-xl font-semibold text-green-700">
+                            Reativar Proposta
+                        </DialogTitle>
+                    </DialogHeader>
+                    <div className="py-4">
+                        <DialogDescription className="text-base text-gray-700">
+                            Tem a certeza que deseja reativar a proposta <strong>{proposal.number || `#${proposal.id}`}</strong>? O estado será reposto para o valor anterior ao cancelamento.
+                        </DialogDescription>
+                    </div>
+                    <DialogFooter>
+                        <Button
+                            type="button"
+                            variant="outline"
+                            onClick={() => setIsReactivateProposalDialogOpen(false)}
+                            disabled={isProcessingAction}
+                        >
+                            Voltar
+                        </Button>
+                        <Button
+                            type="button"
+                            className="bg-green-600 hover:bg-green-700 text-white"
+                            onClick={handleReactivateProposal}
+                            disabled={isProcessingAction}
+                        >
+                            {isProcessingAction ? (
+                                <><FaSpinner size={16} className="mr-2 animate-spin" />A processar...</>
+                            ) : 'Reativar Proposta'}
+                        </Button>
+                    </DialogFooter>
+                </DialogContent>
+            </Dialog>
 
             {/* Edit policy number modal */}
             {isEditNumberOpen && policy && (
@@ -427,20 +574,45 @@ export default function ReviewInsuranceProposal({
                         </p>
                     </div>
                 )}
-                {/* Page Header with Delete Button - CEO Only */}
+                {/* Page Header */}
                 <div className="flex justify-between items-center mb-6">
                     <h2 className="font-semibold text-xl text-gray-800 leading-tight">
                         Rever Proposta
                     </h2>
-                    {isCEO && !isMock && (
-                        <button
-                            type="button"
-                            onClick={() => setIsDeleteDialogOpen(true)}
-                            className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
-                        >
-                            <Trash2 size={18} />
-                            {policy ? "Eliminar Proposta e Apólice" : "Eliminar Proposta"}
-                        </button>
+                    {!isMock && (
+                        <div className="flex items-center gap-2">
+                            {canEdit && !policy && (
+                                !isCancelled ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsCancelProposalDialogOpen(true)}
+                                        className="flex items-center gap-2 px-4 py-2 bg-primary hover:bg-primary-hover text-white font-semibold rounded-full transition-colors"
+                                        disabled={isProcessingAction}
+                                    >
+                                        Cancelar Proposta
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => setIsReactivateProposalDialogOpen(true)}
+                                        className="flex items-center gap-2 px-4 py-2 bg-green-500 hover:bg-green-600 text-white font-semibold rounded-full transition-colors"
+                                        disabled={isProcessingAction}
+                                    >
+                                        Reativar Proposta
+                                    </button>
+                                )
+                            )}
+                            {isCEO && (
+                                <button
+                                    type="button"
+                                    onClick={() => setIsDeleteDialogOpen(true)}
+                                    className="flex items-center gap-2 px-4 py-2 bg-red-600 hover:bg-red-700 text-white font-semibold rounded-full transition-colors"
+                                >
+                                    <Trash2 size={18} />
+                                    {policy ? "Eliminar Proposta e Apólice" : "Eliminar Proposta"}
+                                </button>
+                            )}
+                        </div>
                     )}
                 </div>
                 <div className="flex flex-col lg:flex-row min-h-screen gap-4 lg:gap-8">
@@ -521,7 +693,7 @@ export default function ReviewInsuranceProposal({
                         )}
 
                         {/* Assignment Section - Only show for users with reassign permission */}
-                        {canReassign && assignableUsers && assignableUsers.length > 0 && !isMock && (
+                        {canReassign && assignableUsers && assignableUsers.length > 0 && !isMock && !isCancelled && (
                             <AssignmentCard
                                 itemId={proposal?.id}
                                 currentAssignedId={proposal?.assigned_id || null}
