@@ -77,6 +77,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
         payment_status: initialFilters.payment_status || '',
         search: '',
     });
+    const [sortBy, setSortBy] = useState('date_desc');
     const [isBulkMarking, setIsBulkMarking] = useState(false);
     const [isExporting, setIsExporting] = useState(false);
 
@@ -106,15 +107,37 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
         // Filter by search
         if (filters.search) {
             const searchLower = filters.search.toLowerCase();
-            result = result.filter(c => 
+            result = result.filter(c =>
                 c.user_name?.toLowerCase().includes(searchLower) ||
                 c.user_email?.toLowerCase().includes(searchLower) ||
+                c.agent_code?.toLowerCase().includes(searchLower) ||
                 `${c.month}/${c.year}`.includes(searchLower)
             );
         }
 
+        // Sort
+        const compareAgentCode = (a, b) =>
+            (a.agent_code || '￿').localeCompare(b.agent_code || '￿', 'pt', { numeric: true });
+        switch (sortBy) {
+            case 'name_asc':
+                result.sort((a, b) => (a.user_name || '').localeCompare(b.user_name || '', 'pt'));
+                break;
+            case 'name_desc':
+                result.sort((a, b) => (b.user_name || '').localeCompare(a.user_name || '', 'pt'));
+                break;
+            case 'number_asc':
+                result.sort(compareAgentCode);
+                break;
+            case 'number_desc':
+                result.sort((a, b) => compareAgentCode(b, a));
+                break;
+            default:
+                // 'date_desc' — keep server order (year/month desc)
+                break;
+        }
+
         return result;
-    }, [commissions, filters]);
+    }, [commissions, filters, sortBy]);
 
     const handleFilterChange = (newFilters) => {
         const updatedFilters = { ...filters, ...newFilters };
@@ -237,7 +260,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} />
                             <input
                                 type="text"
-                                placeholder="Pesquisar por nome, email ou mês/ano..."
+                                placeholder="Pesquisar por nome, nº de empresa, email ou mês/ano..."
                                 value={filters.search}
                                 onChange={(e) => setFilters({ ...filters, search: e.target.value })}
                                 className="w-full pl-10 pr-4 py-2 border rounded-lg"
@@ -255,9 +278,25 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                 <option value="">Todos</option>
                                 {users.map(user => (
                                     <option key={user.id} value={String(user.id)}>
-                                        {user.name} ({user.role})
+                                        {user.name}{user.agent_code ? ` — Nº ${user.agent_code}` : ''} ({user.role})
                                     </option>
                                 ))}
+                            </select>
+                        </div>
+
+                        {/* Sort */}
+                        <div>
+                            <label className="block text-sm font-medium mb-2">Ordenar por</label>
+                            <select
+                                value={sortBy}
+                                onChange={(e) => setSortBy(e.target.value)}
+                                className="w-full border rounded-lg px-3 py-2"
+                            >
+                                <option value="date_desc">Mais recentes</option>
+                                <option value="name_asc">Nome (A-Z)</option>
+                                <option value="name_desc">Nome (Z-A)</option>
+                                <option value="number_asc">Nº de empresa (crescente)</option>
+                                <option value="number_desc">Nº de empresa (decrescente)</option>
                             </select>
                         </div>
 
@@ -393,6 +432,11 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                             <div>
                                                 <h3 className="text-lg font-bold text-primary">
                                                     {commission.user_name}
+                                                    {commission.agent_code && (
+                                                        <span className="ml-2 text-sm font-medium text-gray-500">
+                                                            Nº {commission.agent_code}
+                                                        </span>
+                                                    )}
                                                 </h3>
                                                 <p className="text-sm text-gray-600">{commission.user_email}</p>
                                             </div>
