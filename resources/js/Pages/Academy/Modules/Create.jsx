@@ -100,7 +100,7 @@ export default function Create({ auth }) {
                                     className="rounded border-gray-300 text-primary focus:ring-primary"
                                 />
                                 <label htmlFor="is_active" className="ml-2 text-sm text-gray-700">
-                                    Ativo
+                                    Ativo (desmarcado = arquivado)
                                 </label>
                             </div>
 
