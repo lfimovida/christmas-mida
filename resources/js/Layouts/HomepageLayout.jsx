@@ -32,7 +32,7 @@ export default function Homepage({ auth, children }) {
             <div className="pt-12 px-4 sm:px-6 md:px-10 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
-                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                        <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-primary">
                             Página inicial
                         </span>
                         {/* Search box commented out for now */}
@@ -41,7 +41,7 @@ export default function Homepage({ auth, children }) {
                 </section>
 
                 {homepageWelcomeSection && (
-                    <section className="mt-10 py-10 flex flex-col lg:flex-row bg-white rounded-lg gap-6">
+                    <section className="mt-10 py-10 flex flex-col lg:flex-row lg:items-center bg-white rounded-3xl gap-6">
                         <div className="px-6 lg:px-10 flex flex-col space-y-6 w-full lg:w-1/2 min-w-0">
                             {homepageWelcomeSection.tags && (
                                 <span className="text-accent text-xs font-normal break-words">
@@ -49,7 +49,7 @@ export default function Homepage({ auth, children }) {
                                 </span>
                             )}
                             {homepageWelcomeSection.title && (
-                                <span className="text-primary text-[26px]/[36px] sm:text-[32px]/[40px] md:text-[44px]/[48px] lg:text-[56px]/[60px] xl:text-[68px]/[72px] font-black uppercase break-words hyphens-auto" lang="pt">
+                                <span className="text-primary text-[26px]/[36px] sm:text-[32px]/[40px] md:text-[38px]/[44px] lg:text-[42px]/[48px] font-black uppercase break-words" lang="pt">
                                     {homepageWelcomeSection.title}
                                 </span>
                             )}
@@ -59,11 +59,11 @@ export default function Homepage({ auth, children }) {
                                 </span>
                             )}
                         </div>
-                        <div className="w-full lg:w-1/2 min-w-0 flex justify-center lg:justify-end">
+                        <div className="w-full lg:w-1/2 min-w-0 flex justify-center items-center px-6 lg:px-10">
                             {homepageWelcomeSection.image && (
                                 <img
                                     src={getImageUrl(homepageWelcomeSection.image)}
-                                    className="h-auto w-auto max-w-full sm:max-w-sm md:max-w-md lg:max-w-lg object-contain"
+                                    className="w-auto max-w-full sm:max-w-sm md:max-w-md lg:max-w-lg max-h-64 lg:max-h-[340px] xl:max-h-[420px] object-contain"
                                     alt={homepageWelcomeSection.title || 'Homepage Banner'}
                                 />
                             )}
@@ -74,15 +74,15 @@ export default function Homepage({ auth, children }) {
                 {children}
 
                 {homepageNewsSection && (
-                    <section className="mt-10 px-6 md:px-10 py-10 flex flex-col md:flex-row md:space-x-4 space-y-6 md:space-y-0 bg-white rounded-lg w-full">
-                        <div className="flex flex-col space-y-6 w-full md:w-1/2 min-w-0">
+                    <section className="mt-10 px-6 lg:px-10 py-10 flex flex-col lg:flex-row lg:items-center lg:space-x-4 space-y-6 lg:space-y-0 bg-white rounded-3xl w-full">
+                        <div className="flex flex-col space-y-6 w-full lg:w-1/2 min-w-0">
                             {homepageNewsSection.tags && (
                                 <span className="text-accent text-xs font-normal break-words">
                                     {homepageNewsSection.tags}
                                 </span>
                             )}
                             {homepageNewsSection.title && (
-                                <span className="text-primary text-[26px]/[36px] sm:text-[32px]/[40px] md:text-[44px]/[48px] lg:text-[56px]/[60px] xl:text-[68px]/[72px] font-black uppercase break-words hyphens-auto" lang="pt">
+                                <span className="text-primary text-[26px]/[36px] sm:text-[32px]/[40px] md:text-[38px]/[44px] lg:text-[42px]/[48px] font-black uppercase break-words" lang="pt">
                                     {homepageNewsSection.title}
                                 </span>
                             )}
@@ -100,12 +100,12 @@ export default function Homepage({ auth, children }) {
                                 </button>
                             )}
                         </div>
-                        <div className="w-full md:w-1/2 min-w-0 flex flex-col md:flex-row justify-end items-center gap-4">
+                        <div className="w-full lg:w-1/2 min-w-0 flex justify-center items-center gap-4">
                             {homepageNewsSection.image && (
                                 <img
                                     src={getImageUrl(homepageNewsSection.image)}
                                     alt={homepageNewsSection.title || 'News section'}
-                                    className="h-auto w-full max-w-sm md:max-w-md lg:max-w-lg object-contain"
+                                    className="w-full max-w-sm md:max-w-md lg:max-w-lg max-h-64 lg:max-h-[340px] xl:max-h-[420px] object-contain"
                                 />
                             )}
                         </div>
