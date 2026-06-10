@@ -1030,8 +1030,9 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                   <Text style={[styles.totalValue, { width: '35%', color: '#FF6B6B' }]}>{formatarCurrency(cancellationDebtCreated)}</Text>
                 </View>
               )}
-              {/* Desconto dívida, saldo após desconto e total a receber — escondidos a pedido do cliente */}
-              {/* {cancellationDebtDeducted > 0 && (
+              {/* Desconto da dívida de cancelados recuperada este mês + saldo restante,
+                  para que o Total Líquido feche à vista (pedido do Francisco, 06/2026). */}
+              {cancellationDebtDeducted > 0 && (
                 <View style={{ flexDirection: 'row', marginBottom: 3 }}>
                   <Text style={[styles.totalLabel, { width: '65%', color: '#E67E22' }]}>Desconto dívida de cancelados:</Text>
                   <Text style={[styles.totalValue, { width: '35%', color: '#E67E22' }]}>-{formatarCurrency(cancellationDebtDeducted)}</Text>
@@ -1043,10 +1044,6 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                   <Text style={[styles.totalValue, { width: '35%', color: '#E67E22' }]}>{formatarCurrency(debtBalance)}</Text>
                 </View>
               )}
-              <View style={{ flexDirection: 'row', marginTop: 6 }}>
-                <Text style={[styles.totalLabel, { width: '65%', fontWeight: 'bold', color: '#FFB100' }]}>Total a receber do mês:</Text>
-                <Text style={[styles.totalValue, { width: '35%', fontWeight: 'bold', color: '#FFB100' }]}>{formatarCurrency(activeOnlyGrossCommission - retentionFund)}</Text>
-              </View> */}
             </View>
           </View>
 

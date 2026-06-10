@@ -116,49 +116,29 @@ class ConsultantCommission implements CommissionInterface
 
         $totalAPICancelled = 0;
         $totalCancelledCharged = 0;
-        $totalCommissionRefund = 0;
 
         foreach ($policies as $policy) {
-            // Calculate refund for policies whose cancellation was processed in THIS commission cycle
-            // (cancellation_cycle_year/month, not the actual cancel_date)
-            $cancelledThisMonth = $policy->cancellation_cycle_year == $this->date->year &&
-                $policy->cancellation_cycle_month == $this->date->month;
-
-            // "Was in wallet" means the policy was 12+ months old AT THE CANCEL DATE
-            // (not at the target commission month).
-            $startDate = Carbon::parse($policy->start_date);
+            // Wallet (carteira) cancellations are NOT clawed back. A 12+ month policy
+            // has already earned its commission month-by-month as it was charged, so
+            // when it cancels the consultant simply STOPS receiving going forward —
+            // nothing already paid is returned. (First-year cancellations, which ARE
+            // clawed back proportionally, are handled in calculateTotalCancelledInMonth.)
+            // We still record the cancelled policy for visibility, with zero impact.
             $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
-            $wasInWallet = $startDate->diffInMonths($cancelDate) >= 12;
-
-            $commissionRefund = 0;
-            $baseRate = 0;
-            $complementaryRate = 0;
             $apiAt = $policy->apiAt($cancelDate);
-
-            if ($cancelledThisMonth && $wasInWallet && $this->consultant->wallet_unlocked) {
-                // Use the wallet rate in force at the policy's start_date so the refund
-                // matches the historical commission rate that was actually paid.
-                $commissionRates = $this->getWalletCommissionRatesForPolicy($policy, $startDate);
-                $baseRate = $commissionRates['base'];
-                $complementaryRate = $commissionRates['complementary'];
-                $commissionRefund = $policy->getWalletTotalCommissionAt($cancelDate, $baseRate, $complementaryRate);
-                $totalCommissionRefund += $commissionRefund;
-
-                Log::info("Wallet refund for cancelled policy {$policy->number}: €{$commissionRefund}");
-            }
 
             $policySummary = [
                 'policy' => $policy,
                 'total_api' => $policy->totalApiAt($cancelDate),
-                'total_commission' => $commissionRefund,
+                'total_commission' => 0,
                 'charged_base_ammount' => $policy->getChargedBaseAmountAt($cancelDate),
                 'base_api' => $apiAt['base_api'],
-                'base_rate' => $baseRate,
-                'base_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletBaseCommissionAt($cancelDate, $baseRate) : 0,
+                'base_rate' => 0,
+                'base_commission' => 0,
                 'charged_complementary_ammount' => $policy->getChargedComplementaryAmountAt($cancelDate),
                 'complementary_api' => $apiAt['complementary_api'],
-                'complementary_rate' => $complementaryRate,
-                'complementary_commission' => $cancelledThisMonth && $wasInWallet ? $policy->getWalletComplementaryCommissionAt($cancelDate, $complementaryRate) : 0,
+                'complementary_rate' => 0,
+                'complementary_commission' => 0,
             ];
             $personalWallet->addCancelledPolicy($policySummary);
             $totalAPICancelled += $policy->totalApiAt($cancelDate);
@@ -167,7 +147,7 @@ class ConsultantCommission implements CommissionInterface
 
         $personalWallet->cancelled_api = $totalAPICancelled;
         $personalWallet->cancelled_charged = $totalCancelledCharged;
-        $personalWallet->commission_refund = $totalCommissionRefund;
+        $personalWallet->commission_refund = 0;
 
 
         return [$policies->count(), $totalAPICancelled];
