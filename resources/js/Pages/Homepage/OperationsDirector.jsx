@@ -8,7 +8,7 @@ export default function OperationsDirectorHomepage({ auth, userRole }) {
                 <span className="text-xs font-normal text-accent">
                     Não percas tempo
                 </span>
-                <span className="mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
+                <span className="mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[42px] text-primary">
                     Navega aqui
                 </span>
 

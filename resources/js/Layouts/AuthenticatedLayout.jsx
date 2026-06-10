@@ -86,7 +86,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     </div>
 
                     {/* Greeting text */}
-                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-6xl text-white leading-tight sm:leading-normal text-center sm:text-left flex-1 sm:flex-none w-full sm:w-auto">
+                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[45px] text-white leading-tight sm:leading-normal text-center sm:text-left flex-1 sm:flex-none w-full sm:w-auto">
                         Olá {formatUserName(user.name)}
                     </span>
 

@@ -23,6 +23,7 @@ class ProposalStatusSeeder extends Seeder
                 ['name' => 'Pendente de Elementos', 'slug' => 'insurance-pending-elements'],
                 ['name' => 'Pendente por Motivos Médicos', 'slug' => 'insurance-pending-medica'],
                 ['name' => 'Recusada', 'slug' => 'insurance-refused'],
+                ['name' => 'Cancelada', 'slug' => 'insurance-cancelled'],
             ],
             'Financiamentos' => [
                 ['name' => 'Pendente de Validação', 'slug' => 'funding-pending-validation'],
