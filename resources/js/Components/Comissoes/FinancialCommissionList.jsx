@@ -1,4 +1,4 @@
-import { useState, useMemo } from 'react';
+import { useState, useMemo, useRef, useEffect } from 'react';
 import { router } from '@inertiajs/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent } from '@/Components/ui/card';
@@ -18,7 +18,8 @@ import {
     FileText,
     Search,
     Filter,
-    X
+    X,
+    ChevronDown
 } from 'lucide-react';
 import { handleToast } from '@/Components/toast';
 import { apiUrl } from '@/Utils/apiUrl';
@@ -80,6 +81,45 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
     const [sortBy, setSortBy] = useState('date_desc');
     const [isBulkMarking, setIsBulkMarking] = useState(false);
     const [isExporting, setIsExporting] = useState(false);
+
+    // Searchable "Utilizador" dropdown
+    const [isUserDropdownOpen, setIsUserDropdownOpen] = useState(false);
+    const [userSearchTerm, setUserSearchTerm] = useState('');
+    const userDropdownRef = useRef(null);
+
+    // Close the user dropdown when clicking outside of it
+    useEffect(() => {
+        const handleClickOutside = (event) => {
+            if (userDropdownRef.current && !userDropdownRef.current.contains(event.target)) {
+                setIsUserDropdownOpen(false);
+                setUserSearchTerm('');
+            }
+        };
+        document.addEventListener('mousedown', handleClickOutside);
+        return () => document.removeEventListener('mousedown', handleClickOutside);
+    }, []);
+
+    // Label shown for a user, both in the trigger button and in the list
+    const userLabel = (user) =>
+        `${user.name}${user.agent_code ? ` — Cód. ${user.agent_code}` : ''} (${user.role})`;
+
+    // Filter by name, email or company number so users with the same name can be told apart
+    const userTerm = userSearchTerm.trim().toLowerCase();
+    const filteredUserOptions = userTerm
+        ? users.filter((user) =>
+            (user.name || '').toLowerCase().includes(userTerm) ||
+            (user.email || '').toLowerCase().includes(userTerm) ||
+            (user.agent_code || '').toLowerCase().includes(userTerm)
+        )
+        : users;
+
+    const selectedUser = users.find((u) => String(u.id) === String(filters.user_id));
+
+    const handleSelectUser = (userId) => {
+        setIsUserDropdownOpen(false);
+        setUserSearchTerm('');
+        handleFilterChange({ user_id: userId ? String(userId) : '' });
+    };
 
     // Filter commissions
     const filteredCommissions = useMemo(() => {
@@ -260,7 +300,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-gray-400" size={18} />
                             <input
                                 type="text"
-                                placeholder="Pesquisar por nome, nº de empresa, email ou mês/ano..."
+                                placeholder="Pesquisar por nome, código de agente, email ou mês/ano..."
                                 value={filters.search}
                                 onChange={(e) => setFilters({ ...filters, search: e.target.value })}
                                 className="w-full pl-10 pr-4 py-2 border rounded-lg"
@@ -270,18 +310,65 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                         {/* User Filter */}
                         <div>
                             <label className="block text-sm font-medium mb-2">Utilizador</label>
-                            <select
-                                value={filters.user_id ? String(filters.user_id) : ''}
-                                onChange={(e) => handleFilterChange({ user_id: e.target.value })}
-                                className="w-full border rounded-lg px-3 py-2"
-                            >
-                                <option value="">Todos</option>
-                                {users.map(user => (
-                                    <option key={user.id} value={String(user.id)}>
-                                        {user.name}{user.agent_code ? ` — Nº ${user.agent_code}` : ''} ({user.role})
-                                    </option>
-                                ))}
-                            </select>
+                            <div className="relative" ref={userDropdownRef}>
+                                <button
+                                    type="button"
+                                    onClick={() => setIsUserDropdownOpen((open) => !open)}
+                                    className="w-full border border-gray-500 rounded-lg px-3 py-2 bg-white text-left flex items-center justify-between gap-2"
+                                >
+                                    <span className={selectedUser ? 'text-gray-900 truncate' : 'text-gray-400'}>
+                                        {selectedUser ? userLabel(selectedUser) : 'Pesquisar utilizador (nome, código de agente ou email)...'}
+                                    </span>
+                                    <ChevronDown
+                                        className={`text-primary flex-shrink-0 transition-transform ${isUserDropdownOpen ? 'rotate-180' : ''}`}
+                                        size={18}
+                                    />
+                                </button>
+
+                                {isUserDropdownOpen && (
+                                    <div className="absolute z-50 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg overflow-hidden">
+                                        <div className="p-2 border-b border-gray-200">
+                                            <input
+                                                type="text"
+                                                placeholder="Pesquisar por nome, código de agente ou email..."
+                                                value={userSearchTerm}
+                                                onChange={(e) => setUserSearchTerm(e.target.value)}
+                                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary"
+                                                autoFocus
+                                            />
+                                        </div>
+                                        <div className="max-h-60 overflow-y-auto">
+                                            <button
+                                                type="button"
+                                                onClick={() => handleSelectUser('')}
+                                                className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-100 transition-colors ${
+                                                    !filters.user_id ? 'bg-gray-100 font-semibold' : ''
+                                                }`}
+                                            >
+                                                Todos
+                                            </button>
+                                            {filteredUserOptions.length > 0 ? (
+                                                filteredUserOptions.map((user) => (
+                                                    <button
+                                                        key={user.id}
+                                                        type="button"
+                                                        onClick={() => handleSelectUser(user.id)}
+                                                        className={`w-full text-left px-4 py-2 text-sm hover:bg-gray-100 transition-colors ${
+                                                            String(filters.user_id) === String(user.id) ? 'bg-gray-100 font-semibold' : ''
+                                                        }`}
+                                                    >
+                                                        {userLabel(user)}
+                                                    </button>
+                                                ))
+                                            ) : (
+                                                <div className="px-4 py-3 text-gray-500 text-sm">
+                                                    Nenhum utilizador encontrado
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                )}
+                            </div>
                         </div>
 
                         {/* Sort */}
@@ -295,8 +382,8 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                 <option value="date_desc">Mais recentes</option>
                                 <option value="name_asc">Nome (A-Z)</option>
                                 <option value="name_desc">Nome (Z-A)</option>
-                                <option value="number_asc">Nº de empresa (crescente)</option>
-                                <option value="number_desc">Nº de empresa (decrescente)</option>
+                                <option value="number_asc">Código de Agente (crescente)</option>
+                                <option value="number_desc">Código de Agente (decrescente)</option>
                             </select>
                         </div>
 
@@ -434,7 +521,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                                                     {commission.user_name}
                                                     {commission.agent_code && (
                                                         <span className="ml-2 text-sm font-medium text-gray-500">
-                                                            Nº {commission.agent_code}
+                                                            Cód. {commission.agent_code}
                                                         </span>
                                                     )}
                                                 </h3>
