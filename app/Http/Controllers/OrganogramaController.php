@@ -3,10 +3,27 @@
 namespace App\Http\Controllers;
 
 use App\Models\User;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
 class OrganogramaController extends Controller
 {
+    /**
+     * Roles allowed to restructure the hierarchy (drag & drop supervisor changes).
+     * Kept consistent with staff management: the roles that can edit ANY user's
+     * supervisor there (i.e. the staff.access roles without team-scoping). The
+     * organograma drag reparents globally, so the two team-scoped roles
+     * (TeamDirector / JuniorDistrictDirector) are intentionally excluded.
+     */
+    private const EDIT_ROLES = [
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'AdministrativeCoordinator',
+        'FinancialDirector',
+    ];
+
     public function index()
     {
         $data = $this->buildTree();
@@ -14,7 +31,65 @@ class OrganogramaController extends Controller
         return Inertia::render('Organograma/Index', [
             'tree' => $data['tree'],
             'unlinked' => $data['unlinked'],
+            'canEdit' => in_array(Auth::user()->getRoleNames()->first(), self::EDIT_ROLES),
         ]);
+    }
+
+    /**
+     * Reassign a user's supervisor (drag & drop). CEO/SuperAdmin only.
+     * Guards against self-assignment and cycles (a supervisor cannot be moved
+     * under one of its own subordinates).
+     */
+    public function updateSupervisor(Request $request, User $user)
+    {
+        $role = Auth::user()->getRoleNames()->first();
+        if (!in_array($role, self::EDIT_ROLES)) {
+            abort(403, 'Apenas o CEO ou Super Admin podem reestruturar a hierarquia.');
+        }
+
+        $validated = $request->validate([
+            'supervisor_id' => ['required', 'integer', 'exists:users,id'],
+        ]);
+        $newSupervisorId = (int) $validated['supervisor_id'];
+
+        if ($newSupervisorId === $user->id) {
+            return back()->withErrors(['supervisor_id' => 'Um utilizador não pode ser supervisor de si próprio.']);
+        }
+
+        // Prevent cycles: the new supervisor cannot sit inside the user's own subtree.
+        if (in_array($newSupervisorId, $this->collectDescendantIds($user->id), true)) {
+            return back()->withErrors(['supervisor_id' => 'Não é possível: criaria um ciclo na hierarquia.']);
+        }
+
+        $user->supervisor_id = $newSupervisorId;
+        $user->save();
+
+        return back()->with('success', 'Supervisor atualizado com sucesso.');
+    }
+
+    /**
+     * All user IDs that descend (directly or indirectly) from the given user.
+     */
+    private function collectDescendantIds(int $rootId): array
+    {
+        $childrenByParent = [];
+        foreach (User::select('id', 'supervisor_id')->get() as $u) {
+            $childrenByParent[$u->supervisor_id][] = $u->id;
+        }
+
+        $descendants = [];
+        $stack = [$rootId];
+        while ($stack) {
+            $current = array_pop($stack);
+            foreach ($childrenByParent[$current] ?? [] as $childId) {
+                if (!in_array($childId, $descendants, true)) {
+                    $descendants[] = $childId;
+                    $stack[] = $childId;
+                }
+            }
+        }
+
+        return $descendants;
     }
 
     private function buildTree()

@@ -520,6 +520,8 @@ Route::middleware('auth')->group(function () {
 
     // Organograma (hierarchy visualization)
     Route::get('/organograma', [\App\Http\Controllers\OrganogramaController::class, 'index'])->name('organograma.index');
+    // Reassign a user's supervisor via drag & drop (CEO/SuperAdmin only — checked in controller)
+    Route::patch('/organograma/{user}/supervisor', [\App\Http\Controllers\OrganogramaController::class, 'updateSupervisor'])->name('organograma.update-supervisor');
 
     // Commission adjustments (CEO and FinancialDirector - access checked in controller)
     Route::post('/web-api/commission/{id}/adjustments', [\App\Http\Controllers\CommissionController::class, 'addAdjustment']);
