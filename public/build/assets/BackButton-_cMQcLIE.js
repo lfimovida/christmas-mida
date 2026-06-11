@@ -1,0 +1,1 @@
+import{j as r,a as o}from"./app-Dqvxk6l4.js";import{S as e}from"./SecondaryButton-CcRI8rbU.js";function s({previousRoute:t}){return r.jsx(o,{href:route(t),children:r.jsx(e,{children:"Anterior"})})}export{s as B};
