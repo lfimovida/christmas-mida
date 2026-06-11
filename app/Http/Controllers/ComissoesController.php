@@ -212,7 +212,8 @@ class ComissoesController extends Controller
             'commissionInsuranceTotals',
             'commissionFundingTotals',
             'commissionFundings',
-            'policies'
+            'policies',
+            'adjustments'
         ]);
 
         // Filter by user
@@ -273,7 +274,9 @@ class ComissoesController extends Controller
                     'status_name' => $commission->commissionStatus->name ?? 'Pendente de Recibo',
                     'total_api' => (float) $commission->total_api,
                     'gross_commission' => $activeGross,
-                    'net_amount' => (float) $commission->net_amount,
+                    // Match the receipt/PDF "Total Líquido": stored net + manual adjustments (acertos).
+                    'net_amount' => (float) $commission->net_amount + (float) $commission->adjustments->sum('amount'),
+                    'adjustments_total' => (float) $commission->adjustments->sum('amount'),
                     'retention_fund' => (float) $commission->retention_fund,
                     'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
                     'bonus_refund' => (float) ($personalTotals->bonus_refund ?? 0) + (float) ($teamTotals->bonus_refund ?? 0),
