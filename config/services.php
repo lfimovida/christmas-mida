@@ -53,6 +53,15 @@ return [
             'api_key' => env('MIDA_AZURE_API_KEY'),
             'deployment' => env('MIDA_AZURE_DEPLOYMENT', 'gpt-4-1'),
             'api_version' => env('MIDA_AZURE_API_VERSION', '2024-10-21'),
+            // Embeddings deployment for the product-docs knowledge base. Shares
+            // the same endpoint / api_key / api_version as the chat deployment.
+            'embedding_deployment' => env('MIDA_AZURE_EMBEDDING_DEPLOYMENT', 'text-embedding-3-small'),
+        ],
+
+        // Product-docs knowledge base (RVS IPC/CG documents) retrieval tuning.
+        'knowledge' => [
+            'top_k' => (int) env('MIDA_KNOWLEDGE_TOP_K', 5),
+            'min_score' => (float) env('MIDA_KNOWLEDGE_MIN_SCORE', 0.25),
         ],
 
         'max_tokens' => (int) env('MIDA_MAX_TOKENS', 2048),

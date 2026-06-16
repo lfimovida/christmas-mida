@@ -8,6 +8,7 @@ use App\Models\Policy;
 use App\Models\ProcessNote;
 use App\Models\Proposal;
 use App\Models\User;
+use App\Services\Mida\MidaKnowledgeService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -24,6 +25,10 @@ use Throwable;
  */
 class MidaToolRegistry
 {
+    public function __construct(private readonly MidaKnowledgeService $knowledge)
+    {
+    }
+
     /** Roles allowed to view credit processes (mirrors ProcessManagementController::checkAccess). */
     private const PROCESS_VIEW_ROLES = [
         'CreditManager', 'CEO', 'Consultant', 'TeamDirector', 'JuniorDistrictDirector',
@@ -109,6 +114,7 @@ class MidaToolRegistry
                 'list_policies' => $this->listPolicies($args, $user),
                 'get_policy' => $this->getPolicy($args, $user),
                 'list_notifications' => $this->listNotifications($args, $user),
+                'search_product_docs' => $this->searchProductDocs($args),
                 'add_process_note' => $this->addProcessNote($args, $user),
                 'update_process_priority' => $this->updateProcessPriority($args, $user),
                 'update_process_stage' => $this->updateProcessStage($args, $user),
@@ -256,6 +262,48 @@ class MidaToolRegistry
             'total_unread' => $user->unreadNotifications()->count(),
             'total' => $user->notifications()->count(),
             'notifications' => $rows,
+        ]);
+    }
+
+    /**
+     * Semantic search over the RVS product documents (IPC / Condições Gerais).
+     * Read-only and user-independent — the documents are the same for everyone.
+     */
+    private function searchProductDocs(array $args): array
+    {
+        $query = trim((string) ($args['query'] ?? ''));
+        if ($query === '') {
+            return $this->fail('A pergunta (query) é obrigatória.');
+        }
+
+        if (! $this->knowledge->hasDocuments()) {
+            return $this->fail('A base de conhecimento de produtos ainda não foi carregada.');
+        }
+
+        $limit = min(max((int) ($args['limit'] ?? 5), 1), 8);
+        $results = $this->knowledge->search($query, $limit);
+
+        if ($results === []) {
+            return $this->ok([
+                'returned' => 0,
+                'passages' => [],
+                'note' => 'Nada encontrado nos documentos para esta pergunta. Não invente — diga que não encontrou.',
+            ]);
+        }
+
+        $passages = array_map(fn ($r) => [
+            'source' => $r['citation'],
+            'product' => $r['product'],
+            'doc_type' => $r['doc_type'],
+            'heading' => $r['heading'],
+            'relevance' => round($r['score'], 3),
+            'text' => $r['content'],
+        ], $results);
+
+        return $this->ok([
+            'returned' => count($passages),
+            'passages' => $passages,
+            'note' => 'Responda apenas com base nestes excertos e cite a fonte (produto + documento). Se não bastarem, diga-o.',
         ]);
     }
 
@@ -607,6 +655,21 @@ class MidaToolRegistry
                         'properties' => [
                             'only_unread' => ['type' => 'boolean', 'description' => 'Apenas não lidas.'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de resultados (1-30, por omissão 10).'],
+                        ],
+                    ],
+                ],
+            ],
+            'search_product_docs' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'search_product_docs',
+                    'description' => 'Pesquisa nos documentos oficiais dos seguros da Real Vida — Informações Pré-Contratuais (IPC) e Condições Gerais (CG) — para responder a questões sobre coberturas, exclusões, períodos de carência, capitais, garantias, definições e condições dos produtos (Saúde, Saúde Único, Acidentes Pessoais Global, Vida Pleno, Vida Habitação). Use SEMPRE esta ferramenta para perguntas sobre o que um seguro cobre/exclui ou as suas condições, e responda apenas com base nos excertos devolvidos, citando a fonte. Não invente cláusulas.',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['query'],
+                        'properties' => [
+                            'query' => ['type' => 'string', 'description' => 'A pergunta ou termos a procurar, em linguagem natural (ex.: "o seguro de saúde cobre fisioterapia?", "período de carência", "exclusões da morte por acidente").'],
+                            'limit' => ['type' => 'integer', 'description' => 'Máx. de excertos a devolver (1-8, por omissão 5).'],
                         ],
                     ],
                 ],
