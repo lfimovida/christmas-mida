@@ -86,8 +86,7 @@ class MidaIngestDocs extends Command
             }
 
             try {
-                $extracted = $chunker->extract($file);
-                $chunks = $chunker->chunk($extracted['text']);
+                [$chunks, $pageCount, $source] = $this->resolveChunks($file, $checksum, $chunker);
             } catch (Throwable $e) {
                 $this->error("  ✗ {$filename}: {$e->getMessage()}");
                 continue;
@@ -99,7 +98,7 @@ class MidaIngestDocs extends Command
             }
 
             $this->line("  → {$meta['slug']}  ({$meta['product']} / {$meta['doc_type']})  "
-                . count($chunks) . ' chunks, ' . $extracted['page_count'] . ' páginas');
+                . count($chunks) . " chunks, {$pageCount} páginas [{$source}]");
 
             if ($dryRun) {
                 $this->showSample($chunks);
@@ -116,7 +115,7 @@ class MidaIngestDocs extends Command
                 continue;
             }
 
-            $this->persist($meta, $filename, $checksum, $extracted['page_count'], $chunks, $vectors, $chunker);
+            $this->persist($meta, $filename, $checksum, $pageCount, $chunks, $vectors, $chunker);
             $ingested++;
         }
 
@@ -124,6 +123,34 @@ class MidaIngestDocs extends Command
         $this->info("Concluído. Ingeridos: {$ingested}, inalterados: {$skipped}.");
 
         return Command::SUCCESS;
+    }
+
+    /**
+     * Get a document's chunks. Prefers the committed JSON sidecar written by
+     * `mida:extract-docs` (no pdftotext needed — works on Bluehost shared
+     * hosting). Falls back to live extraction only where pdftotext exists.
+     *
+     * @return array{0: list<array{heading: ?string, content: string}>, 1: int, 2: string}
+     */
+    private function resolveChunks(string $file, string $checksum, MidaDocumentChunker $chunker): array
+    {
+        $sidecar = dirname($file) . '/extracted/' . pathinfo($file, PATHINFO_FILENAME) . '.json';
+
+        if (is_file($sidecar)) {
+            $data = json_decode((string) file_get_contents($sidecar), true);
+            if (is_array($data) && ! empty($data['chunks'])) {
+                if (($data['checksum'] ?? null) !== $checksum) {
+                    $this->warn('    ⚠ sidecar desatualizado vs PDF — regenere com mida:extract-docs.');
+                }
+
+                return [$data['chunks'], (int) ($data['page_count'] ?? 0), 'sidecar'];
+            }
+        }
+
+        // No sidecar: extract live (requires pdftotext).
+        $extracted = $chunker->extract($file);
+
+        return [$chunker->chunk($extracted['text']), $extracted['page_count'], 'pdftotext'];
     }
 
     private function persist(array $meta, string $filename, string $checksum, int $pageCount, array $chunks, array $vectors, MidaDocumentChunker $chunker): void
