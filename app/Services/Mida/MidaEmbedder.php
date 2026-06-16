@@ -1,0 +1,98 @@
+<?php
+
+namespace App\Services\Mida;
+
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
+use RuntimeException;
+
+/**
+ * Wraps the Azure OpenAI embeddings endpoint (text-embedding-3-small) used by
+ * Mida's product-docs knowledge base. Shares the chat deployment's endpoint,
+ * key and api-version; only the deployment name differs.
+ *
+ * Mirrors {@see AzureOpenAIProvider}: 429 retry with backoff, defensive errors.
+ */
+class MidaEmbedder
+{
+    private const MAX_ATTEMPTS = 3;
+
+    /** Azure caps embeddings requests; stay well under it when ingesting. */
+    private const MAX_BATCH = 96;
+
+    /**
+     * Embed one or more strings. Returns a list of float vectors in input order.
+     *
+     * @param  list<string>  $inputs
+     * @return list<list<float>>
+     */
+    public function embed(array $inputs): array
+    {
+        $inputs = array_values($inputs);
+        if ($inputs === []) {
+            return [];
+        }
+
+        $vectors = [];
+        foreach (array_chunk($inputs, self::MAX_BATCH) as $batch) {
+            foreach ($this->embedBatch($batch) as $vector) {
+                $vectors[] = $vector;
+            }
+        }
+
+        return $vectors;
+    }
+
+    /** Embed a single string, returning its vector. */
+    public function embedOne(string $input): array
+    {
+        return $this->embed([$input])[0] ?? [];
+    }
+
+    private function embedBatch(array $batch): array
+    {
+        $azure = config('services.mida.azure');
+
+        $endpoint = rtrim((string) ($azure['endpoint'] ?? ''), '/');
+        $deployment = $azure['embedding_deployment'] ?? null;
+        $apiVersion = $azure['api_version'] ?? null;
+
+        if (empty($endpoint) || empty($azure['api_key']) || empty($deployment)) {
+            throw new RuntimeException('Mida (Azure OpenAI embeddings) não está configurado.');
+        }
+
+        $url = "{$endpoint}/openai/deployments/{$deployment}/embeddings?api-version={$apiVersion}";
+
+        $attempt = 0;
+        while (true) {
+            $attempt++;
+
+            $response = Http::withHeaders([
+                'api-key' => $azure['api_key'],
+                'Content-Type' => 'application/json',
+            ])->timeout(60)->post($url, ['input' => $batch]);
+
+            if ($response->status() === 429 && $attempt < self::MAX_ATTEMPTS) {
+                $retryAfter = (int) ($response->header('Retry-After') ?: ($attempt * 5));
+                usleep(max(1, $retryAfter) * 1_000_000);
+                continue;
+            }
+
+            if (! $response->successful()) {
+                Log::error('Mida Azure OpenAI embeddings error', [
+                    'status' => $response->status(),
+                    'body' => mb_substr($response->body(), 0, 1000),
+                ]);
+
+                throw new RuntimeException('Falha ao gerar embeddings (HTTP ' . $response->status() . ').');
+            }
+
+            // Azure returns data items carrying their input index; sort by it so
+            // the returned vectors line up with the input order regardless.
+            $data = $response->json('data') ?? [];
+            usort($data, fn ($a, $b) => ($a['index'] ?? 0) <=> ($b['index'] ?? 0));
+
+            return array_map(fn ($item) => $item['embedding'] ?? [], $data);
+        }
+    }
+}
