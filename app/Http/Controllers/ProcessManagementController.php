@@ -882,6 +882,7 @@ class ProcessManagementController extends Controller
             'stage' => $proposal->stage ?? 'Novo',
             'priority' => $proposal->priority ?? 'media',
             'requestedCapital' => $proposal->proposalDetails->requested_capital ?? null,
+            'escrituradoDate' => $proposal->escriturado_at?->toIso8601String(),
             'createdAt' => $proposal->created_at?->toDateTimeString(),
         ];
     }
@@ -2022,6 +2023,14 @@ class ProcessManagementController extends Controller
             $proposal->number = $this->generateProposalNumber();
         }
 
+        // Track when the proposal entered/left the "Escriturado" stage so the
+        // completed view can group escriturados into monthly folders.
+        if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado') {
+            $proposal->escriturado_at = now();
+        } elseif ($newStage !== 'Escriturado' && $oldStage === 'Escriturado') {
+            $proposal->escriturado_at = null;
+        }
+
         $proposal->stage = $newStage;
         $proposal->save();
 
@@ -2123,6 +2132,14 @@ class ProcessManagementController extends Controller
         // Auto-assign process number if leaving "Novo" stage and number is null
         if ($oldStage === 'Novo' && $newStage !== 'Novo' && !$proposal->number) {
             $proposal->number = $this->generateProposalNumber();
+        }
+
+        // Track when the proposal entered/left the "Escriturado" stage so the
+        // completed view can group escriturados into monthly folders.
+        if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado') {
+            $proposal->escriturado_at = now();
+        } elseif ($newStage !== 'Escriturado' && $oldStage === 'Escriturado') {
+            $proposal->escriturado_at = null;
         }
 
         $proposal->stage = $newStage;

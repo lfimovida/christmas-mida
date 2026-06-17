@@ -3,14 +3,31 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router, usePage } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import { handleToast } from "@/Components/toast";
+import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
 
-export default function Escriturados({ auth, proposals = [] }) {
+const MONTH_NAMES = [
+    'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+    'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
+];
+
+export default function Escriturados({ auth, proposals = [], deededByMonth = [] }) {
     const { flash } = usePage().props;
     const [selectedIds, setSelectedIds] = useState(new Set());
     const [rowOverrides, setRowOverrides] = useState({});
     const [isProcessing, setIsProcessing] = useState(false);
+    const [openMonths, setOpenMonths] = useState(new Set());
 
     const todayIso = new Date().toISOString().split('T')[0];
+
+    const monthLabel = (year, month) => `${MONTH_NAMES[month - 1] ?? ''} ${year}`;
+
+    const toggleMonth = (key) => {
+        setOpenMonths(prev => {
+            const next = new Set(prev);
+            next.has(key) ? next.delete(key) : next.add(key);
+            return next;
+        });
+    };
 
     // Handle flash messages
     useEffect(() => {
@@ -291,6 +308,72 @@ export default function Escriturados({ auth, proposals = [] }) {
                                     </>
                                 )}
                             </div>
+                        </div>
+                    </div>
+
+                    {/* Deeded financings organised into monthly folders */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg mt-6">
+                        <div className="p-6 text-gray-900">
+                            <h3 className="font-semibold text-lg mb-1">Escriturados por Mês</h3>
+                            <p className="text-sm text-gray-600 mb-4">
+                                Histórico de financiamentos escriturados, organizados por mês de escritura.
+                            </p>
+
+                            {deededByMonth.length === 0 ? (
+                                <div className="text-center py-8 text-gray-500">
+                                    Ainda não existem financiamentos escriturados.
+                                </div>
+                            ) : (
+                                <div className="space-y-2">
+                                    {deededByMonth.map((folder) => {
+                                        const isOpen = openMonths.has(folder.key);
+                                        return (
+                                            <div key={folder.key} className="border border-gray-200 rounded-lg">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleMonth(folder.key)}
+                                                    className="w-full flex items-center justify-between px-4 py-3 hover:bg-gray-50"
+                                                >
+                                                    <div className="flex items-center gap-3">
+                                                        {isOpen ? <ChevronDown size={18} className="text-gray-400" /> : <ChevronRight size={18} className="text-gray-400" />}
+                                                        {isOpen ? <FolderOpen size={20} className="text-primary" /> : <Folder size={20} className="text-primary" />}
+                                                        <span className="font-medium capitalize">{monthLabel(folder.year, folder.month)}</span>
+                                                        <span className="text-sm text-gray-500">
+                                                            {folder.count} {folder.count === 1 ? 'escriturado' : 'escriturados'}
+                                                        </span>
+                                                    </div>
+                                                    <span className="text-sm font-semibold text-gray-700">{formatCurrency(folder.total)}</span>
+                                                </button>
+
+                                                {isOpen && (
+                                                    <div className="border-t border-gray-200 overflow-x-auto">
+                                                        <table className="min-w-full divide-y divide-gray-200">
+                                                            <thead className="bg-gray-50">
+                                                                <tr>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Número</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Consultor</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Escritura</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Montante</th>
+                                                                </tr>
+                                                            </thead>
+                                                            <tbody className="bg-white divide-y divide-gray-200">
+                                                                {folder.items.map((item) => (
+                                                                    <tr key={item.id} className="hover:bg-gray-50">
+                                                                        <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-gray-900">{item.number || 'N/A'}</td>
+                                                                        <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{item.consultor || 'N/A'}</td>
+                                                                        <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{formatDate(item.deed_date)}</td>
+                                                                        <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{formatCurrency(item.deed_amount)}</td>
+                                                                    </tr>
+                                                                ))}
+                                                            </tbody>
+                                                        </table>
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
                         </div>
                     </div>
                 </div>

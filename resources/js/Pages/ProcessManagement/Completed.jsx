@@ -2,12 +2,17 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import SearchInput from "@/Components/SearchInput";
 import { PersonIcon } from "@/Components/Icons";
-import { useState, useEffect, useRef } from "react";
-import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
+import { useState, useEffect, useRef, useMemo } from "react";
+import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExclamationTriangle, FaFolder, FaFolderOpen, FaChevronDown, FaChevronRight } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import DropZone from "@/Components/ProcessManagement/DropZone";
 import SortSelect, { sortConsultants } from "@/Components/ProcessManagement/SortSelect";
 import { handleToast } from "@/Components/toast";
+
+const MONTH_NAMES = [
+    'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
+    'Julho', 'Agosto', 'Setembro', 'Outubro', 'Novembro', 'Dezembro',
+];
 
 // Priority Icon Components for Cards
 function PriorityHighIconCard({ className = "" }) {
@@ -400,7 +405,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
     const statusLabel = statusLabels[status] || status;
 
     // Transform proposals from backend to consultant format
-    const initialConsultants = proposals.map(proposal => ({
+    const toConsultant = (proposal) => ({
         id: proposal.id,
         processId: proposal.processId,
         clientName: proposal.clientName,
@@ -408,27 +413,61 @@ export default function Completed({ auth, status = "escriturados", proposals = [
         submittedBy: proposal.submittedBy,
         status: statusLabel,
         priority: proposal.priority,
+        escrituradoDate: proposal.escrituradoDate,
         createdAt: proposal.createdAt,
-    }));
+    });
+
+    const initialConsultants = proposals.map(toConsultant);
 
     const [consultants, setConsultants] = useState(initialConsultants);
     const [allConsultants, setAllConsultants] = useState(initialConsultants); // Keep original list for filtering
-    
+
     // Update consultants when proposals prop changes
     useEffect(() => {
-        const updatedConsultants = proposals.map(proposal => ({
-            id: proposal.id,
-            processId: proposal.processId,
-            clientName: proposal.clientName,
-            gcNumber: proposal.gcNumber,
-            submittedBy: proposal.submittedBy,
-            status: statusLabel,
-            priority: proposal.priority,
-            createdAt: proposal.createdAt,
-        }));
+        const updatedConsultants = proposals.map(toConsultant);
         setConsultants(updatedConsultants);
         setAllConsultants(updatedConsultants);
     }, [proposals, statusLabel]);
+
+    // Group escriturados into monthly folders (by the month they were escriturado).
+    const [closedMonths, setClosedMonths] = useState(new Set());
+    const toggleMonth = (key) => {
+        setClosedMonths(prev => {
+            const next = new Set(prev);
+            next.has(key) ? next.delete(key) : next.add(key);
+            return next;
+        });
+    };
+
+    const monthFolders = useMemo(() => {
+        const map = new Map();
+        consultants.forEach((c) => {
+            let key = 'sem-data';
+            if (c.escrituradoDate) {
+                const d = new Date(c.escrituradoDate);
+                if (!isNaN(d.getTime())) {
+                    key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+                }
+            }
+            if (!map.has(key)) map.set(key, []);
+            map.get(key).push(c);
+        });
+
+        const keys = Array.from(map.keys()).sort((a, b) => {
+            if (a === 'sem-data') return 1;
+            if (b === 'sem-data') return -1;
+            return b.localeCompare(a); // most recent month first
+        });
+
+        return keys.map((key) => {
+            let label = 'Sem data';
+            if (key !== 'sem-data') {
+                const [year, month] = key.split('-');
+                label = `${MONTH_NAMES[parseInt(month, 10) - 1] ?? ''} ${year}`;
+            }
+            return { key, label, items: map.get(key) };
+        });
+    }, [consultants]);
     const [searchQuery, setSearchQuery] = useState("");
     const [sortBy, setSortBy] = useState("");
     const [draggedOverZone, setDraggedOverZone] = useState(null);
@@ -531,6 +570,18 @@ export default function Completed({ auth, status = "escriturados", proposals = [
         ...(status !== "cancelados" ? [{ type: "cancelados", label: "Cancelados", Icon: CanceladosIconMenu }] : []),
     ];
 
+    const renderCard = (consultant) => (
+        <ConsultantCard
+            key={consultant.id}
+            consultant={consultant}
+            onDragStart={handleDragStart}
+            onDragEnd={handleDragEnd}
+            onMove={handleMove}
+            availableZones={availableZones}
+            canDrag={canUseDragAndDrop}
+        />
+    );
+
     return (
         <AuthenticatedLayout
             bgColor="bg-secondary"
@@ -614,20 +665,37 @@ export default function Completed({ auth, status = "escriturados", proposals = [
 
                         {/* Consultants Cards Grid */}
                         <section className="mt-8 sm:mt-10 md:mt-12">
-                            {displayedConsultants.length > 0 ? (
+                            {status === "escriturados" && displayedConsultants.length > 0 ? (
+                                <div className="space-y-8">
+                                    {monthFolders.map((folder) => {
+                                        const isOpen = !closedMonths.has(folder.key);
+                                        return (
+                                            <div key={folder.key}>
+                                                <button
+                                                    type="button"
+                                                    onClick={() => toggleMonth(folder.key)}
+                                                    className="flex items-center gap-3 mb-4"
+                                                >
+                                                    {isOpen ? <FaChevronDown className="w-4 h-4 text-accent" /> : <FaChevronRight className="w-4 h-4 text-accent" />}
+                                                    {isOpen ? <FaFolderOpen className="w-6 h-6 text-accent" /> : <FaFolder className="w-6 h-6 text-accent" />}
+                                                    <span className="font-black text-lg sm:text-xl text-primary">{folder.label}</span>
+                                                    <span className="text-sm font-semibold text-accent">
+                                                        {folder.items.length} {folder.items.length === 1 ? 'processo' : 'processos'}
+                                                    </span>
+                                                </button>
+                                                {isOpen && (
+                                                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 items-stretch">
+                                                        {folder.items.map(renderCard)}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            ) : displayedConsultants.length > 0 ? (
                                 <>
                                     <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 sm:gap-6 items-stretch">
-                                        {(showAllCards ? displayedConsultants : displayedConsultants.slice(0, 9)).map((consultant) => (
-                                            <ConsultantCard
-                                                key={consultant.id}
-                                                consultant={consultant}
-                                                onDragStart={handleDragStart}
-                                                onDragEnd={handleDragEnd}
-                                                onMove={handleMove}
-                                                availableZones={availableZones}
-                                                canDrag={canUseDragAndDrop}
-                                            />
-                                        ))}
+                                        {(showAllCards ? displayedConsultants : displayedConsultants.slice(0, 9)).map(renderCard)}
                                     </div>
                                     {!showAllCards && displayedConsultants.length > 9 && (
                                         <div className="mt-6 sm:mt-8 flex justify-center lg:justify-start">

@@ -21,6 +21,7 @@ class Proposal extends Model
         'docs_approved_at' => 'datetime',
         'docs_last_rejection_at' => 'datetime',
         'docs_request_send_failed' => 'boolean',
+        'escriturado_at' => 'datetime',
     ];
 
     /**
