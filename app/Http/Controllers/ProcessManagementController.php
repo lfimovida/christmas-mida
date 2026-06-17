@@ -1590,6 +1590,7 @@ class ProcessManagementController extends Controller
             'stage' => $proposal->stage,
             'priority' => $proposal->priority,
             'pending_side' => $proposal->pending_side ?? 'Cliente',
+            'pending_side_manual' => (bool) $proposal->pending_side_manual,
             'created_at' => $proposal->created_at ? $proposal->created_at->toISOString() : null,
             'created_at_formatted' => $proposal->created_at ? $proposal->created_at->format('d-m-Y H:i') : null,
             'process_notes' => $processNotes,
@@ -2983,7 +2984,9 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
-            'pending_side' => 'required|in:Cliente,GC,Banco,C',
+            // "Auto" switches back to automatic (stage-driven); the others pin a
+            // manual side that the auto-sync must always respect.
+            'pending_side' => 'required|in:Cliente,GC,Banco,C,Auto',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -2993,7 +2996,19 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to change pending side');
         }
 
-        $proposal->pending_side = $validated['pending_side'];
+        if ($validated['pending_side'] === 'Auto') {
+            // Back to automatic: clear the manual lock and realign with the stage.
+            $proposal->pending_side_manual = false;
+            $autoSide = Proposal::pendingSideForStage($proposal->stage);
+            if ($autoSide !== null) {
+                $proposal->pending_side = $autoSide;
+            }
+        } else {
+            // Manual pin: this side is respected even when the stage changes.
+            $proposal->pending_side = $validated['pending_side'];
+            $proposal->pending_side_manual = true;
+        }
+
         $proposal->save();
 
         // If this is an Inertia request, redirect back to reload the page

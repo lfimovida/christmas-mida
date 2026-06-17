@@ -356,13 +356,11 @@ function ResponsibleCard({ responsible, isAlsoSubmitter = false, emissionDate })
 }
 
 // Pending Side Card Component
-// Now driven automatically by the stage (Proposal::STAGE_TO_PENDING_SIDE on the
-// backend). The cartão is read-only — the side reflects whoever owns the next
-// action and updates whenever the stage moves. Manual click handlers were
-// removed by design. GC/C are abbreviations that surface on chips but the full
-// names appear in the active label, the chip tooltips and a small legend, so
-// someone new to the platform doesn't have to guess.
-function PendingSideCard({ pendingSide }) {
+// Automatic by default — the side follows the stage (Proposal::STAGE_TO_PENDING_SIDE
+// on the backend). A manual override is always respected: clicking a side pins it
+// (pending_side_manual = true) so the auto-sync stops touching it; "Voltar a
+// automático" clears the lock. Read-only when the user lacks edit permission.
+function PendingSideCard({ pendingSide, isManual = false, canEdit = false, onSelect, onAuto }) {
     const allSides = [
         { id: "Cliente", label: "Cliente", fullLabel: "Cliente",            icon: PersonIcon },
         { id: "GC",      label: "GC",      fullLabel: "Gestão de Crédito",  icon: PersonIcon },
@@ -375,37 +373,67 @@ function PendingSideCard({ pendingSide }) {
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full h-full flex flex-col">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-2">
-                De que lado estão as pendências?
-            </h3>
+            <div className="flex items-start justify-between gap-2 mb-2">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                    De que lado estão as pendências?
+                </h3>
+                <span className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-full ${isManual ? 'bg-amber-100 text-amber-800' : 'bg-green-100 text-green-800'}`}>
+                    {isManual ? 'Manual' : 'Automático'}
+                </span>
+            </div>
             <p className="text-gray-500 text-xs sm:text-sm mb-4">
-                Atualizado automaticamente conforme a etapa do processo.
+                {isManual
+                    ? 'Definida manualmente — não muda automaticamente com a etapa.'
+                    : 'Atualizada automaticamente conforme a etapa do processo.'}
             </p>
             <div className="flex flex-col items-center flex-1">
                 {/* Active side on top */}
                 <div
                     className="bg-accent rounded-full w-24 h-24 sm:w-28 sm:h-28 md:w-32 md:h-32 flex items-center justify-center mb-4"
-                    title="Atualizado automaticamente conforme a etapa do processo"
+                    title={activeSide.fullLabel}
                 >
                     <PersonIcon className="w-12 h-12 sm:w-16 sm:h-16 text-black" />
                 </div>
                 <p className="text-black font-medium text-base sm:text-lg mb-6">{activeSide.fullLabel}</p>
 
-                {/* Other sides on bottom — read-only indicators */}
+                {/* Other sides — clickable to pin manually when the user can edit */}
                 <div className="flex gap-3 sm:gap-4">
-                    {otherSides.map((side) => (
-                        <div
-                            key={side.id}
-                            className="flex flex-col items-center opacity-50"
-                            title={side.fullLabel}
-                        >
-                            <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center">
-                                <side.icon className="w-6 h-6 text-black" />
+                    {otherSides.map((side) => {
+                        const content = (
+                            <>
+                                <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center">
+                                    <side.icon className="w-6 h-6 text-black" />
+                                </div>
+                                <span className="mt-2 text-xs sm:text-sm text-black">{side.label}</span>
+                            </>
+                        );
+                        return canEdit ? (
+                            <button
+                                key={side.id}
+                                type="button"
+                                onClick={() => onSelect?.(side.id)}
+                                className="flex flex-col items-center opacity-60 hover:opacity-100 transition-opacity cursor-pointer"
+                                title={`Definir manualmente: ${side.fullLabel}`}
+                            >
+                                {content}
+                            </button>
+                        ) : (
+                            <div key={side.id} className="flex flex-col items-center opacity-50" title={side.fullLabel}>
+                                {content}
                             </div>
-                            <span className="mt-2 text-xs sm:text-sm text-black">{side.label}</span>
-                        </div>
-                    ))}
+                        );
+                    })}
                 </div>
+
+                {canEdit && isManual && (
+                    <button
+                        type="button"
+                        onClick={() => onAuto?.()}
+                        className="mt-5 text-xs sm:text-sm font-semibold text-primary hover:underline"
+                    >
+                        Voltar a automático
+                    </button>
+                )}
 
                 {/* Legend so new gestores don't have to hover to decode GC / C. */}
                 <p className="mt-6 text-[11px] sm:text-xs text-gray-500 text-center leading-relaxed">
@@ -413,6 +441,11 @@ function PendingSideCard({ pendingSide }) {
                     {' · '}
                     <span className="font-semibold text-gray-700">C</span> = Consultor
                 </p>
+                {canEdit && !isManual && (
+                    <p className="mt-2 text-[11px] text-gray-400 text-center">
+                        Clique num lado para o definir manualmente.
+                    </p>
+                )}
             </div>
         </div>
     );
@@ -2372,9 +2405,22 @@ import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import AssignmentCard from "@/Components/AssignmentCard";
 
 export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, isCoordinator = false, assignableUsers = [] }) {
-    // Use real data from backend. pending_side is read-only here — the backend
-    // auto-syncs it from the stage (Proposal::STAGE_TO_PENDING_SIDE).
+    // Pending side: automatic by default (backend syncs from the stage), but a
+    // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
+    const pendingSideManual = !!proposal?.pending_side_manual;
+
+    const updatePendingSide = (value, successMessage) => {
+        if (!proposal?.id) return;
+        router.patch(route('process.update-pending-side', { id: proposal.id }), { pending_side: value }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: successMessage, type: 'success' }),
+            onError: () => handleToast({ message: 'Não foi possível atualizar a pendência.', type: 'error' }),
+        });
+    };
+
+    const handlePendingSideSelect = (side) => updatePendingSide(side, 'Pendência definida manualmente.');
+    const handlePendingSideAuto = () => updatePendingSide('Auto', 'Pendência automática (segue a etapa).');
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
     // Keep the stage indicator in sync with the server after a partial reload
     // (e.g. a docs resend that reopens the process), since useState only seeds
@@ -3229,6 +3275,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <div className="w-full lg:w-[30%] flex">
                                         <PendingSideCard
                                             pendingSide={pendingSide}
+                                            isManual={pendingSideManual}
+                                            canEdit={effectivePermissions.canEditPendingSide}
+                                            onSelect={handlePendingSideSelect}
+                                            onAuto={handlePendingSideAuto}
                                         />
                                     </div>
                                     <div className="w-full lg:w-[70%] flex">

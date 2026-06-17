@@ -21,6 +21,7 @@ class Proposal extends Model
         'docs_approved_at' => 'datetime',
         'docs_last_rejection_at' => 'datetime',
         'docs_request_send_failed' => 'boolean',
+        'pending_side_manual' => 'boolean',
         'escriturado_at' => 'datetime',
     ];
 
@@ -63,7 +64,9 @@ class Proposal extends Model
     protected static function booted(): void
     {
         static::saving(function (Proposal $proposal) {
-            if ($proposal->isDirty('stage')) {
+            // Manual override always wins: when the pending_side was set by hand
+            // (pending_side_manual = true) the stage-driven auto-sync is skipped.
+            if ($proposal->isDirty('stage') && !$proposal->pending_side_manual) {
                 $side = self::pendingSideForStage($proposal->stage);
                 if ($side !== null) {
                     $proposal->pending_side = $side;
