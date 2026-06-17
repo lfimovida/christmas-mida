@@ -1,1 +1,0 @@
-import{j as r}from"./app-zN4kdpqN.js";import{v as s}from"./AuthenticatedLayout-CRJeTFqI.js";import{R as t}from"./ResponsibilityCard-DaZZ_Kfh.js";function a({...o}){return r.jsx(t,{Icon:s,title:"Processos de Crédito",onClick:route("processes"),...o})}export{a as P};
