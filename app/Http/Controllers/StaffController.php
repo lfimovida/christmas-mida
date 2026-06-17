@@ -770,6 +770,49 @@ class StaffController extends Controller
             return redirect()->route('staff.edit', $user->id)->with('success', 'Carteira atualizada!');
         }
 
+        // Lightweight save from the supervisor-confirmation popup (CEO/SuperAdmin only).
+        // Only the role and supervisor change here, so we deliberately skip the full
+        // profile validation (IBAN, birth date, etc.) — otherwise agents with an
+        // incomplete profile could never have their role/supervisor updated.
+        if ($request->boolean('supervisor_confirmation') && $authUser->hasAnyRole(['CEO', 'SuperAdmin'])) {
+            $allowedRolesForChange = $this->getAllowedRolesToRegister();
+            $request->merge([
+                'supervisor' => $request->supervisor === '' ? null : $request->supervisor,
+            ]);
+            $request->validate([
+                'role' => ['required', Rule::in($allowedRolesForChange->pluck('id')->map(fn ($id) => (string) $id)->toArray())],
+                'supervisor' => ['nullable', 'string', 'exists:users,id'],
+            ]);
+
+            $newRoleName = Role::where('id', $request->role)->first()?->name;
+            if ($newRoleName) {
+                $this->applyRoleChange($user, $newRoleName);
+            }
+
+            // Record the supervision change when a supervisor is set.
+            if ($request->supervisor) {
+                $existingSupervision = Supervision::where('user_id', $user->id)
+                    ->whereNull('end_date')
+                    ->first();
+
+                if ($existingSupervision) {
+                    $existingSupervision->update(['end_date' => Carbon::now()]);
+                }
+
+                Supervision::create([
+                    'user_id' => $user->id,
+                    'supervisor_id' => $request->supervisor,
+                    'start_date' => Carbon::now(),
+                    'end_date' => null,
+                ]);
+            }
+
+            $user->supervisor_id = $request->supervisor;
+            $user->save();
+
+            return redirect()->back()->with('success', 'Cargo e supervisor atualizados com sucesso!');
+        }
+
         $allowed_roles_names = $this->getAllowedRolesToRegister();
 
         // Debug logging
