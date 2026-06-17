@@ -1,14 +1,25 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import { handleToast } from '@/Components/toast';
 import { FaCalendarAlt, FaMapMarkerAlt, FaChalkboardTeacher, FaBook, FaUserTie, FaUser } from 'react-icons/fa';
 
 export default function Index({ auth, schedules, classes, modules, trainers, trainees, isTrainer, isAcademyDirector = false }) {
     const [viewMode, setViewMode] = useState('list'); // 'list' or 'calendar'
     const [filterMonth, setFilterMonth] = useState(new Date().getMonth());
     const [filterYear, setFilterYear] = useState(new Date().getFullYear());
+
+    const { flash } = usePage().props;
+    useEffect(() => {
+        if (flash?.success) {
+            handleToast({ type: 'success', message: flash.success });
+        }
+        if (flash?.error) {
+            handleToast({ type: 'error', message: flash.error });
+        }
+    }, [flash]);
 
     const getTraineeName = (trainee) => {
         if (trainee?.user?.name) return trainee.user.name;
@@ -91,6 +102,39 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
         return grouped;
     };
 
+    // List view groups by agendamento: each schedule with its sessions (sorted),
+    // schedules ordered by their earliest session.
+    const sessionsOf = (schedule) => {
+        const list = (schedule.sessions && schedule.sessions.length > 0)
+            ? schedule.sessions
+            : [{ id: null, ordem: 0, start_time: schedule.start_time, end_time: schedule.end_time }];
+        return [...list].sort((a, b) => new Date(a.start_time || 0) - new Date(b.start_time || 0));
+    };
+
+    const scheduleGroups = (schedules || [])
+        .map((schedule) => ({ schedule, sessions: sessionsOf(schedule) }))
+        .sort((a, b) => new Date(a.sessions[0]?.start_time || 0) - new Date(b.sessions[0]?.start_time || 0));
+
+    const formatDateShort = (dateStr) => {
+        if (!dateStr) return '-';
+        return new Date(dateStr).toLocaleDateString('pt-PT', { day: '2-digit', month: '2-digit', year: 'numeric' });
+    };
+    const sessionRange = (sessions) => {
+        const first = sessions[0]?.start_time;
+        if (!first) return '';
+        const last = sessions[sessions.length - 1]?.start_time;
+        return sessions.length > 1 ? `${formatDateShort(first)} – ${formatDateShort(last)}` : formatDateShort(first);
+    };
+    const trainerNameFor = (schedule, session) =>
+        session.responsible_trainer?.user?.name || schedule.trainer?.user?.name || null;
+
+    const showRouteFor = (schedule, session) => {
+        const name = isTrainer ? 'academy.trainer.schedule.show' : 'academy.schedule.show';
+        return session?.id
+            ? route(name, { id: schedule.id, session: session.id })
+            : route(name, schedule.id);
+    };
+
     // Generate calendar days
     const generateCalendarDays = () => {
         const firstDay = new Date(filterYear, filterMonth, 1);
@@ -155,54 +199,74 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                     {viewMode === 'list' ? (
                         /* List View */
                         <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg">
-                            {schedules && schedules.length > 0 ? (
+                            {scheduleGroups.length > 0 ? (
                                 <div className="divide-y divide-gray-200">
-                                    {schedules.map((schedule) => (
-                                        <Link
-                                            key={schedule.id}
-                                            href={route(isTrainer ? 'academy.trainer.schedule.show' : 'academy.schedule.show', schedule.id)}
-                                            className="block p-4 hover:bg-gray-50 transition-colors"
-                                        >
-                                            <div className="flex flex-col sm:flex-row justify-between items-start gap-2">
-                                                <div className="flex-1">
-                                                    <div className="flex items-center gap-2 mb-1 flex-wrap">
-                                                        <h3 className={`font-semibold text-lg ${schedule.status === 'completed' ? 'text-green-700' : schedule.status === 'cancelled' ? 'text-gray-400 line-through' : 'text-gray-900'}`}>
-                                                            {schedule.title}
-                                                        </h3>
-                                                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
-                                                            schedule.schedule_type === 'aula' 
-                                                                ? 'bg-blue-100 text-blue-800' 
-                                                                : 'bg-purple-100 text-purple-800'
-                                                        }`}>
-                                                            {schedule.schedule_type === 'aula' ? 'Aula' : 'Outro'}
-                                                        </span>
-                                                        <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getStatusStyle(schedule.status)}`}>
-                                                            {getStatusLabel(schedule.status)}
-                                                        </span>
-                                                    </div>
-                                                    {schedule.description && (
-                                                        <p className="text-gray-600 text-sm mb-2 line-clamp-1">{schedule.description}</p>
-                                                    )}
-                                                    <div className="flex flex-wrap gap-4 text-sm text-gray-500">
-                                                        <span className="flex items-center gap-1">
-                                                            <FaCalendarAlt className="w-3 h-3" />
-                                                            {schedule.sessions && schedule.sessions.length > 1
-                                                                ? `${schedule.sessions.length} sessões · início ${formatDateTime(schedule.sessions[0].start_time)}`
-                                                                : formatDateTime((schedule.sessions?.[0]?.start_time) || schedule.start_time)}
-                                                        </span>
-                                                        {schedule.location && <span className="flex items-center gap-1"><FaMapMarkerAlt className="w-3 h-3" /> {schedule.location}</span>}
-                                                        {schedule.academy_class && <span className="flex items-center gap-1"><FaChalkboardTeacher className="w-3 h-3" /> {schedule.academy_class.nome}</span>}
-                                                        {schedule.module && <span className="flex items-center gap-1"><FaBook className="w-3 h-3" /> {schedule.module.nome}</span>}
-                                                        {schedule.trainer?.user && <span className="flex items-center gap-1"><FaUserTie className="w-3 h-3" /> {schedule.trainer.user.name}</span>}
-                                                        {schedule.trainee && <span className="flex items-center gap-1"><FaUser className="w-3 h-3" /> {getTraineeName(schedule.trainee)}</span>}
-                                                    </div>
-                                                </div>
-                                                <svg className="w-5 h-5 text-gray-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
-                                                </svg>
+                                    {scheduleGroups.map(({ schedule, sessions }) => {
+                                        const multi = sessions.length > 1;
+                                        return (
+                                        <div key={schedule.id} className="p-4">
+                                            {/* Agendamento header (shown once) */}
+                                            <div className="flex items-center gap-2 mb-1 flex-wrap">
+                                                <h3 className={`font-semibold text-lg ${schedule.status === 'completed' ? 'text-green-700' : schedule.status === 'cancelled' ? 'text-gray-400 line-through' : 'text-gray-900'}`}>
+                                                    {schedule.title}
+                                                </h3>
+                                                <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${
+                                                    schedule.schedule_type === 'aula' ? 'bg-blue-100 text-blue-800' : 'bg-purple-100 text-purple-800'
+                                                }`}>
+                                                    {schedule.schedule_type === 'aula' ? 'Aula' : 'Outro'}
+                                                </span>
+                                                <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${getStatusStyle(schedule.status)}`}>
+                                                    {getStatusLabel(schedule.status)}
+                                                </span>
                                             </div>
-                                        </Link>
-                                    ))}
+                                            {schedule.description && (
+                                                <p className="text-gray-600 text-sm mb-2 line-clamp-1">{schedule.description}</p>
+                                            )}
+                                            <div className="flex flex-wrap gap-x-4 gap-y-1 text-sm text-gray-500 mb-3">
+                                                <span className="flex items-center gap-1">
+                                                    <FaCalendarAlt className="w-3 h-3" />
+                                                    {multi ? `${sessions.length} sessões · ${sessionRange(sessions)}` : sessionRange(sessions)}
+                                                </span>
+                                                {schedule.location && <span className="flex items-center gap-1"><FaMapMarkerAlt className="w-3 h-3" /> {schedule.location}</span>}
+                                                {schedule.academy_class && <span className="flex items-center gap-1"><FaChalkboardTeacher className="w-3 h-3" /> {schedule.academy_class.nome}</span>}
+                                                {schedule.module && <span className="flex items-center gap-1"><FaBook className="w-3 h-3" /> {schedule.module.nome}</span>}
+                                                {schedule.trainee && <span className="flex items-center gap-1"><FaUser className="w-3 h-3" /> {getTraineeName(schedule.trainee)}</span>}
+                                            </div>
+
+                                            {/* Sessions — each clickable, opens the detail focused on that day */}
+                                            <div className="rounded-lg border border-gray-200 divide-y divide-gray-100 overflow-hidden">
+                                                {sessions.map((session, i) => {
+                                                    const trainerName = trainerNameFor(schedule, session);
+                                                    return (
+                                                        <Link
+                                                            key={session.id ?? i}
+                                                            href={showRouteFor(schedule, session)}
+                                                            className="flex items-center justify-between gap-3 px-3 py-2 hover:bg-gray-50 transition-colors"
+                                                        >
+                                                            <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-sm min-w-0">
+                                                                {multi && (
+                                                                    <span className="px-1.5 py-0.5 rounded text-xs font-medium bg-gray-100 text-gray-700 flex-shrink-0">
+                                                                        Sessão {(session.ordem ?? i) + 1}
+                                                                    </span>
+                                                                )}
+                                                                <span className="text-gray-700">
+                                                                    {formatDateTime(session.start_time)}
+                                                                    {session.end_time ? ` — ${formatTime(session.end_time)}` : ''}
+                                                                </span>
+                                                                {trainerName && (
+                                                                    <span className="flex items-center gap-1 text-gray-500"><FaUserTie className="w-3 h-3" /> {trainerName}</span>
+                                                                )}
+                                                            </div>
+                                                            <svg className="w-4 h-4 text-gray-400 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M9 5l7 7-7 7" />
+                                                            </svg>
+                                                        </Link>
+                                                    );
+                                                })}
+                                            </div>
+                                        </div>
+                                        );
+                                    })}
                                 </div>
                             ) : (
                                 <div className="p-8 text-center">
@@ -295,7 +359,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                                     return (
                                                         <Link
                                                             key={`${schedule.id}-${session.id ?? i}`}
-                                                            href={route(isTrainer ? 'academy.trainer.schedule.show' : 'academy.schedule.show', schedule.id)}
+                                                            href={showRouteFor(schedule, session)}
                                                             className={`block px-1 py-0.5 rounded text-xs truncate ${
                                                                 schedule.schedule_type === 'aula'
                                                                     ? 'bg-blue-100 text-blue-800 hover:bg-blue-200'

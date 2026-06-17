@@ -81,7 +81,7 @@ class AcademyTraineesController extends Controller
         }
 
         // Get classes where this trainer is assigned
-        $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
+        $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id')->toArray();
 
         // Get trainees enrolled in trainer's classes
         $query = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
@@ -134,7 +134,7 @@ class AcademyTraineesController extends Controller
             }
 
             // Get classes where this trainer is assigned
-            $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
+            $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id')->toArray();
 
             // Check if trainee is enrolled in any of the trainer's classes
             $trainee = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {

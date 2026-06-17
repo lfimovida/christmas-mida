@@ -8,19 +8,32 @@ import SelectInput from '@/Components/SelectInput';
 import DateInput from '@/Components/DateInput';
 import InputError from '@/Components/InputError';
 
-export default function Edit({ auth, class: classItem, trainers }) {
+export default function Edit({ auth, class: classItem, trainers, additional_trainer_ids = [], isTrainer = false }) {
+    const showRoute = (id) => route(isTrainer ? 'academy.trainer.classes.show' : 'academy.classes.show', id);
     const { data, setData, patch, processing, errors } = useForm({
         nome: classItem.nome || '',
         tipo: classItem.tipo || 'consultor',
         formador_id: classItem.formador_id || '',
-        start_date: classItem.start_date || '',
-        end_date: classItem.end_date || '',
+        additional_trainer_ids: additional_trainer_ids.map((id) => Number(id)),
+        // Dates come from the model's date cast as full ISO strings (e.g.
+        // 2026-02-10T00:00:00.000000Z); a native date input needs YYYY-MM-DD.
+        start_date: classItem.start_date ? String(classItem.start_date).slice(0, 10) : '',
+        end_date: classItem.end_date ? String(classItem.end_date).slice(0, 10) : '',
         status: classItem.status || 'scheduled',
     });
 
+    const toggleAdditionalTrainer = (id, checked) => {
+        setData(
+            'additional_trainer_ids',
+            checked
+                ? [...data.additional_trainer_ids, id]
+                : data.additional_trainer_ids.filter((x) => x !== id)
+        );
+    };
+
     const handleSubmit = (e) => {
         e.preventDefault();
-        patch(route('academy.classes.update', classItem.id));
+        patch(route(isTrainer ? 'academy.trainer.classes.update' : 'academy.classes.update', classItem.id));
     };
 
     return (
@@ -29,7 +42,7 @@ export default function Edit({ auth, class: classItem, trainers }) {
             header={
                 <div className="flex justify-between items-center">
                     <h2 className="font-semibold text-xl text-gray-800 leading-tight">Editar Turma</h2>
-                    <Link href={route('academy.classes.show', classItem.id)}>
+                    <Link href={showRoute(classItem.id)}>
                         <SecondaryButton>Voltar</SecondaryButton>
                     </Link>
                 </div>
@@ -69,6 +82,7 @@ export default function Edit({ auth, class: classItem, trainers }) {
                                 <InputError message={errors.tipo} />
                             </div>
 
+                            {!isTrainer && (
                             <div>
                                 <label className="block text-sm font-medium text-gray-700 mb-2">
                                     Formador
@@ -81,11 +95,46 @@ export default function Edit({ auth, class: classItem, trainers }) {
                                     {trainers?.map((trainer) => (
                                         <option key={trainer.id} value={trainer.id}>
                                             {trainer.user?.name}
+                                            {trainer.role_label ? ` (${trainer.role_label})` : ''}
                                         </option>
                                     ))}
                                 </SelectInput>
                                 <InputError message={errors.formador_id} />
                             </div>
+                            )}
+
+                            {!isTrainer && data.formador_id && (
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        Formadores adicionais
+                                    </label>
+                                    <div className="space-y-2 max-h-48 overflow-y-auto rounded border border-gray-200 p-3">
+                                        {trainers
+                                            ?.filter((t) => String(t.id) !== String(data.formador_id))
+                                            .map((t) => (
+                                                <label key={t.id} className="flex items-center gap-2 text-sm text-gray-700">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="rounded border-gray-300 text-primary focus:ring-primary"
+                                                        checked={data.additional_trainer_ids.includes(t.id)}
+                                                        onChange={(e) => toggleAdditionalTrainer(t.id, e.target.checked)}
+                                                    />
+                                                    <span>
+                                                        {t.user?.name}
+                                                        {t.role_label ? ` (${t.role_label})` : ''}
+                                                    </span>
+                                                </label>
+                                            ))}
+                                        {trainers?.filter((t) => String(t.id) !== String(data.formador_id)).length === 0 && (
+                                            <p className="text-sm text-gray-400">Sem outros formadores disponíveis.</p>
+                                        )}
+                                    </div>
+                                    <p className="mt-1 text-xs text-gray-500">
+                                        Formadores que também lecionam esta turma, além do formador principal.
+                                    </p>
+                                    <InputError message={errors.additional_trainer_ids} />
+                                </div>
+                            )}
 
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
@@ -129,7 +178,7 @@ export default function Edit({ auth, class: classItem, trainers }) {
                             </div>
 
                             <div className="flex justify-end gap-4">
-                                <Link href={route('academy.classes.show', classItem.id)}>
+                                <Link href={showRoute(classItem.id)}>
                                     <SecondaryButton>Cancelar</SecondaryButton>
                                 </Link>
                                 <PrimaryButton type="submit" disabled={processing}>

@@ -655,13 +655,13 @@ class AcademyQuizzesController extends Controller
 
         // Filter classes and trainees based on user role
         if ($trainer && !$isAcademyDirector) {
-            // Trainers only see their own classes
-            $classes = AcademyClass::where('formador_id', $trainer->id)
+            // Trainers only see their own classes (main or additional)
+            $classes = AcademyClass::forTrainer($trainer->id)
                 ->where('status', '!=', 'cancelled')
                 ->get();
 
             // Trainers only see trainees enrolled in their classes
-            $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
+            $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id')->toArray();
             $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
                 $q->whereIn('class_id', $trainerClassIds);
             })->with(['user', 'candidate'])->get();

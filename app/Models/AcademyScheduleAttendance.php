@@ -11,6 +11,7 @@ class AcademyScheduleAttendance extends Model
 
     protected $fillable = [
         'schedule_id',
+        'session_id',
         'trainee_id',
         'status',
     ];
@@ -18,6 +19,11 @@ class AcademyScheduleAttendance extends Model
     public function schedule()
     {
         return $this->belongsTo(AcademySchedule::class, 'schedule_id');
+    }
+
+    public function session()
+    {
+        return $this->belongsTo(AcademyScheduleSession::class, 'session_id');
     }
 
     public function trainee()

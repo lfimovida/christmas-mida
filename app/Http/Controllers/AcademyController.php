@@ -122,21 +122,17 @@ class AcademyController extends Controller
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
-        // Get classes where this trainer is assigned OR global classes (formador_id is null)
-        $trainerClassIds = AcademyClass::where(function ($query) use ($trainer) {
-            $query->where('formador_id', $trainer->id)
-                  ->orWhereNull('formador_id'); // Global classes
-        })->pluck('id')->toArray();
+        // Get classes where this trainer is assigned (main or additional) OR global classes
+        $trainerClassIds = AcademyClass::forTrainer($trainer->id, includeGlobal: true)
+            ->pluck('id')->toArray();
 
         // Get all class IDs (trainer's + global) for trainee count
         $allClassIds = $trainerClassIds;
 
         $stats = [
             'my_classes_count' => count($trainerClassIds),
-            'my_classes_active' => AcademyClass::where(function ($query) use ($trainer) {
-                $query->where('formador_id', $trainer->id)
-                      ->orWhereNull('formador_id'); // Global classes
-            })->where('status', 'in_progress')->count(),
+            'my_classes_active' => AcademyClass::forTrainer($trainer->id, includeGlobal: true)
+                ->where('status', 'in_progress')->count(),
             'my_trainees_count' => \App\Models\AcademyClassEnrollment::whereIn('class_id', $allClassIds)->distinct('trainee_id')->count('trainee_id'),
             'my_quizzes_count' => \App\Models\AcademyQuiz::where(function ($query) use ($trainer) {
                 $query->where('formador_id', $trainer->id)
@@ -144,11 +140,8 @@ class AcademyController extends Controller
             })->count(),
         ];
 
-        // Get trainer's active classes AND global classes
-        $myClasses = AcademyClass::where(function ($query) use ($trainer) {
-            $query->where('formador_id', $trainer->id)
-                  ->orWhereNull('formador_id'); // Global classes
-        })
+        // Get trainer's active classes (main or additional) AND global classes
+        $myClasses = AcademyClass::forTrainer($trainer->id, includeGlobal: true)
             ->whereIn('status', ['scheduled', 'in_progress'])
             ->with(['trainer.user'])
             ->withCount('enrollments')

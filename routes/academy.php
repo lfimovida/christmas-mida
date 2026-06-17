@@ -148,6 +148,8 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])->pref
     Route::get('/turmas', [AcademyClassesController::class, 'trainerIndex'])->name('academy.trainer.classes.index');
     Route::get('/turmas/criar', [AcademyClassesController::class, 'trainerCreate'])->name('academy.trainer.classes.create');
     Route::post('/turmas', [AcademyClassesController::class, 'trainerStore'])->name('academy.trainer.classes.store');
+    Route::get('/turmas/{id}/editar', [AcademyClassesController::class, 'edit'])->name('academy.trainer.classes.edit');
+    Route::patch('/turmas/{id}', [AcademyClassesController::class, 'update'])->name('academy.trainer.classes.update');
     Route::post('/turmas/{id}/inscrever', [AcademyClassesController::class, 'trainerEnroll'])->name('academy.trainer.classes.enroll');
     Route::delete('/turmas/{id}/desinscrever/{enrollmentId}', [AcademyClassesController::class, 'trainerUnenroll'])->name('academy.trainer.classes.unenroll');
     // Generic {id} route must come after all specific routes
@@ -190,6 +192,7 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])->pref
     Route::patch('/calendario/{id}/estado', [AcademyScheduleController::class, 'updateStatus'])->name('academy.trainer.schedule.update-status');
     Route::post('/calendario/{id}/concluir', [AcademyScheduleController::class, 'markAsComplete'])->name('academy.trainer.schedule.complete');
     Route::post('/calendario/{id}/presencas', [AcademyScheduleController::class, 'recordAttendance'])->name('academy.trainer.schedule.attendance');
+    Route::delete('/calendario/{id}', [AcademyScheduleController::class, 'destroy'])->name('academy.trainer.schedule.destroy');
     // Generic {id} route must come after all specific routes
     Route::get('/calendario/{id}', [AcademyScheduleController::class, 'show'])->name('academy.trainer.schedule.show');
     

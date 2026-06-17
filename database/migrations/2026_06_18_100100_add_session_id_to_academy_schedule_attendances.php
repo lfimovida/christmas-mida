@@ -1,0 +1,54 @@
+<?php
+
+use Illuminate\Database\Migrations\Migration;
+use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
+
+return new class extends Migration
+{
+    /**
+     * Attendance is now recorded per session (per day). Add session_id and move
+     * the uniqueness constraint from (schedule, trainee) to (session, trainee).
+     * schedule_id is kept (denormalized) so the per-class attendance rollup that
+     * filters via the schedule relation keeps working.
+     */
+    public function up(): void
+    {
+        Schema::table('academy_schedule_attendances', function (Blueprint $table) {
+            $table->foreignId('session_id')
+                ->nullable()
+                ->after('schedule_id')
+                ->constrained('academy_schedule_sessions')
+                ->cascadeOnDelete();
+        });
+
+        // Backfill: attach each existing attendance row to its schedule's first session.
+        DB::statement('
+            UPDATE academy_schedule_attendances att
+            JOIN (
+                SELECT schedule_id, MIN(ordem) AS min_ordem
+                FROM academy_schedule_sessions
+                GROUP BY schedule_id
+            ) f ON f.schedule_id = att.schedule_id
+            JOIN academy_schedule_sessions s
+                ON s.schedule_id = att.schedule_id AND s.ordem = f.min_ordem
+            SET att.session_id = s.id
+        ');
+
+        Schema::table('academy_schedule_attendances', function (Blueprint $table) {
+            $table->dropUnique(['schedule_id', 'trainee_id']);
+            $table->unique(['session_id', 'trainee_id']);
+        });
+    }
+
+    public function down(): void
+    {
+        Schema::table('academy_schedule_attendances', function (Blueprint $table) {
+            $table->dropUnique(['session_id', 'trainee_id']);
+            $table->unique(['schedule_id', 'trainee_id']);
+            $table->dropForeign(['session_id']);
+            $table->dropColumn('session_id');
+        });
+    }
+};

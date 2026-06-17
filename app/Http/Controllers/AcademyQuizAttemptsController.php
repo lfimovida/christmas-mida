@@ -259,7 +259,7 @@ class AcademyQuizAttemptsController extends Controller
             }
 
             // Verify this trainer is affiliated with the trainee's class
-            $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id');
+            $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id');
             $isAffiliated = AcademyClassEnrollment::where('trainee_id', $attempt->trainee_id)
                 ->whereIn('class_id', $trainerClassIds)
                 ->exists();
