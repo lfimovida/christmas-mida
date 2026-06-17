@@ -46,9 +46,9 @@ class CommissionReceiptController extends Controller
             'ids_match' => (int)$commission->user_id === (int)$user->id,
         ]);
 
-        // Financial role can access all commissions
-        if ($user->hasRole('FinancialDirector')) {
-            Log::info('canAccessCommission: FinancialDirector access granted');
+        // Financial role and CEO can access all commissions
+        if ($user->hasAnyRole(['FinancialDirector', 'CEO'])) {
+            Log::info('canAccessCommission: FinancialDirector/CEO access granted');
             return true;
         }
 
@@ -141,8 +141,8 @@ class CommissionReceiptController extends Controller
             abort(403, 'Unauthorized access to this commission');
         }
 
-        // Only consultant can upload their own, financial can upload any
-        if (!$user->hasRole('FinancialDirector') && (int)$commission->user_id !== (int)$user->id) {
+        // Only consultant can upload their own; financial and CEO can upload any
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO']) && (int)$commission->user_id !== (int)$user->id) {
             abort(403, 'You can only upload receipts for your own commissions');
         }
 
@@ -374,7 +374,7 @@ class CommissionReceiptController extends Controller
 
         // Only financial role can mark as paid
         $user = Auth::guard('web')->user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can mark commissions as paid');
         }
 
@@ -444,7 +444,7 @@ class CommissionReceiptController extends Controller
 
         // Only financial role can mark as unpaid
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can mark commissions as unpaid');
         }
 
@@ -504,7 +504,7 @@ class CommissionReceiptController extends Controller
     {
         // Only financial role can bulk mark as paid
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can bulk mark commissions as paid');
         }
 
@@ -587,7 +587,7 @@ class CommissionReceiptController extends Controller
     {
         // Only financial role can export receipts
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can export receipts');
         }
 

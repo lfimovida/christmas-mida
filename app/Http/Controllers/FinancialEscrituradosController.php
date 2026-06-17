@@ -25,7 +25,7 @@ class FinancialEscrituradosController extends Controller
         $user = Auth::user();
         
         // Only FinancialDirector can access
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only Financial Director can access this page');
         }
 
@@ -79,7 +79,7 @@ class FinancialEscrituradosController extends Controller
         $user = Auth::user();
         
         // Only FinancialDirector can access
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only Financial Director can perform this action');
         }
 

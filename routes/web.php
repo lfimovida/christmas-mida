@@ -373,8 +373,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/{user}/opening-balances', [CancellationDebtController::class, 'updateOpeningBalances'])->name('cancellation-debt.opening-balances');
     });
 
-    // Financial Escriturados Routes (Financial only)
-    Route::middleware(['role:FinancialDirector'])->group(function () {
+    // Financial Escriturados Routes (Financial and CEO)
+    Route::middleware(['role:CEO|FinancialDirector'])->group(function () {
         Route::get('/financeira/escriturados', [\App\Http\Controllers\FinancialEscrituradosController::class, 'index'])->name('financial.escriturados');
         Route::post('/financeira/escriturados/bulk-update', [\App\Http\Controllers\FinancialEscrituradosController::class, 'bulkUpdateToFundingDeeded'])->name('financial.escriturados.bulk-update');
     });
@@ -397,8 +397,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/export-receipts', [\App\Http\Controllers\CommissionReceiptController::class, 'exportReceipts']);
     });
 
-    // Salary Payment Routes (Financial only)
-    Route::middleware(['role:FinancialDirector'])->prefix('api/salaries')->group(function () {
+    // Salary Payment Routes (Financial and CEO)
+    Route::middleware(['role:CEO|FinancialDirector'])->prefix('api/salaries')->group(function () {
         Route::get('/', [\App\Http\Controllers\SalaryPaymentController::class, 'index']);
         Route::post('/', [\App\Http\Controllers\SalaryPaymentController::class, 'store']);
         Route::post('/{salary}/receipt', [\App\Http\Controllers\SalaryPaymentController::class, 'uploadReceipt']);
