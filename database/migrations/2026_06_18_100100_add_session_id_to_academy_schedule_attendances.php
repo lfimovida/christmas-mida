@@ -15,6 +15,12 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Idempotent: if a previous (re-timestamped) deploy already added session_id
+        // it also performed the backfill and unique-constraint swap below, so skip.
+        if (Schema::hasColumn('academy_schedule_attendances', 'session_id')) {
+            return;
+        }
+
         Schema::table('academy_schedule_attendances', function (Blueprint $table) {
             $table->foreignId('session_id')
                 ->nullable()

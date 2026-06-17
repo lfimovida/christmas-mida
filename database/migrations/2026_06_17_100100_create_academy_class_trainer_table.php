@@ -12,6 +12,11 @@ return new class extends Migration
      */
     public function up(): void
     {
+        // Guarded so a re-run after a previous (re-timestamped) deploy is a no-op.
+        if (Schema::hasTable('academy_class_trainer')) {
+            return;
+        }
+
         Schema::create('academy_class_trainer', function (Blueprint $table) {
             $table->id();
             $table->foreignId('class_id')->constrained('academy_classes')->cascadeOnDelete();

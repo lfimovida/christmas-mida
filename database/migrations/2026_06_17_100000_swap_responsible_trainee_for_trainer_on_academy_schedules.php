@@ -19,11 +19,15 @@ return new class extends Migration
             }
 
             // Trainer (formador) designated as responsible for that day.
-            $table->foreignId('responsible_trainer_id')
-                ->nullable()
-                ->after('formador_id')
-                ->constrained('academy_trainers')
-                ->nullOnDelete();
+            // Guarded so the migration can be safely re-run when the column was
+            // already added by a previous (re-timestamped) deploy.
+            if (!Schema::hasColumn('academy_schedules', 'responsible_trainer_id')) {
+                $table->foreignId('responsible_trainer_id')
+                    ->nullable()
+                    ->after('formador_id')
+                    ->constrained('academy_trainers')
+                    ->nullOnDelete();
+            }
         });
     }
 
