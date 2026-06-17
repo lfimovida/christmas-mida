@@ -1,14 +1,43 @@
 import React, { useEffect, useRef, useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router } from '@inertiajs/react';
+import { Head, Link, router, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import Modal from '@/Components/Modal';
+import { handleToast } from '@/Components/toast';
 
 export default function Index({ auth, modules, isAcademyDirector = false, filters }) {
+    const { flash } = usePage().props;
     const [tipo, setTipo] = useState(filters?.tipo || '');
+    const [viewingModule, setViewingModule] = useState(null);
     const [estado, setEstado] = useState(filters?.estado || 'ativos');
     const isFirstRender = useRef(true);
+
+    // Flash messages from create/edit/archive (controller redirects here).
+    useEffect(() => {
+        if (flash?.success) {
+            handleToast({ message: flash.success, type: 'success' });
+        }
+        if (flash?.error) {
+            handleToast({ message: flash.error, type: 'error' });
+        }
+    }, [flash]);
+
+    const VideoCount = ({ module }) => {
+        const count = module.videos?.length || 0;
+        if (count === 0) {
+            return <span className="text-gray-500">0</span>;
+        }
+        return (
+            <button
+                type="button"
+                onClick={() => setViewingModule(module)}
+                className="font-medium text-primary hover:underline"
+            >
+                {count} {count === 1 ? 'vídeo' : 'vídeos'}
+            </button>
+        );
+    };
 
     useEffect(() => {
         if (isFirstRender.current) {
@@ -129,6 +158,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                                 module.tipo === 'diretor_distrito' ? 'Diretor Distrito' : module.tipo
                                             }</p>
                                             <p><span className="font-medium">Descrição:</span> {module.descricao || '-'}</p>
+                                            <p><span className="font-medium">Vídeos:</span> <VideoCount module={module} /></p>
                                             <p><span className="font-medium">Ordem:</span> {module.ordem}</p>
                                         </div>
                                         {isAcademyDirector && (
@@ -157,6 +187,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Nome</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Tipo</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Descrição</th>
+                                                <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Vídeos</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Ordem</th>
                                                 <th className="px-4 lg:px-6 py-3 text-left text-xs font-medium text-gray-500 uppercase">Estado</th>
                                                 {isAcademyDirector && (
@@ -174,6 +205,7 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                                                          module.tipo === 'diretor_distrito' ? 'Diretor Distrito' : module.tipo}
                                                     </td>
                                                     <td className="px-4 lg:px-6 py-4 max-w-xs truncate">{module.descricao || '-'}</td>
+                                                    <td className="px-4 lg:px-6 py-4 whitespace-nowrap"><VideoCount module={module} /></td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">{module.ordem}</td>
                                                     <td className="px-4 lg:px-6 py-4 whitespace-nowrap">
                                                         {module.is_active ? (
@@ -234,6 +266,55 @@ export default function Index({ auth, modules, isAcademyDirector = false, filter
                     )}
                 </Modal>
             </div>
+
+            {/* Video viewer modal */}
+            {viewingModule && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4"
+                    onClick={() => setViewingModule(null)}
+                >
+                    <div
+                        className="bg-white rounded-lg shadow-xl w-full max-w-3xl max-h-[90vh] overflow-y-auto"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between border-b border-gray-200 p-4">
+                            <h3 className="font-semibold text-lg text-gray-800">
+                                Vídeos — {viewingModule.nome}
+                            </h3>
+                            <button
+                                type="button"
+                                onClick={() => setViewingModule(null)}
+                                className="text-gray-400 hover:text-gray-600 text-2xl leading-none"
+                                aria-label="Fechar"
+                            >
+                                &times;
+                            </button>
+                        </div>
+                        <div className="p-4 space-y-6">
+                            {(viewingModule.videos || []).map((video, index) => (
+                                <div key={video.id ?? index}>
+                                    <p className="text-sm font-medium text-gray-700 mb-2">
+                                        {video.titulo || video.original_name || `Vídeo ${index + 1}`}
+                                    </p>
+                                    {video.url && (
+                                        <video
+                                            controls
+                                            preload="metadata"
+                                            src={video.url}
+                                            className="w-full max-h-[60vh] rounded-md border border-gray-200 bg-black"
+                                        >
+                                            O seu navegador não suporta a reprodução de vídeo.{' '}
+                                            <a href={video.url} target="_blank" rel="noreferrer" className="text-primary underline">
+                                                Abrir vídeo
+                                            </a>
+                                        </video>
+                                    )}
+                                </div>
+                            ))}
+                        </div>
+                    </div>
+                </div>
+            )}
         </AuthenticatedLayout>
     );
 }

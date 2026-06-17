@@ -213,6 +213,12 @@ Route::middleware(['auth', 'role:Trainer|AcademyDirector|CEO|SuperAdmin'])
     ->get('/academia/formador/tentativas/{attemptId}', [AcademyQuizAttemptsController::class, 'show'])
     ->name('academy.trainer.quiz-attempts.show');
 
+// Module video streaming (Range-enabled) — available to every academy role that can view modules
+Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator|Trainer|Trainee'])
+    ->get('/academia/modulos/videos/{id}', [AcademyModulesController::class, 'streamVideo'])
+    ->where('id', '[0-9]+')
+    ->name('academy.modules.videos.stream');
+
 // Trainee routes (Trainee role)
 Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function () {
     Route::get('/meu-calendario', [AcademyScheduleController::class, 'traineeSchedule'])->name('academy.trainee.schedule');

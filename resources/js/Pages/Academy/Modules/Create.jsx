@@ -1,6 +1,6 @@
 import React from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, useForm } from '@inertiajs/react';
+import { Head, Link, useForm, router } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
 import TextInput from '@/Components/TextInput';
@@ -8,17 +8,48 @@ import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 
 export default function Create({ auth }) {
-    const { data, setData, post, processing, errors } = useForm({
+    const { data, setData, processing, errors, progress } = useForm({
         nome: '',
         tipo: 'consultor',
         descricao: '',
         ordem: 0,
         is_active: true,
+        videos: [],
     });
+
+    const addVideo = () => setData('videos', [...data.videos, { titulo: '', file: null }]);
+
+    const updateVideo = (index, field, value) => {
+        const videos = data.videos.map((video, i) =>
+            i === index ? { ...video, [field]: value } : video
+        );
+        setData('videos', videos);
+    };
+
+    const removeVideo = (index) => {
+        setData('videos', data.videos.filter((_, i) => i !== index));
+    };
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        post(route('academy.modules.store'));
+
+        const formData = new FormData();
+        formData.append('nome', data.nome || '');
+        formData.append('tipo', data.tipo || '');
+        formData.append('descricao', data.descricao || '');
+        formData.append('ordem', data.ordem ?? 0);
+        formData.append('is_active', data.is_active ? '1' : '0');
+
+        data.videos.forEach((video, index) => {
+            formData.append(`videos[${index}][titulo]`, video.titulo || '');
+            if (video.file) {
+                formData.append(`videos[${index}][file]`, video.file);
+            }
+        });
+
+        router.post(route('academy.modules.store'), formData, {
+            forceFormData: true,
+        });
     };
 
     return (
@@ -102,6 +133,79 @@ export default function Create({ auth }) {
                                 <label htmlFor="is_active" className="ml-2 text-sm text-gray-700">
                                     Ativo (desmarcado = arquivado)
                                 </label>
+                            </div>
+
+                            {/* Vídeos */}
+                            <div className="border-t border-gray-200 pt-6">
+                                <div className="flex items-center justify-between mb-3">
+                                    <InputLabel value="Vídeos" />
+                                    <button
+                                        type="button"
+                                        onClick={addVideo}
+                                        className="text-sm font-medium text-primary hover:underline"
+                                    >
+                                        + Adicionar vídeo
+                                    </button>
+                                </div>
+
+                                {data.videos.length === 0 ? (
+                                    <p className="text-sm text-gray-500">Nenhum vídeo adicionado.</p>
+                                ) : (
+                                    <div className="space-y-4">
+                                        {data.videos.map((video, index) => (
+                                            <div key={index} className="rounded-md border border-gray-200 p-4">
+                                                <div className="flex items-center justify-between mb-2">
+                                                    <span className="text-sm font-medium text-gray-700">Vídeo {index + 1}</span>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => removeVideo(index)}
+                                                        className="text-sm font-medium text-red-600 hover:underline"
+                                                    >
+                                                        Remover
+                                                    </button>
+                                                </div>
+                                                <div className="space-y-3">
+                                                    <div>
+                                                        <InputLabel htmlFor={`video_titulo_${index}`} value="Título" />
+                                                        <TextInput
+                                                            id={`video_titulo_${index}`}
+                                                            value={video.titulo}
+                                                            onChange={(e) => updateVideo(index, 'titulo', e.target.value)}
+                                                            className="mt-1 block w-full"
+                                                            placeholder="Ex: Introdução ao módulo"
+                                                        />
+                                                        <InputError message={errors[`videos.${index}.titulo`]} className="mt-2" />
+                                                    </div>
+                                                    <div>
+                                                        <InputLabel htmlFor={`video_file_${index}`} value="Ficheiro de vídeo *" />
+                                                        <input
+                                                            id={`video_file_${index}`}
+                                                            type="file"
+                                                            accept="video/*"
+                                                            onChange={(e) => updateVideo(index, 'file', e.target.files[0] || null)}
+                                                            className="mt-1 block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-medium file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200"
+                                                        />
+                                                        {video.file && (
+                                                            <p className="mt-1 text-xs text-gray-500">
+                                                                {video.file.name} — {(video.file.size / 1024 / 1024).toFixed(1)} MB
+                                                            </p>
+                                                        )}
+                                                        <InputError message={errors[`videos.${index}.file`]} className="mt-2" />
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+
+                                {progress && (
+                                    <div className="mt-4 bg-gray-200 rounded-full h-2">
+                                        <div
+                                            className="bg-primary h-2 rounded-full transition-all"
+                                            style={{ width: `${progress.percentage}%` }}
+                                        />
+                                    </div>
+                                )}
                             </div>
 
                             <div className="flex flex-col sm:flex-row justify-end gap-2 sm:gap-4 pt-4">
