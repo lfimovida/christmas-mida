@@ -199,7 +199,16 @@ Route::middleware('auth')->group(function () {
     Route::group([
         'prefix' => 'painel',
         'middleware' => [function ($request, $next) {
-            if (! filter_var(env('DASHBOARDS_AVAILABLE', true), FILTER_VALIDATE_BOOLEAN)) {
+            // Top-level roles always have the dashboards available, even when the
+            // "coming soon" gate (DASHBOARDS_AVAILABLE) is off for everyone else.
+            $topRoles = ['CEO', 'CreditManager', 'FinancialDirector'];
+            $user = $request->user();
+            $isTopUser = $user && $user->getRoleNames()
+                ->map(fn ($r) => str_replace(' ', '', $r))
+                ->intersect($topRoles)
+                ->isNotEmpty();
+
+            if (! $isTopUser && ! filter_var(env('DASHBOARDS_AVAILABLE', true), FILTER_VALIDATE_BOOLEAN)) {
                 return redirect()->route('coming-soon', ['feature' => 'Dashboard']);
             }
             return $next($request);

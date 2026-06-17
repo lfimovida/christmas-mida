@@ -11,6 +11,8 @@ import ContractsDashboard from "@/Components/Dashboard/Contracts";
 import ChargesPanel from "@/Components/Dashboard/ChargesPanel";
 import MarketingDashboard from "@/Components/Dashboard/MarketingDashboard";
 import WalletsDashboard from "@/Components/Dashboard/WalletsDashboard";
+import CreditPanel from "@/Components/Dashboard/CreditPanel";
+import ProductionDashboard from "@/Components/Dashboard/ProductionDashboard";
 
 export default function CEODashboard({ role, reference, resultados }) {
     return (
@@ -30,6 +32,8 @@ export default function CEODashboard({ role, reference, resultados }) {
                     <NavButton label="DE's" path="dashboard.des" active={reference === 'des'} />
                     <NavButton label="DDJ's" path="dashboard.ddjs" active={reference === 'ddjs'} />
                     <NavButton label="Carteiras" path="dashboard.wallets" params={{ mode: 'god' }} active={reference === 'wallets'} />
+                    <NavButton label="Crédito" path="dashboard.credit" active={reference === 'credit'} />
+                    <NavButton label="Produção" path="dashboard.production" active={reference === 'production'} />
                 </div>
             </div>
 
@@ -46,6 +50,8 @@ export default function CEODashboard({ role, reference, resultados }) {
             {reference === "des" && <TeamDashboard resultados={resultados} />}
             {reference === "ddjs" && <TeamDashboard resultados={resultados} />}
             {reference === "wallets" && <WalletsDashboard resultados={resultados} />}
+            {reference === "credit" && <CreditPanel resultados={resultados} />}
+            {reference === "production" && <ProductionDashboard resultados={resultados} />}
         </>
     );
 }
