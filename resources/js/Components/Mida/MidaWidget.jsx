@@ -1,10 +1,11 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
-import { FaRobot } from "react-icons/fa";
+import { FaRobot, FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
+import { useMidaVoice } from "./useMidaVoice";
 
 // Mida lives behind "god mode": it only appears when the URL carries
 // ?mode=god (mirrors TheCalendar's god-mode gate). This keeps the agent hidden
@@ -27,6 +28,9 @@ export default function MidaWidget({ enabled = false }) {
     const [messages, setMessages] = useState([]);
     const [input, setInput] = useState("");
     const [loading, setLoading] = useState(false);
+    // When on, Mida reads each reply aloud (Tier-1 browser TTS).
+    const [speakReplies, setSpeakReplies] = useState(false);
+    const speakRepliesRef = useRef(false);
     const scrollRef = useRef(null);
 
     useEffect(() => {
@@ -57,8 +61,10 @@ export default function MidaWidget({ enabled = false }) {
         return id;
     }, [conversationId]);
 
-    const send = useCallback(async () => {
-        const text = input.trim();
+    // `dictated` lets voice input bypass the `input` state (which would be stale
+    // in this closure); typed sends call send() with no argument.
+    const send = useCallback(async (dictated) => {
+        const text = (typeof dictated === "string" ? dictated : input).trim();
         if (!text || loading) return;
 
         setInput("");
@@ -85,9 +91,38 @@ export default function MidaWidget({ enabled = false }) {
         }
     }, [input, loading, ensureConversation]);
 
+    // Voice (Tier 1, browser-native). Dictation feeds straight into send();
+    // controls below are only rendered where the browser supports each API.
+    const { sttSupported, ttsSupported, listening, toggleListening, stopListening, speak, cancelSpeech } =
+        useMidaVoice({ onTranscript: (text) => send(text) });
+
+    // Speak each new assistant reply aloud while the toggle is on (skip our own
+    // ⚠️ error bubbles). Read from a ref so toggling doesn't re-fire on old messages.
+    useEffect(() => {
+        speakRepliesRef.current = speakReplies;
+        if (!speakReplies) cancelSpeech();
+    }, [speakReplies, cancelSpeech]);
+
+    useEffect(() => {
+        if (!speakRepliesRef.current) return;
+        const last = messages[messages.length - 1];
+        if (last?.role === "assistant" && !String(last.content).startsWith("⚠️")) {
+            speak(last.content);
+        }
+    }, [messages, speak]);
+
+    // Leaving the conversation shouldn't leave the mic hot or a reply talking.
+    useEffect(() => {
+        if (!open) {
+            stopListening();
+            cancelSpeech();
+        }
+    }, [open, stopListening, cancelSpeech]);
+
     const newConversation = () => {
         setConversationId(null);
         setMessages([]);
+        cancelSpeech();
     };
 
     const onKeyDown = (e) => {
@@ -118,8 +153,30 @@ export default function MidaWidget({ enabled = false }) {
                     className="w-full sm:max-w-md p-0 flex flex-col gap-0"
                 >
                     <SheetHeader className="px-4 py-3 border-b bg-neutral-900 text-left">
-                        <SheetTitle className="text-white flex items-center gap-2">
-                            <FaRobot className="h-5 w-5 text-accent" /> Mida
+                        <SheetTitle className="text-white flex items-center justify-between gap-2">
+                            <span className="flex items-center gap-2">
+                                <FaRobot className="h-5 w-5 text-accent" /> Mida
+                            </span>
+                            {ttsSupported && (
+                                <button
+                                    type="button"
+                                    onClick={() => setSpeakReplies((v) => !v)}
+                                    aria-pressed={speakReplies}
+                                    aria-label={speakReplies ? "Desativar leitura em voz alta" : "Ler respostas em voz alta"}
+                                    title={speakReplies ? "Leitura em voz alta ativada" : "Ler respostas em voz alta"}
+                                    className={`flex items-center justify-center h-8 w-8 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
+                                        speakReplies
+                                            ? "bg-accent text-neutral-900"
+                                            : "text-neutral-300 hover:text-white hover:bg-neutral-800"
+                                    }`}
+                                >
+                                    {speakReplies ? (
+                                        <FaVolumeUp className="h-4 w-4" />
+                                    ) : (
+                                        <FaVolumeMute className="h-4 w-4" />
+                                    )}
+                                </button>
+                            )}
                         </SheetTitle>
                         <button
                             type="button"
@@ -167,6 +224,27 @@ export default function MidaWidget({ enabled = false }) {
                         }}
                         className="border-t p-3 flex items-end gap-2 bg-white"
                     >
+                        {sttSupported && (
+                            <button
+                                type="button"
+                                onClick={toggleListening}
+                                disabled={loading}
+                                aria-pressed={listening}
+                                aria-label={listening ? "Parar de ditar" : "Ditar mensagem"}
+                                title={listening ? "A ouvir… clique para parar" : "Ditar mensagem"}
+                                className={`flex items-center justify-center h-10 w-10 rounded-lg transition-colors disabled:opacity-40 ${
+                                    listening
+                                        ? "bg-red-600 text-white animate-pulse"
+                                        : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
+                                }`}
+                            >
+                                {listening ? (
+                                    <FaMicrophoneSlash className="h-4 w-4" />
+                                ) : (
+                                    <FaMicrophone className="h-4 w-4" />
+                                )}
+                            </button>
+                        )}
                         <textarea
                             value={input}
                             onChange={(e) => setInput(e.target.value)}
