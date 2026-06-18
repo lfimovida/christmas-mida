@@ -24,6 +24,7 @@ use App\Imports\OverduePaymentsImport;
 use App\Imports\InCollectionPaymentsImport;
 use App\Imports\CancellationProcessImport;
 use App\Imports\CancelledReceiptsImport;
+use App\Imports\RealVidaPdfImport;
 
 
 
@@ -40,7 +41,9 @@ class CommissionController extends Controller
     }
 
     public function generateCommissions() {
-        return Inertia::render('Commissions/Generate');
+        return Inertia::render('Commissions/Generate', [
+            'publishedMonths' => GeneralSetting::getPublishedCommissionMonths(),
+        ]);
     }
 
     public function generateCommissionsPost(Request $request) {
@@ -54,7 +57,7 @@ class CommissionController extends Controller
             'in_collection_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
             'cancellation_process_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
             'cancelled_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
-            
+            'extract_pdf_file'   => 'nullable|mimes:pdf|max:16384',
             'month' => 'required|integer|min:1|max:12',
             'year' => 'required|integer|min:2020|max:2030'
         ]);
@@ -66,14 +69,79 @@ class CommissionController extends Controller
         $month = $request->input('month');
         $year  = $request->input('year');
 
-        // Process Real Vida Seguros files
-        $realVidaFiles = [
-            'paid_receipts_file'       => new PaidReceiptsImport(),
-            'overdue_file'             => new OverduePaymentsImport(),
-            'in_collection_file'       => new InCollectionPaymentsImport(),
-            'cancellation_process_file'=> new CancellationProcessImport(),
-            'cancelled_receipts_file'  => new CancelledReceiptsImport(),
-        ];
+        // Refuse to overwrite a published month. The unpublish toggle is the
+        // explicit escape hatch ("Comissões geradas" → Despublicar). Mirrors
+        // the "paid" lock on excludeCommissionPolicy / addAdjustment.
+        if (GeneralSetting::isCommissionMonthPublished((int) $year, (int) $month)) {
+            Log::warning("Refused to regenerate published commissions", ['year' => $year, 'month' => $month, 'user_id' => Auth::id()]);
+            return response()->json([
+                'success' => false,
+                'error'   => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro em "Comissões geradas".',
+                'message' => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro em "Comissões geradas".',
+            ], 422);
+        }
+
+        // Commission source policy:
+        //   'xls'    -> ignore PDF, run the 5 xls importers (legacy).
+        //   'pdf'    -> run PDF (if uploaded); ignore paid/cancelled xls; xls
+        //               status-tracking files (overdue / in_collection /
+        //               pending_cancellation) still run.
+        //   'hybrid' -> PDF if uploaded, else fall back to xls. Safe rollout default.
+        $commissionSource = GeneralSetting::getCommissionSource();
+        $hasPdf  = $request->hasFile('extract_pdf_file');
+        $usePdf  = $hasPdf && in_array($commissionSource, ['pdf', 'hybrid'], true);
+
+        // Run the PDF importer first when applicable. Successful PDF import
+        // produces the same policy_payments rows the xls cobrados + anulados
+        // importers would, so we skip those two xls importers below.
+        $pdfImporter = null;
+        if ($usePdf) {
+            try {
+                $pdfImporter = new RealVidaPdfImport();
+                $pdfImporter->setTargetMonth((int) $month, (int) $year);
+                Log::info('Processing RVS PDF extract');
+                $pdfImporter->import($request->file('extract_pdf_file')->getRealPath());
+                $stats = $pdfImporter->getStats();
+                $importResults['extract_pdf_file'] = $stats;
+                $allUnmatched = array_merge($allUnmatched, $pdfImporter->getUnmatched());
+                Log::info('Completed processing extract_pdf_file', $stats);
+            } catch (\Throwable $e) {
+                Log::error('Error processing PDF extract: ' . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
+                // Return a JSON error (not redirect) so the axios client surfaces
+                // the failure. A redirect()->back() resolves to a 200 page and the
+                // frontend mistakes it for success.
+                return response()->json([
+                    'success' => false,
+                    'message' => "Erro ao processar o PDF do Extrato RVS: " . $e->getMessage(),
+                ], 422);
+            }
+        }
+
+        // Pick the xls importers we still need to run.
+        //
+        // When PDF is used, the only xls importer that's redundant is the
+        // paid_receipts (Recibos cobrados) one — the PDF's wallet section
+        // covers it. Recibos anulados xls still has to run because the PDF
+        // does NOT list cancellations of policies that have no active
+        // receipt this month (e.g. an 8-month-old first-year policy
+        // cancelled in March only appears in the xls anulados file). The
+        // 3 status-tracking files always run.
+        if ($usePdf) {
+            $realVidaFiles = [
+                'overdue_file'             => new OverduePaymentsImport(),
+                'in_collection_file'       => new InCollectionPaymentsImport(),
+                'cancellation_process_file'=> new CancellationProcessImport(),
+                'cancelled_receipts_file'  => new CancelledReceiptsImport(),
+            ];
+        } else {
+            $realVidaFiles = [
+                'paid_receipts_file'       => new PaidReceiptsImport(),
+                'overdue_file'             => new OverduePaymentsImport(),
+                'in_collection_file'       => new InCollectionPaymentsImport(),
+                'cancellation_process_file'=> new CancellationProcessImport(),
+                'cancelled_receipts_file'  => new CancelledReceiptsImport(),
+            ];
+        }
 
         foreach ($realVidaFiles as $fileKey => $importer) {
             if ($request->hasFile($fileKey)) {
@@ -103,9 +171,10 @@ class CommissionController extends Controller
                     Log::info("Completed processing {$fileKey}", $stats);
                 } catch (\Exception $e) {
                     Log::error("Error processing {$fileKey}: " . $e->getMessage(), ['trace' => $e->getTraceAsString()]);
-                    return redirect()->back()
-                        ->withErrors(['error' => "Erro ao processar o ficheiro '{$fileKey}'. Verifique o formato e tente novamente."])
-                        ->withInput();
+                    return response()->json([
+                        'success' => false,
+                        'message' => "Erro ao processar o ficheiro '{$fileKey}'. Verifique o formato e tente novamente.",
+                    ], 422);
                 }
             }
         }
@@ -113,13 +182,17 @@ class CommissionController extends Controller
         // Check for conflicts before proceeding
         if ($hasConflicts) {
             $conflictCount = ImportConflict::where('resolved', false)->count();
-            return redirect()->back()
-                ->with('warning', "Foram detectados {$conflictCount} conflitos nos dados importados. Por favor, reveja antes de continuar.")
-                ->withInput();
+            return response()->json([
+                'success' => false,
+                'message' => "Foram detectados {$conflictCount} conflitos nos dados importados. Por favor, reveja antes de continuar.",
+            ], 422);
         }
 
-        // Collect matched policy user IDs across all importers
+        // Collect matched policy user IDs across all importers (incl. PDF if it ran)
         $matchedPolicyUserIds = [];
+        if ($pdfImporter) {
+            $matchedPolicyUserIds = array_merge($matchedPolicyUserIds, $pdfImporter->getMatchedUserIds());
+        }
         foreach ($realVidaFiles as $importer) {
             $matchedPolicyUserIds = array_merge($matchedPolicyUserIds, $importer->getMatchedUserIds());
         }
@@ -226,6 +299,16 @@ class CommissionController extends Controller
             'year' => 'required|integer',
             'user_id' => 'required|integer|exists:users,id',
         ]);
+
+        // Refuse to overwrite a published month. Matches the bulk endpoint.
+        if (GeneralSetting::isCommissionMonthPublished((int) $request->input('year'), (int) $request->input('month'))) {
+            Log::warning("Refused single-user regenerate on published month", ['year' => $request->input('year'), 'month' => $request->input('month'), 'user_id' => Auth::id(), 'target_user' => $request->input('user_id')]);
+            return response()->json([
+                'success' => false,
+                'error'   => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro.',
+                'message' => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro.',
+            ], 422);
+        }
 
         $user = User::where('id', $request->input('user_id'))->first();
         if (!$user) {

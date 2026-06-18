@@ -28,10 +28,13 @@ FROM php:8.2-apache
 
 # System packages: ghostscript for PdfCompressionService, imagick deps for
 # the Imagick PECL extension, plus the libs needed by gd/intl/zip/gmp.
-# DELIBERATELY excluded: poppler-utils (pdftotext), wkhtmltopdf, libreoffice —
-# Bluehost shared doesn't have them, so neither do we.
+# poppler-utils (pdftotext) is included for the DEV/Coolify image: it powers the
+# commission_source=pdf path (RVS Extrato PDF parser). Prod runs on Bluehost (not
+# this image) with commission_source=xls, so it never needs pdftotext — the PDF
+# path fail-fasts there if ever invoked. Still excluded: wkhtmltopdf, libreoffice.
 RUN apt-get update && apt-get install -y --no-install-recommends \
         ghostscript \
+        poppler-utils \
         libicu-dev \
         libzip-dev \
         libgmp-dev \

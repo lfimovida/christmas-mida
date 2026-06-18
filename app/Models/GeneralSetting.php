@@ -96,6 +96,18 @@ class GeneralSetting extends Model
     }
 
     /**
+     * Which source drives commission generation:
+     *   - 'xls'    : the 5 xls importers (legacy).
+     *   - 'pdf'    : the RVS PDF importer (cobrados + anulados ignored).
+     *   - 'hybrid' : PDF if uploaded, otherwise xls. Safe rollout default.
+     */
+    public static function getCommissionSource(): string
+    {
+        $value = self::getValue('commission_source', 'hybrid');
+        return in_array($value, ['xls', 'pdf', 'hybrid'], true) ? $value : 'hybrid';
+    }
+
+    /**
      * Get the list of published commission months as an array of ['year' => Y, 'month' => M].
      */
     public static function getPublishedCommissionMonths(): array
