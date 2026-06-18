@@ -390,6 +390,36 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
 
+            // Reminders (aniversários de clientes + apólices em risco)
+            [
+                'key' => 'client_birthday_upcoming',
+                'name' => 'Aniversário de Cliente',
+                'description' => 'Lembrete enviado ao consultor responsável quando se aproxima (ou chega) o aniversário de um cliente da sua carteira.',
+                'category' => 'reminders',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'user_id',
+                ],
+            ],
+            [
+                'key' => 'policy_payment_at_risk',
+                'name' => 'Apólice em Risco de Cancelamento',
+                'description' => 'Dispara quando uma apólice passa a ter pagamentos pendentes/em cobrança (risco de cancelamento) após uma Sincronização RVS. Notifica o consultor responsável.',
+                'category' => 'reminders',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'user_id',
+                ],
+            ],
+
             // System
             [
                 'key' => 'new_user_registered',

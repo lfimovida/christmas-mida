@@ -96,8 +96,24 @@ abstract class RealVidaBaseImport implements ToCollection
 
         $this->stats['policies_matched']++;
         $this->matchedUserIds[] = $policy->user_id;
+        $this->updateHolderName($policy, $row);
         $this->updatePolicyData($policy, $row);
         $this->processPayment($policy, $row);
+    }
+
+    /**
+     * Persist the policyholder name (Tomador) onto the policy. The RVS files
+     * carry it on every row; storing it makes the reminders/at-risk lists
+     * human-readable. Only writes when missing or changed to avoid churn.
+     */
+    protected function updateHolderName(Policy $policy, $row): void
+    {
+        $tomador = trim((string) ($this->getValue($row, 'Tomador') ?? ''));
+        if ($tomador === '' || $policy->holder_name === $tomador) {
+            return;
+        }
+        $policy->holder_name = $tomador;
+        $policy->save();
     }
 
     /**

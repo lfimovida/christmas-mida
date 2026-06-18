@@ -10,6 +10,9 @@ import GenerateCommissionsCard from "../../ResponsibilityCards/GenerateCommissio
 import CommissionSettingsCard from "../../ResponsibilityCards/CommissionSettings";
 import PdeadsEligibleCard from "../../ResponsibilityCards/PdeadsEligible";
 import WalletsCard from "../../ResponsibilityCards/Wallets";
+import SincronizacaoRVSCard from "../../ResponsibilityCards/SincronizacaoRVS";
+import ClientAnniversariesCard from "../../ResponsibilityCards/ClientAnniversaries";
+import PoliciesAtRiskCard from "../../ResponsibilityCards/PoliciesAtRisk";
 
 export default function FinancialResponsibilities({ isOpen, userRole }) {
     const getDashboardTitle = () => (
@@ -41,6 +44,9 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
                     specificRoute="payments.internal"
                 />
                 <GenerateCommissionsCard />
+                <SincronizacaoRVSCard />
+                <ClientAnniversariesCard />
+                <PoliciesAtRiskCard />
                 <CommissionSettingsCard />
                 <PdeadsEligibleCard />
                 <WalletsCard specificRoute="dashboard.wallets" />
@@ -61,6 +67,9 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
     return (
         <ResponsibilityContainer isOpen={isOpen}>
             {<DashboardCard title={getDashboardTitle()} specificRoute="dashboard.payments" />}
+            {<SincronizacaoRVSCard />}
+            {<ClientAnniversariesCard />}
+            {<PoliciesAtRiskCard />}
             {<StaffEvaluationCard />}
             {shouldShowInternalPayments && <InternalPaymentsCard />}
             {shouldShowCEODebug && (
