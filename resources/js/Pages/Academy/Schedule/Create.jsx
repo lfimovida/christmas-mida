@@ -222,6 +222,7 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
                                                 {trainers?.map((trainer) => (
                                                     <option key={trainer.id} value={trainer.id}>
                                                         {trainer.user?.name}
+                                                        {trainer.role_label ? ` (${trainer.role_label})` : ''}
                                                     </option>
                                                 ))}
                                             </select>

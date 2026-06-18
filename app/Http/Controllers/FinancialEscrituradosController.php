@@ -25,7 +25,7 @@ class FinancialEscrituradosController extends Controller
         $user = Auth::user();
         
         // Only FinancialDirector can access
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only Financial Director can access this page');
         }
 
@@ -66,8 +66,36 @@ class FinancialEscrituradosController extends Controller
                 ];
             });
 
+        // Already-deeded financings, grouped into monthly "folders" by deed date,
+        // so the team can review what was escriturado in each month.
+        $deededByMonth = Funding::with('user:id,name')
+            ->whereNotNull('deed_date')
+            ->orderBy('deed_date', 'desc')
+            ->get()
+            ->groupBy(fn ($funding) => Carbon::parse($funding->deed_date)->format('Y-m'))
+            ->map(function ($group, $key) {
+                [$year, $month] = explode('-', $key);
+
+                return [
+                    'key' => $key,
+                    'year' => (int) $year,
+                    'month' => (int) $month,
+                    'count' => $group->count(),
+                    'total' => (float) $group->sum('deed_amount'),
+                    'items' => $group->map(fn ($funding) => [
+                        'id' => $funding->id,
+                        'number' => $funding->number,
+                        'consultor' => $funding->user?->name,
+                        'deed_date' => Carbon::parse($funding->deed_date)->format('Y-m-d'),
+                        'deed_amount' => (float) $funding->deed_amount,
+                    ])->values(),
+                ];
+            })
+            ->values();
+
         return Inertia::render('Financial/Escriturados', [
             'proposals' => $proposals,
+            'deededByMonth' => $deededByMonth,
         ]);
     }
 
@@ -79,7 +107,7 @@ class FinancialEscrituradosController extends Controller
         $user = Auth::user();
         
         // Only FinancialDirector can access
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only Financial Director can perform this action');
         }
 

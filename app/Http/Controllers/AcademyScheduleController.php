@@ -25,13 +25,13 @@ class AcademyScheduleController extends Controller
         $user = Auth::user();
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
-        $schedules = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'sessions'])
+        $schedules = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'sessions.responsibleTrainer.user'])
             ->orderBy('start_time')
             ->get();
 
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
-        $trainers = AcademyTrainer::with('user')->where('is_active', true)->get();
+        $trainers = AcademyTrainer::selectableInstructors();
         $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
 
         return Inertia::render('Academy/Schedule/Index', [
@@ -48,7 +48,7 @@ class AcademyScheduleController extends Controller
     {
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
-        $trainers = AcademyTrainer::with('user')->where('is_active', true)->get();
+        $trainers = AcademyTrainer::selectableInstructors();
         $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
 
         return Inertia::render('Academy/Schedule/Create', [
@@ -77,9 +77,12 @@ class AcademyScheduleController extends Controller
         ]);
 
         // For 'aula' type, clear trainer and trainee
+        $responsibleTrainerId = null;
         if ($validated['schedule_type'] === 'aula') {
             $validated['formador_id'] = null;
             $validated['trainee_id'] = null;
+            // Default the day's responsible formador to the turma's main formador.
+            $responsibleTrainerId = AcademyClass::find($validated['class_id'])?->formador_id;
         } else {
             // For 'other' type, clear class and module
             $validated['class_id'] = null;
@@ -105,12 +108,18 @@ class AcademyScheduleController extends Controller
             'end_time' => $summaryEnd,
         ]);
 
-        $this->syncSessions($schedule, $validated['sessions']);
+        // Each new session defaults its responsible formador to the turma's main formador.
+        $this->syncSessions($schedule, $validated['sessions'], $responsibleTrainerId);
 
         // Send notifications
         $this->sendScheduleNotifications($schedule);
 
-        return redirect()->route('academy.schedule.index')->with('success', 'Agendamento criado com sucesso.');
+        // Keep trainers on their own routes (the director index is not accessible to them).
+        $indexRoute = $request->routeIs('academy.trainer.schedule.*')
+            ? 'academy.trainer.schedule.index'
+            : 'academy.schedule.index';
+
+        return redirect()->route($indexRoute)->with('success', 'Agendamento criado com sucesso.');
     }
 
     /**
@@ -154,7 +163,7 @@ class AcademyScheduleController extends Controller
      * Sync the sessions for a given schedule: update existing (match by id),
      * create new, delete ones not present in the submitted array.
      */
-    protected function syncSessions(AcademySchedule $schedule, array $sessions): void
+    protected function syncSessions(AcademySchedule $schedule, array $sessions, $defaultResponsibleTrainerId = null): void
     {
         $existingIds = $schedule->sessions()->pluck('id')->toArray();
         $keptIds = [];
@@ -167,16 +176,26 @@ class AcademyScheduleController extends Controller
             ];
 
             if (!empty($sessionData['id']) && in_array($sessionData['id'], $existingIds)) {
+                // Preserve an existing session's responsible formador on edit.
                 $session = $schedule->sessions()->find($sessionData['id']);
                 $session->update($payload);
                 $keptIds[] = $session->id;
             } else {
-                $created = $schedule->sessions()->create($payload);
+                // New session: seed the responsible formador with the supplied default.
+                $created = $schedule->sessions()->create(array_merge($payload, [
+                    'responsible_trainer_id' => $defaultResponsibleTrainerId,
+                ]));
                 $keptIds[] = $created->id;
             }
         }
 
-        $schedule->sessions()->whereNotIn('id', $keptIds)->delete();
+        // Remove sessions no longer present, clearing their attendance first
+        // (the DB cascade isn't reliably enforced here).
+        $removedSessionIds = $schedule->sessions()->whereNotIn('id', $keptIds)->pluck('id');
+        if ($removedSessionIds->isNotEmpty()) {
+            AcademyScheduleAttendance::whereIn('session_id', $removedSessionIds)->delete();
+            $schedule->sessions()->whereIn('id', $removedSessionIds)->delete();
+        }
     }
 
     public function show($id)
@@ -184,12 +203,14 @@ class AcademyScheduleController extends Controller
         $user = Auth::user();
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
-        $schedule = AcademySchedule::with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'attendances', 'sessions'])
-            ->findOrFail($id);
+        $schedule = AcademySchedule::with([
+            'academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate',
+            'sessions.responsibleTrainer.user', 'sessions.attendances',
+        ])->findOrFail($id);
 
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
-        $trainers = AcademyTrainer::with('user')->where('is_active', true)->get();
+        $trainers = AcademyTrainer::selectableInstructors();
         $trainees = AcademyTrainee::with(['user', 'candidate'])->get();
 
         // Load enrolled trainees for attendance (only for 'aula' type with a class)
@@ -250,14 +271,19 @@ class AcademyScheduleController extends Controller
                 }
             }
 
-            // Also notify the class trainer
-            $class = AcademyClass::with('trainer.user')->find($schedule->class_id);
-            if ($class && $class->trainer && $class->trainer->user) {
-                $recipients->push([
-                    'email' => $class->trainer->user->email,
-                    'name' => $class->trainer->user->name,
-                    'type' => 'trainer',
-                ]);
+            // Also notify all the turma's trainers (main formador + additional trainers)
+            $class = AcademyClass::with('trainer.user', 'additionalTrainers.user')->find($schedule->class_id);
+            if ($class) {
+                $classTrainers = collect([$class->trainer])->merge($class->additionalTrainers)->filter();
+                foreach ($classTrainers as $classTrainer) {
+                    if ($classTrainer->user) {
+                        $recipients->push([
+                            'email' => $classTrainer->user->email,
+                            'name' => $classTrainer->user->name,
+                            'type' => 'trainer',
+                        ]);
+                    }
+                }
             }
         }
 
@@ -360,12 +386,24 @@ class AcademyScheduleController extends Controller
 
         $this->syncSessions($schedule, $validated['sessions']);
 
-        return redirect()->back()->with('success', 'Agendamento atualizado com sucesso.');
+        // Redirect explicitly to the schedule's own page (trainer-aware) instead of
+        // ->back(), which can fall back to the app root and bounce trainers to the
+        // homepage (the director routes are not accessible to them).
+        $showRoute = $request->routeIs('academy.trainer.schedule.*')
+            ? 'academy.trainer.schedule.show'
+            : 'academy.schedule.show';
+
+        return redirect()->route($showRoute, $schedule->id)->with('success', 'Agendamento atualizado com sucesso.');
     }
 
     public function destroy(Request $request, $id)
     {
         $schedule = AcademySchedule::findOrFail($id);
+
+        // Explicitly remove children (attendances + sessions) — the DB-level cascade
+        // isn't reliably enforced here, which would otherwise orphan session/attendance rows.
+        AcademyScheduleAttendance::where('schedule_id', $schedule->id)->delete();
+        $schedule->sessions()->delete();
         $schedule->delete();
 
         // Redirect to the list instead of ->back(): if the user triggered the
@@ -393,7 +431,7 @@ class AcademyScheduleController extends Controller
             $query->where('trainee_id', $trainee->id)
                 ->orWhereIn('class_id', $enrolledClassIds);
         })
-            ->with(['academyClass', 'module', 'trainer.user', 'sessions'])
+            ->with(['academyClass', 'module', 'trainer.user', 'sessions.responsibleTrainer.user'])
             ->orderBy('start_time')
             ->get();
 
@@ -414,11 +452,9 @@ class AcademyScheduleController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
-        // Get classes where this trainer is assigned OR global classes (without formador_id)
-        $trainerClassIds = AcademyClass::where(function ($query) use ($trainer) {
-            $query->where('formador_id', $trainer->id)
-                ->orWhereNull('formador_id');
-        })->pluck('id')->toArray();
+        // Get classes where this trainer is assigned (main or additional) OR global classes
+        $trainerClassIds = AcademyClass::forTrainer($trainer->id, includeGlobal: true)
+            ->pluck('id')->toArray();
 
         $schedules = AcademySchedule::where(function ($query) use ($trainer, $trainerClassIds) {
             $query->where('formador_id', $trainer->id);
@@ -428,15 +464,12 @@ class AcademyScheduleController extends Controller
                 $query->orWhereIn('class_id', $trainerClassIds);
             }
         })
-            ->with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'sessions'])
+            ->with(['academyClass', 'module', 'trainer.user', 'trainee.user', 'trainee.candidate', 'sessions.responsibleTrainer.user'])
             ->orderBy('start_time')
             ->get();
 
         // Include global classes (without formador_id) in the classes list
-        $classes = AcademyClass::where(function ($query) use ($trainer) {
-            $query->where('formador_id', $trainer->id)
-                ->orWhereNull('formador_id');
-        })->get();
+        $classes = AcademyClass::forTrainer($trainer->id, includeGlobal: true)->get();
 
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
@@ -465,11 +498,11 @@ class AcademyScheduleController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
-        // Get only classes where this trainer is assigned (not global classes)
-        $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
+        // Get only classes where this trainer is assigned (main or additional, not global)
+        $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id')->toArray();
 
         // Only show classes assigned to this trainer (exclude global classes)
-        $classes = AcademyClass::where('formador_id', $trainer->id)->get();
+        $classes = AcademyClass::forTrainer($trainer->id)->get();
 
         $modules = AcademyModule::where('is_active', true)->orderBy('ordem')->get();
         $trainees = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
@@ -529,7 +562,9 @@ class AcademyScheduleController extends Controller
             $quizzesAssigned = $this->autoAssignQuizzesForModule($schedule);
         }
 
-        $message = 'Aula marcada como concluída.';
+        $message = $schedule->sessions()->count() > 1
+            ? 'Formação marcada como concluída.'
+            : 'Aula marcada como concluída.';
         if ($quizzesAssigned > 0) {
             $message .= " {$quizzesAssigned} teste(s) de avaliação enviado(s) aos formandos.";
         }
@@ -549,10 +584,16 @@ class AcademyScheduleController extends Controller
         }
 
         $validated = $request->validate([
-            'attendances' => 'required|array',
-            'attendances.*.trainee_id' => 'required|exists:academy_trainees,id',
-            'attendances.*.status' => 'required|in:present,absent',
+            'session_id' => 'required|exists:academy_schedule_sessions,id',
+            'attendances' => 'nullable|array',
+            'attendances.*.trainee_id' => 'required_with:attendances|exists:academy_trainees,id',
+            'attendances.*.status' => 'required_with:attendances|in:present,absent',
+            'responsible_trainer_id' => 'nullable|exists:academy_trainers,id',
         ]);
+
+        // Responsible formador and attendance are recorded per session (per day).
+        // The session must belong to this schedule.
+        $session = $schedule->sessions()->findOrFail($validated['session_id']);
 
         // Get enrolled trainee IDs for this class
         $enrolledTraineeIds = AcademyClassEnrollment::where('class_id', $schedule->class_id)
@@ -560,7 +601,30 @@ class AcademyScheduleController extends Controller
             ->pluck('trainee_id')
             ->toArray();
 
-        foreach ($validated['attendances'] as $record) {
+        // The trainer (formador) responsible for the day may only be set by the academy
+        // director — never by a trainer. We also only touch it when the field is actually
+        // submitted, so an attendance-only save never clears it.
+        $isTrainerContext = $request->routeIs('academy.trainer.schedule.*');
+        if (!$isTrainerContext && $request->has('responsible_trainer_id')) {
+            $responsibleTrainerId = $request->input('responsible_trainer_id');
+            $responsibleTrainerId = ($responsibleTrainerId !== null && $responsibleTrainerId !== '')
+                ? (int) $responsibleTrainerId
+                : null;
+            $session->responsible_trainer_id = $responsibleTrainerId;
+            $session->save();
+
+            // Auto-add the responsible trainer to the turma's trainer list when they aren't
+            // already one of its trainers (main formador or an additional trainer).
+            if ($responsibleTrainerId && $schedule->academyClass) {
+                $class = $schedule->academyClass;
+                if (!in_array($responsibleTrainerId, $class->allTrainerIds(), true)
+                    && (int) $class->formador_id !== $responsibleTrainerId) {
+                    $class->additionalTrainers()->syncWithoutDetaching([$responsibleTrainerId]);
+                }
+            }
+        }
+
+        foreach ($validated['attendances'] ?? [] as $record) {
             // Only allow attendance for enrolled trainees
             if (!in_array($record['trainee_id'], $enrolledTraineeIds)) {
                 continue;
@@ -568,10 +632,11 @@ class AcademyScheduleController extends Controller
 
             AcademyScheduleAttendance::updateOrCreate(
                 [
-                    'schedule_id' => $schedule->id,
+                    'session_id' => $session->id,
                     'trainee_id' => $record['trainee_id'],
                 ],
                 [
+                    'schedule_id' => $schedule->id,
                     'status' => $record['status'],
                 ]
             );
@@ -608,7 +673,15 @@ class AcademyScheduleController extends Controller
             }
         }
 
-        return redirect()->back()->with('success', 'Presenças registadas com sucesso.');
+        // Message reflects what was actually saved (the responsible formador and the
+        // attendance are saved through this same endpoint, but from separate buttons).
+        $savedAttendances = !empty($validated['attendances']);
+        $savedResponsible = !$isTrainerContext && $request->has('responsible_trainer_id');
+        $message = $savedAttendances
+            ? 'Presenças registadas com sucesso.'
+            : ($savedResponsible ? 'Formador responsável guardado com sucesso.' : 'Guardado com sucesso.');
+
+        return redirect()->back()->with('success', $message);
     }
 
     /**

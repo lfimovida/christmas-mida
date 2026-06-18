@@ -15,8 +15,6 @@ import { handleToast } from '@/Components/toast';
 export default function Show({ auth, schedule, classes, modules, trainers, trainees, enrollments = [], isTrainer = false, isAcademyDirector = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [markingComplete, setMarkingComplete] = useState(false);
-    const [savingAttendance, setSavingAttendance] = useState(false);
-    const [attendanceSaved, setAttendanceSaved] = useState(false);
     const [showDeleteDialog, setShowDeleteDialog] = useState(false);
     const [isDeleting, setIsDeleting] = useState(false);
     // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
@@ -32,19 +30,59 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
         }
     }, [flash]);
 
-    // Build initial attendance state from existing records
-    const buildInitialAttendance = () => {
-        const map = {};
-        (enrollments || []).forEach(enrollment => {
-            const traineeId = enrollment.trainee_id;
-            const existing = (schedule.attendances || []).find(a => a.trainee_id === traineeId);
-            map[traineeId] = existing ? existing.status : null; // null = not yet marked
-        });
-        return map;
-    };
+    // Sessions of this agendamento — each day has its own responsible + attendance.
+    const sessions = (schedule.sessions && schedule.sessions.length > 0) ? schedule.sessions : [];
 
-    const [attendanceMap, setAttendanceMap] = useState(buildInitialAttendance);
-    
+    // Attendance per session: { [sessionId]: { [traineeId]: 'present'|'absent'|null } }
+    const buildAttendanceBySession = () => {
+        const bySession = {};
+        sessions.forEach((s) => {
+            const map = {};
+            (enrollments || []).forEach((e) => {
+                const existing = (s.attendances || []).find((a) => a.trainee_id === e.trainee_id);
+                map[e.trainee_id] = existing ? existing.status : null;
+            });
+            bySession[s.id] = map;
+        });
+        return bySession;
+    };
+    const [attendanceBySession, setAttendanceBySession] = useState(buildAttendanceBySession);
+
+    // Responsible formador per session.
+    const [responsibleBySession, setResponsibleBySession] = useState(() => {
+        const m = {};
+        sessions.forEach((s) => {
+            m[s.id] = s.responsible_trainer_id ? String(s.responsible_trainer_id) : '';
+        });
+        return m;
+    });
+
+    // Which per-session button is currently saving, e.g. 'att:12' or 'resp:12'.
+    const [savingKey, setSavingKey] = useState(null);
+
+    // Sessions render as a collapsible accordion (so many days don't mean endless
+    // scrolling). Expand the deep-linked session, else the first one, by default.
+    const [expandedSessions, setExpandedSessions] = useState(() => {
+        const sid = new URLSearchParams(window.location.search).get('session');
+        if (sid) return { [sid]: true };
+        if (sessions[0]) return { [sessions[0].id]: true };
+        return {};
+    });
+    const isExpanded = (sid) => !!expandedSessions[sid];
+    const toggleSession = (sid) => setExpandedSessions((p) => ({ ...p, [sid]: !p[sid] }));
+    const setAllSessions = (open) => setExpandedSessions(
+        sessions.reduce((acc, s) => ({ ...acc, [s.id]: open }), {})
+    );
+
+    // Deep-link: when arriving with ?session=ID, scroll that session's card into view.
+    useEffect(() => {
+        const sid = new URLSearchParams(window.location.search).get('session');
+        if (sid) {
+            const el = document.getElementById(`session-${sid}`);
+            if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        }
+    }, []);
+
     const sliceForInput = (s) => (s ? s.slice(0, 16) : '');
     const initialSessions = (schedule.sessions && schedule.sessions.length > 0)
         ? schedule.sessions.map((s) => ({
@@ -71,7 +109,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
 
     const handleSubmit = (e) => {
         e.preventDefault();
-        patch(route('academy.schedule.update', schedule.id), {
+        patch(route(isTrainer ? 'academy.trainer.schedule.update' : 'academy.schedule.update', schedule.id), {
             onSuccess: () => setIsEditing(false),
         });
     };
@@ -80,7 +118,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
 
     const confirmDelete = () => {
         setIsDeleting(true);
-        router.delete(route('academy.schedule.destroy', schedule.id), {
+        router.delete(route(isTrainer ? 'academy.trainer.schedule.destroy' : 'academy.schedule.destroy', schedule.id), {
             onFinish: () => {
                 setIsDeleting(false);
                 setShowDeleteDialog(false);
@@ -93,6 +131,13 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
         if (trainee?.candidate?.nome_completo) return trainee.candidate.nome_completo;
         return 'Formando #' + trainee?.id;
     };
+
+    const getTrainerName = (trainer) => trainer?.user?.name || ('Formador #' + trainer?.id);
+
+    // Responsible formador per session: stored value, change detection, setter.
+    const responsibleStoredFor = (s) => (s.responsible_trainer_id ? String(s.responsible_trainer_id) : '');
+    const responsibleChangedFor = (s) => String(responsibleBySession[s.id] || '') !== responsibleStoredFor(s);
+    const setResponsibleFor = (sid, value) => setResponsibleBySession((p) => ({ ...p, [sid]: value }));
 
     const formatDateTime = (dateStr) => {
         if (!dateStr) return '-';
@@ -137,14 +182,15 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
     };
 
     const handleMarkAsComplete = () => {
+        const multi = sessions.length > 1;
+        const subject = multi ? `esta formação (${sessions.length} sessões)` : 'esta aula';
         const attendanceNotRecorded = !hasExistingAttendance && enrollments.length > 0;
-        const message = attendanceNotRecorded
-            ? 'Atenção: as presenças ainda não foram registadas para esta aula. Tem a certeza que deseja marcar como concluída? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.'
-            : 'Tem a certeza que deseja marcar esta aula como concluída? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.';
+        const warning = attendanceNotRecorded ? 'Atenção: ainda não foram registadas presenças. ' : '';
+        const message = `${warning}Tem a certeza que deseja concluir ${subject}? Os testes de avaliação do módulo serão automaticamente enviados aos formandos.`;
         setConfirmState({
-            title: 'Marcar aula como concluída',
+            title: multi ? 'Concluir formação' : 'Marcar aula como concluída',
             message,
-            confirmText: 'Marcar como concluída',
+            confirmText: multi ? 'Concluir formação' : 'Marcar como concluída',
             danger: false,
             onConfirm: performMarkAsComplete,
         });
@@ -155,54 +201,75 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
         router.patch(route(routeName, schedule.id), { status: newStatus });
     };
 
-    const toggleAttendance = (traineeId, status) => {
-        setAttendanceMap(prev => ({
+    const toggleAttendance = (sid, traineeId, status) => {
+        setAttendanceBySession((prev) => ({
             ...prev,
-            [traineeId]: prev[traineeId] === status ? null : status,
+            [sid]: {
+                ...(prev[sid] || {}),
+                [traineeId]: (prev[sid] || {})[traineeId] === status ? null : status,
+            },
         }));
     };
 
-    const markAllAs = (status) => {
-        setAttendanceMap(prev => {
-            const updated = { ...prev };
-            Object.keys(updated).forEach(id => { updated[id] = status; });
-            return updated;
+    const markAllAs = (sid, status) => {
+        setAttendanceBySession((prev) => {
+            const updated = { ...(prev[sid] || {}) };
+            Object.keys(updated).forEach((id) => { updated[id] = status; });
+            return { ...prev, [sid]: updated };
         });
     };
 
-    const handleSaveAttendance = () => {
-        const attendances = Object.entries(attendanceMap)
+    const attendanceRouteName = () => (isTrainer ? 'academy.trainer.schedule.attendance' : 'academy.schedule.attendance');
+
+    const handleSaveAttendance = (sid) => {
+        const map = attendanceBySession[sid] || {};
+        const attendances = Object.entries(map)
             .filter(([, status]) => status !== null)
-            .map(([traineeId, status]) => ({
-                trainee_id: parseInt(traineeId),
-                status,
-            }));
+            .map(([traineeId, status]) => ({ trainee_id: parseInt(traineeId), status }));
 
         if (attendances.length === 0) {
             return;
         }
 
-        setSavingAttendance(true);
-        setAttendanceSaved(false);
-        const routeName = isTrainer ? 'academy.trainer.schedule.attendance' : 'academy.schedule.attendance';
-        router.post(route(routeName, schedule.id), { attendances }, {
+        setSavingKey(`att:${sid}`);
+        router.post(route(attendanceRouteName(), schedule.id), {
+            session_id: sid,
+            attendances,
+        }, {
             preserveScroll: true,
-            onSuccess: () => {
-                setAttendanceSaved(true);
-                setTimeout(() => setAttendanceSaved(false), 4000);
-            },
-            onFinish: () => setSavingAttendance(false),
+            onFinish: () => setSavingKey(null),
         });
     };
 
-    const attendanceStats = {
-        total: Object.keys(attendanceMap).length,
-        present: Object.values(attendanceMap).filter(s => s === 'present').length,
-        absent: Object.values(attendanceMap).filter(s => s === 'absent').length,
-        unmarked: Object.values(attendanceMap).filter(s => s === null).length,
+    // The responsible formador is director-only and saved per session, independently
+    // of attendance (so it works even before any trainee is enrolled).
+    const handleSaveResponsible = (sid) => {
+        const s = sessions.find((x) => x.id === sid);
+        if (!s || !responsibleChangedFor(s)) {
+            return;
+        }
+        setSavingKey(`resp:${sid}`);
+        router.post(route('academy.schedule.attendance', schedule.id), {
+            session_id: sid,
+            responsible_trainer_id: responsibleBySession[sid] || null,
+        }, {
+            preserveScroll: true,
+            onFinish: () => setSavingKey(null),
+        });
     };
 
-    const hasExistingAttendance = (schedule.attendances || []).length > 0;
+    const attendanceStatsFor = (sid) => {
+        const vals = Object.values(attendanceBySession[sid] || {});
+        return {
+            total: vals.length,
+            present: vals.filter((s) => s === 'present').length,
+            absent: vals.filter((s) => s === 'absent').length,
+            unmarked: vals.filter((s) => s === null).length,
+        };
+    };
+
+    const sessionHasAttendance = (s) => (s.attendances || []).length > 0;
+    const hasExistingAttendance = sessions.some(sessionHasAttendance);
 
     return (
         <AuthenticatedLayout user={auth.user}>
@@ -324,7 +391,10 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                             >
                                                 <option value="">Sem formador</option>
                                                 {trainers?.map((trainer) => (
-                                                    <option key={trainer.id} value={trainer.id}>{trainer.user?.name}</option>
+                                                    <option key={trainer.id} value={trainer.id}>
+                                                        {trainer.user?.name}
+                                                        {trainer.role_label ? ` (${trainer.role_label})` : ''}
+                                                    </option>
                                                 ))}
                                             </select>
                                             <InputError message={errors.formador_id} />
@@ -422,17 +492,21 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                     <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                                         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                                             <div>
-                                                <h4 className="font-semibold text-blue-800">Marcar Aula como Concluída</h4>
+                                                <h4 className="font-semibold text-blue-800">
+                                                    {sessions.length > 1 ? 'Marcar formação como concluída' : 'Marcar aula como concluída'}
+                                                </h4>
                                                 <p className="text-sm text-blue-700 mt-1">
-                                                    Ao marcar como concluída, os testes de avaliação do módulo "{schedule.module?.nome}" serão automaticamente enviados aos formandos da turma.
+                                                    {sessions.length > 1
+                                                        ? `Esta formação tem ${sessions.length} sessões. Ao concluir, a formação fica marcada como concluída e os testes de avaliação do módulo "${schedule.module?.nome}" são enviados (uma só vez) aos formandos da turma — conclua apenas depois da última sessão.`
+                                                        : `Ao concluir, os testes de avaliação do módulo "${schedule.module?.nome}" são automaticamente enviados aos formandos da turma.`}
                                                 </p>
                                             </div>
-                                            <PrimaryButton 
+                                            <PrimaryButton
                                                 onClick={handleMarkAsComplete}
                                                 disabled={markingComplete}
                                                 className="bg-green-600 hover:bg-green-700 whitespace-nowrap"
                                             >
-                                                {markingComplete ? 'A processar...' : '✓ Concluir Aula'}
+                                                {markingComplete ? 'A processar...' : (sessions.length > 1 ? '✓ Concluir formação' : '✓ Concluir aula')}
                                             </PrimaryButton>
                                         </div>
                                     </div>
@@ -552,176 +626,185 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                     )}
                                 </div>
 
-                                {/* Attendance Section */}
-                                {(isAcademyDirector || isTrainer) && schedule.schedule_type === 'aula' && schedule.class_id && enrollments.length > 0 && schedule.status !== 'cancelled' && (
-                                    <div className="border-t pt-6">
-                                        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-4">
-                                            <div>
-                                                <h4 className="text-lg font-semibold text-gray-800">
-                                                    Presenças
-                                                    {hasExistingAttendance && (
-                                                        <span className="ml-2 text-sm font-normal text-green-600">(registadas)</span>
-                                                    )}
+                                {/* Per-session blocks: each day has its own responsible formador
+                                    (director only) and its own attendance. */}
+                                {schedule.schedule_type === 'aula' && schedule.class_id && schedule.status !== 'cancelled' && sessions.length > 1 && (
+                                    <div className="border-t pt-4 flex justify-end gap-3 text-sm">
+                                        <button type="button" onClick={() => setAllSessions(true)} className="text-primary hover:underline">Expandir todas</button>
+                                        <span className="text-gray-300">|</span>
+                                        <button type="button" onClick={() => setAllSessions(false)} className="text-primary hover:underline">Recolher todas</button>
+                                    </div>
+                                )}
+
+                                {/* Per-session blocks: each day has its own responsible formador
+                                    (director only) and its own attendance. Collapsible to avoid
+                                    endless scrolling when there are many sessions. */}
+                                {schedule.schedule_type === 'aula' && schedule.class_id && schedule.status !== 'cancelled' && sessions.map((session) => {
+                                    const stats = attendanceStatsFor(session.id);
+                                    const responsibleName = session.responsible_trainer ? getTrainerName(session.responsible_trainer) : null;
+                                    const open = isExpanded(session.id);
+                                    return (
+                                    <div key={session.id} id={`session-${session.id}`} className="border-t">
+                                        <button
+                                            type="button"
+                                            onClick={() => toggleSession(session.id)}
+                                            className="w-full flex items-center justify-between gap-3 text-left py-4 hover:bg-gray-50/60 transition-colors"
+                                            aria-expanded={open}
+                                        >
+                                            <div className="min-w-0">
+                                                <h4 className="text-base sm:text-lg font-semibold text-gray-800">
+                                                    {sessions.length > 1 ? `Sessão ${(session.ordem ?? 0) + 1} — ` : ''}
+                                                    {formatDateTime(session.start_time)}
+                                                    {session.end_time ? ` — ${formatDateTime(session.end_time)}` : ''}
                                                 </h4>
-                                                <div className="flex items-center gap-3 mt-1.5">
-                                                    <span className="inline-flex items-center gap-1 text-sm text-gray-600">
-                                                        <span className="w-2.5 h-2.5 rounded-full bg-green-500"></span>
-                                                        {attendanceStats.present} presente{attendanceStats.present !== 1 ? 's' : ''}
-                                                    </span>
-                                                    <span className="inline-flex items-center gap-1 text-sm text-gray-600">
-                                                        <span className="w-2.5 h-2.5 rounded-full bg-red-500"></span>
-                                                        {attendanceStats.absent} falta{attendanceStats.absent !== 1 ? 's' : ''}
-                                                    </span>
-                                                    {attendanceStats.unmarked > 0 && (
-                                                        <span className="inline-flex items-center gap-1 text-sm text-amber-600">
-                                                            <span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>
-                                                            {attendanceStats.unmarked} por marcar
+                                                <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 mt-0.5 text-sm text-gray-500">
+                                                    <span>Responsável: <span className="font-medium text-gray-700">{responsibleName || '—'}</span></span>
+                                                    {enrollments.length > 0 && (
+                                                        <span className="inline-flex items-center gap-1">
+                                                            {stats.present} presente{stats.present !== 1 ? 's' : ''} · {stats.absent} falta{stats.absent !== 1 ? 's' : ''}
+                                                            {stats.unmarked > 0
+                                                                ? <span className="text-amber-600"> · {stats.unmarked} por marcar</span>
+                                                                : <span className="text-green-600"> · completas</span>}
                                                         </span>
                                                     )}
                                                 </div>
                                             </div>
-                                            <div className="flex rounded-lg border border-gray-300 overflow-hidden shadow-sm">
-                                                <button
-                                                    type="button"
-                                                    onClick={() => markAllAs('present')}
-                                                    className="px-3 py-1.5 text-sm font-medium bg-white text-gray-700 hover:bg-green-50 hover:text-green-800 transition-colors border-r border-gray-300"
-                                                >
-                                                    Todos Presente
-                                                </button>
-                                                <button
-                                                    type="button"
-                                                    onClick={() => markAllAs('absent')}
-                                                    className="px-3 py-1.5 text-sm font-medium bg-white text-gray-700 hover:bg-red-50 hover:text-red-800 transition-colors"
-                                                >
-                                                    Todos Falta
-                                                </button>
+                                            <svg className={`w-5 h-5 text-gray-400 flex-shrink-0 transition-transform ${open ? 'rotate-180' : ''}`} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth="2" d="M19 9l-7 7-7-7" />
+                                            </svg>
+                                        </button>
+
+                                        {open && (
+                                        <div className="pb-6">
+
+                                        {/* Responsible formador (director only) */}
+                                        {isAcademyDirector && (
+                                            <div className="mt-3">
+                                                <p className="block text-sm font-semibold text-gray-700 mb-1">Formador responsável pelo dia</p>
+                                                <div className="flex flex-col sm:flex-row sm:items-end gap-3">
+                                                    <div className="flex-1">
+                                                        <select
+                                                            value={responsibleBySession[session.id] || ''}
+                                                            onChange={(e) => setResponsibleFor(session.id, e.target.value)}
+                                                            className="block w-full sm:w-80 border-gray-300 rounded-md shadow-sm focus:border-primary focus:ring-primary"
+                                                        >
+                                                            <option value="">— Sem responsável —</option>
+                                                            {trainers.map((trainer) => (
+                                                                <option key={trainer.id} value={trainer.id}>
+                                                                    {getTrainerName(trainer)}{trainer.role_label ? ` (${trainer.role_label})` : ''}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </div>
+                                                    <PrimaryButton
+                                                        onClick={() => handleSaveResponsible(session.id)}
+                                                        disabled={savingKey === `resp:${session.id}` || !responsibleChangedFor(session)}
+                                                    >
+                                                        {savingKey === `resp:${session.id}` ? 'A guardar...' : 'Guardar Formador'}
+                                                    </PrimaryButton>
+                                                </div>
+                                                <p className="mt-2 text-xs text-gray-500">
+                                                    Nota: se o formador selecionado não pertencer à turma, passa a ser
+                                                    automaticamente adicionado como formador da turma, com os mesmos acessos
+                                                    do formador principal.
+                                                </p>
                                             </div>
-                                        </div>
+                                        )}
 
-                                        {/* Desktop table */}
-                                        <div className="hidden sm:block overflow-hidden rounded-lg border border-gray-200">
-                                            <table className="min-w-full divide-y divide-gray-200">
-                                                <thead className="bg-gray-50">
-                                                    <tr>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Formando</th>
-                                                        <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase w-48">Presença</th>
-                                                    </tr>
-                                                </thead>
-                                                <tbody className="divide-y divide-gray-200 bg-white">
-                                                    {enrollments.map((enrollment) => {
-                                                        const traineeId = enrollment.trainee_id;
-                                                        const status = attendanceMap[traineeId];
-                                                        return (
-                                                            <tr key={traineeId} className={status === null ? 'bg-amber-50/30' : ''}>
-                                                                <td className="px-4 py-3 text-sm text-gray-900">
-                                                                    {getTraineeName(enrollment.trainee)}
-                                                                </td>
-                                                                <td className="px-4 py-3">
-                                                                    <div className="flex justify-center">
-                                                                        <div className="inline-flex rounded-lg border border-gray-300 overflow-hidden shadow-sm">
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => toggleAttendance(traineeId, 'present')}
-                                                                                className={`px-4 py-1.5 text-sm font-medium transition-all border-r border-gray-300 ${
-                                                                                    status === 'present'
-                                                                                        ? 'bg-green-600 text-white shadow-inner'
-                                                                                        : 'bg-white text-gray-500 hover:bg-green-50 hover:text-green-700'
-                                                                                }`}
-                                                                            >
-                                                                                Presente
-                                                                            </button>
-                                                                            <button
-                                                                                type="button"
-                                                                                onClick={() => toggleAttendance(traineeId, 'absent')}
-                                                                                className={`px-4 py-1.5 text-sm font-medium transition-all ${
-                                                                                    status === 'absent'
-                                                                                        ? 'bg-red-600 text-white shadow-inner'
-                                                                                        : 'bg-white text-gray-500 hover:bg-red-50 hover:text-red-700'
-                                                                                }`}
-                                                                            >
-                                                                                Falta
-                                                                            </button>
-                                                                        </div>
-                                                                    </div>
-                                                                </td>
-                                                            </tr>
-                                                        );
-                                                    })}
-                                                </tbody>
-                                            </table>
-                                        </div>
-
-                                        {/* Mobile cards */}
-                                        <div className="sm:hidden space-y-2">
-                                            {enrollments.map((enrollment) => {
-                                                const traineeId = enrollment.trainee_id;
-                                                const status = attendanceMap[traineeId];
-                                                return (
-                                                    <div key={traineeId} className={`rounded-lg p-3 border ${
-                                                        status === 'present' ? 'border-green-200 bg-green-50/50'
-                                                        : status === 'absent' ? 'border-red-200 bg-red-50/50'
-                                                        : 'border-gray-200 bg-gray-50'
-                                                    }`}>
-                                                        <p className="text-sm font-medium text-gray-900 mb-2">
-                                                            {getTraineeName(enrollment.trainee)}
-                                                        </p>
-                                                        <div className="inline-flex rounded-lg border border-gray-300 overflow-hidden shadow-sm w-full">
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => toggleAttendance(traineeId, 'present')}
-                                                                className={`flex-1 px-3 py-2 text-sm font-medium transition-all border-r border-gray-300 ${
-                                                                    status === 'present'
-                                                                        ? 'bg-green-600 text-white shadow-inner'
-                                                                        : 'bg-white text-gray-500 hover:bg-green-50'
-                                                                }`}
-                                                            >
-                                                                Presente
-                                                            </button>
-                                                            <button
-                                                                type="button"
-                                                                onClick={() => toggleAttendance(traineeId, 'absent')}
-                                                                className={`flex-1 px-3 py-2 text-sm font-medium transition-all ${
-                                                                    status === 'absent'
-                                                                        ? 'bg-red-600 text-white shadow-inner'
-                                                                        : 'bg-white text-gray-500 hover:bg-red-50'
-                                                                }`}
-                                                            >
-                                                                Falta
-                                                            </button>
+                                        {/* Attendance (director or trainer) */}
+                                        {(isAcademyDirector || isTrainer) && (enrollments.length > 0 ? (
+                                            <div className="mt-5">
+                                                <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 mb-3">
+                                                    <div>
+                                                        <h5 className="text-base font-semibold text-gray-800">
+                                                            Presenças
+                                                            {sessionHasAttendance(session) && (
+                                                                <span className="ml-2 text-sm font-normal text-green-600">(registadas)</span>
+                                                            )}
+                                                        </h5>
+                                                        <div className="flex items-center gap-3 mt-1.5">
+                                                            <span className="inline-flex items-center gap-1 text-sm text-gray-600"><span className="w-2.5 h-2.5 rounded-full bg-green-500"></span>{stats.present} presente{stats.present !== 1 ? 's' : ''}</span>
+                                                            <span className="inline-flex items-center gap-1 text-sm text-gray-600"><span className="w-2.5 h-2.5 rounded-full bg-red-500"></span>{stats.absent} falta{stats.absent !== 1 ? 's' : ''}</span>
+                                                            {stats.unmarked > 0 && (
+                                                                <span className="inline-flex items-center gap-1 text-sm text-amber-600"><span className="w-2.5 h-2.5 rounded-full bg-amber-400"></span>{stats.unmarked} por marcar</span>
+                                                            )}
                                                         </div>
                                                     </div>
-                                                );
-                                            })}
-                                        </div>
+                                                    <div className="flex rounded-lg border border-gray-300 overflow-hidden shadow-sm">
+                                                        <button type="button" onClick={() => markAllAs(session.id, 'present')} className="px-3 py-1.5 text-sm font-medium bg-white text-gray-700 hover:bg-green-50 hover:text-green-800 transition-colors border-r border-gray-300">Todos Presente</button>
+                                                        <button type="button" onClick={() => markAllAs(session.id, 'absent')} className="px-3 py-1.5 text-sm font-medium bg-white text-gray-700 hover:bg-red-50 hover:text-red-800 transition-colors">Todos Falta</button>
+                                                    </div>
+                                                </div>
 
-                                        {/* Save button */}
-                                        <div className="mt-4 flex items-center justify-end gap-3">
-                                            {attendanceSaved && (
-                                                <span className="inline-flex items-center gap-1.5 text-sm font-medium text-green-700 bg-green-50 border border-green-200 rounded-lg px-3 py-2 animate-fade-in">
-                                                    <svg className="w-4 h-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
-                                                        <path strokeLinecap="round" strokeLinejoin="round" d="M4.5 12.75l6 6 9-13.5" />
-                                                    </svg>
-                                                    Presenças guardadas com sucesso
-                                                </span>
-                                            )}
-                                            <PrimaryButton
-                                                onClick={handleSaveAttendance}
-                                                disabled={savingAttendance || attendanceStats.unmarked === attendanceStats.total}
-                                            >
-                                                {savingAttendance ? 'A guardar...' : 'Guardar Presenças'}
-                                            </PrimaryButton>
-                                        </div>
-                                    </div>
-                                )}
+                                                {/* Desktop table */}
+                                                <div className="hidden sm:block overflow-hidden rounded-lg border border-gray-200">
+                                                    <table className="min-w-full divide-y divide-gray-200">
+                                                        <thead className="bg-gray-50">
+                                                            <tr>
+                                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase">Formando</th>
+                                                                <th className="px-4 py-3 text-center text-xs font-medium text-gray-500 uppercase w-48">Presença</th>
+                                                            </tr>
+                                                        </thead>
+                                                        <tbody className="divide-y divide-gray-200 bg-white">
+                                                            {enrollments.map((enrollment) => {
+                                                                const traineeId = enrollment.trainee_id;
+                                                                const status = (attendanceBySession[session.id] || {})[traineeId];
+                                                                return (
+                                                                    <tr key={traineeId} className={status === null ? 'bg-amber-50/30' : ''}>
+                                                                        <td className="px-4 py-3 text-sm text-gray-900">{getTraineeName(enrollment.trainee)}</td>
+                                                                        <td className="px-4 py-3">
+                                                                            <div className="flex justify-center">
+                                                                                <div className="inline-flex rounded-lg border border-gray-300 overflow-hidden shadow-sm">
+                                                                                    <button type="button" onClick={() => toggleAttendance(session.id, traineeId, 'present')} className={`px-4 py-1.5 text-sm font-medium transition-all border-r border-gray-300 ${status === 'present' ? 'bg-green-600 text-white shadow-inner' : 'bg-white text-gray-500 hover:bg-green-50 hover:text-green-700'}`}>Presente</button>
+                                                                                    <button type="button" onClick={() => toggleAttendance(session.id, traineeId, 'absent')} className={`px-4 py-1.5 text-sm font-medium transition-all ${status === 'absent' ? 'bg-red-600 text-white shadow-inner' : 'bg-white text-gray-500 hover:bg-red-50 hover:text-red-700'}`}>Falta</button>
+                                                                                </div>
+                                                                            </div>
+                                                                        </td>
+                                                                    </tr>
+                                                                );
+                                                            })}
+                                                        </tbody>
+                                                    </table>
+                                                </div>
 
-                                {/* No enrollments message */}
-                                {(isAcademyDirector || isTrainer) && schedule.schedule_type === 'aula' && schedule.class_id && enrollments.length === 0 && schedule.status !== 'cancelled' && (
-                                    <div className="border-t pt-6">
-                                        <p className="text-sm text-gray-500">
-                                            Nenhum formando inscrito nesta turma. Inscreva formandos para poder registar presenças.
-                                        </p>
+                                                {/* Mobile cards */}
+                                                <div className="sm:hidden space-y-2">
+                                                    {enrollments.map((enrollment) => {
+                                                        const traineeId = enrollment.trainee_id;
+                                                        const status = (attendanceBySession[session.id] || {})[traineeId];
+                                                        return (
+                                                            <div key={traineeId} className={`rounded-lg p-3 border ${status === 'present' ? 'border-green-200 bg-green-50/50' : status === 'absent' ? 'border-red-200 bg-red-50/50' : 'border-gray-200 bg-gray-50'}`}>
+                                                                <p className="text-sm font-medium text-gray-900 mb-2">{getTraineeName(enrollment.trainee)}</p>
+                                                                <div className="inline-flex rounded-lg border border-gray-300 overflow-hidden shadow-sm w-full">
+                                                                    <button type="button" onClick={() => toggleAttendance(session.id, traineeId, 'present')} className={`flex-1 px-3 py-2 text-sm font-medium transition-all border-r border-gray-300 ${status === 'present' ? 'bg-green-600 text-white shadow-inner' : 'bg-white text-gray-500 hover:bg-green-50'}`}>Presente</button>
+                                                                    <button type="button" onClick={() => toggleAttendance(session.id, traineeId, 'absent')} className={`flex-1 px-3 py-2 text-sm font-medium transition-all ${status === 'absent' ? 'bg-red-600 text-white shadow-inner' : 'bg-white text-gray-500 hover:bg-red-50'}`}>Falta</button>
+                                                                </div>
+                                                            </div>
+                                                        );
+                                                    })}
+                                                </div>
+
+                                                {/* Save button */}
+                                                <div className="mt-4 flex items-center justify-end">
+                                                    <PrimaryButton
+                                                        onClick={() => handleSaveAttendance(session.id)}
+                                                        disabled={savingKey === `att:${session.id}` || stats.unmarked === stats.total}
+                                                    >
+                                                        {savingKey === `att:${session.id}` ? 'A guardar...' : 'Guardar Presenças'}
+                                                    </PrimaryButton>
+                                                </div>
+                                            </div>
+                                        ) : (
+                                            <p className="mt-4 text-sm text-gray-500">
+                                                Nenhum formando inscrito nesta turma. Inscreva formandos para poder registar presenças.
+                                            </p>
+                                        ))}
+                                        </div>
+                                        )}
                                     </div>
-                                )}
+                                    );
+                                })}
+
                             </div>
                         </div>
                     )}

@@ -14,6 +14,7 @@ class AcademyScheduleSession extends Model
         'start_time',
         'end_time',
         'ordem',
+        'responsible_trainer_id',
     ];
 
     protected $casts = [
@@ -24,5 +25,15 @@ class AcademyScheduleSession extends Model
     public function schedule()
     {
         return $this->belongsTo(AcademySchedule::class, 'schedule_id');
+    }
+
+    public function responsibleTrainer()
+    {
+        return $this->belongsTo(AcademyTrainer::class, 'responsible_trainer_id');
+    }
+
+    public function attendances()
+    {
+        return $this->hasMany(AcademyScheduleAttendance::class, 'session_id');
     }
 }

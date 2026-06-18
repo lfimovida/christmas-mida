@@ -1,19 +1,29 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
-import { Head, Link, router, useForm } from '@inertiajs/react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
 import SecondaryButton from '@/Components/SecondaryButton';
 import PrimaryButton from '@/Components/PrimaryButton';
 import DangerButton from '@/Components/DangerButton';
 import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
 
-export default function Show({ auth, class: classItem, availableTrainees = [], isTrainer = false, isAcademyDirector = false }) {
+export default function Show({ auth, class: classItem, availableTrainees = [], isTrainer = false, isAcademyDirector = false, canEdit = false }) {
     const [showEnrollForm, setShowEnrollForm] = useState(false);
     // Confirmation modal state (replaces native confirm()): { title, message, confirmText, danger, onConfirm }
     const [confirmState, setConfirmState] = useState(null);
     const { data, setData, post, processing, reset } = useForm({
         trainee_ids: [],
     });
+
+    const { flash } = usePage().props;
+    useEffect(() => {
+        if (flash?.success) {
+            handleToast({ type: 'success', message: flash.success });
+        }
+        if (flash?.error) {
+            handleToast({ type: 'error', message: flash.error });
+        }
+    }, [flash]);
 
     // Helper function to get creator display text
     const getCreatorDisplay = () => {
@@ -97,8 +107,8 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 mb-6">
                         <h2 className="font-semibold text-2xl text-gray-800 leading-tight">{classItem.nome}</h2>
                         <div className="flex gap-2">
-                            {isAcademyDirector && (
-                                <Link href={route('academy.classes.edit', classItem.id)}>
+                            {canEdit && (
+                                <Link href={route(isTrainer ? 'academy.trainer.classes.edit' : 'academy.classes.edit', classItem.id)}>
                                     <SecondaryButton>Editar</SecondaryButton>
                                 </Link>
                             )}
@@ -119,6 +129,15 @@ export default function Show({ auth, class: classItem, availableTrainees = [], i
                             <div>
                                 <p className="text-sm text-gray-500">Formador</p>
                                 <p className="font-medium">{getCreatorDisplay()}</p>
+                                {classItem.additional_trainers?.length > 0 && (
+                                    <p className="text-sm text-gray-600 mt-1">
+                                        Outros formadores:{' '}
+                                        {classItem.additional_trainers
+                                            .map((t) => t.user?.name)
+                                            .filter(Boolean)
+                                            .join(', ')}
+                                    </p>
+                                )}
                             </div>
                             <div>
                                 <p className="text-sm text-gray-500">Estado</p>

@@ -6,7 +6,7 @@ import ProcessManagementCard from "../../ResponsibilityCards/ProcessManagement";
 export default function CreditManagementResponsibilities({ isOpen }) {
     return (
         <ResponsibilityContainer isOpen={isOpen}>
-            {<DashboardCard />}
+            {<DashboardCard specificRoute="dashboard.credit" />}
             <ProcessManagementCard />
             {/* <ClientsCard /> */}
         </ResponsibilityContainer>

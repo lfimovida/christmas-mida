@@ -549,7 +549,7 @@ class AcademyDocumentsController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
-        $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
+        $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id')->toArray();
 
         // Get trainees in trainer's classes
         $traineeUserIds = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
@@ -622,7 +622,7 @@ class AcademyDocumentsController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
-        $trainerClassIds = AcademyClass::where('formador_id', $trainer->id)->pluck('id')->toArray();
+        $trainerClassIds = AcademyClass::forTrainer($trainer->id)->pluck('id')->toArray();
 
         $academyUsers = AcademyTrainee::whereHas('enrollments', function ($q) use ($trainerClassIds) {
             $q->whereIn('class_id', $trainerClassIds);

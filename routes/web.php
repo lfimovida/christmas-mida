@@ -199,7 +199,16 @@ Route::middleware('auth')->group(function () {
     Route::group([
         'prefix' => 'painel',
         'middleware' => [function ($request, $next) {
-            if (! filter_var(env('DASHBOARDS_AVAILABLE', true), FILTER_VALIDATE_BOOLEAN)) {
+            // Top-level roles always have the dashboards available, even when the
+            // "coming soon" gate (DASHBOARDS_AVAILABLE) is off for everyone else.
+            $topRoles = ['CEO', 'CreditManager', 'FinancialDirector'];
+            $user = $request->user();
+            $isTopUser = $user && $user->getRoleNames()
+                ->map(fn ($r) => str_replace(' ', '', $r))
+                ->intersect($topRoles)
+                ->isNotEmpty();
+
+            if (! $isTopUser && ! filter_var(env('DASHBOARDS_AVAILABLE', true), FILTER_VALIDATE_BOOLEAN)) {
                 return redirect()->route('coming-soon', ['feature' => 'Dashboard']);
             }
             return $next($request);
@@ -373,8 +382,8 @@ Route::middleware('auth')->group(function () {
         Route::post('/{user}/opening-balances', [CancellationDebtController::class, 'updateOpeningBalances'])->name('cancellation-debt.opening-balances');
     });
 
-    // Financial Escriturados Routes (Financial only)
-    Route::middleware(['role:FinancialDirector'])->group(function () {
+    // Financial Escriturados Routes (Financial and CEO)
+    Route::middleware(['role:CEO|FinancialDirector'])->group(function () {
         Route::get('/financeira/escriturados', [\App\Http\Controllers\FinancialEscrituradosController::class, 'index'])->name('financial.escriturados');
         Route::post('/financeira/escriturados/bulk-update', [\App\Http\Controllers\FinancialEscrituradosController::class, 'bulkUpdateToFundingDeeded'])->name('financial.escriturados.bulk-update');
     });
@@ -397,8 +406,8 @@ Route::middleware('auth')->group(function () {
         Route::get('/export-receipts', [\App\Http\Controllers\CommissionReceiptController::class, 'exportReceipts']);
     });
 
-    // Salary Payment Routes (Financial only)
-    Route::middleware(['role:FinancialDirector'])->prefix('api/salaries')->group(function () {
+    // Salary Payment Routes (Financial and CEO)
+    Route::middleware(['role:CEO|FinancialDirector'])->prefix('api/salaries')->group(function () {
         Route::get('/', [\App\Http\Controllers\SalaryPaymentController::class, 'index']);
         Route::post('/', [\App\Http\Controllers\SalaryPaymentController::class, 'store']);
         Route::post('/{salary}/receipt', [\App\Http\Controllers\SalaryPaymentController::class, 'uploadReceipt']);

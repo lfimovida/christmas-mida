@@ -749,13 +749,60 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
         return selectedRole?.name === 'Consultant';
     };
 
+    // Supervisor confirmation popup, triggered when the agent's role changes.
+    const [supervisorModalOpen, setSupervisorModalOpen] = useState(false);
+    const [pendingSupervisor, setPendingSupervisor] = useState("");
+    const [pendingRoleName, setPendingRoleName] = useState("");
+    const [previousRole, setPreviousRole] = useState("");
+
     const handleRoleChoice = (roleId) => {
-        setData("role", roleId);
+        // Only treat it as a real change when a (different) role is picked.
+        // Deselecting the current checkbox sends "" — that must not open the popup.
+        const roleChanged = roleId && String(roleId) !== String(data.role);
+
+        // When the role actually changes, ask the manager to confirm the supervisor.
+        // Only relevant where the supervisor can be set (professional info visible & editable).
+        if (roleChanged && canViewProfessional && !readOnly) {
+            setPreviousRole(data.role); // so Cancel can revert the change
+            setData("role", roleId);
+            setPendingSupervisor(data.supervisor || "");
+            const chosenRole = roles.find(r => String(r.id) === String(roleId));
+            setPendingRoleName(chosenRole?.display_name ?? chosenRole?.name ?? "");
+            setSupervisorModalOpen(true);
+        } else {
+            setData("role", roleId);
+        }
     };
 
-    const handleSubmit = (e) => {
-        e.preventDefault();
+    const confirmSupervisor = () => {
+        setData("supervisor", pendingSupervisor); // keep the form in sync for display
+        setSupervisorModalOpen(false);
 
+        // Save only the role + supervisor. This goes through a lightweight backend
+        // branch that skips the full-profile validation (IBAN, birth date, ...), so
+        // it works even for agents with an incomplete profile.
+        router.patch(route('staff.update', user.id), {
+            role: data.role,
+            supervisor: pendingSupervisor,
+            supervisor_confirmation: true,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({ message: 'Cargo e supervisor atualizados com sucesso!', type: 'success' });
+            },
+            onError: () => {
+                handleToast({ message: 'Ocorreu um erro ao atualizar o supervisor.', type: 'error' });
+            },
+        });
+    };
+
+    const cancelSupervisor = () => {
+        // Abort the role change entirely so the form matches the saved state.
+        setData("role", previousRole);
+        setSupervisorModalOpen(false);
+    };
+
+    const submitForm = () => {
         const submitOptions = {
             preserveScroll: true,
             onSuccess: () => {
@@ -786,6 +833,11 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
             // For regular updates without photo, use patch
             patch(route('staff.update', user.id), submitOptions);
         }
+    };
+
+    const handleSubmit = (e) => {
+        e.preventDefault();
+        submitForm();
     };
 
     const handlePhotoChange = (file) => {
@@ -920,6 +972,50 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                             <PrimaryButton disabled={processing}>
                                 {processing ? 'A atualizar...' : 'Atualizar Utilizador'}
                             </PrimaryButton>
+                        </div>
+                    </div>
+                )}
+
+                {/* Supervisor confirmation popup (shown when the agent's role changes) */}
+                {supervisorModalOpen && (
+                    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 p-4">
+                        <div className="bg-white rounded-2xl shadow-xl w-full max-w-md p-8 flex flex-col gap-y-5">
+                            <div className="flex flex-col gap-y-2">
+                                <span className="text-primary text-lg font-black">Confirmar Supervisor</span>
+                                <p className="text-sm text-gray-600">
+                                    Alterou o cargo deste agente
+                                    {pendingRoleName ? <> para <span className="font-semibold">{pendingRoleName}</span></> : ''}.
+                                    Confirme quem é o seu supervisor — ao confirmar, as alterações são guardadas.
+                                </p>
+                            </div>
+
+                            <div className="flex flex-col">
+                                <span className="text-sm text-gray-700 mb-1">Supervisor</span>
+                                <select
+                                    value={pendingSupervisor}
+                                    onChange={(e) => setPendingSupervisor(e.target.value)}
+                                    className="border-none focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black"
+                                >
+                                    <option value="">— Sem supervisor —</option>
+                                    {possibleSupervisors.map((person, i) => (
+                                        <option key={i} value={person.id}>
+                                            {person.name}{person.role ? ` - ${person.role}` : ''}
+                                        </option>
+                                    ))}
+                                </select>
+                            </div>
+
+                            <div className="flex justify-end gap-3 pt-2">
+                                <SecondaryButton
+                                    type="button"
+                                    onClick={cancelSupervisor}
+                                >
+                                    Cancelar
+                                </SecondaryButton>
+                                <PrimaryButton type="button" disabled={processing} onClick={confirmSupervisor}>
+                                    {processing ? 'A guardar...' : 'Confirmar e Guardar'}
+                                </PrimaryButton>
+                            </div>
                         </div>
                     </div>
                 )}

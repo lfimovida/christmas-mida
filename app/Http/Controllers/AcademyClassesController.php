@@ -81,8 +81,8 @@ class AcademyClassesController extends Controller
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
 
-        // Get classes where this trainer is assigned
-        $query = AcademyClass::where('formador_id', $trainer->id);
+        // Get classes where this trainer is assigned (main formador OR additional trainer)
+        $query = AcademyClass::forTrainer($trainer->id);
 
         // Filter by status
         // - If status is explicitly provided (even if empty string), use it
@@ -125,7 +125,7 @@ class AcademyClassesController extends Controller
 
     public function create()
     {
-        $trainers = AcademyTrainer::where('is_active', true)->with('user')->get();
+        $trainers = AcademyTrainer::selectableInstructors();
 
         return Inertia::render('Academy/Classes/Create', [
             'trainers' => $trainers,
@@ -139,12 +139,18 @@ class AcademyClassesController extends Controller
             'nome' => 'required|string|max:255',
             'tipo' => 'required|in:consultor,diretor_equipa,diretor_distrito',
             'formador_id' => 'nullable|exists:academy_trainers,id',
+            'additional_trainer_ids' => 'nullable|array',
+            'additional_trainer_ids.*' => 'exists:academy_trainers,id',
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date|after_or_equal:start_date',
             'status' => 'required|in:scheduled,in_progress,completed,cancelled',
         ]);
 
-        AcademyClass::create($validated);
+        $additionalTrainerIds = $validated['additional_trainer_ids'] ?? [];
+        unset($validated['additional_trainer_ids']);
+
+        $class = AcademyClass::create($validated);
+        $this->syncAdditionalTrainers($class, $additionalTrainerIds);
 
         return redirect()->route('academy.classes.index')->with('success', 'Turma criada com sucesso.');
     }
@@ -209,18 +215,29 @@ class AcademyClassesController extends Controller
         $user = Auth::user();
         $class = AcademyClass::with([
             'trainer.user',
+            'additionalTrainers.user',
             'enrollments.trainee.user',
             'enrollments.trainee.candidate',
         ])->findOrFail($id);
 
         $isAcademyDirector = $user->hasRole('AcademyDirector') || $user->hasRole(['CEO', 'SuperAdmin']);
-        
+
         // Add flag to indicate if class was created by Academy Director
         $class->is_academy_director_class = is_null($class->formador_id);
         // Check if current user created this class (Academy Director with null formador_id)
         $class->is_created_by_current_user = $isAcademyDirector && is_null($class->formador_id);
 
-        $isTrainer = AcademyTrainer::where('user_id', $user->id)->exists();
+        // Trainer status is role-based, not "has an AcademyTrainer record": academy
+        // directors now own a trainer record (so they can be assigned as instructors),
+        // which must not make them look like trainers here.
+        $isTrainer = $user->hasRole('Trainer');
+
+        // A trainer may edit a turma they belong to (main or additional); a director may edit any.
+        $canEdit = $isAcademyDirector;
+        if (!$canEdit && $isTrainer) {
+            $trainer = AcademyTrainer::where('user_id', $user->id)->first();
+            $canEdit = $trainer && in_array($trainer->id, $class->allTrainerIds());
+        }
 
         // Get trainees not enrolled in this class
         $enrolledTraineeIds = $class->enrollments->pluck('trainee_id')->toArray();
@@ -233,6 +250,7 @@ class AcademyClassesController extends Controller
             'availableTrainees' => $availableTrainees,
             'isTrainer' => $isTrainer,
             'isAcademyDirector' => $isAcademyDirector,
+            'canEdit' => $canEdit,
         ]);
     }
 
@@ -324,12 +342,9 @@ class AcademyClassesController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
-        // Allow enrollment in trainer's own classes OR global classes (formador_id is null)
+        // Allow enrollment in trainer's own classes (main or additional) OR global classes
         $class = AcademyClass::where('id', $id)
-            ->where(function ($query) use ($trainer) {
-                $query->where('formador_id', $trainer->id)
-                      ->orWhereNull('formador_id'); // Global classes
-            })
+            ->forTrainer($trainer->id, includeGlobal: true)
             ->firstOrFail();
 
         $validated = $request->validate([
@@ -382,12 +397,9 @@ class AcademyClassesController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formador.');
         }
 
-        // Allow unenrollment from trainer's own classes OR global classes (formador_id is null)
+        // Allow unenrollment from trainer's own classes (main or additional) OR global classes
         $class = AcademyClass::where('id', $id)
-            ->where(function ($query) use ($trainer) {
-                $query->where('formador_id', $trainer->id)
-                      ->orWhereNull('formador_id'); // Global classes
-            })
+            ->forTrainer($trainer->id, includeGlobal: true)
             ->firstOrFail();
 
         $enrollment = AcademyClassEnrollment::where('id', $enrollmentId)
@@ -420,32 +432,93 @@ class AcademyClassesController extends Controller
         return redirect()->back()->with('success', 'Formando removido da turma.');
     }
 
-    public function edit($id)
+    public function edit(Request $request, $id)
     {
-        $class = AcademyClass::findOrFail($id);
-        $trainers = AcademyTrainer::where('is_active', true)->with('user')->get();
+        $class = AcademyClass::with('additionalTrainers')->findOrFail($id);
+        $isTrainerContext = $request->routeIs('academy.trainer.classes.*');
+
+        // Trainers may only edit turmas they belong to (main or additional).
+        if ($isTrainerContext && !$this->trainerOwnsClass($class)) {
+            return redirect()->route('academy.trainer.classes.index')
+                ->with('error', 'Não tem acesso a esta turma.');
+        }
+
+        // Trainers don't manage the instructor roster from the edit form, so only
+        // directors need the selectable-instructors list.
+        $trainers = $isTrainerContext ? [] : AcademyTrainer::selectableInstructors();
 
         return Inertia::render('Academy/Classes/Edit', [
             'class' => $class,
             'trainers' => $trainers,
+            'additional_trainer_ids' => $class->additionalTrainers->pluck('id'),
+            'isTrainer' => $isTrainerContext,
         ]);
     }
 
     public function update(Request $request, $id)
     {
         $class = AcademyClass::findOrFail($id);
+        $isTrainerContext = $request->routeIs('academy.trainer.classes.*');
 
-        $validated = $request->validate([
+        if ($isTrainerContext && !$this->trainerOwnsClass($class)) {
+            return redirect()->route('academy.trainer.classes.index')
+                ->with('error', 'Não tem acesso a esta turma.');
+        }
+
+        $rules = [
             'nome' => 'required|string|max:255',
             'tipo' => 'required|in:consultor,diretor_equipa,diretor_distrito',
-            'formador_id' => 'nullable|exists:academy_trainers,id',
             'start_date' => 'nullable|date',
             'end_date' => 'nullable|date|after_or_equal:start_date',
             'status' => 'required|in:scheduled,in_progress,completed,cancelled',
-        ]);
+        ];
+
+        // Only directors can reassign the instructor roster.
+        if (!$isTrainerContext) {
+            $rules['formador_id'] = 'nullable|exists:academy_trainers,id';
+            $rules['additional_trainer_ids'] = 'nullable|array';
+            $rules['additional_trainer_ids.*'] = 'exists:academy_trainers,id';
+        }
+
+        $validated = $request->validate($rules);
+
+        $additionalTrainerIds = $validated['additional_trainer_ids'] ?? null;
+        unset($validated['additional_trainer_ids']);
 
         $class->update($validated);
 
-        return redirect()->route('academy.classes.show', $id)->with('success', 'Turma atualizada com sucesso.');
+        if (!$isTrainerContext) {
+            $this->syncAdditionalTrainers($class, $additionalTrainerIds ?? []);
+        }
+
+        $showRoute = $isTrainerContext ? 'academy.trainer.classes.show' : 'academy.classes.show';
+
+        return redirect()->route($showRoute, $id)->with('success', 'Turma atualizada com sucesso.');
+    }
+
+    /**
+     * Whether the logged-in trainer belongs to the given turma (main or additional).
+     */
+    protected function trainerOwnsClass(AcademyClass $class): bool
+    {
+        $trainer = AcademyTrainer::where('user_id', Auth::id())->first();
+
+        return $trainer && in_array($trainer->id, $class->allTrainerIds());
+    }
+
+    /**
+     * Sync a turma's additional trainers, never duplicating the main formador_id.
+     */
+    protected function syncAdditionalTrainers(AcademyClass $class, array $trainerIds): void
+    {
+        $ids = collect($trainerIds)
+            ->map(fn ($id) => (int) $id)
+            ->filter()
+            ->reject(fn ($id) => (int) $id === (int) $class->formador_id)
+            ->unique()
+            ->values()
+            ->all();
+
+        $class->additionalTrainers()->sync($ids);
     }
 }

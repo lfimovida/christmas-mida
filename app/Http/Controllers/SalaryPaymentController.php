@@ -20,7 +20,7 @@ class SalaryPaymentController extends Controller
     {
         // Only financial role can access
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can access salary payments');
         }
 
@@ -103,7 +103,7 @@ class SalaryPaymentController extends Controller
     {
         // Only financial role can create
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can create salary payments');
         }
 
@@ -176,7 +176,7 @@ class SalaryPaymentController extends Controller
     {
         // Only financial role can upload
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can upload salary receipts');
         }
 
@@ -386,7 +386,7 @@ class SalaryPaymentController extends Controller
     {
         // Only financial role can update
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can update salary payments');
         }
 
@@ -420,7 +420,7 @@ class SalaryPaymentController extends Controller
     {
         // Only financial role can mark as paid
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can mark salary payments as paid');
         }
 
@@ -458,7 +458,7 @@ class SalaryPaymentController extends Controller
     {
         // Only financial role can mark as unpaid
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can mark salary payments as unpaid');
         }
 
@@ -487,7 +487,7 @@ class SalaryPaymentController extends Controller
     {
         // Only financial role can bulk mark as paid
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can bulk mark salary payments as paid');
         }
 
@@ -532,7 +532,7 @@ class SalaryPaymentController extends Controller
     {
         // Only financial role can export receipts
         $user = Auth::user();
-        if (!$user->hasRole('FinancialDirector')) {
+        if (!$user->hasAnyRole(['FinancialDirector', 'CEO'])) {
             abort(403, 'Only financial role can export receipts');
         }
 

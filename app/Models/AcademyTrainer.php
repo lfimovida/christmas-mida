@@ -24,9 +24,45 @@ class AcademyTrainer extends Model
         return $this->belongsTo(User::class, 'user_id');
     }
 
+    /**
+     * People that can be assigned as instructors on a turma: every user with the
+     * Trainer or AcademyDirector role. AcademyDirectors get an AcademyTrainer
+     * record created on demand (formador_id references this table). Each item is
+     * tagged with a `role_label` for the UI.
+     */
+    public static function selectableInstructors()
+    {
+        return User::role(['Trainer', 'AcademyDirector'])
+            ->orderBy('name')
+            ->get()
+            ->map(function ($user) {
+                $trainer = static::firstOrCreate(
+                    ['user_id' => $user->id],
+                    ['is_active' => true]
+                );
+                $trainer->setRelation('user', $user);
+                $trainer->role_label = $user->hasRole('AcademyDirector')
+                    ? 'Diretor da Academia'
+                    : 'Formador';
+
+                return $trainer;
+            })
+            ->filter(fn ($trainer) => $trainer->is_active)
+            ->values();
+    }
+
     public function classes()
     {
         return $this->hasMany(AcademyClass::class, 'formador_id');
+    }
+
+    /**
+     * Turmas where this trainer is an additional (non-main) trainer.
+     */
+    public function additionalClasses()
+    {
+        return $this->belongsToMany(AcademyClass::class, 'academy_class_trainer', 'trainer_id', 'class_id')
+            ->withTimestamps();
     }
 
     public function quizzes()

@@ -36,4 +36,9 @@ class AcademyModule extends Model
     {
         return $this->hasMany(AcademyModuleEvaluation::class, 'module_id');
     }
+
+    public function videos()
+    {
+        return $this->hasMany(AcademyModuleVideo::class, 'module_id')->orderBy('ordem');
+    }
 }

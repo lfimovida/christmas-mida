@@ -15,10 +15,20 @@ export default function Create({ auth, trainers = [], isTrainer = false, trainer
         nome: '',
         tipo: 'consultor',
         formador_id: initialTrainerId,
+        additional_trainer_ids: [],
         start_date: '',
         end_date: '',
         status: 'scheduled',
     });
+
+    const toggleAdditionalTrainer = (id, checked) => {
+        setData(
+            'additional_trainer_ids',
+            checked
+                ? [...data.additional_trainer_ids, id]
+                : data.additional_trainer_ids.filter((x) => x !== id)
+        );
+    };
 
 
     const handleSubmit = (e) => {
@@ -90,12 +100,46 @@ export default function Create({ auth, trainers = [], isTrainer = false, trainer
                                         {trainers?.map((trainerItem) => (
                                             <option key={trainerItem.id} value={trainerItem.id}>
                                                 {trainerItem.user?.name}
+                                                {trainerItem.role_label ? ` (${trainerItem.role_label})` : ''}
                                             </option>
                                         ))}
                                     </SelectInput>
                                 )}
                                 <InputError message={errors.formador_id} />
                             </div>
+
+                            {!isTrainer && data.formador_id && (
+                                <div>
+                                    <label className="block text-sm font-medium text-gray-700 mb-2">
+                                        Formadores adicionais
+                                    </label>
+                                    <div className="space-y-2 max-h-48 overflow-y-auto rounded border border-gray-200 p-3">
+                                        {trainers
+                                            ?.filter((t) => String(t.id) !== String(data.formador_id))
+                                            .map((t) => (
+                                                <label key={t.id} className="flex items-center gap-2 text-sm text-gray-700">
+                                                    <input
+                                                        type="checkbox"
+                                                        className="rounded border-gray-300 text-primary focus:ring-primary"
+                                                        checked={data.additional_trainer_ids.includes(t.id)}
+                                                        onChange={(e) => toggleAdditionalTrainer(t.id, e.target.checked)}
+                                                    />
+                                                    <span>
+                                                        {t.user?.name}
+                                                        {t.role_label ? ` (${t.role_label})` : ''}
+                                                    </span>
+                                                </label>
+                                            ))}
+                                        {trainers?.filter((t) => String(t.id) !== String(data.formador_id)).length === 0 && (
+                                            <p className="text-sm text-gray-400">Sem outros formadores disponíveis.</p>
+                                        )}
+                                    </div>
+                                    <p className="mt-1 text-xs text-gray-500">
+                                        Formadores que também lecionam esta turma, além do formador principal.
+                                    </p>
+                                    <InputError message={errors.additional_trainer_ids} />
+                                </div>
+                            )}
 
                             <div className="grid grid-cols-2 gap-4">
                                 <div>
