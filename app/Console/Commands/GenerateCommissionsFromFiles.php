@@ -7,6 +7,8 @@ use App\Imports\OverduePaymentsImport;
 use App\Imports\InCollectionPaymentsImport;
 use App\Imports\CancellationProcessImport;
 use App\Imports\CancelledReceiptsImport;
+use App\Imports\RealVidaPdfImport;
+use App\Models\GeneralSetting;
 use App\Models\ImportConflict;
 use App\Models\User;
 use App\Services\Commissions\CommissionGenerator;
@@ -22,6 +24,7 @@ class GenerateCommissionsFromFiles extends Command
         {--in-collection= : Path to Apólices em cobrança file}
         {--cancellation-process= : Path to Apólices em anulação file}
         {--cancelled-receipts= : Path to Recibos anulados file}
+        {--extract-pdf= : Path to RVS Extrato Conta Efectiva PDF (used when commission_source is pdf|hybrid)}
         {--dry-run : Import files but skip commission generation}';
 
     protected $description = 'Generate commissions from RVS Excel files (CLI equivalent of the web form)';
@@ -36,7 +39,44 @@ class GenerateCommissionsFromFiles extends Command
 
         $this->info("Commission generation for {$month}/{$year}" . ($dryRun ? ' [DRY RUN]' : ''));
 
-        // Map options to importer instances
+        $importers = [];
+        $allUnmatched = [];
+        $hasConflicts = false;
+
+        // PDF dispatch — mirrors CommissionController::generateCommissionsPost.
+        // commission_source gates whether the Extrato PDF drives generation:
+        //   xls    -> ignore PDF, run all 5 xls importers (legacy)
+        //   pdf    -> PDF (if provided) replaces Recibos cobrados; anulados xls still runs
+        //   hybrid -> PDF if provided, else fall back to xls
+        $commissionSource = GeneralSetting::getCommissionSource();
+        $pdfPath = $this->option('extract-pdf');
+        $usePdf = $pdfPath && in_array($commissionSource, ['pdf', 'hybrid'], true);
+
+        if ($pdfPath && ! $usePdf) {
+            $this->warn("Extrato PDF fornecido mas commission_source='{$commissionSource}' — PDF ignorado.");
+        }
+
+        if ($usePdf) {
+            if (! file_exists($pdfPath)) {
+                $this->error("PDF não encontrado: {$pdfPath}");
+
+                return 1;
+            }
+            $this->info("Importing: Extrato RVS (PDF) ({$pdfPath})");
+            $pdfImporter = new RealVidaPdfImport();
+            $pdfImporter->setTargetMonth($month, $year);
+            $pdfImporter->import($pdfPath);
+            $importers[] = $pdfImporter;
+            $allUnmatched = array_merge($allUnmatched, $pdfImporter->getUnmatched());
+            if ($pdfImporter->hasConflicts()) {
+                $hasConflicts = true;
+            }
+            $stats = $pdfImporter->getStats();
+            $this->info("  Matched: " . ($stats['policies_matched'] ?? 0) . " | Payments created: " . ($stats['payments_created'] ?? 0) . " | Updated: " . ($stats['payments_updated'] ?? 0) . " | Unmatched: " . ($stats['unmatched'] ?? 0));
+        }
+
+        // Map options to importer instances. When the PDF is used it covers the
+        // Recibos cobrados section, so the paid-receipts xls is dropped.
         $fileMap = [
             'paid-receipts'       => ['class' => PaidReceiptsImport::class,       'label' => 'Recibos cobrados'],
             'overdue'             => ['class' => OverduePaymentsImport::class,    'label' => 'Apólices com atraso'],
@@ -44,10 +84,9 @@ class GenerateCommissionsFromFiles extends Command
             'cancellation-process'=> ['class' => CancellationProcessImport::class, 'label' => 'Apólices em anulação'],
             'cancelled-receipts'  => ['class' => CancelledReceiptsImport::class,   'label' => 'Recibos anulados'],
         ];
-
-        $importers = [];
-        $allUnmatched = [];
-        $hasConflicts = false;
+        if ($usePdf) {
+            unset($fileMap['paid-receipts']);
+        }
 
         foreach ($fileMap as $optionKey => $config) {
             $path = $this->option($optionKey);
