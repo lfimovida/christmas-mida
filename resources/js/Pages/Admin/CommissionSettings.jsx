@@ -517,6 +517,32 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                             </div>
                         </Section>
 
+                        {/* 7b. Credit-team override (Gestor(a) de Crédito) */}
+                        <Section title="Override Gestor(a) de Crédito">
+                            <p className="text-xs text-gray-500 mb-4">
+                                Percentagem que a Gestor(a) de Crédito recebe sobre as comissões já
+                                pagas a toda a sua estrutura (produção de crédito sempre; seguros apenas
+                                para membros com acesso a seguros).
+                            </p>
+                            <div className="space-y-4">
+                                {[...new Set(allSettings.filter((s) => s.category === "credit_team_override").map((s) => s.role))]
+                                    .filter(Boolean)
+                                    .map((role) => {
+                                        const setting = getSettingValue("credit_team_override", role, null, "percentage");
+                                        return setting ? (
+                                            <div key={role} className="flex items-center gap-4">
+                                                <span className="font-medium text-sm w-48">{ROLE_LABELS[role] || role}</span>
+                                                <RateInput
+                                                    label="Percentagem do override"
+                                                    value={pct(setting.value)}
+                                                    onChange={(v) => onChangeRate(setting.id, fromPct(v))}
+                                                />
+                                            </div>
+                                        ) : null;
+                                    })}
+                            </div>
+                        </Section>
+
                         {/* 8. Retention Fund */}
                         <Section title="Fundo de Retenção">
                             {(() => {

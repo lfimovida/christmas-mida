@@ -40,6 +40,9 @@ class StaffController extends Controller
         'Trainer' => 3,
         'NorthCoordinator' => 4,
         'SouthCoordinator' => 4,
+        // Gestor(a) de Crédito: below the Super Gestor (CreditManager, rank 2) who
+        // assigns her, above the DDJ (rank 6)/DE (rank 7) she supervises.
+        'CreditTeamManager' => 4,
         'Coordinator' => 5,
         'JuniorDistrictDirector' => 6,
         'TeamDirector' => 7,
@@ -209,6 +212,7 @@ class StaffController extends Controller
         'MarketingDirector',
         'AcademyDirector',
         'CreditManager',
+        'CreditTeamManager',
         'Inactive',
         'NorthCoordinator',
         'SouthCoordinator',
@@ -448,6 +452,7 @@ class StaffController extends Controller
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
+            'can_access_insurance' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:16384',
         ]);
@@ -473,6 +478,9 @@ class StaffController extends Controller
             'register_date' => $request->register_date,
             'agent_code' => $request->agent_code,
             'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
+            // Defaults to true so insurance access is unchanged unless the admin
+            // explicitly creates a credit-only user (e.g. under a Gestor de Crédito).
+            'can_access_insurance' => $request->has('can_access_insurance') ? (bool) $request->can_access_insurance : true,
             'morada' => $request->morada,
             'photo' => $photoPath,
         ];
@@ -862,6 +870,7 @@ class StaffController extends Controller
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
+            'can_access_insurance' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:16384'
         ];
@@ -891,6 +900,7 @@ class StaffController extends Controller
             'iban' => $request->iban,
             'register_date' => $request->register_date,
             'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
+            'can_access_insurance' => $request->has('can_access_insurance') ? (bool) $request->can_access_insurance : true,
             'morada' => $request->morada,
         ];
 

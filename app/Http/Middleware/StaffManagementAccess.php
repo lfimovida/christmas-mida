@@ -30,6 +30,7 @@ class StaffManagementAccess
             'TeamDirector',
             'JuniorDistrictDirector',
             'FinancialDirector',
+            'CreditTeamManager',
         ];
 
         // Check if user has any of the allowed roles

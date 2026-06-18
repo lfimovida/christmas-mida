@@ -214,6 +214,14 @@ return [
             'JuniorDistrictDirector' => 0.0004
         ],
 
+        // Gestor(a) de Crédito (CreditTeamManager) override: she earns this
+        // fraction ON TOP OF the commissions already paid to her whole structure
+        // (her team's credit production always; a member's insurance production
+        // only when that member has can_access_insurance = true).
+        'credit_team_override' => [
+            'CreditTeamManager' => 0.225,
+        ],
+
     ],
 
     'retention_fund_percentage' => 0.05,

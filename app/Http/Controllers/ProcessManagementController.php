@@ -113,6 +113,7 @@ class ProcessManagementController extends Controller
         $user_role = Auth::user()->getRoleNames()->first();
         $allowedRoles = [
             'CreditManager',
+            'CreditTeamManager',
             'CEO',
             'Consultant',
             'TeamDirector',
@@ -235,7 +236,7 @@ class ProcessManagementController extends Controller
         }
 
         // Team roles have some restrictions
-        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'])) {
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'CreditTeamManager'])) {
             // Can't mark as final states (only CreditManager/CEO can)
             if ($action === 'stage') {
                 // This will be checked in the update method itself

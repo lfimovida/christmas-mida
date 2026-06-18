@@ -88,6 +88,7 @@ export default function Create({
         documents: [],
         register_date: format(new Date(), 'yyyy-MM-dd'),
         is_interno: false,
+        can_access_insurance: true,
         morada: "",
         photo: null
     });
@@ -298,6 +299,14 @@ export default function Create({
                                     labelName="Interno (pagamento de salário)"
                                     checked={data.is_interno || false}
                                     onChange={(e) => setData("is_interno", e.target.checked)}
+                                />
+
+                                <CheckboxInput
+                                    id="can_access_insurance"
+                                    name="can_access_insurance"
+                                    labelName="Acesso a Seguros"
+                                    checked={data.can_access_insurance ?? true}
+                                    onChange={(e) => setData("can_access_insurance", e.target.checked)}
                                 />
 
                                 <DocumentsUploaderInput

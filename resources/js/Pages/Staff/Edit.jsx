@@ -425,6 +425,15 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 disabled={readOnly}
             />
 
+            <CheckboxInput
+                id="can_access_insurance"
+                name="can_access_insurance"
+                labelName="Acesso a Seguros"
+                checked={data.can_access_insurance ?? true}
+                onChange={(e) => setData("can_access_insurance", e.target.checked)}
+                disabled={readOnly}
+            />
+
             {canOverrideWallet && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id) || data.role === String(roles.find(r => r.name === 'JuniorDistrictDirector')?.id)) && (
                 <div className="border-t pt-4">
                     <CheckboxInput
@@ -729,6 +738,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
         register_date: user.register_date ? format(new Date(user.register_date), 'yyyy-MM-dd') : "",
         iban: user.iban || "",
         is_interno: user.is_interno || false,
+        can_access_insurance: user.can_access_insurance ?? true,
         morada: user.morada || "",
         photo: null,
         remove_photo: false,
