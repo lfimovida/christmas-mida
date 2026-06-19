@@ -34,10 +34,17 @@ class RankingController extends Controller
             $sector = 'insurances';
         }
 
-        $year = (int) $request->input('year', Carbon::now()->year);
+        $currentYear = Carbon::now()->year;
+        $year = (int) $request->input('year', $currentYear);
+        // Clamp to the selectable range (current year .. current year - 4); an
+        // out-of-range or non-numeric year (e.g. "abc" -> 0) falls back to current.
+        if ($year > $currentYear || $year < $currentYear - 4) {
+            $year = $currentYear;
+        }
 
-        $monthInput = $request->input('month');
-        $month = ($monthInput === null || $monthInput === '' || $monthInput === 'all')
+        // Default to the current month; '' / 'all' explicitly mean the whole year.
+        $monthInput = $request->input('month', Carbon::now()->month);
+        $month = ($monthInput === '' || $monthInput === 'all')
             ? null
             : (int) $monthInput;
         if ($month !== null && ($month < 1 || $month > 12)) {
@@ -62,7 +69,6 @@ class RankingController extends Controller
             'consultores' => $this->buildRanking($users, 'Consultant', false, $production, $childrenByParent),
         ];
 
-        $currentYear = Carbon::now()->year;
         $years = range($currentYear, $currentYear - 4);
 
         return Inertia::render('Ranking/Index', [
@@ -84,7 +90,15 @@ class RankingController extends Controller
         $activeStatusId = PolicyStatus::where('slug', 'active')->value('id');
 
         return Policy::query()
-            ->when($activeStatusId, fn ($q) => $q->where('policy_status_id', $activeStatusId))
+            // Exclude cancelled production. Prefer the explicit "active" status; if
+            // that lookup ever fails, fall back to cancel_date IS NULL (the domain's
+            // own definition of active, see Policy::isActive()) so cancelled policies
+            // are never silently counted.
+            ->when(
+                $activeStatusId,
+                fn ($q) => $q->where('policy_status_id', $activeStatusId),
+                fn ($q) => $q->whereNull('cancel_date')
+            )
             ->whereNotNull('user_id')
             ->whereYear('start_date', $year)
             ->when($month, fn ($q) => $q->whereMonth('start_date', $month))

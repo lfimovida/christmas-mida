@@ -22,7 +22,7 @@ const TABS = [
 
 export default function RankingIndex({ rankings = {}, filters = {}, years = [] }) {
     const { auth } = usePage().props;
-    const [activeTab, setActiveTab] = useState("ddj");
+    const [activeTab, setActiveTab] = useState("consultores");
     const [loading, setLoading] = useState(false);
 
     const sector = filters.sector ?? "insurances";
