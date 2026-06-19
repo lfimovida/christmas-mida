@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Notifications\ClientBirthdayUpcomingNotification;
 use App\Services\EmailNotificationService;
 use App\Services\Reminders\BirthdayReminderService;
+use App\Services\Reminders\BusinessDayHelper;
 use Carbon\Carbon;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Log;
@@ -64,11 +65,16 @@ class SendBirthdayReminders extends Command
                 continue;
             }
 
-            // Idempotency: one reminder per (type, recipient, client, occurrence, offset).
+            // Idempotency: one reminder per (type, recipient, client, occurrence,
+            // offset). Use the resolved client key (NIF, or a proposal-based key
+            // for clients without a NIF) so two NIF-less clients of the same
+            // consultant on the same date aren't collapsed into one (a NULL
+            // client_nif would make firstOrNew match the first one and skip the
+            // rest).
             $log = ReminderLog::firstOrNew([
                 'reminder_type'     => ReminderLog::TYPE_CLIENT_BIRTHDAY,
                 'recipient_user_id' => $ownerId,
-                'client_nif'        => $item['nif'] !== '' ? $item['nif'] : null,
+                'client_nif'        => $item['client_key'] ?? ($item['nif'] !== '' ? $item['nif'] : null),
                 'occurrence_date'   => $item['occurrence_date'],
                 'offset_days'       => $item['offset_days'],
             ]);
@@ -83,18 +89,25 @@ class SendBirthdayReminders extends Command
                 continue;
             }
 
+            // Type disabled: do NOT advance the ledger, otherwise these reminders
+            // would be permanently suppressed once the type is re-enabled.
+            if (! $enabled) {
+                $skipped++;
+                continue;
+            }
+
             try {
-                if ($enabled) {
-                    $owner->notify(new ClientBirthdayUpcomingNotification([
-                        'client_name'   => $item['name'],
-                        'nif'           => $item['nif'],
-                        'birthday'      => $item['occurrence_date'],
-                        'observed_date' => Carbon::parse($item['occurrence_date'])->toDateString(),
-                        'lead_days'     => $item['offset_days'],
-                        'turning_age'   => Carbon::parse($item['occurrence_date'])->year - Carbon::parse($item['birth_date'])->year,
-                        'policies_count' => count($item['policies'] ?? []),
-                    ]));
-                }
+                $owner->notify(new ClientBirthdayUpcomingNotification([
+                    'client_name'   => $item['name'],
+                    'nif'           => $item['nif'],
+                    'birthday'      => $item['occurrence_date'],
+                    'observed_date' => BusinessDayHelper::previousBusinessDay(
+                        Carbon::parse($item['occurrence_date'])
+                    )->toDateString(),
+                    'lead_days'     => $item['offset_days'],
+                    'turning_age'   => Carbon::parse($item['occurrence_date'])->year - Carbon::parse($item['birth_date'])->year,
+                    'policies_count' => count($item['policies'] ?? []),
+                ]));
 
                 $log->sent_at = now();
                 $log->save();

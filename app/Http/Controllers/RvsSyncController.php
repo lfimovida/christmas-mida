@@ -70,12 +70,22 @@ class RvsSyncController extends Controller
         $month = (int) $request->input('month');
         $year  = (int) $request->input('year');
 
-        // Collect uploaded files into the service's option-keyed map.
+        // Collect uploaded files into the service's option-keyed map. The files
+        // are moved to a temp location KEEPING their original extension: the raw
+        // upload tmp path (getRealPath()) has no extension, and PhpSpreadsheet /
+        // Maatwebsite Excel can't detect a reader type without one ("No ReaderType
+        // or WriterType could be detected"). We clean these up in the finally below.
         $files = [];
+        $tempPaths = [];
         foreach (self::FIELD_MAP as $field => $optionKey) {
-            if ($request->hasFile($field)) {
-                $files[$optionKey] = $request->file($field)->getRealPath();
+            if (! $request->hasFile($field)) {
+                continue;
             }
+            $file = $request->file($field);
+            $ext = $file->getClientOriginalExtension() ?: ($file->guessExtension() ?: 'xlsx');
+            $stored = $file->storeAs('rvs-sync-tmp', uniqid($optionKey . '_', true) . '.' . $ext);
+            $files[$optionKey] = \Illuminate\Support\Facades\Storage::path($stored);
+            $tempPaths[] = $stored;
         }
 
         if (empty($files)) {
@@ -93,6 +103,10 @@ class RvsSyncController extends Controller
                 'success' => false,
                 'message' => 'Erro ao processar os ficheiros RVS: ' . $e->getMessage(),
             ], 422);
+        } finally {
+            foreach ($tempPaths as $stored) {
+                \Illuminate\Support\Facades\Storage::delete($stored);
+            }
         }
 
         if ($result['has_conflicts']) {

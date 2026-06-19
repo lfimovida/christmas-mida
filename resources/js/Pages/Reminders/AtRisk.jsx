@@ -41,10 +41,14 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
         });
     }, [policies, query, statusFilter]);
 
+    // The list only carries at-risk policies (some_overdue / in_collection), so
+    // only those cards filter the table. "Canceladas" is shown as context
+    // (already-cancelled policies are past risk and not in this list), so it is
+    // informational rather than a filter that would yield an empty table.
     const cards = [
-        { key: "some_overdue", label: "Em atraso", value: counts.some_overdue ?? 0, color: "yellow" },
-        { key: "in_collection", label: "Em cobrança", value: counts.in_collection ?? 0, color: "orange" },
-        { key: "cancelled", label: "Canceladas", value: counts.cancelled ?? 0, color: "red" },
+        { key: "some_overdue", label: "Em atraso", value: counts.some_overdue ?? 0, bg: "bg-yellow-50", interactive: true },
+        { key: "in_collection", label: "Em cobrança", value: counts.in_collection ?? 0, bg: "bg-orange-50", interactive: true },
+        { key: "cancelled", label: "Canceladas", value: counts.cancelled ?? 0, bg: "bg-red-50", interactive: false },
     ];
 
     return (
@@ -59,19 +63,30 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                 </div>
 
                 <div className="grid grid-cols-3 gap-4 mb-6">
-                    {cards.map((c) => (
-                        <button
-                            key={c.key}
-                            type="button"
-                            onClick={() => setStatusFilter(statusFilter === c.key ? "" : c.key)}
-                            className={`text-left p-4 rounded-xl border transition ${
-                                statusFilter === c.key ? "border-primary ring-2 ring-primary/30" : "border-gray-200"
-                            } bg-${c.color}-50`}
-                        >
-                            <p className="text-3xl font-bold text-gray-800">{c.value}</p>
-                            <p className="text-sm text-gray-600">{c.label}</p>
-                        </button>
-                    ))}
+                    {cards.map((c) =>
+                        c.interactive ? (
+                            <button
+                                key={c.key}
+                                type="button"
+                                onClick={() => setStatusFilter(statusFilter === c.key ? "" : c.key)}
+                                className={`text-left p-4 rounded-xl border transition ${
+                                    statusFilter === c.key ? "border-primary ring-2 ring-primary/30" : "border-gray-200"
+                                } ${c.bg}`}
+                            >
+                                <p className="text-3xl font-bold text-gray-800">{c.value}</p>
+                                <p className="text-sm text-gray-600">{c.label}</p>
+                            </button>
+                        ) : (
+                            <div
+                                key={c.key}
+                                className={`text-left p-4 rounded-xl border border-gray-200 ${c.bg}`}
+                                title="Apólices já canceladas (fora da lista de risco)"
+                            >
+                                <p className="text-3xl font-bold text-gray-800">{c.value}</p>
+                                <p className="text-sm text-gray-600">{c.label}</p>
+                            </div>
+                        )
+                    )}
                 </div>
 
                 <div className="flex justify-end mb-4">

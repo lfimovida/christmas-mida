@@ -59,6 +59,11 @@ class BirthdayReminderService
                     'owner_user_id' => $policy->user_id,
                     'owner_name'    => $policy->user->name ?? null,
                     'nif'           => $nif,
+                    // Stable per-client identifier for the reminder ledger: the NIF
+                    // when present, otherwise a proposal-based key so NIF-less
+                    // clients still de-duplicate correctly (max 50 chars to fit the
+                    // reminder_logs.client_nif column).
+                    'client_key'    => $nif !== '' ? $nif : 'p' . $policy->proposal_id,
                     'name'          => $resolved['name'] ?: $policy->holder_name,
                     'birth_date'    => $birth->format('Y-m-d'),
                     'policies'      => [],
