@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaRobot, FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/Components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
@@ -122,6 +122,7 @@ export default function MidaWidget({ enabled = false }) {
     const newConversation = () => {
         setConversationId(null);
         setMessages([]);
+        stopListening();
         cancelSpeech();
     };
 
@@ -170,14 +171,18 @@ export default function MidaWidget({ enabled = false }) {
                                             : "text-neutral-300 hover:text-white hover:bg-neutral-800"
                                     }`}
                                 >
-                                    {speakReplies ? (
-                                        <FaVolumeUp className="h-4 w-4" />
-                                    ) : (
-                                        <FaVolumeMute className="h-4 w-4" />
-                                    )}
+                                    {/* Render both icons and toggle via CSS — never unmount the
+                                        clicked node, or Radix's DismissableLayer reads the detached
+                                        target as an outside click and closes the Sheet. */}
+                                    <FaVolumeUp className={`h-4 w-4 ${speakReplies ? "" : "hidden"}`} />
+                                    <FaVolumeMute className={`h-4 w-4 ${speakReplies ? "hidden" : ""}`} />
                                 </button>
                             )}
                         </SheetTitle>
+                        <SheetDescription className="sr-only">
+                            Assistente interna da LF Seguros. Escreva ou dite a sua
+                            mensagem e a Mida responde.
+                        </SheetDescription>
                         <button
                             type="button"
                             onClick={newConversation}
@@ -238,11 +243,10 @@ export default function MidaWidget({ enabled = false }) {
                                         : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
                                 }`}
                             >
-                                {listening ? (
-                                    <FaMicrophoneSlash className="h-4 w-4" />
-                                ) : (
-                                    <FaMicrophone className="h-4 w-4" />
-                                )}
+                                {/* Both icons stay mounted (see TTS toggle above) so starting
+                                    dictation doesn't unmount the clicked node and dismiss the Sheet. */}
+                                <FaMicrophoneSlash className={`h-4 w-4 ${listening ? "" : "hidden"}`} />
+                                <FaMicrophone className={`h-4 w-4 ${listening ? "hidden" : ""}`} />
                             </button>
                         )}
                         <textarea
