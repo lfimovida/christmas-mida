@@ -159,23 +159,27 @@ export default function MidaWidget({ enabled = false }) {
                                 <FaRobot className="h-5 w-5 text-accent" /> Mida
                             </span>
                             {ttsSupported && (
+                                // mr-7 keeps this clear of the Sheet's own close (X)
+                                // button, which is absolutely positioned at right-4
+                                // top-4 — without it the X overlaps the toggle's right
+                                // half and real clicks land on close, dismissing Mida.
                                 <button
                                     type="button"
                                     onClick={() => setSpeakReplies((v) => !v)}
                                     aria-pressed={speakReplies}
                                     aria-label={speakReplies ? "Desativar leitura em voz alta" : "Ler respostas em voz alta"}
                                     title={speakReplies ? "Leitura em voz alta ativada" : "Ler respostas em voz alta"}
-                                    className={`flex items-center justify-center h-8 w-8 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
+                                    className={`mr-7 flex items-center justify-center h-8 w-8 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
                                         speakReplies
                                             ? "bg-accent text-neutral-900"
                                             : "text-neutral-300 hover:text-white hover:bg-neutral-800"
                                     }`}
                                 >
-                                    {/* Render both icons and toggle via CSS — never unmount the
-                                        clicked node, or Radix's DismissableLayer reads the detached
-                                        target as an outside click and closes the Sheet. */}
-                                    <FaVolumeUp className={`h-4 w-4 ${speakReplies ? "" : "hidden"}`} />
-                                    <FaVolumeMute className={`h-4 w-4 ${speakReplies ? "hidden" : ""}`} />
+                                    {speakReplies ? (
+                                        <FaVolumeUp className="h-4 w-4" />
+                                    ) : (
+                                        <FaVolumeMute className="h-4 w-4" />
+                                    )}
                                 </button>
                             )}
                         </SheetTitle>
@@ -243,10 +247,11 @@ export default function MidaWidget({ enabled = false }) {
                                         : "bg-neutral-100 text-neutral-700 hover:bg-neutral-200"
                                 }`}
                             >
-                                {/* Both icons stay mounted (see TTS toggle above) so starting
-                                    dictation doesn't unmount the clicked node and dismiss the Sheet. */}
-                                <FaMicrophoneSlash className={`h-4 w-4 ${listening ? "" : "hidden"}`} />
-                                <FaMicrophone className={`h-4 w-4 ${listening ? "hidden" : ""}`} />
+                                {listening ? (
+                                    <FaMicrophoneSlash className="h-4 w-4" />
+                                ) : (
+                                    <FaMicrophone className="h-4 w-4" />
+                                )}
                             </button>
                         )}
                         <textarea
