@@ -1,8 +1,9 @@
 import HomepageLayout from "@/Layouts/HomepageLayout";
-import CreditManagerResponsibilities from "@/Components/Homepage/Responsibilities/CreditManagerResponsibilities";
+import CreditTeamManagerResponsibilities from "@/Components/Homepage/Responsibilities/CreditTeamManagerResponsibilities";
 
-// Gestor(a) de Crédito (team-scoped). Shows the same credit-focused cards as the
-// Super Gestor(a); production/data scoping to her own team is enforced server-side.
+// Gestor(a) de Crédito (team-scoped). Credit-focused cards plus insurance entries
+// that appear only when she carries personal insurance production; production/data
+// scoping to her own team is enforced server-side.
 export default function CreditTeamManagerHomepage({ auth }) {
     return (
         <HomepageLayout auth={auth}>
@@ -15,7 +16,7 @@ export default function CreditTeamManagerHomepage({ auth }) {
                 </span>
 
                 <div className="mt-10">
-                    <CreditManagerResponsibilities />
+                    <CreditTeamManagerResponsibilities />
                 </div>
             </section>
         </HomepageLayout>

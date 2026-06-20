@@ -5,6 +5,13 @@ import { usePage } from "@inertiajs/react";
 export default function SimulateCard({ forceInternal = false, ...props }) {
     const { homepageSimulateUrlNormal, auth } = usePage().props;
 
+    // Hide the insurance simulator for credit-only users (defaults to true, so this
+    // only affects accounts explicitly flagged credit-only, e.g. under a Gestor(a)
+    // de Crédito). Mirrors the server-side insurance.access route guard.
+    if (auth?.user && auth.user.can_access_insurance === false) {
+        return null;
+    }
+
     // Check if user is a Trainee (Formando) - mock mode is always enabled for them
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
 

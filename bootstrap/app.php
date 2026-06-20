@@ -60,6 +60,7 @@ return Application::configure(basePath: dirname(__DIR__))
 
         $middleware->alias([
             'staff.access' => \App\Http\Middleware\StaffManagementAccess::class,
+            'insurance.access' => \App\Http\Middleware\CanAccessInsurance::class,
             'role' => \App\Http\Middleware\RoleMiddleware::class,
         ]);
     })
