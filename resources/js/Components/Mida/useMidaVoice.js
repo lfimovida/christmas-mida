@@ -15,6 +15,46 @@ const ttsSupported = typeof window !== "undefined" && "speechSynthesis" in windo
 // Mida speaks European Portuguese; the language tag also steers TTS voice choice.
 export const VOICE_LANG = "pt-PT";
 
+// The voice list is often empty on the first getVoices() call (Chrome loads it
+// async and fires `voiceschanged` once ready). Cache it here and refresh on the
+// event so the very first reply already gets the Portuguese voice.
+let cachedVoices = [];
+function refreshVoices() {
+    if (ttsSupported) cachedVoices = window.speechSynthesis.getVoices() || [];
+}
+if (ttsSupported) {
+    refreshVoices();
+    window.speechSynthesis.addEventListener?.("voiceschanged", refreshVoices);
+}
+
+// Replies come back as markdown (tables, links, **bold**, `code`). Speaking the
+// raw source reads the symbols aloud ("asterisco", "barra barra…", whole URLs),
+// so flatten it to plain prose before handing it to the synthesiser.
+function stripMarkdownForSpeech(md) {
+    return String(md ?? "")
+        // fenced code blocks → drop entirely
+        .replace(/```[\s\S]*?```/g, " ")
+        // images ![alt](url) → keep nothing (alt is rarely useful spoken)
+        .replace(/!\[[^\]]*\]\([^)]*\)/g, " ")
+        // links [text](url) → text
+        .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
+        // inline code `code` → code
+        .replace(/`([^`]*)`/g, "$1")
+        // table separator rows (| --- | :--: |) → drop the line
+        .replace(/^\s*\|?[\s:|-]+\|[\s:|-]*$/gm, " ")
+        // remaining table pipes → sentence breaks so columns don't run together
+        .replace(/\|/g, ", ")
+        // headings, blockquotes and list bullets at line start
+        .replace(/^\s{0,3}(#{1,6}|>|[-*+])\s+/gm, "")
+        // ordered list markers "1. "
+        .replace(/^\s{0,3}\d+\.\s+/gm, "")
+        // emphasis / strikethrough markers
+        .replace(/[*_~]/g, "")
+        // collapse whitespace
+        .replace(/\s+/g, " ")
+        .trim();
+}
+
 /**
  * @param {{ onTranscript?: (text: string) => void }} opts
  *   onTranscript fires once a final dictation result is recognised.
@@ -92,19 +132,26 @@ export function useMidaVoice({ onTranscript } = {}) {
     }, []);
 
     const speak = useCallback((text) => {
-        const clean = String(text ?? "").trim();
-        if (!ttsSupported || !clean) return;
+        if (!ttsSupported) return;
+        const clean = stripMarkdownForSpeech(text);
+        if (!clean) return;
 
-        window.speechSynthesis.cancel();
+        const synth = window.speechSynthesis;
+        synth.cancel();
         const utterance = new SpeechSynthesisUtterance(clean);
         utterance.lang = VOICE_LANG;
-        // Prefer an installed Portuguese voice when one exists; the list can be
-        // empty until the browser fires `voiceschanged`, so this is best-effort.
-        const ptVoice = window.speechSynthesis
-            .getVoices()
-            .find((v) => v.lang?.toLowerCase().startsWith("pt"));
+        // Prefer an installed Portuguese voice when one exists (pt-PT first, then
+        // any pt-*). Voices are cached and refreshed on `voiceschanged`.
+        const voices = cachedVoices.length ? cachedVoices : (refreshVoices(), cachedVoices);
+        const ptVoice =
+            voices.find((v) => v.lang?.toLowerCase() === "pt-pt") ||
+            voices.find((v) => v.lang?.toLowerCase().startsWith("pt"));
         if (ptVoice) utterance.voice = ptVoice;
-        window.speechSynthesis.speak(utterance);
+        // Chrome can swallow an utterance queued in the same tick as cancel();
+        // deferring the speak() to the next frame sidesteps that race.
+        const start = () => synth.speak(utterance);
+        if (typeof requestAnimationFrame === "function") requestAnimationFrame(start);
+        else start();
     }, []);
 
     return {
