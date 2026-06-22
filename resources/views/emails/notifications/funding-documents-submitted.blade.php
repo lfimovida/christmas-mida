@@ -28,7 +28,13 @@
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
                             O cliente
                             @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong>@endif
-                            submeteu a documentação e está a aguardar validação. Revejam os ficheiros no detalhe da proposta e aprovem (ou rejeitem com uma nota a explicar o que o cliente precisa de corrigir).
+                            @if(!empty($data['is_resubmission']))
+                                adicionou mais documentos
+                            @else
+                                submeteu a documentação
+                            @endif
+                            @if(!empty($data['documents_total']))(<strong>{{ $data['documents_count'] ?? 0 }} de {{ $data['documents_total'] }}</strong>)@endif
+                            e está a aguardar validação. Revejam os ficheiros no detalhe da proposta e aprovem (ou rejeitem com uma nota a explicar o que o cliente precisa de corrigir).
                         </p>
                     </td>
                 </tr>
@@ -46,7 +52,7 @@
                             @if(!empty($data['proposal_id']))<strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}<br>@endif
                             @if(!empty($data['financing_type']))<strong>Tipo:</strong> {{ $data['financing_type'] }}<br>@endif
                             @if(!empty($data['submitted_at_formatted']))<strong>Submetido em:</strong> {{ $data['submitted_at_formatted'] }}<br>@endif
-                            @if(!empty($data['documents_count']))<strong>Total de ficheiros:</strong> {{ $data['documents_count'] }}@endif
+                            @if(!empty($data['documents_total']))<strong>Documentos entregues:</strong> {{ $data['documents_count'] ?? 0 }} de {{ $data['documents_total'] }}@elseif(!empty($data['documents_count']))<strong>Total de ficheiros:</strong> {{ $data['documents_count'] }}@endif
                         </td>
                     </tr>
                 </table>

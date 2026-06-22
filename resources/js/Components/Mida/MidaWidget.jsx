@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
 import { FaRobot, FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
-import { Sheet, SheetContent, SheetHeader, SheetTitle } from "@/Components/ui/sheet";
+import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
@@ -122,6 +122,7 @@ export default function MidaWidget({ enabled = false }) {
     const newConversation = () => {
         setConversationId(null);
         setMessages([]);
+        stopListening();
         cancelSpeech();
     };
 
@@ -158,13 +159,17 @@ export default function MidaWidget({ enabled = false }) {
                                 <FaRobot className="h-5 w-5 text-accent" /> Mida
                             </span>
                             {ttsSupported && (
+                                // mr-7 keeps this clear of the Sheet's own close (X)
+                                // button, which is absolutely positioned at right-4
+                                // top-4 — without it the X overlaps the toggle's right
+                                // half and real clicks land on close, dismissing Mida.
                                 <button
                                     type="button"
                                     onClick={() => setSpeakReplies((v) => !v)}
                                     aria-pressed={speakReplies}
                                     aria-label={speakReplies ? "Desativar leitura em voz alta" : "Ler respostas em voz alta"}
                                     title={speakReplies ? "Leitura em voz alta ativada" : "Ler respostas em voz alta"}
-                                    className={`flex items-center justify-center h-8 w-8 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
+                                    className={`mr-7 flex items-center justify-center h-8 w-8 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
                                         speakReplies
                                             ? "bg-accent text-neutral-900"
                                             : "text-neutral-300 hover:text-white hover:bg-neutral-800"
@@ -178,6 +183,10 @@ export default function MidaWidget({ enabled = false }) {
                                 </button>
                             )}
                         </SheetTitle>
+                        <SheetDescription className="sr-only">
+                            Assistente interna da LF Seguros. Escreva ou dite a sua
+                            mensagem e a Mida responde.
+                        </SheetDescription>
                         <button
                             type="button"
                             onClick={newConversation}

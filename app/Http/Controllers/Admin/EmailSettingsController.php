@@ -55,6 +55,7 @@ class EmailSettingsController extends Controller
                         'recipient_emails' => $setting->recipient_emails ?? [],
                         'user_related_field' => $setting->user_related_field,
                         'include_supervisor' => $setting->include_supervisor,
+                        'include_assigned' => $setting->include_assigned,
                     ] : null,
                 ];
             });
@@ -100,6 +101,7 @@ class EmailSettingsController extends Controller
             'recipient_emails.*' => 'email',
             'user_related_field' => 'nullable|string',
             'include_supervisor' => 'nullable|boolean',
+            'include_assigned' => 'nullable|boolean',
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
@@ -116,6 +118,7 @@ class EmailSettingsController extends Controller
         $setting->recipient_emails = $validated['recipient_emails'] ?? null;
         $setting->user_related_field = $validated['user_related_field'] ?? null;
         $setting->include_supervisor = $validated['include_supervisor'] ?? false;
+        $setting->include_assigned = $validated['include_assigned'] ?? false;
         $setting->save();
 
         return redirect()->back()->with('success', 'Configuração de email atualizada com sucesso.');
@@ -299,6 +302,7 @@ class EmailSettingsController extends Controller
             'settings.*.recipient_emails' => 'nullable|array',
             'settings.*.user_related_field' => 'nullable|string',
             'settings.*.include_supervisor' => 'nullable|boolean',
+            'settings.*.include_assigned' => 'nullable|boolean',
         ]);
 
         foreach ($validated['settings'] as $settingData) {
@@ -316,6 +320,7 @@ class EmailSettingsController extends Controller
             $setting->recipient_emails = $settingData['recipient_emails'] ?? null;
             $setting->user_related_field = $settingData['user_related_field'] ?? null;
             $setting->include_supervisor = $settingData['include_supervisor'] ?? false;
+            $setting->include_assigned = $settingData['include_assigned'] ?? false;
             $setting->save();
         }
 
