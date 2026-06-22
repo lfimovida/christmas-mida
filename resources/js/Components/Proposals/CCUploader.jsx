@@ -28,6 +28,7 @@ export default function CCUploader({
     const [isUploadingSingle, setIsUploadingSingle] = useState(false);
     const [isRemovingFront, setIsRemovingFront] = useState(false);
     const [isRemovingBack, setIsRemovingBack] = useState(false);
+    const [isRemovingSingle, setIsRemovingSingle] = useState(false);
 
     // Document type options
     const documentTypes = [
@@ -39,6 +40,12 @@ export default function CCUploader({
 
     // Check if document type requires two sides
     const requiresTwoSides = documentType === 'cc';
+
+    // Whether any file is already uploaded for this titular. Changing the document
+    // type while files exist would orphan them in the session (the previous type's
+    // uploads stay stored), breaking the final validation — so we lock the type
+    // selector until the client removes them.
+    const hasAnyUpload = !!(frontFile || backFile || singleFile);
 
     // Update state when existing files change
     useEffect(() => {
@@ -392,7 +399,7 @@ export default function CCUploader({
                 // Actual deletion lives on the dedicated MdDelete button (canDelete branch).
                 setFrontFile(null);
             }
-        } else {
+        } else if (side === 'back') {
             if (isRemovingBack) return;
             // If it's a session-based file (no id), delete from session
             if (!proposalId && backFile && !backFile.id) {
@@ -437,6 +444,55 @@ export default function CCUploader({
             } else {
                 // Same reasoning as the 'front' branch above: only clear local state.
                 setBackFile(null);
+            }
+        } else {
+            // single (non-CC documents: passaporte, título de residência, etc.)
+            if (isRemovingSingle) return;
+            // Session-based file (no id): delete from the session so the upload
+            // doesn't stay orphaned and the type selector can unlock cleanly.
+            if (!proposalId && singleFile && !singleFile.id) {
+                setIsRemovingSingle(true);
+                try {
+                    await router.delete(route('proposal.delete-cc'), {
+                        data: {
+                            titular_type: titularType,
+                            titular_index: titularIndex,
+                            document_type: documentType,
+                            side: 'single',
+                        },
+                        preserveScroll: true,
+                        preserveState: true,
+                        onSuccess: () => {
+                            setSingleFile(null);
+                            if (onRemove) onRemove('single');
+                            handleToast({
+                                message: 'Documento removido com sucesso',
+                                type: 'success',
+                            });
+                        },
+                        onError: (errors) => {
+                            handleToast({
+                                message: 'Erro ao remover documento',
+                                type: 'error',
+                                description: errors.file || errors.message || 'Tente novamente',
+                            });
+                        },
+                        onFinish: () => {
+                            setIsRemovingSingle(false);
+                        },
+                    });
+                } catch (error) {
+                    console.error('Error removing file:', error);
+                    setIsRemovingSingle(false);
+                    handleToast({
+                        message: 'Erro ao remover documento',
+                        type: 'error',
+                    });
+                }
+            } else {
+                // Existing-proposal file with id: only clear local state.
+                setSingleFile(null);
+                if (onRemove) onRemove('single');
             }
         }
     };
@@ -551,7 +607,7 @@ export default function CCUploader({
                                         disabled={isRemovingFront}
                                         className="mt-2 text-xs text-primary hover:text-primary-dark underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
                                     >
-                                        {isRemovingFront ? 'A remover...' : 'Substituir ficheiro'}
+                                        {isRemovingFront ? 'A remover...' : (frontFile?.id ? 'Substituir ficheiro' : 'Remover ficheiro')}
                                     </button>
                                 )}
                             </div>
@@ -682,7 +738,7 @@ export default function CCUploader({
                                         disabled={isRemovingBack}
                                         className="mt-2 text-xs text-primary hover:text-primary-dark underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
                                     >
-                                        {isRemovingBack ? 'A remover...' : 'Substituir ficheiro'}
+                                        {isRemovingBack ? 'A remover...' : (backFile?.id ? 'Substituir ficheiro' : 'Remover ficheiro')}
                                     </button>
                                 )}
                             </div>
@@ -756,13 +812,11 @@ export default function CCUploader({
                             {singleFile && (
                                 <button
                                     type="button"
-                                    onClick={() => {
-                                        setSingleFile(null);
-                                        if (onRemove) onRemove('single');
-                                    }}
-                                    className="mt-2 text-xs text-primary hover:text-primary-dark underline"
+                                    onClick={() => removeFile('single')}
+                                    disabled={isRemovingSingle}
+                                    className="mt-2 text-xs text-primary hover:text-primary-dark underline disabled:opacity-50 disabled:cursor-not-allowed disabled:no-underline"
                                 >
-                                    Substituir ficheiro
+                                    {isRemovingSingle ? 'A remover...' : (singleFile?.id ? 'Substituir ficheiro' : 'Remover ficheiro')}
                                 </button>
                             )}
                         </div>
@@ -817,17 +871,17 @@ export default function CCUploader({
                     <select
                         value={documentType}
                         onChange={(e) => {
+                            // Guard: never change type while files exist (selector is
+                            // disabled in that case, but keep this defensive).
+                            if (hasAnyUpload) return;
                             setDocumentType(e.target.value);
                             onDocumentTypeChange?.(e.target.value);
-                            // Clear files when changing document type (only for new uploads, not existing)
-                            if (!proposalId || (!existingFront && !existingBack)) {
-                                setFrontFile(null);
-                                setBackFile(null);
-                                setSingleFile(null);
-                            }
+                            setFrontFile(null);
+                            setBackFile(null);
+                            setSingleFile(null);
                         }}
-                        className="text-sm border border-gray-300 rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary"
-                        disabled={!!proposalId && !!existingFront && !!existingBack} // Only disable if editing existing proposal with both documents already uploaded
+                        className="text-sm border border-gray-300 rounded px-3 py-2 focus:outline-none focus:ring-2 focus:ring-primary disabled:bg-gray-100 disabled:cursor-not-allowed disabled:text-gray-500"
+                        disabled={hasAnyUpload} // Lock while any file is uploaded — remove first to switch type
                     >
                         {documentTypes.map((type) => (
                             <option key={type.value} value={type.value}>
@@ -835,6 +889,12 @@ export default function CCUploader({
                             </option>
                         ))}
                     </select>
+                    {hasAnyUpload && (
+                        <p className="text-xs text-amber-600 flex items-start gap-1">
+                            <MdError className="flex-shrink-0 mt-0.5" size={13} />
+                            <span>Para mudar o tipo de documento, remove primeiro o(s) ficheiro(s) carregado(s).</span>
+                        </p>
+                    )}
                 </div>
             )}
             

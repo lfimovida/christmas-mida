@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Document;
 use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
+use App\Services\DocumentStorageService;
 use App\Services\FundingDocumentRequestService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -66,40 +67,72 @@ class DocumentUploadController extends Controller
             ->where('is_sensitive', true)
             ->get()
             ->groupBy('account_holder_id');
-        $ccOnFileByHolder = $holderIds->mapWithKeys(function ($hid) use ($identityDocs) {
-            $docs = $identityDocs->get($hid) ?? collect();
-            $hasCC = $docs->contains(fn ($d) => in_array($d->identity_document_type, ['cc', null], true));
-            return [$hid => $hasCC];
-        })->all();
 
         $isSubmitted = $proposal->docs_submitted_at !== null;
         $isApproved = $proposal->docs_approved_at !== null;
         $wasRejected = $proposal->docs_last_rejection_at !== null;
-        $canSubmit = !$isSubmitted && !$isApproved && $proposal->documentsSubmissionComplete();
+        // Partial submission with staging: the client may submit with at least
+        // one document and keep adding more until the staff approves. Uploads
+        // only reach the credit team when the client clicks "Submeter", so the
+        // button enables only when there's something new to publish — a pending
+        // upload, or a first submission with at least one filled slot (which
+        // includes the CC given at creation).
+        $slotSummary = $proposal->fundingDocumentSlotSummary();
+        $hasPending = $proposal->hasPendingFundingUploads();
+        // The Cartão de Cidadão is mandatory — block submission until each holder
+        // has one (on file or uploaded).
+        $ccMet = $proposal->ccRequirementMet();
+        $canSubmit = !$isApproved && $ccMet && ($hasPending || (!$isSubmitted && $slotSummary['filled'] >= 1));
+
+        // Per-holder Cartão de Cidadão identity docs (given at creation). These
+        // surface in the CC slot so the client can view/remove them. Only actual
+        // CC counts (not passport/título de residência → those leave the slot open).
+        $ccIdentityByHolder = $holderIds->mapWithKeys(function ($hid) use ($identityDocs) {
+            $docs = ($identityDocs->get($hid) ?? collect())
+                ->filter(fn ($d) => in_array($d->identity_document_type, ['cc', null], true));
+            return [$hid => $docs];
+        })->all();
+
+        $viewUrl = fn ($id) => route('public.docs.view', ['token' => $token, 'documentId' => $id]);
 
         // Map a collection of uploaded docs for one slot into the payload shape.
         $mapUploads = fn ($docs) => ($docs ?? collect())->map(fn ($d) => [
             'id'   => $d->id,
+            'submitted' => $d->submitted_at !== null,
+            'is_identity' => false,
+            'cc_side' => $d->document_side ?? $d->cc_side,
             'name' => $d->name,
+            'view_url' => $viewUrl($d->id),
             'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
         ])->values()->all();
 
-        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccOnFileByHolder, $mapUploads) {
+        $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
             $isIdentityReq = $req->title === 'Cartão de Cidadão';
             $slots = [];
             if ($req->is_per_holder) {
                 foreach ($holders as $holder) {
                     $key = $req->id . ':' . $holder->id;
                     $uploaded = $mapUploads($uploads->get($key));
-                    // Pre-fill only when the client gave a Cartão de Cidadão at
-                    // creation. Other identity docs do NOT count — slot stays open.
-                    $onFileLabel = ($isIdentityReq && empty($uploaded) && ($ccOnFileByHolder[$holder->id] ?? false)) ? 'Cartão de Cidadão' : null;
+                    // CC slot: show the Cartão de Cidadão given at creation as
+                    // viewable/removable items (treated as already received).
+                    if ($isIdentityReq) {
+                        $ccItems = collect($ccIdentityByHolder[$holder->id] ?? [])->map(fn ($d) => [
+                            'id' => $d->id,
+                            'submitted' => true,
+                            'is_identity' => true,
+                            'cc_side' => $d->cc_side ?? $d->document_side,
+                            'name' => $d->name,
+                            'view_url' => $viewUrl($d->id),
+                            'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+                        ])->values()->all();
+                        $uploaded = array_merge($ccItems, $uploaded);
+                    }
                     $slots[] = [
                         'holder_id'   => $holder->id,
                         'holder_name' => $holder->name,
                         'holder_label' => $holder->first_holder ? '1º Titular' : '2º Titular',
                         'uploaded'    => $uploaded,
-                        'on_file'     => $onFileLabel ? ['type_label' => $onFileLabel] : null,
+                        'on_file'     => null,
                     ];
                 }
             } else {
@@ -120,6 +153,7 @@ class DocumentUploadController extends Controller
                 'subtitle'      => $req->subtitle,
                 'is_required'   => $req->is_required,
                 'is_per_holder' => $req->is_per_holder,
+                'is_cc'         => $isIdentityReq,
                 'slots'         => $slots,
             ];
         });
@@ -131,6 +165,8 @@ class DocumentUploadController extends Controller
             'isApproved'     => $isApproved,
             'wasRejected'    => $wasRejected,
             'canSubmit'      => $canSubmit,
+            'hasPending'     => $hasPending,
+            'ccMissing'      => !$ccMet,
             'submittedAtFormatted' => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
             'approvedAtFormatted'  => $proposal->docs_approved_at?->format('d-m-Y H:i'),
             'rejectionNote'        => $proposal->docs_last_rejection_note,
@@ -145,15 +181,55 @@ class DocumentUploadController extends Controller
     }
 
     /**
+     * Serve one of the client's own documents inline (open in a new tab) for the
+     * public docs page. Access is the token; we only serve documents that belong
+     * to this proposal — its required-doc slot uploads, or identity documents of
+     * one of its holders (so the client can see/check the CC they provided).
+     */
+    public function viewDocument(string $token, int $documentId)
+    {
+        $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
+        $proposal->loadProposalDetails();
+        $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id') ?? collect();
+
+        $document = Document::where('id', $documentId)
+            ->where(function ($q) use ($proposal, $holderIds) {
+                // A required-doc slot upload tied to this proposal...
+                $q->where(fn ($s) => $s->where('proposal_id', $proposal->id)
+                        ->whereNotNull('funding_required_document_id'))
+                  // ...or a sensitive identity document of one of its holders.
+                  ->orWhere(fn ($s) => $s->whereIn('account_holder_id', $holderIds)
+                        ->where('is_sensitive', true));
+            })
+            ->firstOrFail();
+
+        try {
+            $fileData = DocumentStorageService::getFileStream($document);
+        } catch (\Throwable $e) {
+            Log::error('Public document view error', ['document_id' => $documentId, 'error' => $e->getMessage()]);
+            abort(404);
+        }
+
+        return response()->stream(function () use ($fileData) {
+            echo $fileData['contents'];
+        }, 200, [
+            'Content-Type'           => $fileData['mime_type'],
+            'Content-Length'         => strlen($fileData['contents']),
+            'Content-Disposition'    => 'inline; filename="' . addslashes($document->name) . '"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
+        ]);
+    }
+
+    /**
      * Handle a single file upload for one required-doc slot.
      */
     public function upload(Request $request, string $token)
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
 
-        if ($proposal->docs_submitted_at !== null) {
-            return back()->withErrors(['file' => 'A documentação já foi submetida e está em validação. Não é possível alterar.']);
-        }
+        // The link stays editable until approval — partial submissions don't lock
+        // it, so the client can keep adding documents across visits.
         if ($proposal->docs_approved_at !== null) {
             return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
         }
@@ -161,6 +237,7 @@ class DocumentUploadController extends Controller
         $validated = $request->validate([
             'required_document_id' => 'required|integer|exists:funding_required_documents,id',
             'account_holder_id'    => 'nullable|integer|exists:account_holders,id',
+            'cc_side'              => 'nullable|in:front,back',
             'file'                 => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB
         ], [
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
@@ -173,7 +250,8 @@ class DocumentUploadController extends Controller
                 $request->file('file'),
                 $proposal,
                 $requiredDoc,
-                $validated['account_holder_id'] ?? null
+                $validated['account_holder_id'] ?? null,
+                $validated['cc_side'] ?? null
             );
         } catch (\Throwable $e) {
             Log::error('Failed to store funding document upload', [
@@ -198,9 +276,7 @@ class DocumentUploadController extends Controller
     {
         $proposal = Proposal::where('docs_request_token', $token)->firstOrFail();
 
-        if ($proposal->docs_submitted_at !== null) {
-            return back()->withErrors(['file' => 'A documentação já foi submetida e está em validação. Não é possível alterar.']);
-        }
+        // Editable until approval (partial submissions don't lock the link).
         if ($proposal->docs_approved_at !== null) {
             return back()->withErrors(['file' => 'A documentação já foi aprovada. Não é possível alterar.']);
         }
@@ -209,19 +285,28 @@ class DocumentUploadController extends Controller
             'document_id' => 'required|integer|exists:documents,id',
         ]);
 
+        $proposal->loadProposalDetails();
+        $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id') ?? collect();
+
+        // The client may remove either a slot upload of this proposal, or a
+        // Cartão de Cidadão identity document of one of its holders (so they can
+        // replace it). Passport / título de residência are NOT removable here.
         $document = Document::where('id', $validated['document_id'])
-            ->where('proposal_id', $proposal->id)
-            ->whereNotNull('funding_required_document_id')
+            ->where(function ($q) use ($proposal, $holderIds) {
+                $q->where(fn ($s) => $s->where('proposal_id', $proposal->id)
+                        ->whereNotNull('funding_required_document_id'))
+                  ->orWhere(fn ($s) => $s->whereIn('account_holder_id', $holderIds)
+                        ->where('document_type', 'cc')
+                        ->where('is_sensitive', true)
+                        ->where(fn ($i) => $i->where('identity_document_type', 'cc')->orWhereNull('identity_document_type')));
+            })
             ->first();
 
         if (!$document) {
             return back()->withErrors(['file' => 'Documento não encontrado.']);
         }
 
-        if ($document->path && \Illuminate\Support\Facades\Storage::disk('private')->exists($document->path)) {
-            \Illuminate\Support\Facades\Storage::disk('private')->delete($document->path);
-        }
-        $document->delete();
+        DocumentStorageService::deleteDocument($document);
 
         return back();
     }
@@ -238,11 +323,17 @@ class DocumentUploadController extends Controller
         if ($proposal->docs_approved_at) {
             return back()->withErrors(['submit' => 'A documentação já foi aprovada.']);
         }
-        if ($proposal->docs_submitted_at) {
-            return back()->withErrors(['submit' => 'A documentação já foi submetida e está em validação.']);
+        // The Cartão de Cidadão is mandatory for every holder.
+        if (!$proposal->ccRequirementMet()) {
+            return back()->withErrors(['submit' => 'É obrigatório o Cartão de Cidadão de cada titular para submeter.']);
         }
-        if (!$proposal->documentsSubmissionComplete()) {
-            return back()->withErrors(['submit' => 'Faltam documentos obrigatórios. Carrega todos os documentos antes de submeter.']);
+        // Partial submission with staging: needs at least one document, and
+        // there must be something new to publish (a pending upload, or a first
+        // submission). Re-submitting after adding more re-notifies the GC.
+        $hasContent = $proposal->hasPendingFundingUploads()
+            || (!$proposal->docs_submitted_at && $proposal->fundingDocumentSlotSummary()['filled'] >= 1);
+        if (!$hasContent) {
+            return back()->withErrors(['submit' => 'Não há documentos novos para submeter. Carrega pelo menos 1 documento.']);
         }
 
         FundingDocumentRequestService::submitForReview($proposal);

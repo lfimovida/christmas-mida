@@ -610,9 +610,9 @@ class ProcessManagementController extends Controller
         if (!$proposal->docs_submitted_at) {
             return back()->withErrors(['docs_validate' => 'O cliente ainda não submeteu a documentação.']);
         }
-        if (!$proposal->documentsSubmissionComplete()) {
-            return back()->withErrors(['docs_validate' => 'Faltam documentos obrigatórios — não é possível aprovar. Carrega os documentos em falta ou devolve ao cliente para os submeter.']);
-        }
+        // Partial approval is allowed — the GC may approve with documents still
+        // missing (e.g. drip-fed processes) to keep things moving. The frontend
+        // shows a confirmation when incomplete; here we only require a submission.
 
         $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user());
 
@@ -1385,8 +1385,12 @@ class ProcessManagementController extends Controller
                 $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
             }
             $slotHolderIds = $proposal->proposalDetails?->accountHolders?->pluck('id') ?? collect();
+            // Staging: the credit team only sees uploads the client has actually
+            // submitted. Pending uploads (added after the last submission) stay
+            // hidden until the client clicks "Submeter" again.
             $slotUploads = Document::where('proposal_id', $proposal->id)
                 ->whereNotNull('funding_required_document_id')
+                ->whereNotNull('submitted_at')
                 ->get()
                 ->groupBy(fn ($d) => $d->funding_required_document_id . ':' . ($d->account_holder_id ?? 'null'));
             // Identity Cartão de Cidadão docs given at creation — they also satisfy
@@ -1464,7 +1468,12 @@ class ProcessManagementController extends Controller
                         ->where(function ($q) use ($docsSubmittedFlag, $currentReqIds) {
                             $q->whereNull('funding_required_document_id');
                             if ($docsSubmittedFlag) {
-                                $q->orWhereNotIn('funding_required_document_id', $currentReqIds ?: [0]);
+                                // Orphaned slot docs (type changed after upload) only
+                                // surface here once actually submitted.
+                                $q->orWhere(function ($q2) use ($currentReqIds) {
+                                    $q2->whereNotIn('funding_required_document_id', $currentReqIds ?: [0])
+                                       ->whereNotNull('submitted_at');
+                                });
                             }
                         })
                         ->get()
@@ -1479,18 +1488,31 @@ class ProcessManagementController extends Controller
                         })
                         ->toArray();
 
-                    // CC documents
+                    // CC documents — identity docs given at creation, PLUS any
+                    // Cartão de Cidadão the client uploaded into the CC slot and
+                    // already submitted (staging). This keeps the identity section
+                    // in sync with the "Documentos pedidos" CC slot.
+                    $ccReqId = optional($requiredDocs->firstWhere('title', 'Cartão de Cidadão'))->id;
                     $holderCCs = Document::where('account_holder_id', $holder->id)
-                        ->where(function($q) {
-                            $q->where('document_type', 'cc')
-                              ->orWhere(function($subQ) {
-                                  $subQ->whereNotNull('identity_document_type')
-                                       ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
-                              });
+                        ->where(function($q) use ($ccReqId) {
+                            $q->where(function($id) {
+                                $id->where('document_type', 'cc')
+                                   ->orWhere(function($subQ) {
+                                       $subQ->whereNotNull('identity_document_type')
+                                            ->whereIn('identity_document_type', ['cc', 'passport', 'titulo_residencia', 'other']);
+                                   });
+                            });
+                            if ($ccReqId) {
+                                $q->orWhere(function($u) use ($ccReqId) {
+                                    $u->where('funding_required_document_id', $ccReqId)
+                                      ->whereNotNull('submitted_at');
+                                });
+                            }
                         })
                         ->where('is_sensitive', true)
                         ->get()
                         ->map(function ($doc) {
+                            $isSlotUpload = $doc->funding_required_document_id !== null;
                             return [
                                 'id' => $doc->id,
                                 'name' => $doc->name,
@@ -1498,7 +1520,8 @@ class ProcessManagementController extends Controller
                                 'cc_side' => $doc->cc_side,
                                 'document_side' => $doc->document_side,
                                 'identity_document_type' => $doc->identity_document_type,
-                                'label' => $doc->identityLabel(),
+                                'is_slot_upload' => $isSlotUpload,
+                                'label' => $isSlotUpload ? 'Cartão de Cidadão (enviado pelo cliente)' : $doc->identityLabel(),
                                 'purged' => $doc->purged_at !== null,
                             ];
                         });
@@ -1893,6 +1916,10 @@ class ProcessManagementController extends Controller
             'canReassign' => $canReassign,
         ];
 
+        // Required-document slot counts (submitted only — staging) — drives the
+        // "X/Y submetidos" badge and the partial-approval confirmation.
+        $docsSlotSummary = $proposal->fundingDocumentSlotSummary(true);
+
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
             'proposal' => $proposalData,
@@ -1906,7 +1933,9 @@ class ProcessManagementController extends Controller
             'sharedRequiredDocuments' => $sharedChecklist,
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
             'docsApproved' => $proposal->docs_approved_at !== null,
-            'docsComplete' => $proposal->documentsSubmissionComplete(),
+            'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
+            'docsFilledCount' => $docsSlotSummary['filled'],
+            'docsTotalCount' => $docsSlotSummary['total'],
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'assignableUsers' => $assignableUsers,
         ]);
@@ -2050,14 +2079,21 @@ class ProcessManagementController extends Controller
                 'client_name' => $clientName,
             ], $proposal);
 
-            // Send cancelled notification if stage is "Cancelado"
-            if ($newStage === 'Cancelado') {
-                \App\Services\EmailNotificationService::send('funding_cancelled', [
-                    'proposal_id' => $proposal->id,
+            // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
+            // crédito + responsáveis) e o cliente (email próprio). O texto dos
+            // templates adapta-se ao estado (Cancelado/Descontinuado).
+            if (in_array($newStage, ['Cancelado', 'Descontinuado'], true)) {
+                $cancelData = [
+                    'proposal_id'     => $proposal->id,
                     'proposal_number' => $proposal->number,
-                    'old_stage' => $oldStage,
-                    'client_name' => $clientName,
-                ], $proposal);
+                    'old_stage'       => $oldStage,
+                    'new_stage'       => $newStage,
+                    'client_name'     => $clientName,
+                ];
+                \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
+                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
+                }
             }
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
@@ -2161,14 +2197,21 @@ class ProcessManagementController extends Controller
                 'client_name' => $clientName,
             ], $proposal);
 
-            // Send cancelled notification if stage is "Cancelado"
-            if ($newStage === 'Cancelado') {
-                \App\Services\EmailNotificationService::send('funding_cancelled', [
-                    'proposal_id' => $proposal->id,
+            // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
+            // crédito + responsáveis) e o cliente (email próprio). O texto dos
+            // templates adapta-se ao estado (Cancelado/Descontinuado).
+            if (in_array($newStage, ['Cancelado', 'Descontinuado'], true)) {
+                $cancelData = [
+                    'proposal_id'     => $proposal->id,
                     'proposal_number' => $proposal->number,
-                    'old_stage' => $oldStage,
-                    'client_name' => $clientName,
-                ], $proposal);
+                    'old_stage'       => $oldStage,
+                    'new_stage'       => $newStage,
+                    'client_name'     => $clientName,
+                ];
+                \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
+                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
+                }
             }
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
@@ -2586,6 +2629,9 @@ class ProcessManagementController extends Controller
         // documents only (account_holder_id null + linked to a shared required
         // doc), so it doesn't pull every holder's files or free-form attachments.
         $documents = Document::where('proposal_id', $proposal->id)
+            // Staging: never bundle slot uploads the client hasn't submitted yet.
+            // Ad-hoc attachments (no slot) and identity docs are always included.
+            ->where(fn ($q) => $q->whereNull('funding_required_document_id')->orWhereNotNull('submitted_at'))
             ->when($holderId, function ($q) use ($holderId, $includeShared, $sharedReqIds) {
                 $q->where(function ($inner) use ($holderId, $includeShared, $sharedReqIds) {
                     $inner->where('account_holder_id', $holderId);

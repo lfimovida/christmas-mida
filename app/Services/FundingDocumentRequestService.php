@@ -138,7 +138,8 @@ class FundingDocumentRequestService
         UploadedFile $file,
         Proposal $proposal,
         FundingRequiredDocument $requiredDoc,
-        ?int $accountHolderId
+        ?int $accountHolderId,
+        ?string $ccSide = null
     ): Document {
         // Unique suffix so several files in the same slot (uploaded within the
         // same second) don't collide on the storage path.
@@ -164,6 +165,7 @@ class FundingDocumentRequestService
             'account_holder_id'             => $accountHolderId,
             'funding_required_document_id'  => $requiredDoc->id,
             'document_type'                 => 'funding_required',
+            'document_side'                 => $ccSide, // 'front'/'back' for the CC slot
             'is_sensitive'                  => true,
             'encrypted'                     => true,
         ]);
@@ -176,15 +178,31 @@ class FundingDocumentRequestService
      */
     public static function submitForReview(Proposal $proposal): bool
     {
-        if ($proposal->docs_submitted_at) {
-            return true; // already submitted
+        if ($proposal->docs_approved_at) {
+            return true; // already approved — nothing to do (idempotent)
         }
 
-        if (!$proposal->documentsSubmissionComplete()) {
-            return false;
+        // Re-submission: the client reopened the link, added more documents and
+        // submitted again. Keep the process in validation and re-notify the GC.
+        $isResubmission = $proposal->docs_submitted_at !== null;
+
+        // Publish (stage → submitted) every upload added since the last
+        // submission. Until this runs they stay invisible to the credit team.
+        $publishedCount = Document::where('proposal_id', $proposal->id)
+            ->whereNotNull('funding_required_document_id')
+            ->whereNull('submitted_at')
+            ->update(['submitted_at' => now()]);
+
+        // Count what the staff will now see (submitted uploads + CC on file).
+        $summary = $proposal->fundingDocumentSlotSummary(true);
+        if ($summary['filled'] < 1) {
+            return false; // nothing to validate yet
+        }
+        if ($isResubmission && $publishedCount === 0) {
+            return false; // re-submit with nothing new — no-op
         }
 
-        DB::transaction(function () use ($proposal) {
+        DB::transaction(function () use ($proposal, $summary, $isResubmission) {
             $proposal->docs_submitted_at = now();
             $proposal->stage = 'Documentos em validação';
             $proposal->save();
@@ -193,7 +211,9 @@ class FundingDocumentRequestService
                 'proposal_id'        => $proposal->id,
                 'proposal_status_id' => $proposal->proposal_status_id,
                 'user_id'            => $proposal->creator_id,
-                'description'        => 'Cliente submeteu documentação — aguarda validação.',
+                'description'        => $isResubmission
+                    ? "Cliente adicionou mais documentos ({$summary['filled']}/{$summary['total']}) — aguarda validação."
+                    : "Cliente submeteu documentação ({$summary['filled']}/{$summary['total']}) — aguarda validação.",
             ]);
         });
 
@@ -201,9 +221,6 @@ class FundingDocumentRequestService
             $proposal->loadProposalDetails();
             $details = $proposal->proposalDetails;
             $firstHolder = $details?->accountHolders()->where('first_holder', true)->first();
-            $documentsCount = Document::whereIn('account_holder_id', $details?->accountHolders()->pluck('id') ?? [])
-                ->whereNotNull('funding_required_document_id')
-                ->count();
 
             EmailNotificationService::send(
                 'funding_documents_submitted',
@@ -212,7 +229,9 @@ class FundingDocumentRequestService
                     'client_name'             => $firstHolder?->name,
                     'financing_type'          => $details?->financing_type,
                     'submitted_at_formatted'  => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
-                    'documents_count'         => $documentsCount,
+                    'documents_count'         => $summary['filled'],
+                    'documents_total'         => $summary['total'],
+                    'is_resubmission'         => $isResubmission,
                     'proposal_detail_url'     => url("/processos/detalhe/{$proposal->id}"),
                 ],
                 $proposal,

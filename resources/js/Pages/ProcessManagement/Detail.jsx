@@ -2404,7 +2404,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import AssignmentCard from "@/Components/AssignmentCard";
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, isCoordinator = false, assignableUsers = [] }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [] }) {
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
@@ -2851,8 +2851,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // gated on the backend too. Rejection requires a note that gets forwarded to
     // the client by email; the dialog below collects it.
     const [docsApproving, setDocsApproving] = useState(false);
+    const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
     const handleDocsApprove = useCallback(() => {
         if (!proposal?.id || docsApproving) return;
+        setApproveConfirmOpen(false);
         setDocsApproving(true);
         router.post(
             route('process.docs.approve', { proposalId: proposal.id }),
@@ -3438,6 +3440,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 <>
                                                     <p className="text-blue-700 text-sm">
                                                         🔵 Cliente submeteu em <strong>{docsRequest.submitted_at_formatted}</strong> — aguarda validação.
+                                                        {docsTotalCount > 0 && (
+                                                            <span className={`ml-2 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${docsComplete ? 'bg-green-100 text-green-800' : 'bg-orange-100 text-orange-800'}`}>
+                                                                {docsFilledCount}/{docsTotalCount} submetidos
+                                                            </span>
+                                                        )}
                                                     </p>
                                                     <p className="text-gray-600 text-sm mt-1">
                                                         Revê os documentos pedidos de cada titular antes de aprovar ou devolver:
@@ -3456,7 +3463,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                     </div>
                                                     {!docsComplete && (
                                                         <p className="text-orange-700 text-sm mt-2">
-                                                            ⚠️ Faltam documentos obrigatórios. Carrega-os nos respetivos slots ou <strong>devolve ao cliente</strong> para os submeter — só podes aprovar quando estiver tudo entregue.
+                                                            ⚠️ Faltam documentos ({docsFilledCount}/{docsTotalCount} submetidos). Podes <strong>aprovar à mesma</strong> para o processo avançar, ou <strong>devolver ao cliente</strong> para enviar os restantes.
                                                         </p>
                                                     )}
                                                 </>
@@ -3490,9 +3497,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 <>
                                                     <button
                                                         type="button"
-                                                        onClick={handleDocsApprove}
-                                                        disabled={docsApproving || !docsComplete}
-                                                        title={!docsComplete ? 'Faltam documentos obrigatórios' : undefined}
+                                                        onClick={() => { if (docsComplete) { handleDocsApprove(); } else { setApproveConfirmOpen(true); } }}
+                                                        disabled={docsApproving}
                                                         className="px-4 py-2 rounded-md bg-green-600 text-white text-sm font-semibold hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
                                                     >
                                                         {docsApproving ? 'A aprovar…' : '✓ Aprovar'}
@@ -3587,6 +3593,43 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             className="px-4 py-2 rounded-md bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50"
                                         >
                                             {docsRejecting ? 'A enviar…' : 'Rejeitar e notificar cliente'}
+                                        </button>
+                                    </div>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* Confirmation before approving an incomplete set */}
+                        {approveConfirmOpen && (
+                            <div
+                                className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+                                onClick={() => !docsApproving && setApproveConfirmOpen(false)}
+                            >
+                                <div
+                                    className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl"
+                                    onClick={(e) => e.stopPropagation()}
+                                >
+                                    <h3 className="text-lg font-bold text-gray-900 mb-2">Aprovar com documentos em falta?</h3>
+                                    <p className="text-sm text-gray-600 mb-4">
+                                        O cliente submeteu <strong>{docsFilledCount}/{docsTotalCount}</strong> documentos. Ao aprovar, o processo avança para <strong>Documentos Aprovados</strong> e o cliente é notificado — não poderá adicionar mais documentos por este link.
+                                        Se ainda faltarem documentos importantes, considera antes <strong>devolver ao cliente</strong>.
+                                    </p>
+                                    <div className="flex justify-end gap-2 mt-4">
+                                        <button
+                                            type="button"
+                                            onClick={() => setApproveConfirmOpen(false)}
+                                            disabled={docsApproving}
+                                            className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+                                        >
+                                            Cancelar
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={handleDocsApprove}
+                                            disabled={docsApproving}
+                                            className="px-4 py-2 rounded-md bg-green-600 text-white text-sm font-semibold hover:bg-green-700 disabled:opacity-50"
+                                        >
+                                            {docsApproving ? 'A aprovar…' : 'Aprovar assim mesmo'}
                                         </button>
                                     </div>
                                 </div>
