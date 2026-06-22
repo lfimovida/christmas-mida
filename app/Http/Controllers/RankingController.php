@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Funding;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
+use App\Models\Supervision;
 use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -36,72 +37,111 @@ class RankingController extends Controller
 
         $currentYear = Carbon::now()->year;
         $year = (int) $request->input('year', $currentYear);
-        // Clamp to the selectable range (current year .. current year - 4); an
-        // out-of-range or non-numeric year (e.g. "abc" -> 0) falls back to current.
         if ($year > $currentYear || $year < $currentYear - 4) {
             $year = $currentYear;
         }
 
-        // Default to the current month; '' / 'all' explicitly mean the whole year.
+        // FIX C1: use is_numeric() before casting so 'abc' → null (year view) instead
+        // of silently casting to 0, passing the < 1 check, and defaulting to year view
+        // without honoring the current-month default.
         $monthInput = $request->input('month', Carbon::now()->month);
-        $month = ($monthInput === '' || $monthInput === 'all')
-            ? null
-            : (int) $monthInput;
-        if ($month !== null && ($month < 1 || $month > 12)) {
+        if ($monthInput === '' || $monthInput === 'all' || !is_numeric($monthInput)) {
             $month = null;
+        } else {
+            $month = (int) $monthInput;
+            if ($month < 1 || $month > 12) {
+                $month = null;
+            }
         }
 
-        // Per-user production for the selected sector + period: [user_id => total].
+        // FIX M1: build sargable date-range predicates instead of YEAR()/MONTH() wrappers
+        // so MySQL can use a B-tree index on start_date / deed_date.
+        [$dateFrom, $dateTo] = $this->dateRange($year, $month);
+
         $production = $sector === 'fundings'
-            ? $this->fundingProduction($year, $month)
-            : $this->insuranceProduction($year, $month);
+            ? $this->fundingProduction($dateFrom, $dateTo)
+            : $this->insuranceProduction($dateFrom, $dateTo);
 
-        // Load the full user set once and index parent -> children for subtree rollups.
-        $users = User::with('roles')->get();
+        // FIX M2: load only the columns needed for the org-chart map (no roles, no display fields).
+        $allUsers = User::select(['id', 'supervisor_id'])->get();
+
+        // FIX M4: overlay historical supervision data for the period's reference date so
+        // a consultant who moved teams shows under the correct supervisor, not the current one.
+        $historicalParent = Supervision::select(['supervisor_id', 'user_id'])
+            ->where('start_date', '<=', $dateTo)
+            ->where(fn ($q) => $q->whereNull('end_date')->orWhere('end_date', '>=', $dateTo))
+            ->orderBy('start_date', 'desc')
+            ->get()
+            ->unique('user_id')
+            ->pluck('supervisor_id', 'user_id')
+            ->toArray();
+
         $childrenByParent = [];
-        foreach ($users as $u) {
-            $childrenByParent[$u->supervisor_id][] = $u->id;
+        foreach ($allUsers as $u) {
+            $parentId = $historicalParent[$u->id] ?? $u->supervisor_id;
+            $childrenByParent[$parentId][] = $u->id;
         }
+
+        // FIX M2 (cont.): load only users who hold a ranking role, with only the display
+        // columns needed, instead of the full user table.
+        $rankingUsers = User::select(['id', 'name', 'email', 'photo', 'agent_code', 'supervisor_id'])
+            ->with('roles')
+            ->whereHas('roles', fn ($q) => $q->whereIn('name', ['JuniorDistrictDirector', 'TeamDirector', 'Consultant']))
+            ->get();
 
         $rankings = [
-            'ddj' => $this->buildRanking($users, 'JuniorDistrictDirector', true, $production, $childrenByParent),
-            'de' => $this->buildRanking($users, 'TeamDirector', true, $production, $childrenByParent),
-            'consultores' => $this->buildRanking($users, 'Consultant', false, $production, $childrenByParent),
+            'ddj'         => $this->buildRanking($rankingUsers, 'JuniorDistrictDirector', true,  $production, $childrenByParent),
+            'de'          => $this->buildRanking($rankingUsers, 'TeamDirector',           true,  $production, $childrenByParent),
+            'consultores' => $this->buildRanking($rankingUsers, 'Consultant',             false, $production, $childrenByParent),
         ];
 
         $years = range($currentYear, $currentYear - 4);
 
         return Inertia::render('Ranking/Index', [
             'rankings' => $rankings,
-            'filters' => [
+            'filters'  => [
                 'sector' => $sector,
-                'year' => $year,
-                'month' => $month,
+                'year'   => $year,
+                'month'  => $month,
             ],
             'years' => array_values($years),
         ]);
     }
 
     /**
+     * Build a sargable [from, to] date range for the selected period.
+     * Returning Carbon instances lets whereBetween generate range predicates
+     * that MySQL can satisfy with a B-tree index on the date column.
+     */
+    private function dateRange(int $year, ?int $month): array
+    {
+        if ($month !== null) {
+            $from = Carbon::create($year, $month, 1)->startOfDay();
+            $to   = $from->copy()->endOfMonth()->endOfDay();
+        } else {
+            $from = Carbon::create($year, 1,  1)->startOfDay();
+            $to   = Carbon::create($year, 12, 31)->endOfDay();
+        }
+        return [$from, $to];
+    }
+
+    /**
      * SUM(base_api + complementary_api) over ACTIVE policies, grouped by user, for the period.
      */
-    private function insuranceProduction(int $year, ?int $month): array
+    private function insuranceProduction(Carbon $dateFrom, Carbon $dateTo): array
     {
-        $activeStatusId = PolicyStatus::where('slug', 'active')->value('id');
+        // FIX m1: cache the PolicyStatus id for the lifetime of this request so we
+        // don't fire an extra query every time insuranceProduction is called.
+        $activeStatusId = once(fn () => PolicyStatus::where('slug', 'active')->value('id'));
 
         return Policy::query()
-            // Exclude cancelled production. Prefer the explicit "active" status; if
-            // that lookup ever fails, fall back to cancel_date IS NULL (the domain's
-            // own definition of active, see Policy::isActive()) so cancelled policies
-            // are never silently counted.
             ->when(
                 $activeStatusId,
                 fn ($q) => $q->where('policy_status_id', $activeStatusId),
                 fn ($q) => $q->whereNull('cancel_date')
             )
             ->whereNotNull('user_id')
-            ->whereYear('start_date', $year)
-            ->when($month, fn ($q) => $q->whereMonth('start_date', $month))
+            ->whereBetween('start_date', [$dateFrom, $dateTo])
             ->selectRaw('user_id, SUM(base_api + complementary_api) as total')
             ->groupBy('user_id')
             ->pluck('total', 'user_id')
@@ -112,12 +152,11 @@ class RankingController extends Controller
     /**
      * SUM(deed_amount) over fundings, grouped by user, for the period (by deed_date).
      */
-    private function fundingProduction(int $year, ?int $month): array
+    private function fundingProduction(Carbon $dateFrom, Carbon $dateTo): array
     {
         return Funding::query()
             ->whereNotNull('user_id')
-            ->whereYear('deed_date', $year)
-            ->when($month, fn ($q) => $q->whereMonth('deed_date', $month))
+            ->whereBetween('deed_date', [$dateFrom, $dateTo])
             ->selectRaw('user_id, SUM(deed_amount) as total')
             ->groupBy('user_id')
             ->pluck('total', 'user_id')
@@ -128,7 +167,9 @@ class RankingController extends Controller
     /**
      * Build a sorted, ranked list of every user holding $roleName.
      * When $rollup is true, a user's value is the sum over their whole subtree
-     * (self + all descendants); otherwise just their own production.
+     * (self + all descendants). Note: subtree rollup intentionally includes any
+     * nested DDJ/DE within a parent's subtree, so totals across entries do not
+     * partition the full sector production — this is by domain design.
      */
     private function buildRanking($users, string $roleName, bool $rollup, array $production, array $childrenByParent): array
     {
@@ -143,16 +184,16 @@ class RankingController extends Controller
                 : (float) ($production[$u->id] ?? 0);
 
             $list[] = [
-                'id' => $u->id,
-                'name' => $u->name,
-                'email' => $u->email,
-                'avatar' => $u->photo,
+                'id'         => $u->id,
+                'name'       => $u->name,
+                'email'      => $u->email,
+                'avatar'     => $u->photo,
                 'agent_code' => $u->agent_code,
-                'value' => round($value, 2),
+                'value'      => round($value, 2),
             ];
         }
 
-        usort($list, fn ($a, $b) => $b['value'] <=> $a['value']);
+        usort($list, fn ($a, $b) => $b['value'] <=> $a['value'] ?: $a['name'] <=> $b['name']);
 
         foreach ($list as $i => &$row) {
             $row['rank'] = $i + 1;
@@ -168,9 +209,9 @@ class RankingController extends Controller
      */
     private function subtreeSum(int $rootId, array $production, array $childrenByParent): float
     {
-        $sum = 0.0;
+        $sum   = 0.0;
         $stack = [$rootId];
-        $seen = [];
+        $seen  = [];
 
         while ($stack) {
             $id = array_pop($stack);

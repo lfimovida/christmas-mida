@@ -89,7 +89,7 @@ export default function RankingIndex({ rankings = {}, filters = {}, years = [] }
                         >
                             <option value="">Ano inteiro</option>
                             {MONTHS.map((m, i) => (
-                                <option key={i} value={i + 1}>{m}</option>
+                                <option key={i + 1} value={i + 1}>{m}</option>
                             ))}
                         </select>
                         <select
@@ -117,7 +117,11 @@ export default function RankingIndex({ rankings = {}, filters = {}, years = [] }
                     {TABS.map((t) => (
                         <TabsContent key={t.value} value={t.value} className="mt-4">
                             <div className={loading ? "opacity-50 transition-opacity pointer-events-none" : "transition-opacity"}>
-                                <RankingList items={rankings[t.value] || []} unit={unit} />
+                                <RankingList
+                                    key={`${sector}-${year}-${month}`}
+                                    items={rankings[t.value] || []}
+                                    unit={unit}
+                                />
                             </div>
                         </TabsContent>
                     ))}
