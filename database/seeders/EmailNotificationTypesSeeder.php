@@ -188,6 +188,20 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'funding_rgpd_signed',
+                'name' => 'RGPD Assinado por Todos os Titulares (Notificação ao Staff)',
+                'description' => 'Disparado quando o último titular assina o RGPD. Notifica os responsáveis pelo processo (criador, atribuído, responsável hierárquico) e a gestão de crédito.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CreditManager', 'CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
                 'key' => 'funding_documents_request',
                 'name' => 'Pedido de Documentos ao Cliente (Pós-RGPD)',
                 'description' => 'Email automático ao 1º titular com link para a página pública de upload dos documentos necessários à análise de crédito.',
@@ -289,8 +303,8 @@ class EmailNotificationTypesSeeder extends Seeder
             ],
             [
                 'key' => 'funding_cancelled',
-                'name' => 'Financiamento Cancelado',
-                'description' => 'Quando um financiamento é cancelado',
+                'name' => 'Financiamento Cancelado/Descontinuado (Staff)',
+                'description' => 'Quando um financiamento é cancelado ou descontinuado. Notifica o consultor e os responsáveis da equipa.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -299,6 +313,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => ['CreditManager'],
                     'recipient_emails' => [],
                     'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
+                'key' => 'funding_cancelled_client',
+                'name' => 'Financiamento Cancelado/Descontinuado (Cliente)',
+                'description' => 'Email ao cliente a informar que a sua proposta de financiamento foi cancelada ou descontinuada.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
                 ],
             ],
             [
@@ -586,6 +614,12 @@ class EmailNotificationTypesSeeder extends Seeder
             'policy_status_changed',
             'process_assigned',
             'proposal_assigned',
+            'funding_rgpd_signed',
+        ];
+
+        // Keys whose default also notifies the assigned user (responsável atribuído).
+        $assignedKeys = [
+            'funding_rgpd_signed',
         ];
 
         foreach ($notificationTypes as $typeData) {
@@ -608,6 +642,7 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_emails' => $defaultSetting['recipient_emails'],
                     'user_related_field' => $defaultSetting['user_related_field'],
                     'include_supervisor' => in_array($typeData['key'], $supervisorKeys, true),
+                    'include_assigned' => in_array($typeData['key'], $assignedKeys, true),
                 ]
             );
         }

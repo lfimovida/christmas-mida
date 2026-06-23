@@ -1,0 +1,1 @@
+import{j as t}from"./app-DLpNStFt.js";import{P as r}from"./AuthenticatedLayout-C7ugGyPC.js";import{R as s}from"./ResponsibilityCard-jRFFGljC.js";function a({...o}){return t.jsx(s,{Icon:r,title:"Registos Internos",onClick:route("staff"),...o})}export{a as S};

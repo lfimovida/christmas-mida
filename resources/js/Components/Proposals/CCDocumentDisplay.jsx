@@ -44,6 +44,13 @@ export default function CCDocumentDisplay({
     const singleDoc = documents.find(d => sideOf(d) === 'single')
         || (!isTwoSided ? documents.find(d => !['front', 'back'].includes(sideOf(d))) : null);
 
+    // Identity documents the client uploaded through the public docs link don't
+    // carry a front/back side, so they don't fit the slots above. Surface them
+    // here as extra items (view-only) so the CC the client sent is visible in
+    // this section too — kept in sync with the "Documentos pedidos" CC slot.
+    const slotted = new Set([frontDoc, backDoc, singleDoc].filter(Boolean).map(d => d.id));
+    const extraDocs = documents.filter(d => !slotted.has(d.id));
+
     const handleDeleteConfirm = () => {
         if (!deleteTarget) return;
 
@@ -182,7 +189,7 @@ export default function CCDocumentDisplay({
                         ) : (
                             <>
                                 <a
-                                    href={route('documents.cc.view', { id: doc.id })}
+                                    href={doc.is_slot_upload ? route('documents.view', doc.id) : route('documents.cc.view', { id: doc.id })}
                                     target="_blank"
                                     rel="noopener noreferrer"
                                     className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
@@ -191,7 +198,7 @@ export default function CCDocumentDisplay({
                                     Ver
                                 </a>
                                 <a
-                                    href={route('documents.cc.download', { id: doc.id })}
+                                    href={doc.is_slot_upload ? route('documents.download', doc.id) : route('documents.cc.download', { id: doc.id })}
                                     download
                                     className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
                                 >
@@ -200,7 +207,7 @@ export default function CCDocumentDisplay({
                                 </a>
                             </>
                         )}
-                        {canDelete && !doc.purged && (
+                        {canDelete && !doc.purged && !doc.is_slot_upload && (
                             <button
                                 onClick={() => setDeleteTarget({ id: doc.id, label })}
                                 disabled={isDeleting[doc.id]}
@@ -268,6 +275,34 @@ export default function CCDocumentDisplay({
             ) : (
                 <div className="grid grid-cols-1">
                     {renderSlot(singleDoc, 'single', typeLabel, 'Carregar documento')}
+                </div>
+            )}
+
+            {extraDocs.length > 0 && (
+                <div className="mt-3 border-t border-yellow-200 pt-3">
+                    <span className="text-xs font-semibold text-gray-700 uppercase block mb-2">
+                        Cartão de Cidadão enviado pelo cliente
+                    </span>
+                    <div className="flex flex-col gap-2">
+                        {extraDocs.map(doc => (
+                            <div key={doc.id} className="flex items-center justify-between gap-2 bg-white border border-gray-200 rounded-md px-3 py-2">
+                                <span className="text-sm text-gray-800 truncate" title={doc.name}>{doc.name}</span>
+                                {doc.purged ? (
+                                    <span className="text-xs text-gray-500 italic flex items-center gap-1"><span>🗑️</span> Removido (RGPD)</span>
+                                ) : (
+                                    <a
+                                        href={route('documents.view', doc.id)}
+                                        target="_blank"
+                                        rel="noopener noreferrer"
+                                        className="flex items-center gap-1 text-xs text-primary hover:text-primary-dark px-2 py-1 rounded hover:bg-primary-light transition cursor-pointer"
+                                    >
+                                        <MdVisibility size={14} />
+                                        Ver
+                                    </a>
+                                )}
+                            </div>
+                        ))}
+                    </div>
                 </div>
             )}
 

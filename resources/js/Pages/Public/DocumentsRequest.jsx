@@ -1,5 +1,6 @@
 import { router, useForm } from "@inertiajs/react";
 import { useRef, useState } from "react";
+import { FaInfoCircle } from "react-icons/fa";
 import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
@@ -41,10 +42,11 @@ const DOC_INSTRUCTIONS = {
     },
 };
 
-function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holderName, uploaded = [], onFile, disabled }) {
+function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holderName, uploaded = [], onFile, disabled, ccSide = null, sideLabel = null, singleFile = false }) {
     const fileInputRef = useRef(null);
     const [isUploading, setIsUploading] = useState(false);
     const [removingId, setRemovingId] = useState(null);
+    const [confirmId, setConfirmId] = useState(null);
     const [errorMessage, setErrorMessage] = useState(null);
 
     // A slot can hold several files — upload each selected file in turn.
@@ -80,6 +82,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                 const formData = new FormData();
                 formData.append("required_document_id", requiredDocId);
                 if (holderId) formData.append("account_holder_id", holderId);
+                if (ccSide) formData.append("cc_side", ccSide);
                 formData.append("file", file);
                 router.post(route("public.docs.upload", { token }), formData, {
                     forceFormData: true,
@@ -112,6 +115,9 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                     {holderLabel}{holderName ? ` — ${holderName}` : ""}
                 </p>
             )}
+            {sideLabel && (
+                <p className="text-xs font-bold text-gray-700 uppercase">{sideLabel}</p>
+            )}
             {onFile ? (
                 <div className="flex items-start gap-2 bg-green-50 border border-green-200 rounded-md px-3 py-2">
                     <span>✅</span>
@@ -125,28 +131,67 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
             ) : (
                 <div className="flex flex-col gap-2">
                     {uploaded.map((f) => (
-                        <div key={f.id} className="flex items-center justify-between gap-2 bg-green-50 border border-green-200 rounded-md px-3 py-2">
+                        <div key={f.id} className={`flex items-center justify-between gap-2 border rounded-md px-3 py-2 ${f.submitted === false ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200'}`}>
                             <div className="flex items-center gap-2 min-w-0">
-                                <span>✅</span>
-                                <span className="text-sm text-green-800 truncate" title={f.name}>
+                                <span>{f.submitted === false ? '🕒' : '✅'}</span>
+                                <span className={`text-sm truncate ${f.submitted === false ? 'text-amber-800' : 'text-green-800'}`} title={f.name}>
                                     {f.name}
+                                    {f.is_identity && <span className="ml-1 text-xs text-green-700">· do início do processo</span>}
+                                    {f.submitted === false && <span className="ml-1 text-xs font-semibold">· por submeter</span>}
                                 </span>
                             </div>
-                            {!disabled && (
-                                <button
-                                    type="button"
-                                    onClick={() => removeFile(f.id)}
-                                    className="text-xs text-red-600 hover:text-red-700 whitespace-nowrap disabled:opacity-50"
-                                    disabled={removingId === f.id}
-                                    title="Remover documento"
-                                >
-                                    {removingId === f.id ? "A remover…" : "✕ Remover"}
-                                </button>
-                            )}
+                            <div className="flex items-center gap-3 flex-shrink-0">
+                                {confirmId === f.id ? (
+                                    <>
+                                        <span className="text-xs text-gray-600 whitespace-nowrap">Remover? É permanente.</span>
+                                        <button
+                                            type="button"
+                                            onClick={() => { setConfirmId(null); removeFile(f.id); }}
+                                            className="text-xs font-bold text-red-600 hover:text-red-700 whitespace-nowrap"
+                                        >
+                                            Sim
+                                        </button>
+                                        <button
+                                            type="button"
+                                            onClick={() => setConfirmId(null)}
+                                            className="text-xs text-gray-500 hover:text-gray-700 whitespace-nowrap"
+                                        >
+                                            Não
+                                        </button>
+                                    </>
+                                ) : (
+                                    <>
+                                        {f.view_url && (
+                                            <a
+                                                href={f.view_url}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="text-xs font-semibold text-[#0a66c2] hover:underline whitespace-nowrap"
+                                                title="Abrir numa nova aba"
+                                            >
+                                                👁 Ver
+                                            </a>
+                                        )}
+                                        {!disabled && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setConfirmId(f.id)}
+                                                className="text-xs text-red-600 hover:text-red-700 whitespace-nowrap disabled:opacity-50"
+                                                disabled={removingId === f.id}
+                                                title="Remover documento"
+                                            >
+                                                {removingId === f.id ? "A remover…" : "✕ Remover"}
+                                            </button>
+                                        )}
+                                    </>
+                                )}
+                            </div>
                         </div>
                     ))}
 
-                    {!disabled ? (
+                    {/* Single-file slots (CC frente/verso) only need one upload —
+                        hide the upload button once a file is there. */}
+                    {(!disabled && !(singleFile && uploaded.length >= 1)) ? (
                         <button
                             type="button"
                             onClick={() => fileInputRef.current?.click()}
@@ -157,10 +202,10 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     : "bg-[#E2A90C] text-white hover:opacity-90"
                             }`}
                         >
-                            {isUploading ? "A enviar…" : uploaded.length ? "+ Adicionar mais" : "Carregar"}
+                            {isUploading ? "A enviar…" : uploaded.length ? "+ Adicionar mais" : (ccSide === 'front' ? "Carregar frente" : ccSide === 'back' ? "Carregar verso" : "Carregar")}
                         </button>
                     ) : (
-                        uploaded.length === 0 && (
+                        disabled && uploaded.length === 0 && (
                             <div className="bg-white border-2 border-dashed border-gray-300 rounded-md px-3 py-2">
                                 <span className="text-sm text-gray-500">Sem ficheiro</span>
                             </div>
@@ -188,6 +233,8 @@ export default function DocumentsRequest({
     isApproved,
     wasRejected,
     canSubmit,
+    hasPending,
+    ccMissing,
     submittedAtFormatted,
     approvedAtFormatted,
     rejectionNote,
@@ -202,7 +249,12 @@ export default function DocumentsRequest({
         0
     );
     const [isSubmitting, setIsSubmitting] = useState(false);
-    const submitDocuments = () => {
+    const [showConfirm, setShowConfirm] = useState(false);
+    const [showInfo, setShowInfo] = useState(false);
+    const missingSlots = Math.max(0, totalSlots - filledSlots);
+
+    const postSubmit = () => {
+        setShowConfirm(false);
         if (!canSubmit || isSubmitting) return;
         setIsSubmitting(true);
         router.post(route('public.docs.submit', { token }), {}, {
@@ -210,11 +262,20 @@ export default function DocumentsRequest({
             onFinish: () => setIsSubmitting(false),
         });
     };
+    const submitDocuments = () => {
+        if (!canSubmit || isSubmitting) return;
+        // Partial submission is allowed — warn before submitting an incomplete set.
+        if (missingSlots > 0) {
+            setShowConfirm(true);
+            return;
+        }
+        postSubmit();
+    };
 
-    // Lifecycle: edit (default) → submitted → either approved or rejected.
-    // Once approved the page is final. After a rejection the page reopens for
-    // edits and shows the staff's note so the client knows what to fix.
-    const inEditMode = !isSubmitted && !isApproved;
+    // Lifecycle: the link stays editable until the staff approves. Partial
+    // submissions don't lock it — the client can keep adding documents and
+    // re-submit. Only approval makes the page final (read-only).
+    const inEditMode = !isApproved;
 
     return (
         <div className="min-h-screen bg-[#E6E6E6] flex flex-col font-sans">
@@ -305,16 +366,27 @@ export default function DocumentsRequest({
                     </div>
                 )}
 
-                {/* Submitted (awaiting staff review) */}
+                {/* Submitted but still open — partial submission keeps the link
+                    editable, so this is a non-terminal banner above the upload
+                    list (not a read-only end state). Turns amber when the client
+                    has uploaded documents that haven't been submitted yet. */}
                 {!isApproved && isSubmitted && (
-                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-8 text-center my-8">
-                        <p className="text-3xl mb-4">⏳</p>
-                        <h3 className="text-xl font-bold text-blue-800 mb-2">
-                            Documentação submetida
+                    <div className={`rounded-2xl p-6 text-center my-6 border ${hasPending ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'}`}>
+                        <p className="text-2xl mb-2">{hasPending ? '🕒' : '✅'}</p>
+                        <h3 className={`text-lg font-bold mb-1 ${hasPending ? 'text-amber-900' : 'text-blue-800'}`}>
+                            {hasPending ? 'Tens documentos por submeter' : 'Recebido — a nossa equipa já pode começar a analisar'}
                         </h3>
-                        <p className="text-blue-700">
-                            Submeteste a documentação em <strong>{submittedAtFormatted}</strong>.
-                            A nossa equipa está agora a validar — em breve receberás novidades por email.
+                        <p className={`text-sm leading-relaxed ${hasPending ? 'text-amber-900' : 'text-blue-700'}`}>
+                            {hasPending ? (
+                                <>Carregaste documentos que ainda <strong>não foram enviados</strong> à nossa equipa. Clica em <strong>«Submeter novos documentos»</strong> em baixo para os enviares.</>
+                            ) : (
+                                <>Enviámos os teus documentos à equipa em <strong>{submittedAtFormatted}</strong>.{' '}
+                                {missingSlots > 0 ? (
+                                    <>Ainda podes <strong>adicionar os restantes</strong> abaixo e submetê-los quando quiseres.</>
+                                ) : (
+                                    <>Já entregaste tudo. Se precisares, ainda podes corrigir algum documento até à validação.</>
+                                )}</>
+                            )}
                         </p>
                     </div>
                 )}
@@ -322,29 +394,16 @@ export default function DocumentsRequest({
                 {/* Edit mode: shown when nothing is submitted (incl. after a rejection) */}
                 {inEditMode && (
                     <>
-                        {/* Compact tips strip — replaces the separate auto-save and
-                            "2 titulares" boxes, without losing the information. */}
-                        <div className="bg-gray-50 border border-gray-200 rounded-lg p-4 mb-6 flex flex-col gap-2 text-sm text-gray-700">
-                            <div className="flex items-start gap-2">
-                                <span className="leading-none">💾</span>
-                                <p>
-                                    Os documentos ficam <strong>guardados automaticamente</strong>. Podes fechar e voltar pelo mesmo link, sem perder nada — só clicas em <strong>«Submeter documentos»</strong> quando tiveres tudo.
-                                </p>
-                            </div>
-                            <div className="flex items-start gap-2">
-                                <span className="leading-none">📎</span>
-                                <p>
-                                    Aceitamos <strong>PDF, JPG ou PNG</strong>. Os PDFs têm de ter até <strong>16MB</strong>; as <strong>fotos</strong> (JPG/PNG) são <strong>otimizadas automaticamente</strong>, por isso podes carregá-las direto do telemóvel sem te preocupares com o tamanho.
-                                </p>
-                            </div>
-                            {hasSecondHolder && (
-                                <div className="flex items-start gap-2">
-                                    <span className="leading-none">⚠️</span>
-                                    <p>
-                                        Esta proposta tem <strong>2 titulares</strong> — cada documento tem um espaço para o 1º e outro para o 2º titular. Carrega o de cada um.
-                                    </p>
-                                </div>
-                            )}
+                        {/* Secondary tips moved behind an info link to keep the page
+                            focused on the upload — see the showInfo modal below. */}
+                        <div className="text-center mb-6">
+                            <button
+                                type="button"
+                                onClick={() => setShowInfo(true)}
+                                className="inline-flex items-center gap-1.5 text-sm font-semibold text-gray-600 hover:text-[#E2A90C] transition-colors"
+                            >
+                                <FaInfoCircle size={15} /> Dicas e informações
+                            </button>
                         </div>
 
                         <p className="text-center text-gray-700 mb-6">
@@ -398,17 +457,40 @@ export default function DocumentsRequest({
                                             )}
                                             <div className="grid sm:grid-cols-2 gap-3 mt-4">
                                                 {req.slots.map((slot, idx) => (
-                                                    <DocumentUploadSlot
-                                                        key={`${req.id}-${slot.holder_id || 'shared'}-${idx}`}
-                                                        token={token}
-                                                        requiredDocId={req.id}
-                                                        holderId={slot.holder_id}
-                                                        holderLabel={slot.holder_label}
-                                                        holderName={slot.holder_name}
-                                                        uploaded={slot.uploaded || []}
-                                                        onFile={slot.on_file}
-                                                        disabled={!inEditMode}
-                                                    />
+                                                    req.is_cc ? (
+                                                        // Cartão de Cidadão → two upload targets (frente/verso)
+                                                        // so they map straight to the staff identity section.
+                                                        ['front', 'back'].map((side) => (
+                                                            <DocumentUploadSlot
+                                                                key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                token={token}
+                                                                requiredDocId={req.id}
+                                                                holderId={slot.holder_id}
+                                                                holderLabel={slot.holder_label}
+                                                                holderName={slot.holder_name}
+                                                                ccSide={side}
+                                                                sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
+                                                                singleFile={true}
+                                                                uploaded={(slot.uploaded || []).filter((u) =>
+                                                                    side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
+                                                                )}
+                                                                onFile={null}
+                                                                disabled={!inEditMode}
+                                                            />
+                                                        ))
+                                                    ) : (
+                                                        <DocumentUploadSlot
+                                                            key={`${req.id}-${slot.holder_id || 'shared'}-${idx}`}
+                                                            token={token}
+                                                            requiredDocId={req.id}
+                                                            holderId={slot.holder_id}
+                                                            holderLabel={slot.holder_label}
+                                                            holderName={slot.holder_name}
+                                                            uploaded={slot.uploaded || []}
+                                                            onFile={slot.on_file}
+                                                            disabled={!inEditMode}
+                                                        />
+                                                    )
                                                 ))}
                                             </div>
                                         </div>
@@ -429,14 +511,29 @@ export default function DocumentsRequest({
                                         : 'bg-gray-200 text-gray-500 cursor-not-allowed'
                                 }`}
                             >
-                                {isSubmitting ? 'A submeter…' : 'Submeter documentos'}
+                                {isSubmitting ? 'A submeter…' : (isSubmitted ? 'Submeter novos documentos' : 'Submeter documentos')}
                             </button>
-                            {!canSubmit && filledSlots < totalSlots && (
-                                <p className="text-sm text-gray-500">
-                                    Faltam <strong>{totalSlots - filledSlots}</strong> {totalSlots - filledSlots > 1 ? 'documentos' : 'documento'} para poderes submeter.
+                            {ccMissing && (
+                                <p className="text-sm text-red-600 max-w-md text-center font-semibold">
+                                    Tens de carregar a <strong>Frente</strong> e o <strong>Verso do Cartão de Cidadão</strong>{hasSecondHolder ? ' de cada titular' : ''} para poderes submeter.
                                 </p>
                             )}
-                            {canSubmit && (
+                            {!ccMissing && !canSubmit && filledSlots === 0 && (
+                                <p className="text-sm text-gray-500">
+                                    Carrega pelo menos <strong>1 documento</strong> para poderes submeter.
+                                </p>
+                            )}
+                            {!ccMissing && !canSubmit && filledSlots > 0 && (
+                                <p className="text-sm text-gray-500 max-w-md text-center">
+                                    Já enviámos estes documentos à nossa equipa. Para enviar mais, carrega novos documentos acima.
+                                </p>
+                            )}
+                            {canSubmit && missingSlots > 0 && (
+                                <p className="text-xs text-gray-500 max-w-md text-center">
+                                    Já podes submeter. Ainda faltam <strong>{missingSlots}</strong> {missingSlots > 1 ? 'documentos' : 'documento'} — podes enviá-los agora ou voltar mais tarde pelo mesmo link.
+                                </p>
+                            )}
+                            {canSubmit && missingSlots === 0 && (
                                 <p className="text-xs text-gray-500 max-w-md text-center">
                                     Confirma que tens os documentos certos antes de submeter — depois do envio, a nossa equipa vai validá-los.
                                 </p>
@@ -491,6 +588,81 @@ export default function DocumentsRequest({
             </div>
 
             <GuestFooter variant="credit" />
+
+            {/* Confirmation before submitting an incomplete set */}
+            {showConfirm && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={() => setShowConfirm(false)}>
+                    <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 sm:p-8" onClick={(e) => e.stopPropagation()}>
+                        <p className="text-3xl text-center mb-3">📑</p>
+                        <h3 className="text-lg font-bold text-black text-center mb-2">
+                            Ainda faltam {missingSlots} {missingSlots > 1 ? 'documentos' : 'documento'}
+                        </h3>
+                        <p className="text-sm text-gray-700 text-center leading-relaxed">
+                            Vais submeter <strong>{filledSlots} de {totalSlots}</strong> documentos. A nossa equipa pode começar a analisar já, e podes voltar pelo mesmo link para enviar os restantes mais tarde.
+                        </p>
+                        <p className="text-sm text-gray-700 text-center mt-2">
+                            Queres submeter assim?
+                        </p>
+                        <div className="flex flex-col sm:flex-row gap-3 mt-6">
+                            <button
+                                type="button"
+                                onClick={() => setShowConfirm(false)}
+                                className="flex-1 px-5 py-3 rounded-full text-sm font-bold bg-gray-100 text-gray-800 hover:bg-gray-200 transition-colors"
+                            >
+                                Continuar a carregar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={postSubmit}
+                                disabled={isSubmitting}
+                                className="flex-1 px-5 py-3 rounded-full text-sm font-bold bg-[#E2A90C] text-black hover:bg-[#c8950a] transition-colors disabled:opacity-50"
+                            >
+                                {isSubmitting ? 'A submeter…' : 'Submeter assim mesmo'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Secondary tips — opened from the "Dicas e informações" link */}
+            {showInfo && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4" onClick={() => setShowInfo(false)}>
+                    <div className="bg-white rounded-2xl shadow-xl max-w-md w-full p-6 sm:p-8" onClick={(e) => e.stopPropagation()}>
+                        <h3 className="text-lg font-bold text-black text-center mb-4">
+                            Dicas para o envio de documentos
+                        </h3>
+                        <div className="flex flex-col gap-3 text-sm text-gray-700">
+                            <div className="flex items-start gap-2">
+                                <span className="leading-none">💾</span>
+                                <p>
+                                    Os documentos ficam <strong>guardados automaticamente</strong>. Podes fechar e voltar pelo mesmo link, sem perder nada. Não precisas de ter tudo de uma vez — podes <strong>submeter os que já tens</strong> e voltar mais tarde para adicionar o resto.
+                                </p>
+                            </div>
+                            <div className="flex items-start gap-2">
+                                <span className="leading-none">📎</span>
+                                <p>
+                                    Aceitamos <strong>PDF, JPG ou PNG</strong>. Os PDFs têm de ter até <strong>16MB</strong>; as <strong>fotos</strong> (JPG/PNG) são <strong>otimizadas automaticamente</strong>, por isso podes carregá-las direto do telemóvel sem te preocupares com o tamanho.
+                                </p>
+                            </div>
+                            {hasSecondHolder && (
+                                <div className="flex items-start gap-2">
+                                    <span className="leading-none">⚠️</span>
+                                    <p>
+                                        Esta proposta tem <strong>2 titulares</strong> — cada documento tem um espaço para o 1º e outro para o 2º titular. Carrega o de cada um.
+                                    </p>
+                                </div>
+                            )}
+                        </div>
+                        <button
+                            type="button"
+                            onClick={() => setShowInfo(false)}
+                            className="w-full mt-6 px-5 py-3 rounded-full text-sm font-bold bg-[#E2A90C] text-black hover:bg-[#c8950a] transition-colors"
+                        >
+                            Entendi
+                        </button>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }

@@ -131,6 +131,7 @@ Route::group(['prefix' => 'publico'], function () {
 
     // Funding documents upload (token-based, no auth)
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
+    Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view');
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
@@ -590,11 +591,7 @@ if (app()->environment('local')) {
                 ['title' => 'Certidão de Não Dívida – AT e Segurança Social', 'subtitle' => 'Necessária para validação da situação contributiva.'],
                 ['title' => 'Certidão de Domicílio Fiscal – AT',              'subtitle' => 'Documento disponível no Portal das Finanças.'],
             ],
-            'Nova Aquisição' => [
-                ['title' => 'CPCV (Contrato Promessa de Compra e Venda)', 'subtitle' => 'Prova que o imóvel está em processo de aquisição.'],
-                ['title' => 'Caderneta Predial Urbana',                   'subtitle' => 'Documento fiscal do imóvel, disponível no Portal das Finanças.'],
-                ['title' => 'Certidão Permanente do Registo Predial',     'subtitle' => 'Documento legal do imóvel, disponível em irn.justica.gov.pt.'],
-            ],
+            // 'Nova Aquisição' usa apenas a base 6.
         ];
         $fdDocs = array_merge($fdBase, $fdExtra[$fdType] ?? []);
 

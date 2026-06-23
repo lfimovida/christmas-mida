@@ -165,6 +165,36 @@ class RgpdConsentController extends Controller
                             'error'       => $e->getMessage(),
                         ]);
                     }
+
+                    // Notify the staff responsible (criador, atribuído, responsável
+                    // hierárquico) + a gestão de crédito (CreditManager/CEO) that the
+                    // RGPD is fully signed. Recipients are configurable in
+                    // /admin/definicoes-email. Works for both public (creator_id null)
+                    // and staff-created proposals — the roles guarantee a recipient.
+                    try {
+                        $proposal->loadProposalDetails();
+                        $details = $proposal->proposalDetails;
+                        $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
+                            ?? $details?->accountHolders()->first();
+
+                        EmailNotificationService::send(
+                            'funding_rgpd_signed',
+                            [
+                                'proposal_id'         => $proposal->id,
+                                'proposal_number'     => $proposal->number,
+                                'client_name'         => $firstHolder?->name,
+                                'financing_type'      => $details?->financing_type,
+                                'signed_at_formatted' => now()->format('d-m-Y H:i'),
+                                'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                            ],
+                            $proposal
+                        );
+                    } catch (\Throwable $e) {
+                        Log::warning('Failed to send funding_rgpd_signed notification', [
+                            'proposal_id' => $proposal->id,
+                            'error'       => $e->getMessage(),
+                        ]);
+                    }
                 }
             }
         }
