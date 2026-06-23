@@ -1,0 +1,132 @@
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Head, router, usePage } from "@inertiajs/react";
+import { useState } from "react";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/Components/ui/tabs";
+import RankingList from "@/Components/Ranking/RankingList";
+
+const SECTORS = [
+    { value: "insurances", label: "Seguros", unit: "API" },
+    { value: "fundings", label: "Crédito", unit: "€" },
+];
+
+const MONTHS = [
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+];
+
+const TABS = [
+    { value: "ddj", label: "DDJ", hint: "Diretores de Distrito Júnior" },
+    { value: "de", label: "DE", hint: "Diretores de Equipa" },
+    { value: "consultores", label: "Consultores", hint: "Consultores" },
+];
+
+export default function RankingIndex({ rankings = {}, filters = {}, years = [] }) {
+    const { auth } = usePage().props;
+    const [activeTab, setActiveTab] = useState("consultores");
+    const [loading, setLoading] = useState(false);
+
+    const sector = filters.sector ?? "insurances";
+    const year = filters.year ?? new Date().getFullYear();
+    const month = filters.month ?? "";
+
+    const unit = SECTORS.find((s) => s.value === sector)?.unit ?? "€";
+
+    const reload = (next) => {
+        router.get(
+            route("ranking.index"),
+            { sector, year, month: month === null ? "" : month, ...next },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                replace: true,
+                only: ["rankings", "filters"],
+                onStart: () => setLoading(true),
+                onFinish: () => setLoading(false),
+            }
+        );
+    };
+
+    const periodLabel = month ? `${MONTHS[Number(month) - 1]} ${year}` : `Ano de ${year}`;
+
+    return (
+        <AuthenticatedLayout user={auth?.user}>
+            <Head title="Ranking Nacional" />
+
+            <div className="max-w-5xl mx-auto px-3 sm:px-6 py-6">
+                {/* Header */}
+                <div className="mb-6">
+                    <h1 className="text-2xl sm:text-3xl font-black text-primary">Ranking Nacional</h1>
+                    <p className="text-sm text-gray-500 mt-1">
+                        Produção {sector === "fundings" ? "de crédito" : "de seguros"} · {periodLabel}
+                    </p>
+                </div>
+
+                {/* Filters: sector + period */}
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+                    {/* Sector toggle */}
+                    <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
+                        {SECTORS.map((s) => (
+                            <button
+                                key={s.value}
+                                onClick={() => reload({ sector: s.value })}
+                                className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                                    sector === s.value
+                                        ? "bg-white text-primary shadow-sm"
+                                        : "text-gray-600 hover:text-primary"
+                                }`}
+                            >
+                                {s.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    {/* Period selectors */}
+                    <div className="flex items-center gap-2">
+                        <select
+                            value={month === null ? "" : month}
+                            onChange={(e) => reload({ month: e.target.value })}
+                            className="rounded-lg border border-gray-300 text-sm px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent"
+                        >
+                            <option value="">Ano inteiro</option>
+                            {MONTHS.map((m, i) => (
+                                <option key={i + 1} value={i + 1}>{m}</option>
+                            ))}
+                        </select>
+                        <select
+                            value={year}
+                            onChange={(e) => reload({ year: e.target.value })}
+                            className="rounded-lg border border-gray-300 text-sm px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent"
+                        >
+                            {years.map((y) => (
+                                <option key={y} value={y}>{y}</option>
+                            ))}
+                        </select>
+                    </div>
+                </div>
+
+                {/* Tabs */}
+                <Tabs value={activeTab} onValueChange={setActiveTab}>
+                    <TabsList className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex">
+                        {TABS.map((t) => (
+                            <TabsTrigger key={t.value} value={t.value} title={t.hint}>
+                                {t.label}
+                            </TabsTrigger>
+                        ))}
+                    </TabsList>
+
+                    {TABS.map((t) => (
+                        <TabsContent key={t.value} value={t.value} className="mt-4">
+                            <div className={loading ? "opacity-50 transition-opacity pointer-events-none" : "transition-opacity"}>
+                                <RankingList
+                                    key={`${sector}-${year}-${month}`}
+                                    items={rankings[t.value] || []}
+                                    unit={unit}
+                                />
+                            </div>
+                        </TabsContent>
+                    ))}
+                </Tabs>
+            </div>
+        </AuthenticatedLayout>
+    );
+}

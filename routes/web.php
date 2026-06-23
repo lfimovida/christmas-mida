@@ -528,6 +528,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
     });
 
+    // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
+    Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index');
+
     // Organograma (hierarchy visualization)
     Route::get('/organograma', [\App\Http\Controllers\OrganogramaController::class, 'index'])->name('organograma.index');
     // Reassign a user's supervisor via drag & drop (CEO/SuperAdmin only — checked in controller)
