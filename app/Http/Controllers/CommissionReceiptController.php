@@ -58,8 +58,8 @@ class CommissionReceiptController extends Controller
             return true;
         }
 
-        // Team directors can see their team's commissions
-        if ($user->hasAnyRole(['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'CEO'])) {
+        // Team directors and CreditTeamManager can see their team's commissions
+        if ($user->hasAnyRole(['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'CEO', 'CreditTeamManager'])) {
             $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
             $hasAccess = in_array((int)$commission->user_id, array_map('intval', $teamMemberIds));
             Log::info('canAccessCommission: Team director check', [

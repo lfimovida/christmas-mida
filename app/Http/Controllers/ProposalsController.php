@@ -39,6 +39,13 @@ class ProposalsController extends Controller
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
+        // Credit-only users (e.g. the Gestor(a) de Crédito structure) are walled
+        // off from the insurance side. Defaults to true for every pre-existing
+        // user, so this only blocks accounts explicitly flagged credit-only.
+        if (!$user->can_access_insurance) {
+            abort(404);
+        }
+
         // Free-text search from the search bar. When present it searches across
         // ALL months (the date range is ignored on purpose) and also matches the
         // client/policyholder name — not just the proposal/policy number.
@@ -76,7 +83,7 @@ class ProposalsController extends Controller
             $statuses = ProposalStatus::insuranceStatuses();
             $users = \App\Models\User::role('Consultant')->get(['id', 'name']);
 
-        } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+        } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
             // DE and DDJ see their own + team's proposals
             $businessSector = BusinessSector::where('slug', 'insurances')->first();
             $statuses = ProposalStatus::insuranceStatuses();
@@ -130,7 +137,7 @@ class ProposalsController extends Controller
                 if ($request->has('user_id') && $request->user_id) {
                     $proposalsQuery->where('creator_id', $request->user_id);
                 }
-            } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's proposals
                 $teamMembers = $user->getTeamMembers();
                 $teamMemberIds = $teamMembers->pluck('id')->toArray();
@@ -230,7 +237,7 @@ class ProposalsController extends Controller
                 if ($request->has('user_id') && $request->user_id) {
                     $policiesQuery->where('user_id', $request->user_id);
                 }
-            } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector'])) {
+            } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's policies
                 $teamMembers = $user->getTeamMembers();
                 $teamMemberIds = $teamMembers->pluck('id')->toArray();

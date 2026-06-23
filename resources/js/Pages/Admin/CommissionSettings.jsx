@@ -11,6 +11,9 @@ import { ROLE_LABELS } from "@/Utils/roleLabels";
 // Helpers
 // -------------------------------------------------------
 const pct = (v) => (parseFloat(v) * 100).toFixed(2);
+// Higher precision (up to 3 decimals, trailing zeros trimmed) — used only for
+// the credit-team override, whose rate is 0,225% and would round to 0,23% with pct().
+const pct3 = (v) => parseFloat((parseFloat(v) * 100).toFixed(3)).toString();
 const fromPct = (v) => (parseFloat(v) / 100).toString();
 
 const SLUG_LABELS = {
@@ -509,6 +512,32 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                                 <RateInput
                                                     label="Taxa de comissão"
                                                     value={pct(setting.value)}
+                                                    onChange={(v) => onChangeRate(setting.id, fromPct(v))}
+                                                />
+                                            </div>
+                                        ) : null;
+                                    })}
+                            </div>
+                        </Section>
+
+                        {/* 7b. Credit-team override (Gestor(a) de Crédito) */}
+                        <Section title="Override Gestor(a) de Crédito">
+                            <p className="text-xs text-gray-500 mb-4">
+                                Percentagem que a Gestor(a) de Crédito recebe sobre o total escriturado
+                                (montante das escrituras) de toda a sua estrutura, ela incluída. Apenas
+                                crédito — a produção de seguros da equipa não conta. Ex.: 0,225%.
+                            </p>
+                            <div className="space-y-4">
+                                {[...new Set(allSettings.filter((s) => s.category === "credit_team_override").map((s) => s.role))]
+                                    .filter(Boolean)
+                                    .map((role) => {
+                                        const setting = getSettingValue("credit_team_override", role, null, "percentage");
+                                        return setting ? (
+                                            <div key={role} className="flex items-center gap-4">
+                                                <span className="font-medium text-sm w-48">{ROLE_LABELS[role] || role}</span>
+                                                <RateInput
+                                                    label="Percentagem do override"
+                                                    value={pct3(setting.value)}
                                                     onChange={(v) => onChangeRate(setting.id, fromPct(v))}
                                                 />
                                             </div>

@@ -24,6 +24,7 @@ export default function Display({
     marketing_directors,
     academy_directors,
     credit_managers,
+    credit_team_managers,
     inactive_members,
     trainees,
     trainers,
@@ -50,6 +51,7 @@ export default function Display({
                 ...safeArray(marketing_directors),
                 ...safeArray(academy_directors),
                 ...safeArray(credit_managers),
+                ...safeArray(credit_team_managers),
                 ...safeArray(trainers),
                 ...safeArray(trainees),
                 ...safeArray(inactive_members),
@@ -69,23 +71,31 @@ export default function Display({
         { label: "Coordenadores Administrativos", members: safeArray(administrative_coordinators) },
         { label: "Diretores de Marketing", members: safeArray(marketing_directors) },
         { label: "Diretores da Academia", members: safeArray(academy_directors) },
-        { label: "Gestores de Crédito", members: safeArray(credit_managers) },
+        { label: "Super Gestor(a) de Crédito", members: safeArray(credit_managers) },
+        { label: "Gestor(a) de Crédito", members: safeArray(credit_team_managers) },
         { label: "Formadores", members: safeArray(trainers) },
         { label: "Formandos", members: safeArray(trainees) },
         { label: "Inativos", members: safeArray(inactive_members) },
     ];
 
+    const isCreditTeamManager = auth.user?.roles?.some(
+        (r) => (typeof r === 'string' ? r : r?.name) === 'CreditTeamManager'
+    ) ?? false;
+
     const [selectedCategoryIndex, setSelectedCategoryIndex] = useState(0);
     const [searchQuery, setSearchQuery] = useState("");
 
+    const normalize = (str) =>
+        str?.toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "") ?? "";
+
     const handleSearch = (query) => {
-        setSearchQuery(query.toLowerCase());
+        setSearchQuery(normalize(query));
     };
 
     const renderTeamSection = (title, members, categoryIndex) => {
         const membersArray = members || [];
         const filtered = membersArray.filter((person) =>
-            person.name?.toLowerCase().includes(searchQuery)
+            normalize(person.name).includes(searchQuery)
         );
         
         if (filtered.length === 0) return null;
@@ -103,18 +113,23 @@ export default function Display({
         return selectedCategoryIndex === 0 || selectedCategoryIndex === categoryIndex;
     };
 
+    // Only show filter categories that have at least one member (except "Todos" which is always shown)
+    const visibleCategories = memberCategories.filter(
+        (cat, idx) => idx === 0 || cat.members.length > 0
+    );
+
     return (
         <GenericResponsibilityLayout
             auth={auth}
             headerTitle="Staff"
-            title="A nossa rede"
+            title={isCreditTeamManager ? "A tua equipa" : "A nossa rede"}
         >
             <div className="mt-10 flex justify-between">
                 <div className="flex justify-between gap-x-5 align-items-center">
                     <SimpleDropdown
                         text="Filtrar por cargo"
-                        options={memberCategories.map((category, index) => ({
-                            id: index,
+                        options={visibleCategories.map((category) => ({
+                            id: memberCategories.indexOf(category),
                             name: category.label,
                         }))}
                         optionSelectCallback={setSelectedCategoryIndex}
@@ -150,16 +165,17 @@ export default function Display({
                 {shouldShowCategory(12) && renderTeamSection("Coordenadores Administrativos", safeArray(administrative_coordinators), 12)}
                 {shouldShowCategory(13) && renderTeamSection("Diretores de Marketing", safeArray(marketing_directors), 13)}
                 {shouldShowCategory(14) && renderTeamSection("Diretores da Academia", safeArray(academy_directors), 14)}
-                {shouldShowCategory(15) && renderTeamSection("Gestores de Crédito", safeArray(credit_managers), 15)}
-                {shouldShowCategory(16) && renderTeamSection("Formadores", safeArray(trainers), 16)}
-                {shouldShowCategory(17) && renderTeamSection("Formandos", safeArray(trainees), 17)}
-                {shouldShowCategory(18) && renderTeamSection("Inativos", safeArray(inactive_members), 18)}
+                {shouldShowCategory(15) && renderTeamSection("Super Gestor(a) de Crédito", safeArray(credit_managers), 15)}
+                {shouldShowCategory(16) && renderTeamSection("Gestor(a) de Crédito", safeArray(credit_team_managers), 16)}
+                {shouldShowCategory(17) && renderTeamSection("Formadores", safeArray(trainers), 17)}
+                {shouldShowCategory(18) && renderTeamSection("Formandos", safeArray(trainees), 18)}
+                {shouldShowCategory(19) && renderTeamSection("Inativos", safeArray(inactive_members), 19)}
 
                 {/* Show "No users found" if nothing matches the search */}
                 {selectedCategoryIndex !== 0 &&
                     memberCategories[selectedCategoryIndex].members.filter(
                         (person) =>
-                            person.name?.toLowerCase().includes(searchQuery)
+                            normalize(person.name).includes(searchQuery)
                     ).length === 0 && (
                         <div className="text-center text-primary font-bold">
                             Nenhum utilizador encontrado.
@@ -169,7 +185,7 @@ export default function Display({
                 {selectedCategoryIndex === 0 &&
                     memberCategories[0].members.filter(
                         (person) =>
-                            person.name?.toLowerCase().includes(searchQuery)
+                            normalize(person.name).includes(searchQuery)
                     ).length === 0 && (
                         <div className="text-center text-primary font-bold">
                             Nenhum utilizador encontrado.

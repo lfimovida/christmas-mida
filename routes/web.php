@@ -90,7 +90,7 @@ Route::group(['prefix' => 'simular'], function () {
     Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
     Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
 
-    Route::middleware(['auth', 'verified'])->group(function () {
+    Route::middleware(['auth', 'verified', 'insurance.access'])->group(function () {
         Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
         Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
         Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
@@ -232,17 +232,24 @@ Route::middleware('auth')->group(function () {
         Route::get('/producao', [DashboardController::class, 'production'])->name('dashboard.production');
     });
 
-    Route::group(['prefix' => 'comissoes'], function () {
+    // Commission generation is a company-wide financial close — restricted to
+    // CEO/FinancialDirector. Other roles (e.g. CreditTeamManager) only receive
+    // and view commissions, never generate them.
+    Route::group(['prefix' => 'comissoes', 'middleware' => ['role:CEO|FinancialDirector']], function () {
         Route::get('/gerar', [CommissionController::class, 'generateCommissions'])->name('commissions.generate');
         Route::post('/gerar-post', [CommissionController::class, 'generateCommissionsPost'])->name('commissions.generate-post');
     });
 
 
-    Route::get('/apolices', PolicyController::class)->name('policies');
-    Route::patch('/apolices/{id}', [PolicyController::class, 'update'])->name('policy.update');
-    Route::delete('/apolices/{id}', [PolicyController::class, 'delete'])->name('policy.delete');
-    Route::post('/apolices/{id}/cancel', [PolicyController::class, 'cancel'])->name('policy.cancel');
-    Route::post('/apolices/{id}/reactivate', [PolicyController::class, 'reactivate'])->name('policy.reactivate');
+    // Insurance policies — credit-only users are walled off (default true keeps
+    // every existing user's access unchanged).
+    Route::middleware('insurance.access')->group(function () {
+        Route::get('/apolices', PolicyController::class)->name('policies');
+        Route::patch('/apolices/{id}', [PolicyController::class, 'update'])->name('policy.update');
+        Route::delete('/apolices/{id}', [PolicyController::class, 'delete'])->name('policy.delete');
+        Route::post('/apolices/{id}/cancel', [PolicyController::class, 'cancel'])->name('policy.cancel');
+        Route::post('/apolices/{id}/reactivate', [PolicyController::class, 'reactivate'])->name('policy.reactivate');
+    });
 
     // Documents routes (accessible to all authenticated users)
     Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
@@ -255,9 +262,12 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/calendario', CalendarController::class)->name('calendar');
 
-    Route::get('/simulacoes', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
-    Route::get('/simulacoes/{id}/ver', [SimulateController::class, 'viewSimulation'])->name('simulation.view');
-    Route::post('/simulacoes/{id}/atribuir', [SimulateController::class, 'assignSimulation'])->name('simulations.assign');
+    // Insurance simulations — credit-only users are walled off.
+    Route::middleware('insurance.access')->group(function () {
+        Route::get('/simulacoes', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
+        Route::get('/simulacoes/{id}/ver', [SimulateController::class, 'viewSimulation'])->name('simulation.view');
+        Route::post('/simulacoes/{id}/atribuir', [SimulateController::class, 'assignSimulation'])->name('simulations.assign');
+    });
 
     Route::get('/processos', [\App\Http\Controllers\ProcessManagementController::class, 'index'])->name('processes');
 

@@ -113,6 +113,7 @@ class ProcessManagementController extends Controller
         $user_role = Auth::user()->getRoleNames()->first();
         $allowedRoles = [
             'CreditManager',
+            'CreditTeamManager',
             'CEO',
             'Consultant',
             'TeamDirector',
@@ -235,7 +236,7 @@ class ProcessManagementController extends Controller
         }
 
         // Team roles have some restrictions
-        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator'])) {
+        if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'CreditTeamManager'])) {
             // Can't mark as final states (only CreditManager/CEO can)
             if ($action === 'stage') {
                 // This will be checked in the update method itself
@@ -848,7 +849,7 @@ class ProcessManagementController extends Controller
             'issuers' => $issuers,
             'completed' => $completed,
             'userRole' => $user_role,
-            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']),
+            'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']),
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
             'mockProcesses' => $mockProcesses,
         ]);
@@ -3080,7 +3081,7 @@ class ProcessManagementController extends Controller
         $userRole = $user->getRoleNames()->first();
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
-        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
 
         // For users who can create processes, get list of eligible users based on their role
         $users = [];
@@ -3092,8 +3093,9 @@ class ProcessManagementController extends Controller
                     ->orderBy('name')
                     ->get(['id', 'name', 'email'])
                     ->toArray();
-            } elseif ($userRole === 'JuniorDistrictDirector') {
-                // JuniorDistrictDirector can assign to TeamDirector and Consultant (their subordinates)
+            } elseif (in_array($userRole, ['JuniorDistrictDirector', 'CreditTeamManager'])) {
+                // JuniorDistrictDirector / Gestor(a) de Crédito can assign to anyone in
+                // their structure (TeamDirector, Consultant, and — for the Gestora — DDJ/DE).
                 $subordinateIds = $user->getAllSubordinates()->pluck('id')->toArray();
                 if (!empty($subordinateIds)) {
                     $users = User::whereIn('id', $subordinateIds)
@@ -3130,7 +3132,7 @@ class ProcessManagementController extends Controller
         $userRole = $user->getRoleNames()->first();
 
         // Roles that can create processes and associate agents (top management/coordinator roles)
-        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector']);
+        $canCreateProcesso = in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']);
 
         if (!$canCreateProcesso) {
             abort(403, 'You do not have permission to create credit processes');
@@ -3214,8 +3216,8 @@ class ProcessManagementController extends Controller
                     if (in_array($userRole, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator'])) {
                         // Top roles can assign to all eligible roles
                         $isValidCreator = $selectedUser->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
-                    } elseif ($userRole === 'JuniorDistrictDirector') {
-                        // JuniorDistrictDirector can assign to their subordinates (TeamDirector and Consultant)
+                    } elseif (in_array($userRole, ['JuniorDistrictDirector', 'CreditTeamManager'])) {
+                        // JuniorDistrictDirector / Gestor(a) de Crédito can assign to anyone in their structure
                         $subordinateIds = $user->getAllSubordinates()->pluck('id')->toArray();
                         $isValidCreator = in_array($selectedUser->id, $subordinateIds);
                     } elseif ($userRole === 'TeamDirector') {

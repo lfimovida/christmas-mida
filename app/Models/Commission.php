@@ -68,6 +68,11 @@ class Commission extends Model
         return $this->hasMany(CommissionAdjustment::class);
     }
 
+    public function commissionTeamOverrides()
+    {
+        return $this->hasMany(CommissionTeamOverride::class);
+    }
+
     /**
      * Get the receipt document (through receipt relationship)
      */
@@ -118,6 +123,13 @@ class Commission extends Model
 
         $bonusReceivable = $this->commissionInsuranceTotals->sum('bonus_receivable');
 
-        return round($activePoliciesCommission + $fundingsCommission + $royals + $bonusReceivable, 2);
+        // CreditTeamManager management override (0 for every other role).
+        // Use the eager-loaded collection when present, otherwise an explicit
+        // aggregate query — never trigger a lazy load (disabled in dev).
+        $teamOverride = $this->relationLoaded('commissionTeamOverrides')
+            ? $this->commissionTeamOverrides->sum('override_amount')
+            : $this->commissionTeamOverrides()->sum('override_amount');
+
+        return round($activePoliciesCommission + $fundingsCommission + $royals + $bonusReceivable + $teamOverride, 2);
     }
 }

@@ -28,7 +28,14 @@ class RolesSeeder extends Seeder
                 'AcademyDirector' => 'Director(a) da Academia',
                 'Trainer' => 'Formador(a)',
                 'Trainee' => 'Formando(a)',
-                'CreditManager' => 'Gestor(a) de Crédito',
+                // Super Gestor(a) de Crédito: sees ALL credit production (the
+                // original "Gestor(a) de Crédito" role, kept under the same
+                // identifier so existing code/permissions stay untouched).
+                'CreditManager' => 'Super Gestor(a) de Crédito',
+                // Gestor(a) de Crédito: team-scoped credit manager. Sees only her
+                // own + her team's production and earns the credit-team override
+                // commission. Supervised by a Super Gestor(a) de Crédito.
+                'CreditTeamManager' => 'Gestor(a) de Crédito',
                 'Inactive' => 'Inativo(a)',
                 'NorthCoordinator' => 'Coordenador(a) Norte',
                 'SouthCoordinator' => 'Coordenador(a) Sul',

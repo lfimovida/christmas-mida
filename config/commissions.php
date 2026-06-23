@@ -214,6 +214,14 @@ return [
             'JuniorDistrictDirector' => 0.0004
         ],
 
+        // Gestor(a) de Crédito (CreditTeamManager) override: a flat management
+        // fee on the TOTAL ESCRITURADO (sum of funding deed_amount) of her whole
+        // structure for the month — herself + every descendant. Credit only;
+        // insurance never feeds the override. 0.00225 = 0,225%.
+        'credit_team_override' => [
+            'CreditTeamManager' => 0.00225,
+        ],
+
     ],
 
     'retention_fund_percentage' => 0.05,

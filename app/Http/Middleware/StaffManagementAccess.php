@@ -30,6 +30,7 @@ class StaffManagementAccess
             'TeamDirector',
             'JuniorDistrictDirector',
             'FinancialDirector',
+            'CreditTeamManager',
         ];
 
         // Check if user has any of the allowed roles
@@ -38,6 +39,14 @@ class StaffManagementAccess
         if (!$hasAccess) {
             // Redirect unauthorized users to dashboard with error message
             return redirect()->route('dashboard')->with('error', 'Não tem permissão para aceder à gestão de staff.');
+        }
+
+        // CreditTeamManager has read-only access to the staff index only
+        if ($user->hasRole('CreditTeamManager')) {
+            $routeName = $request->route()?->getName();
+            if ($routeName !== 'staff' || !$request->isMethod('GET')) {
+                return redirect()->route('staff')->with('error', 'Sem permissão para esta operação.');
+            }
         }
 
         return $next($request);

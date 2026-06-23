@@ -41,12 +41,26 @@ class CommissionController extends Controller
     }
 
     public function generateCommissions() {
+        $this->assertCanGenerateCommissions();
         return Inertia::render('Commissions/Generate', [
             'publishedMonths' => GeneralSetting::getPublishedCommissionMonths(),
         ]);
     }
 
+    /**
+     * Commission generation is a company-wide financial close — only CEO and
+     * FinancialDirector may trigger it. Defense in depth on top of the route
+     * middleware (role:CEO|FinancialDirector).
+     */
+    private function assertCanGenerateCommissions(): void
+    {
+        if (!Auth::user() || !Auth::user()->hasAnyRole(['CEO', 'FinancialDirector'])) {
+            abort(403, 'Apenas o CEO e a Direção Financeira podem gerar comissões.');
+        }
+    }
+
     public function generateCommissionsPost(Request $request) {
+        $this->assertCanGenerateCommissions();
         set_time_limit(300); // 5 minutes for large XLS files + commission generation
         Log::info("Commission generation request received", ['month' => $request->input('month'), 'year' => $request->input('year')]);
 
@@ -207,6 +221,7 @@ class CommissionController extends Controller
             'Coordinator',
             'NationalCoordinator',
             'OperationsDirector',
+            'CreditTeamManager',
         ];
 
         if (!empty($matchedPolicyUserIds)) {
@@ -293,6 +308,7 @@ class CommissionController extends Controller
     }
 
     public function generateCommissionForUser(Request $request) {
+        $this->assertCanGenerateCommissions();
 
         $validated = $request->validate([
             'month' => 'required|integer',
@@ -723,6 +739,7 @@ class CommissionController extends Controller
             'commissionInsuranceTotals',
             'commissionFundingTotals',
             'commissionFundings',
+            'commissionTeamOverrides',
             'policies',
             'commissionStatus',
             'receipt.document',
@@ -888,6 +905,13 @@ class CommissionController extends Controller
                 'deed_amount' => (float) $f->deed_amount,
                 'commission_rate' => (float) $f->commission_rate,
                 'commission' => (float) $f->commission,
+            ])->toArray(),
+            'team_overrides' => $commission->commissionTeamOverrides->map(fn($o) => [
+                'member_name'     => $o->member_name,
+                'member_role'     => $o->member_role,
+                'base_amount'     => (float) $o->base_amount,
+                'override_rate'   => (float) $o->override_rate,
+                'override_amount' => (float) $o->override_amount,
             ])->toArray(),
             'funding_totals' => $commission->commissionFundingTotals->mapWithKeys(function ($total) {
                 return [$this->mapTypeToFrontend($total->type) => [
@@ -1076,7 +1100,7 @@ class CommissionController extends Controller
         $year = (int) $request->input('year');
         $month = (int) $request->input('month');
 
-        $commissions = Commission::with(['user.roles', 'policies', 'commissionFundings', 'commissionFundingTotals', 'commissionInsuranceTotals', 'adjustments'])
+        $commissions = Commission::with(['user.roles', 'policies', 'commissionFundings', 'commissionFundingTotals', 'commissionInsuranceTotals', 'commissionTeamOverrides', 'adjustments'])
             ->where('year', $year)
             ->where('month', $month)
             ->orderByDesc('net_amount')

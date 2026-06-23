@@ -420,6 +420,38 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   </ScrollArea>
                 </div>
 
+                {/* Override de Equipa — apenas para Gestora de Crédito */}
+                {commissionSummary?.team_overrides && commissionSummary.team_overrides.length > 0 && (
+                  <>
+                    <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
+                    <div className="mt-4 px-4">
+                      <span className="uppercase text-xs text-primary font-bold">
+                        Override de Equipa ({commissionSummary.team_overrides[0]?.override_rate != null
+                          ? `${parseFloat((commissionSummary.team_overrides[0].override_rate * 100).toFixed(3))}%`
+                          : '—'})
+                      </span>
+                      <div className="mt-3 space-y-1">
+                        {commissionSummary.team_overrides.map((o, idx) => (
+                          <div key={idx} className="flex justify-between text-sm py-1 border-b border-slate-100">
+                            <div className="flex flex-col">
+                              <span className="font-medium text-primary">{o.member_name}</span>
+                              <span className="text-xs text-slate-400">{o.member_role}</span>
+                            </div>
+                            <div className="flex flex-col items-end">
+                              <span className="font-bold text-slate-700">{formatarCurrency(o.override_amount)}</span>
+                              <span className="text-xs text-slate-400">escriturado {formatarCurrency(o.base_amount)}</span>
+                            </div>
+                          </div>
+                        ))}
+                        <div className="flex justify-between text-sm pt-2 font-bold text-primary">
+                          <span>Total Override</span>
+                          <span>{formatarCurrency(commissionSummary.team_overrides.reduce((s, o) => s + (o.override_amount || 0), 0))}</span>
+                        </div>
+                      </div>
+                    </div>
+                  </>
+                )}
+
                 {/* Manual Adjustments Section */}
                 <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
                 <div className="mt-4 px-4">
@@ -604,6 +636,9 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   adjustments: commissionSummary.adjustments || [],
                   adjustments_total: commissionSummary.adjustments_total || 0,
                   published: commissionSummary.published || false,
+                  // CreditTeamManager only — empty for every other role, so the
+                  // override section/line stay hidden and their PDFs are unchanged.
+                  team_overrides: commissionSummary.team_overrides || [],
                 }}
                 commissions={commissionSummary.policies || []}
                 fundings={commissionSummary.fundings || []}

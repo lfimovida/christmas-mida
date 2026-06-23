@@ -40,6 +40,9 @@ class StaffController extends Controller
         'Trainer' => 3,
         'NorthCoordinator' => 4,
         'SouthCoordinator' => 4,
+        // Gestor(a) de Crédito: below the Super Gestor (CreditManager, rank 2) who
+        // assigns her, above the DDJ (rank 6)/DE (rank 7) she supervises.
+        'CreditTeamManager' => 4,
         'Coordinator' => 5,
         'JuniorDistrictDirector' => 6,
         'TeamDirector' => 7,
@@ -209,6 +212,7 @@ class StaffController extends Controller
         'MarketingDirector',
         'AcademyDirector',
         'CreditManager',
+        'CreditTeamManager',
         'Inactive',
         'NorthCoordinator',
         'SouthCoordinator',
@@ -253,40 +257,51 @@ class StaffController extends Controller
         $user = \Illuminate\Support\Facades\Auth::user();
         $user_role = $user->getRoleNames()->first();
 
-        // For DE and DDJ, filter by team hierarchy
-        $filterByTeam = in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector']);
+        // For DE, DDJ and CreditTeamManager, filter by team hierarchy
+        $filterByTeam = in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager']);
         $subordinateIds = null;
 
         if ($filterByTeam) {
-            if ($user_role == 'JuniorDistrictDirector') {
-                // DDJ sees all subordinates (Team Directors + Consultants)
+            if ($user_role === 'JuniorDistrictDirector' || $user_role === 'CreditTeamManager') {
                 $subordinates = $user->getAllSubordinates();
             } else {
-                // DE sees only direct subordinates (Consultants)
+                // DE sees only direct subordinates
                 $subordinates = $user->getDirectSubordinates();
             }
             $subordinateIds = $subordinates->pluck('id')->toArray();
         }
 
         if ($filterByTeam) {
-            // For DE and DDJ, only show subordinates
-            $consultants = $this->getMembersFromRoles(['Consultant']);
-            $consultants = $consultants->filter(function($member) use ($subordinateIds) {
-                return in_array($member->id, $subordinateIds);
-            })->values();
-
-            if ($user_role == 'JuniorDistrictDirector') {
-                // DDJ can see Team Directors under them
-                $team_directors = $this->getMembersFromRoles(['TeamDirector']);
-                $team_directors = $team_directors->filter(function($member) use ($subordinateIds) {
+            if ($user_role == 'CreditTeamManager') {
+                // CreditTeamManager sees full subtree, all role types present below her
+                $filterFn = fn($collection) => $collection->filter(fn($m) => in_array($m->id, $subordinateIds))->values();
+                $consultants               = $filterFn($this->getMembersFromRoles(['Consultant']));
+                $team_directors            = $filterFn($this->getMembersFromRoles(['TeamDirector']));
+                $junior_district_directors = $filterFn($this->getMembersFromRoles(['JuniorDistrictDirector']));
+                $credit_team_managers      = $filterFn($this->getMembersFromRoles(['CreditTeamManager']));
+            } else {
+                // DE and DDJ logic (unchanged)
+                $consultants = $this->getMembersFromRoles(['Consultant']);
+                $consultants = $consultants->filter(function($member) use ($subordinateIds) {
                     return in_array($member->id, $subordinateIds);
                 })->values();
-            } else {
-                // DE doesn't see Team Directors
-                $team_directors = collect();
+
+                if ($user_role == 'JuniorDistrictDirector') {
+                    // DDJ can see Team Directors under them
+                    $team_directors = $this->getMembersFromRoles(['TeamDirector']);
+                    $team_directors = $team_directors->filter(function($member) use ($subordinateIds) {
+                        return in_array($member->id, $subordinateIds);
+                    })->values();
+                } else {
+                    // DE doesn't see Team Directors
+                    $team_directors = collect();
+                }
+                $credit_team_managers = collect();
             }
 
-            $junior_district_directors = collect();
+            if ($user_role !== 'CreditTeamManager') {
+                $junior_district_directors = collect();
+            }
             $coordinators = collect();
             $north_coordinators = collect();
             $south_coordinators = collect();
@@ -318,6 +333,7 @@ class StaffController extends Controller
             $marketing_directors = $this->getMembersFromRoles(['MarketingDirector']);
             $academy_directors = $this->getMembersFromRoles(['AcademyDirector']);
             $credit_managers = $this->getMembersFromRoles(['CreditManager']);
+            $credit_team_managers = $this->getMembersFromRoles(['CreditTeamManager']);
 
             // Internal members based on is_interno field instead of roles
             $internal_members = User::where('is_interno', true)->with('roles')->get();
@@ -384,6 +400,7 @@ class StaffController extends Controller
         $marketing_directors = $calculateWalletValue($marketing_directors);
         $academy_directors = $calculateWalletValue($academy_directors);
         $credit_managers = $calculateWalletValue($credit_managers);
+        $credit_team_managers = $calculateWalletValue($credit_team_managers ?? collect());
         $internal_members = $calculateWalletValue($internal_members);
         $inactive_members = $calculateWalletValue($inactive_members);
         $trainees = $calculateWalletValue($trainees);
@@ -405,6 +422,7 @@ class StaffController extends Controller
             'marketing_directors' => $marketing_directors,
             'academy_directors' => $academy_directors,
             'credit_managers' => $credit_managers,
+            'credit_team_managers' => $credit_team_managers,
             'inactive_members' => $inactive_members,
             'trainees' => $trainees,
             'trainers' => $trainers,
@@ -448,6 +466,7 @@ class StaffController extends Controller
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
+            'can_access_insurance' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:16384',
         ]);
@@ -473,6 +492,9 @@ class StaffController extends Controller
             'register_date' => $request->register_date,
             'agent_code' => $request->agent_code,
             'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
+            // Defaults to true so insurance access is unchanged unless the admin
+            // explicitly creates a credit-only user (e.g. under a Gestor de Crédito).
+            'can_access_insurance' => $request->has('can_access_insurance') ? (bool) $request->can_access_insurance : true,
             'morada' => $request->morada,
             'photo' => $photoPath,
         ];
@@ -862,6 +884,7 @@ class StaffController extends Controller
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
             'is_interno' => 'nullable|boolean',
+            'can_access_insurance' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
             'photo' => 'nullable|image|mimes:jpeg,png,jpg,gif|max:16384'
         ];
@@ -891,6 +914,7 @@ class StaffController extends Controller
             'iban' => $request->iban,
             'register_date' => $request->register_date,
             'is_interno' => $request->has('is_interno') ? (bool) $request->is_interno : false,
+            'can_access_insurance' => $request->has('can_access_insurance') ? (bool) $request->can_access_insurance : true,
             'morada' => $request->morada,
         ];
 

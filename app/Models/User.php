@@ -47,6 +47,7 @@ class User extends Authenticatable
             'email_verified_at' => 'datetime',
             'password' => PasswordCast::class,
             'is_interno' => 'boolean',
+            'can_access_insurance' => 'boolean',
             'pdeads_eligible_at' => 'datetime',
         ];
     }
@@ -279,6 +280,10 @@ class User extends Authenticatable
 
             case 'JuniorDistrictDirector':
                 // DDJs see their Team Directors + their Consultants
+                return $this->getAllSubordinates();
+
+            case 'CreditTeamManager':
+                // Gestor(a) de Crédito sees her whole structure (DDJ + DE + consultants)
                 return $this->getAllSubordinates();
 
             case 'Coordinator':
