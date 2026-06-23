@@ -214,12 +214,12 @@ return [
             'JuniorDistrictDirector' => 0.0004
         ],
 
-        // Gestor(a) de Crédito (CreditTeamManager) override: she earns this
-        // fraction ON TOP OF the commissions already paid to her whole structure
-        // (her team's credit production always; a member's insurance production
-        // only when that member has can_access_insurance = true).
+        // Gestor(a) de Crédito (CreditTeamManager) override: a flat management
+        // fee on the TOTAL ESCRITURADO (sum of funding deed_amount) of her whole
+        // structure for the month — herself + every descendant. Credit only;
+        // insurance never feeds the override. 0.00225 = 0,225%.
         'credit_team_override' => [
-            'CreditTeamManager' => 0.225,
+            'CreditTeamManager' => 0.00225,
         ],
 
     ],

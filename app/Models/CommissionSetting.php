@@ -262,8 +262,8 @@ class CommissionSetting extends Model
 
     // -------------------------------------------------------
     // Credit-team override percentage (Gestor(a) de Crédito)
-    // The fraction she earns on top of the commissions already paid to her
-    // whole structure. Defaults to 0.225 (22.5%).
+    // Flat fee on the total escriturado (funding deed_amount) of her whole
+    // structure for the month. Defaults to 0.00225 (0,225%).
     // -------------------------------------------------------
     public static function getCreditTeamOverrideRate(string $role = 'CreditTeamManager', ?Carbon $date = null): float
     {
@@ -272,6 +272,6 @@ class CommissionSetting extends Model
             return (float) $value;
         }
 
-        return (float) config("commissions.fundings.credit_team_override.{$role}", 0.225);
+        return (float) config("commissions.fundings.credit_team_override.{$role}", 0.00225);
     }
 }

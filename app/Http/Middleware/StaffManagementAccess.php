@@ -41,6 +41,14 @@ class StaffManagementAccess
             return redirect()->route('dashboard')->with('error', 'Não tem permissão para aceder à gestão de staff.');
         }
 
+        // CreditTeamManager has read-only access to the staff index only
+        if ($user->hasRole('CreditTeamManager')) {
+            $routeName = $request->route()?->getName();
+            if ($routeName !== 'staff' || !$request->isMethod('GET')) {
+                return redirect()->route('staff')->with('error', 'Sem permissão para esta operação.');
+            }
+        }
+
         return $next($request);
     }
 }

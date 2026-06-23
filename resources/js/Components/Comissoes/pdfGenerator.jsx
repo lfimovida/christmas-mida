@@ -349,8 +349,16 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const teamRoyal = fundingTotals?.Ligado?.royal_receivable || 0;
   const totalFundingCommission = personalFundingCommission + teamFundingCommission + personalRoyal + teamRoyal;
 
+  // Team override rows (CreditTeamManager only — empty array for all other roles)
+  const teamOverrides = groupData?.team_overrides || [];
+  const teamOverrideTotal = teamOverrides.reduce((s, o) => s + (o.override_amount || 0), 0);
+  const teamOverrideRatePct = teamOverrides[0]?.override_rate != null
+    ? parseFloat((teamOverrides[0].override_rate * 100).toFixed(3)).toString()
+    : null;
+
   // Total de comissão bruta apenas com apólices ativas (sem canceladas)
-  const activeOnlyGrossCommission = personalTotalCommission + teamTotalCommission + walletTotalCommission + personalFundingCommission + teamFundingCommission + personalRoyal + teamRoyal + (bonusReceivable || 0);
+  // For CreditTeamManager, teamOverrideTotal is > 0 and adds her management override.
+  const activeOnlyGrossCommission = personalTotalCommission + teamTotalCommission + walletTotalCommission + personalFundingCommission + teamFundingCommission + personalRoyal + teamRoyal + (bonusReceivable || 0) + teamOverrideTotal;
 
   // Get user role label
   const userRole = groupData?.user?.role;
@@ -855,6 +863,34 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           )}
 
+          {/* OVERRIDE DE EQUIPA — apenas para Gestora de Crédito */}
+          {teamOverrides.length > 0 && (
+            <View style={{ marginTop: 30 }}>
+              <Text style={styles.carteiraTitulo}>
+                {teamOverrideRatePct ? `OVERRIDE DE EQUIPA (${teamOverrideRatePct}%)` : 'OVERRIDE DE EQUIPA'}
+              </Text>
+              <View style={styles.tableHeader}>
+                <Text style={[styles.tableHeaderText, { width: '40%' }]}>Membro</Text>
+                <Text style={[styles.tableHeaderText, { width: '25%' }]}>Cargo</Text>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Escriturado</Text>
+                <Text style={[styles.tableHeaderText, { width: '15%' }]}>Override</Text>
+              </View>
+              {teamOverrides.map((o, index) => (
+                <View key={index} style={styles.tableRow}>
+                  <Text style={[styles.tableRowText, { width: '40%' }]}>{o.member_name || '-'}</Text>
+                  <Text style={[styles.tableRowText, { width: '25%' }]}>{o.member_role || '-'}</Text>
+                  <Text style={[styles.tableRowText, { width: '20%' }]}>{formatarCurrency(o.base_amount || 0)}</Text>
+                  <Text style={[styles.tableRowText, { width: '15%' }]}>{formatarCurrency(o.override_amount || 0)}</Text>
+                </View>
+              ))}
+              <View style={styles.summaryRow}>
+                <Text style={[styles.tableRowText, { width: '65%' }]}>Subtotal Override</Text>
+                <Text style={[styles.tableRowText, { width: '20%' }]}></Text>
+                <Text style={[styles.tableRowText, { width: '15%' }]}>{formatarCurrency(teamOverrideTotal)}</Text>
+              </View>
+            </View>
+          )}
+
           {/* Resumo de composição da comissão bruta */}
           <View style={{ marginTop: 25, borderTopWidth: 2, borderTopColor: '#FFB100', paddingTop: 10 }}>
             <Text style={{ fontSize: 11, fontWeight: 'bold', color: '#FFB100', marginBottom: 8 }}>RESUMO DA COMISSÃO BRUTA</Text>
@@ -934,6 +970,16 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(totalFundingCommission)}</Text>
+              </View>
+            )}
+
+            {/* Override de Equipa (CreditTeamManager) */}
+            {teamOverrideTotal > 0 && (
+              <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
+                <Text style={[styles.tableRowText, { width: '40%' }]}>Override de Equipa</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
+                <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(teamOverrideTotal)}</Text>
               </View>
             )}
 

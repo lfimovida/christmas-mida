@@ -3,6 +3,7 @@
 namespace App\Services\Commissions;
 
 use App\Models\CommissionSetting;
+use App\Models\ProposalStatus;
 use App\Models\RoleHistory;
 use Illuminate\Support\Facades\Log;
 
@@ -18,23 +19,21 @@ use Illuminate\Support\Facades\Log;
  *      she personally sells/originates. If she is flagged credit-only
  *      (can_access_insurance = false) only her funding production counts.
  *
- *   2. TEAM OVERRIDE — a flat override (default 22.5%, configurable under the
- *      "credit_team_override" category) ON TOP OF the commissions already paid to
- *      her whole structure for the month:
- *        base = Σ over every member in her SUBTREE of
- *                 - that member's full gross commission   (member can_access_insurance = true)
- *                 - that member's funding commission only  (member can_access_insurance = false)
+ *   2. TEAM OVERRIDE — a flat management override (default 0.225%, configurable
+ *      under the "credit_team_override" category) on the TOTAL ESCRITURADO of her
+ *      whole structure for the month:
+ *        base     = Σ deed_amount of every funding deeded in the month across her
+ *                   ENTIRE structure — herself + DDJ + DE + consultants
  *        override = round(rate * base, 2)
- *      Each member's commission is obtained by running that member's own
- *      calculator, so the override always tracks whatever the rest of the engine
- *      actually pays the team. Summing each member's own gross does not
- *      double-count: a consultant's personal commission, the DE's team cut and the
- *      DDJ's global cut are all distinct payouts for the same production.
+ *      Only CREDIT counts: the base is the deeded amount (montante escriturado),
+ *      never commissions and never the team's insurance production. Her own deeds
+ *      are included in the base ("total escriturado"); they also earn her the
+ *      normal tiered/royal funding commission in part 1 — production and
+ *      management are distinct layers, so this is not double counting. Team
+ *      members keep their normal rates; they are untouched here.
  *
- * Her own production is paid at the full producer rate (part 1); like any other
- * producer she does NOT additionally earn the management override on her own
- * sales, so her personal production is deliberately NOT folded into the override
- * base. The two parts are simply summed.
+ * The two parts are simply summed. The override is not subject to the retention
+ * fund (that applies only to her personal production, handled in part 1).
  */
 class CreditTeamManagerCommission extends BaseCommissionCalculator
 {
@@ -47,36 +46,57 @@ class CreditTeamManagerCommission extends BaseCommissionCalculator
     {
         $rate = CommissionSetting::getCreditTeamOverrideRate('CreditTeamManager', $this->date);
 
-        $base = 0.0;
-        $teamGross = 0.0;
-        $teamFundingOnly = 0.0;
+        // Override base = total ESCRITURADO (deed amount) of her whole structure
+        // for the month — herself + every descendant. Only credit counts; the
+        // team's insurance production never feeds the override.
+        $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
+        if (!$deededStatus) {
+            Log::warning("Funding deeded status not found; CreditTeamManager {$this->user->name} override base = 0");
+        }
 
-        foreach ($this->collectSubtree($this->user) as $member) {
-            $summary = $this->summaryForMember($member);
-            if ($summary === null) {
+        $members = $this->collectSubtree($this->user);
+        $members[] = $this->user; // "total escriturado" includes her own deeds
+
+        $base = 0.0;
+        $override = 0.0;
+        $teamOverrideDetail = new \App\Services\Commissions\TeamOverrideDetail();
+        $teamOverrideDetail->rate = $rate;
+
+        foreach ($members as $member) {
+            $escriturado = $deededStatus
+                ? (float) BaseCommissionCalculator::applyFundingMonthFilter(
+                    $member->fundings(), $deededStatus, (int) $this->date->year, (int) $this->date->month
+                )->sum('deed_amount')
+                : 0.0;
+
+            if ($escriturado <= 0) {
                 continue;
             }
 
-            $fundingCommission = round(
-                $summary->getPersonalFunding()->commission_receivable
-                + $summary->getTeamFunding()->commission_receivable,
-                2
-            );
+            $escriturado = round($escriturado, 2);
+            $memberOverride = round($rate * $escriturado, 2);
+            $base += $escriturado;
+            $override += $memberOverride;
 
-            if ($member->can_access_insurance) {
-                $base += $summary->gross_commission;
-                $teamGross += $summary->gross_commission;
-            } else {
-                $base += $fundingCommission;
-                $teamFundingOnly += $fundingCommission;
-            }
+            $memberRole = RoleHistory::roleAt($member, $this->date) ?? $member->getRoleNames()->first();
+
+            $teamOverrideDetail->addMember([
+                'member_user_id'  => $member->id,
+                'member_name'     => $member->name,
+                'member_role'     => $memberRole,
+                'base_amount'     => $escriturado, // montante escriturado
+                'override_rate'   => $rate,
+                'override_amount' => $memberOverride,
+            ]);
         }
 
         $base = round($base, 2);
-        $override = round($rate * $base, 2);
+        // Sum the per-member rounded amounts so the persisted gross always matches
+        // the itemized rows shown on the receipt.
+        $override = round($override, 2);
+        $this->commissionsSummary->setTeamOverride($teamOverrideDetail);
 
-        Log::info("CreditTeamManager {$this->user->name}: override {$rate} * base {$base}€ = {$override}€ "
-            . "(insurance-enabled members' gross {$teamGross}€, credit-only members' funding {$teamFundingOnly}€)");
+        Log::info("CreditTeamManager {$this->user->name}: override {$rate} * total escriturado {$base}€ = {$override}€");
 
         // -------------------------------------------------------------------
         // Part 1: her own personal production, paid like any other producer.
@@ -110,10 +130,20 @@ class CreditTeamManagerCommission extends BaseCommissionCalculator
         // management override, not a per-policy commission); the retention fund
         // applies only to her personal production, handled above.
         // -------------------------------------------------------------------
-        $this->commissionsSummary->total_api = round($base + $personalSummary->total_api, 2);
+        $this->commissionsSummary->total_api = round($base, 2); // expose escriturado base for verification
         $this->commissionsSummary->gross_commission = round($override + $personalGross, 2);
         $this->commissionsSummary->retention_fund = $personalRetention;
         $this->commissionsSummary->net_amount = round($override + $personalNet, 2);
+
+        // Carry over the personal production detail sub-objects so the receipt
+        // shows itemized policies/fundings. Guard credit-only case: insurance
+        // sub-objects stay empty, only funding detail is carried.
+        if ($this->user->can_access_insurance) {
+            $this->commissionsSummary->setPersonal($personalSummary->getPersonal());
+            $this->commissionsSummary->setPersonalWallet($personalSummary->getPersonalWallet());
+            $this->commissionsSummary->setTeamWallet($personalSummary->getTeamWallet());
+        }
+        $this->commissionsSummary->setPersonalFunding($personalSummary->getPersonalFunding());
 
         return $this->commissionsSummary;
     }
@@ -135,16 +165,5 @@ class CreditTeamManagerCommission extends BaseCommissionCalculator
             }
         }
         return $members;
-    }
-
-    private function summaryForMember($member): ?CommissionSummary
-    {
-        $role = RoleHistory::roleAt($member, $this->date) ?? $member->getRoleNames()->first();
-        $classes = GenericCommissionMethods::getCommissionClasses();
-        if (!isset($classes[$role])) {
-            return null;
-        }
-
-        return (new $classes[$role]($member, $this->month, $this->year))->calculate();
     }
 }

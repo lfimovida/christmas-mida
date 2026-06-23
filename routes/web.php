@@ -231,7 +231,10 @@ Route::middleware('auth')->group(function () {
         Route::get('/producao', [DashboardController::class, 'production'])->name('dashboard.production');
     });
 
-    Route::group(['prefix' => 'comissoes'], function () {
+    // Commission generation is a company-wide financial close — restricted to
+    // CEO/FinancialDirector. Other roles (e.g. CreditTeamManager) only receive
+    // and view commissions, never generate them.
+    Route::group(['prefix' => 'comissoes', 'middleware' => ['role:CEO|FinancialDirector']], function () {
         Route::get('/gerar', [CommissionController::class, 'generateCommissions'])->name('commissions.generate');
         Route::post('/gerar-post', [CommissionController::class, 'generateCommissionsPost'])->name('commissions.generate-post');
     });
