@@ -8,6 +8,7 @@ import SimulateCard from "../ResponsibilityCards/Simulate";
 import SimulationsCard from "../ResponsibilityCards/Simulations";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
+import CreditCard from "../ResponsibilityCards/Credit";
 import EquipaCard from "../ResponsibilityCards/Equipa";
 
 // Gestor(a) de Crédito (team-scoped). Always credit-focused; the insurance cards
@@ -24,6 +25,7 @@ export default function CreditTeamManagerResponsibilities() {
             <SimulationsCard invertColors />
             <ReviewProposalsCard invertColors />
             <EmitProposalsCard invertColors />
+            <CreditCard invertColors />
             <PerformanceEvaluationCard invertColors />
             <EquipaCard invertColors />
             <DocumentsCard invertColors />
