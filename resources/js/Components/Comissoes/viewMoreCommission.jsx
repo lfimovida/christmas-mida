@@ -636,6 +636,9 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   adjustments: commissionSummary.adjustments || [],
                   adjustments_total: commissionSummary.adjustments_total || 0,
                   published: commissionSummary.published || false,
+                  // CreditTeamManager only — empty for every other role, so the
+                  // override section/line stay hidden and their PDFs are unchanged.
+                  team_overrides: commissionSummary.team_overrides || [],
                 }}
                 commissions={commissionSummary.policies || []}
                 fundings={commissionSummary.fundings || []}
