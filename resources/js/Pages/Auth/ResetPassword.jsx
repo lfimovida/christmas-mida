@@ -3,6 +3,7 @@ import InputError from '@/Components/InputError';
 import InputLabel from '@/Components/InputLabel';
 import PrimaryButton from '@/Components/PrimaryButton';
 import TextInput from '@/Components/TextInput';
+import LoginInput from '@/Components/Login/LoginInput';
 import { Head, useForm } from '@inertiajs/react';
 
 export default function ResetPassword({ token, email }) {
@@ -45,34 +46,29 @@ export default function ResetPassword({ token, email }) {
                 <div className="mt-4">
                     <InputLabel className='text-white text-lg' htmlFor="password" value="Password" />
 
-                    <TextInput
+                    <LoginInput
                         id="password"
                         type="password"
                         name="password"
                         value={data.password}
-                        className="mt-1 block w-full"
                         autoComplete="new-password"
-                        isFocused={true}
-                        onChange={(e) => setData('password', e.target.value)}
+                        onChangeCallback={(e) => setData('password', e.target.value)}
+                        errorMessage={errors.password ?? null}
                     />
-
-                    <InputError message={errors.password} className="mt-2" />
                 </div>
 
                 <div className="mt-4">
                     <InputLabel className='text-white text-lg' htmlFor="password_confirmation" value="Confirmar Password" />
 
-                    <TextInput
-                        type="password"
+                    <LoginInput
                         id="password_confirmation"
+                        type="password"
                         name="password_confirmation"
                         value={data.password_confirmation}
-                        className="mt-1 block w-full"
                         autoComplete="new-password"
-                        onChange={(e) => setData('password_confirmation', e.target.value)}
+                        onChangeCallback={(e) => setData('password_confirmation', e.target.value)}
+                        errorMessage={errors.password_confirmation ?? null}
                     />
-
-                    <InputError message={errors.password_confirmation} className="mt-2" />
                 </div>
 
                 <div className="flex items-center justify-end mt-4">
