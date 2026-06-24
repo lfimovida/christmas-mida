@@ -185,9 +185,11 @@ class StaffController extends Controller
         $team_directors = $this->getMembersFromRoles(['TeamDirector']);
         $junior_district_directors = $this->getMembersFromRoles(['JuniorDistrictDirector']);
         $coordinators = $this->getMembersFromRoles(['Coordinator']);
+        $credit_managers = $this->getMembersFromRoles(['CreditManager']);
+        $credit_team_managers = $this->getMembersFromRoles(['CreditTeamManager']);
         $internal_members = $this->getMembersFromRoles(['CEO', 'OperationsDirector', 'NationalCoordinator']);
 
-        $supervisors = $team_directors->merge($junior_district_directors)->merge($coordinators)->merge($internal_members);
+        $supervisors = $team_directors->merge($junior_district_directors)->merge($coordinators)->merge($credit_managers)->merge($credit_team_managers)->merge($internal_members);
 
         return $supervisors;
     }
