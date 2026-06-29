@@ -89,10 +89,16 @@ class RankingController extends Controller
             ->whereHas('roles', fn ($q) => $q->whereIn('name', ['JuniorDistrictDirector', 'TeamDirector', 'Consultant']))
             ->get();
 
+        // Display map for the drill-down: a leader's subtree can include members
+        // of any role, so resolve names/photos for every user (display columns only).
+        $displayById = User::select(['id', 'name', 'email', 'photo', 'agent_code'])
+            ->get()
+            ->keyBy('id');
+
         $rankings = [
-            'ddj'         => $this->buildRanking($rankingUsers, 'JuniorDistrictDirector', true,  $production, $childrenByParent),
-            'de'          => $this->buildRanking($rankingUsers, 'TeamDirector',           true,  $production, $childrenByParent),
-            'consultores' => $this->buildRanking($rankingUsers, 'Consultant',             false, $production, $childrenByParent),
+            'ddj'         => $this->buildRanking($rankingUsers, 'JuniorDistrictDirector', true,  $production, $childrenByParent, $displayById),
+            'de'          => $this->buildRanking($rankingUsers, 'TeamDirector',           true,  $production, $childrenByParent, $displayById),
+            'consultores' => $this->buildRanking($rankingUsers, 'Consultant',             false, $production, $childrenByParent, $displayById),
         ];
 
         $years = range($currentYear, $currentYear - 4);
@@ -171,7 +177,7 @@ class RankingController extends Controller
      * nested DDJ/DE within a parent's subtree, so totals across entries do not
      * partition the full sector production — this is by domain design.
      */
-    private function buildRanking($users, string $roleName, bool $rollup, array $production, array $childrenByParent): array
+    private function buildRanking($users, string $roleName, bool $rollup, array $production, array $childrenByParent, $displayById): array
     {
         $list = [];
         foreach ($users as $u) {
@@ -183,7 +189,7 @@ class RankingController extends Controller
                 ? $this->subtreeSum($u->id, $production, $childrenByParent)
                 : (float) ($production[$u->id] ?? 0);
 
-            $list[] = [
+            $row = [
                 'id'         => $u->id,
                 'name'       => $u->name,
                 'email'      => $u->email,
@@ -191,6 +197,15 @@ class RankingController extends Controller
                 'agent_code' => $u->agent_code,
                 'value'      => round($value, 2),
             ];
+
+            // Drill-down: for rollup roles (DDJ/DE), attach the leader's whole
+            // subtree (flattened — every descendant), each ranked by their own
+            // individual production. Lets the UI expand a leader into their team.
+            if ($rollup) {
+                $row['team'] = $this->buildTeam($u->id, $production, $childrenByParent, $displayById);
+            }
+
+            $list[] = $row;
         }
 
         usort($list, fn ($a, $b) => $b['value'] <=> $a['value'] ?: $a['name'] <=> $b['name']);
@@ -230,5 +245,65 @@ class RankingController extends Controller
         }
 
         return $sum;
+    }
+
+    /**
+     * Flattened, ranked team for a leader: every descendant in their subtree
+     * (excluding the leader), each scored by their OWN individual production.
+     */
+    private function buildTeam(int $leaderId, array $production, array $childrenByParent, $displayById): array
+    {
+        $team = [];
+        foreach ($this->collectSubtreeIds($leaderId, $childrenByParent) as $memberId) {
+            $member = $displayById[$memberId] ?? null;
+            if (!$member) {
+                continue;
+            }
+            $team[] = [
+                'id'         => $member->id,
+                'name'       => $member->name,
+                'email'      => $member->email,
+                'avatar'     => $member->photo,
+                'agent_code' => $member->agent_code,
+                'value'      => round((float) ($production[$memberId] ?? 0), 2),
+            ];
+        }
+
+        usort($team, fn ($a, $b) => $b['value'] <=> $a['value'] ?: $a['name'] <=> $b['name']);
+
+        foreach ($team as $i => &$row) {
+            $row['rank'] = $i + 1;
+        }
+        unset($row);
+
+        return $team;
+    }
+
+    /**
+     * Collect every descendant id under $rootId (excludes the root itself).
+     * Iterative DFS with a visited guard so a malformed cycle can't loop forever.
+     */
+    private function collectSubtreeIds(int $rootId, array $childrenByParent): array
+    {
+        $ids   = [];
+        $stack = $childrenByParent[$rootId] ?? [];
+        $seen  = [$rootId => true];
+
+        while ($stack) {
+            $id = array_pop($stack);
+            if (isset($seen[$id])) {
+                continue;
+            }
+            $seen[$id] = true;
+            $ids[] = $id;
+
+            foreach ($childrenByParent[$id] ?? [] as $childId) {
+                if (!isset($seen[$childId])) {
+                    $stack[] = $childId;
+                }
+            }
+        }
+
+        return $ids;
     }
 }
