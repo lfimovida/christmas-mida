@@ -20,6 +20,18 @@ const TABS = [
     { value: "consultores", label: "Consultores", hint: "Consultores" },
 ];
 
+// Native <select> with an explicit chevron: appearance-none + an inline SVG
+// arrow pinned to the right. pr-8 reserves room so the arrow never overlaps
+// short values like "2026" (regardless of any global form styling).
+const SELECT_CLASS =
+    "appearance-none rounded-lg border border-gray-300 bg-white text-sm pl-3 pr-8 py-1.5 bg-no-repeat focus:outline-none focus:ring-2 focus:ring-accent";
+const SELECT_STYLE = {
+    backgroundImage:
+        "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='m6 8 4 4 4-4'/%3E%3C/svg%3E\")",
+    backgroundPosition: "right 0.5rem center",
+    backgroundSize: "1rem",
+};
+
 export default function RankingIndex({ rankings = {}, filters = {}, years = [] }) {
     const { auth } = usePage().props;
     const [activeTab, setActiveTab] = useState("consultores");
@@ -85,7 +97,8 @@ export default function RankingIndex({ rankings = {}, filters = {}, years = [] }
                         <select
                             value={month === null ? "" : month}
                             onChange={(e) => reload({ month: e.target.value })}
-                            className="rounded-lg border border-gray-300 text-sm px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent"
+                            className={SELECT_CLASS}
+                            style={SELECT_STYLE}
                         >
                             <option value="">Ano inteiro</option>
                             {MONTHS.map((m, i) => (
@@ -95,7 +108,8 @@ export default function RankingIndex({ rankings = {}, filters = {}, years = [] }
                         <select
                             value={year}
                             onChange={(e) => reload({ year: e.target.value })}
-                            className="rounded-lg border border-gray-300 text-sm px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent"
+                            className={SELECT_CLASS}
+                            style={SELECT_STYLE}
                         >
                             {years.map((y) => (
                                 <option key={y} value={y}>{y}</option>

@@ -22,6 +22,7 @@ const DEFAULT_RANK_STYLE = { ring: "", badge: "bg-primary text-white", glow: "bg
 export default function RankingList({ items = [], unit = "€" }) {
     const [query, setQuery] = useState("");
     const [page, setPage] = useState(1);
+    const [expandedId, setExpandedId] = useState(null);
 
     const filtered = useMemo(() => {
         if (!query.trim()) return items;
@@ -89,36 +90,103 @@ export default function RankingList({ items = [], unit = "€" }) {
                     <div className="flex flex-col gap-2 sm:gap-3">
                         {pageItems.map((item) => {
                             const style = RANK_STYLE[item.rank] || DEFAULT_RANK_STYLE;
+                            const team = item.team || [];
+                            const expandable = team.length > 0;
+                            const isExpanded = expandedId === item.id;
+                            const toggle = () => setExpandedId(isExpanded ? null : item.id);
                             return (
                                 <div
                                     key={item.id}
-                                    className={`flex items-center gap-3 sm:gap-4 rounded-xl border border-gray-200 p-3 sm:p-4 ${style.glow} ${style.ring}`}
+                                    className={`rounded-xl border border-gray-200 ${style.glow} ${style.ring}`}
                                 >
                                     <div
-                                        className={`flex-shrink-0 flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full text-sm font-bold ${style.badge}`}
+                                        className={`flex items-center gap-3 sm:gap-4 p-3 sm:p-4 ${expandable ? "cursor-pointer" : ""}`}
+                                        onClick={expandable ? toggle : undefined}
+                                        role={expandable ? "button" : undefined}
+                                        tabIndex={expandable ? 0 : undefined}
+                                        aria-expanded={expandable ? isExpanded : undefined}
+                                        onKeyDown={
+                                            expandable
+                                                ? (e) => {
+                                                      if (e.key === "Enter" || e.key === " ") {
+                                                          e.preventDefault();
+                                                          toggle();
+                                                      }
+                                                  }
+                                                : undefined
+                                        }
                                     >
-                                        {item.rank}
-                                    </div>
-                                    <div className="flex-shrink-0">
-                                        <UserAvatar
-                                            photo={item.avatar}
-                                            name={item.name}
-                                            size="w-10 h-10 sm:w-12 sm:h-12"
-                                        />
-                                    </div>
-                                    <div className="flex-1 min-w-0 flex flex-col">
-                                        <div className="text-primary text-xs sm:text-sm font-bold truncate">
-                                            {item.name}
+                                        <div
+                                            className={`flex-shrink-0 flex items-center justify-center w-8 h-8 sm:w-9 sm:h-9 rounded-full text-sm font-bold ${style.badge}`}
+                                        >
+                                            {item.rank}
                                         </div>
-                                        {item.email && (
-                                            <div className="text-lf-light-blue text-[11px] sm:text-xs truncate">
-                                                {item.email}
+                                        <div className="flex-shrink-0">
+                                            <UserAvatar
+                                                photo={item.avatar}
+                                                name={item.name}
+                                                size="w-10 h-10 sm:w-12 sm:h-12"
+                                            />
+                                        </div>
+                                        <div className="flex-1 min-w-0 flex flex-col">
+                                            <div className="text-primary text-xs sm:text-sm font-bold truncate">
+                                                {item.name}
+                                            </div>
+                                            {item.email && (
+                                                <div className="text-lf-light-blue text-[11px] sm:text-xs truncate">
+                                                    {item.email}
+                                                </div>
+                                            )}
+                                        </div>
+                                        <div className="flex-shrink-0 text-primary text-xs sm:text-base font-bold whitespace-nowrap">
+                                            {formatValue(item.value, unit)}
+                                        </div>
+                                        {expandable && (
+                                            <div className="flex-shrink-0 w-4 text-center text-xs text-gray-400">
+                                                {isExpanded ? "▼" : "▶"}
                                             </div>
                                         )}
                                     </div>
-                                    <div className="flex-shrink-0 text-primary text-xs sm:text-base font-bold whitespace-nowrap">
-                                        {formatValue(item.value, unit)}
-                                    </div>
+
+                                    {expandable && isExpanded && (
+                                        <div className="border-t border-gray-200 px-3 sm:px-4 py-3">
+                                            <div className="mb-2 text-[11px] uppercase tracking-wide text-gray-400">
+                                                Equipa · {team.length} {team.length === 1 ? "membro" : "membros"}
+                                            </div>
+                                            <div className="flex max-h-80 flex-col gap-1.5 overflow-y-auto pr-1">
+                                                {team.map((member) => (
+                                                    <div
+                                                        key={member.id}
+                                                        className="flex items-center gap-2 sm:gap-3 rounded-lg border border-gray-100 bg-white/70 px-2 py-1.5"
+                                                    >
+                                                        <div className="w-6 flex-shrink-0 text-center text-xs font-semibold text-gray-500">
+                                                            {member.rank}
+                                                        </div>
+                                                        <div className="flex-shrink-0">
+                                                            <UserAvatar
+                                                                photo={member.avatar}
+                                                                name={member.name}
+                                                                size="w-7 h-7 sm:w-8 sm:h-8"
+                                                            />
+                                                        </div>
+                                                        <div className="flex-1 min-w-0 flex flex-col">
+                                                            <div className="text-primary text-xs font-semibold truncate">
+                                                                {member.name}
+                                                            </div>
+                                                            {member.email && (
+                                                                <div className="text-lf-light-blue text-[10px] truncate">
+                                                                    {member.email}
+                                                                </div>
+                                                            )}
+                                                        </div>
+                                                        <div className="flex-shrink-0 text-primary text-xs font-bold whitespace-nowrap">
+                                                            {formatValue(member.value, unit)}
+                                                        </div>
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        </div>
+                                    )}
                                 </div>
                             );
                         })}
