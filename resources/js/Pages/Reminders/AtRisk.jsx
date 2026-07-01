@@ -131,7 +131,13 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                                                 {p.policy_number}
                                             </Link>
                                         </td>
-                                        <td className="p-2 border">{p.holder_name || "—"}</td>
+                                        <td className="p-2 border">
+                                            {p.holder_name
+                                                ? p.holder_name
+                                                : p.nif
+                                                    ? <span className="text-gray-400 italic">Cliente (NIF {p.nif})</span>
+                                                    : "—"}
+                                        </td>
                                         <td className="p-2 border font-mono">{p.nif || "—"}</td>
                                         <td className="p-2 border">{p.insurance_type || "—"}</td>
                                         <td className="p-2 border">
