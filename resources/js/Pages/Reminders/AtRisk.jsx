@@ -124,7 +124,7 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                                     <tr key={p.policy_id} className="odd:bg-white even:bg-gray-50">
                                         <td className="p-2 border font-mono font-semibold">
                                             <Link
-                                                href={route("policies", { id: p.policy_id })}
+                                                href={route("proposal.review-policy", { id: p.policy_id })}
                                                 className="text-primary hover:underline"
                                                 title="Abrir apólice"
                                             >

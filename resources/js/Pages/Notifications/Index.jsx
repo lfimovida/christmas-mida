@@ -265,7 +265,9 @@ export default function NotificationsIndex({ auth, notifications }) {
                 break;
 
             case 'client_birthday_upcoming':
-                router.visit(route('reminders.anniversaries'));
+                // Pre-fill the anniversaries search with the client's NIF so the
+                // birthday client is immediately isolated in the list.
+                router.visit(route('reminders.anniversaries', data.nif ? { search: data.nif } : {}));
                 break;
 
             case 'policy_payment_at_risk':
