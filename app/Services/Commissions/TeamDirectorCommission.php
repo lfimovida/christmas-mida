@@ -65,10 +65,21 @@ class TeamDirectorCommission implements CommissionInterface
 
     private function teamPolicies()
     {
-        return Policy::whereIn('user_id', $this->teamSubordinateIds)
+        $query = Policy::whereIn('user_id', $this->teamSubordinateIds)
             ->with('insuranceType', 'paymentSplitting', 'user', 'priceHistory')
-            ->where('start_date', '>=', $this->teamDirector->team_unlock_start_date)
             ->where('start_date', '<=', $this->date);
+
+        // Only bound by the team-unlock date when it's actually set. A null
+        // team_unlock_start_date (e.g. a credit-only TeamDirector under a Gestor(a)
+        // de Crédito, who never went through wallet unlock) previously made this
+        // `where('start_date', '>=', null)` throw "Illegal operator and value
+        // combination", crashing commission generation. With no lower bound the
+        // query simply considers all of the team's policies up to $this->date.
+        if ($this->teamDirector->team_unlock_start_date !== null) {
+            $query->where('start_date', '>=', $this->teamDirector->team_unlock_start_date);
+        }
+
+        return $query;
     }
 
     private function teamFundings()

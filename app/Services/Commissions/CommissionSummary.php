@@ -23,6 +23,7 @@ class CommissionSummary
         protected InsuranceCommissionDetail $teamWallet = new InsuranceCommissionDetail(),
         protected FundingCommissionDetail $teamFunding = new FundingCommissionDetail(),
         protected FundingCommissionDetail $personalFunding = new FundingCommissionDetail(),
+        protected TeamOverrideDetail $teamOverride = new TeamOverrideDetail(),
     ) {}
 
     public function getPersonal(): InsuranceCommissionDetail
@@ -79,6 +80,16 @@ class CommissionSummary
     {
         return $this->teamFunding = $teamFunding;
     }
+
+    public function getTeamOverride(): TeamOverrideDetail
+    {
+        return $this->teamOverride;
+    }
+
+    public function setTeamOverride(TeamOverrideDetail $teamOverride): void
+    {
+        $this->teamOverride = $teamOverride;
+    }
 }
 
 class FundingCommissionDetail
@@ -108,6 +119,32 @@ class FundingCommissionDetail
         return $this->fundings->isEmpty();
     }
 };
+
+class TeamOverrideDetail
+{
+    protected Collection $members;
+    public float $rate = 0.0;
+
+    public function __construct()
+    {
+        $this->members = collect();
+    }
+
+    public function addMember(array $member): void
+    {
+        $this->members->add($member);
+    }
+
+    public function getMembers(): Collection
+    {
+        return $this->members;
+    }
+
+    public function isEmpty(): bool
+    {
+        return $this->members->isEmpty();
+    }
+}
 
 class InsuranceCommissionDetail
 {

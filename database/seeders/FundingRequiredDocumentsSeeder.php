@@ -44,12 +44,10 @@ class FundingRequiredDocumentsSeeder extends Seeder
             ]),
 
             // Compra de um imóvel novo (ainda não em nome do cliente).
-            // Pede docs do imóvel a adquirir.
-            'Nova Aquisição' => array_merge($base, [
-                ['title' => 'CPCV (Contrato Promessa de Compra e Venda)', 'subtitle' => 'Prova que o imóvel está em processo de aquisição.',           'is_per_holder' => false],
-                ['title' => 'Caderneta Predial Urbana',                   'subtitle' => 'Documento fiscal do imóvel, disponível no Portal das Finanças.', 'is_per_holder' => false],
-                ['title' => 'Certidão Permanente do Registo Predial',     'subtitle' => 'Documento legal do imóvel, disponível em irn.justica.gov.pt.', 'is_per_holder' => false],
-            ]),
+            // Apenas a base 6 — os documentos do imóvel (CPCV, Caderneta
+            // Predial, Certidão Permanente) deixaram de ser pedidos a pedido
+            // do cliente, em nenhum tipo de financiamento.
+            'Nova Aquisição' => $base,
         ];
 
         // Clean up rows whose title is no longer part of any list (e.g., the

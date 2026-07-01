@@ -90,7 +90,7 @@ Route::group(['prefix' => 'simular'], function () {
     Route::get('/acidentes-pessoais/profissoes', [SimulateController::class, 'getPersonalAccidentsProfessions'])->name('simulate-personal-accidents-professions');
     Route::get('/acidentes-pessoais/perguntas/{professionId}', [SimulateController::class, 'getPersonalAccidentsQuestions'])->name('simulate-personal-accidents-questions');
 
-    Route::middleware(['auth', 'verified'])->group(function () {
+    Route::middleware(['auth', 'verified', 'insurance.access'])->group(function () {
         Route::get('/vida-pleno', [SimulateController::class, 'vp'])->name('simulate.vp');
         Route::get('/vida-habitacao', [SimulateController::class, 'vh'])->name('simulate.vh');
         Route::get('/saude', [SimulateController::class, 'health'])->name('simulate.health');
@@ -131,6 +131,7 @@ Route::group(['prefix' => 'publico'], function () {
 
     // Funding documents upload (token-based, no auth)
     Route::get('/docs/{token}', [\App\Http\Controllers\DocumentUploadController::class, 'show'])->name('public.docs.show');
+    Route::get('/docs/{token}/ver/{documentId}', [\App\Http\Controllers\DocumentUploadController::class, 'viewDocument'])->name('public.docs.view');
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
@@ -231,7 +232,10 @@ Route::middleware('auth')->group(function () {
         Route::get('/producao', [DashboardController::class, 'production'])->name('dashboard.production');
     });
 
-    Route::group(['prefix' => 'comissoes'], function () {
+    // Commission generation is a company-wide financial close — restricted to
+    // CEO/FinancialDirector. Other roles (e.g. CreditTeamManager) only receive
+    // and view commissions, never generate them.
+    Route::group(['prefix' => 'comissoes', 'middleware' => ['role:CEO|FinancialDirector']], function () {
         Route::get('/gerar', [CommissionController::class, 'generateCommissions'])->name('commissions.generate');
         Route::post('/gerar-post', [CommissionController::class, 'generateCommissionsPost'])->name('commissions.generate-post');
     });
@@ -251,11 +255,15 @@ Route::middleware('auth')->group(function () {
     });
 
 
-    Route::get('/apolices', PolicyController::class)->name('policies');
-    Route::patch('/apolices/{id}', [PolicyController::class, 'update'])->name('policy.update');
-    Route::delete('/apolices/{id}', [PolicyController::class, 'delete'])->name('policy.delete');
-    Route::post('/apolices/{id}/cancel', [PolicyController::class, 'cancel'])->name('policy.cancel');
-    Route::post('/apolices/{id}/reactivate', [PolicyController::class, 'reactivate'])->name('policy.reactivate');
+    // Insurance policies — credit-only users are walled off (default true keeps
+    // every existing user's access unchanged).
+    Route::middleware('insurance.access')->group(function () {
+        Route::get('/apolices', PolicyController::class)->name('policies');
+        Route::patch('/apolices/{id}', [PolicyController::class, 'update'])->name('policy.update');
+        Route::delete('/apolices/{id}', [PolicyController::class, 'delete'])->name('policy.delete');
+        Route::post('/apolices/{id}/cancel', [PolicyController::class, 'cancel'])->name('policy.cancel');
+        Route::post('/apolices/{id}/reactivate', [PolicyController::class, 'reactivate'])->name('policy.reactivate');
+    });
 
     // Documents routes (accessible to all authenticated users)
     Route::get('/documentos', [DocumentsController::class, 'index'])->name('documents');
@@ -268,9 +276,12 @@ Route::middleware('auth')->group(function () {
 
     Route::get('/calendario', CalendarController::class)->name('calendar');
 
-    Route::get('/simulacoes', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
-    Route::get('/simulacoes/{id}/ver', [SimulateController::class, 'viewSimulation'])->name('simulation.view');
-    Route::post('/simulacoes/{id}/atribuir', [SimulateController::class, 'assignSimulation'])->name('simulations.assign');
+    // Insurance simulations — credit-only users are walled off.
+    Route::middleware('insurance.access')->group(function () {
+        Route::get('/simulacoes', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
+        Route::get('/simulacoes/{id}/ver', [SimulateController::class, 'viewSimulation'])->name('simulation.view');
+        Route::post('/simulacoes/{id}/atribuir', [SimulateController::class, 'assignSimulation'])->name('simulations.assign');
+    });
 
     Route::get('/processos', [\App\Http\Controllers\ProcessManagementController::class, 'index'])->name('processes');
 
@@ -541,6 +552,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
     });
 
+    // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
+    Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index');
+
     // Organograma (hierarchy visualization)
     Route::get('/organograma', [\App\Http\Controllers\OrganogramaController::class, 'index'])->name('organograma.index');
     // Reassign a user's supervisor via drag & drop (CEO/SuperAdmin only — checked in controller)
@@ -594,11 +608,7 @@ if (app()->environment('local')) {
                 ['title' => 'Certidão de Não Dívida – AT e Segurança Social', 'subtitle' => 'Necessária para validação da situação contributiva.'],
                 ['title' => 'Certidão de Domicílio Fiscal – AT',              'subtitle' => 'Documento disponível no Portal das Finanças.'],
             ],
-            'Nova Aquisição' => [
-                ['title' => 'CPCV (Contrato Promessa de Compra e Venda)', 'subtitle' => 'Prova que o imóvel está em processo de aquisição.'],
-                ['title' => 'Caderneta Predial Urbana',                   'subtitle' => 'Documento fiscal do imóvel, disponível no Portal das Finanças.'],
-                ['title' => 'Certidão Permanente do Registo Predial',     'subtitle' => 'Documento legal do imóvel, disponível em irn.justica.gov.pt.'],
-            ],
+            // 'Nova Aquisição' usa apenas a base 6.
         ];
         $fdDocs = array_merge($fdBase, $fdExtra[$fdType] ?? []);
 

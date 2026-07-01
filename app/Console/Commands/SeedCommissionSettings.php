@@ -81,6 +81,11 @@ class SeedCommissionSettings extends Command
             $created += $this->createSetting('funding_global', $role, null, 'commission_rate', $rate, 'decimal', $skipped);
         }
 
+        // 7b. Credit-team override (Gestor(a) de Crédito)
+        foreach (config('commissions.fundings.credit_team_override', []) as $role => $rate) {
+            $created += $this->createSetting('credit_team_override', $role, null, 'percentage', $rate, 'decimal', $skipped);
+        }
+
         // 8. Retention fund percentage + accumulated cap
         $created += $this->createSetting('retention', null, null, 'percentage', config('commissions.retention_fund_percentage'), 'decimal', $skipped);
         $created += $this->createSetting('retention', null, null, 'accumulated_cap', config('commissions.retention_fund_cap'), 'decimal', $skipped);

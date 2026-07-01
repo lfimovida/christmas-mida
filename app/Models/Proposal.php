@@ -158,9 +158,94 @@ class Proposal extends Model
 
     public function documentsSubmissionComplete(): bool
     {
+        $summary = $this->fundingDocumentSlotSummary(true);
+
+        return $summary['total'] > 0 && $summary['filled'] === $summary['total'];
+    }
+
+    /**
+     * Whether there are slot uploads that haven't been published to the credit
+     * team yet (uploaded after the last submission). Drives the "Submeter"
+     * button: it only makes sense to (re)submit when there's something new.
+     */
+    public function hasPendingFundingUploads(): bool
+    {
+        return Document::where('proposal_id', $this->id)
+            ->whereNotNull('funding_required_document_id')
+            ->whereNull('submitted_at')
+            ->exists();
+    }
+
+    /**
+     * The Cartão de Cidadão is the one mandatory identity document on the public
+     * docs link: every holder must have a CC, either provided at creation or
+     * uploaded into the CC slot (pending counts — the client is about to submit
+     * it). Passport / título de residência do NOT satisfy this. Blocks submission.
+     */
+    public function ccRequirementMet(): bool
+    {
         $details = $this->proposalDetails;
         if (!$details || !($details instanceof FundingProposal)) {
             return false;
+        }
+
+        $financingType = $details->financing_type;
+        $ccReq = FundingRequiredDocument::forType($financingType ?? '')->where('title', 'Cartão de Cidadão')->first()
+            ?? FundingRequiredDocument::forType('Crédito Pessoal')->where('title', 'Cartão de Cidadão')->first();
+        if (!$ccReq) {
+            return true; // financing type doesn't request a CC — nothing to enforce
+        }
+
+        $holderIds = $details->accountHolders()->pluck('id');
+        if ($holderIds->isEmpty()) {
+            return false;
+        }
+
+        // Every Cartão de Cidadão document for these holders, with its side —
+        // both the identity CC given at creation (cc_side) and the CC uploaded
+        // into the slot, pending or submitted (document_side). Each holder must
+        // have BOTH the frente (front) and the verso (back).
+        $ccDocs = Document::whereIn('account_holder_id', $holderIds)
+            ->where('is_sensitive', true)
+            ->where(function ($q) use ($ccReq) {
+                $q->where(function ($i) {
+                    $i->where('document_type', 'cc')
+                      ->where(fn ($s) => $s->where('identity_document_type', 'cc')->orWhereNull('identity_document_type'));
+                })->orWhere('funding_required_document_id', $ccReq->id);
+            })
+            ->get(['account_holder_id', 'document_side', 'cc_side']);
+
+        foreach ($holderIds as $hid) {
+            $sides = $ccDocs->where('account_holder_id', $hid)
+                ->map(fn ($d) => $d->document_side ?? $d->cc_side)
+                ->filter()
+                ->unique();
+            if (!$sides->contains('front') || !$sides->contains('back')) {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * Count of required-document slots filled vs the total expected for this
+     * proposal's financing type. A "slot" is one upload target: per-holder docs
+     * contribute one slot per holder, shared docs one slot. Used to drive
+     * partial-submission gating (≥1 to submit) and the "X/Y submetidos" badge,
+     * while documentsSubmissionComplete() is just filled === total.
+     *
+     * When $submittedOnly is true, only uploads already published to the credit
+     * team (submitted_at NOT NULL) count — that's what the staff sees. The CC
+     * given at creation always counts (it predates the slot upload flow).
+     *
+     * Returns ['filled' => int, 'total' => int].
+     */
+    public function fundingDocumentSlotSummary(bool $submittedOnly = false): array
+    {
+        $details = $this->proposalDetails;
+        if (!$details || !($details instanceof FundingProposal)) {
+            return ['filled' => 0, 'total' => 0];
         }
 
         $financingType = $details->financing_type;
@@ -170,16 +255,16 @@ class Proposal extends Model
                 ->where('is_required', true)
                 ->get()
             : collect();
-        // Same fallback as the controller/service — keep the completeness
-        // check in sync so the submit button enables exactly when the page
-        // shows all slots filled, regardless of financing_type state.
+        // Same fallback as the controller/service — keep the count in sync so
+        // the submit button enables exactly when the page shows slots filled,
+        // regardless of financing_type state.
         if ($requiredDocs->isEmpty()) {
             $requiredDocs = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
                 ->where('is_required', true)
                 ->get();
         }
         if ($requiredDocs->isEmpty()) {
-            return false;
+            return ['filled' => 0, 'total' => 0];
         }
 
         $holderIds = $details->accountHolders()->pluck('id');
@@ -187,9 +272,11 @@ class Proposal extends Model
 
         // All funding-required uploads for this proposal (a slot may now hold
         // several files), grouped by required-doc id. Includes shared docs,
-        // which carry a null account_holder_id.
+        // which carry a null account_holder_id. When counting what the staff
+        // sees, restrict to already-submitted uploads.
         $uploaded = Document::where('proposal_id', $this->id)
             ->whereNotNull('funding_required_document_id')
+            ->when($submittedOnly, fn ($q) => $q->whereNotNull('submitted_at'))
             ->get()
             ->groupBy('funding_required_document_id');
 
@@ -206,37 +293,35 @@ class Proposal extends Model
             ->pluck('account_holder_id')
             ->unique();
 
+        $total = 0;
+        $filled = 0;
+
         foreach ($requiredDocs as $req) {
             $uploadedForReq = $uploaded->get($req->id) ?? collect();
 
             if ($req->title === 'Cartão de Cidadão') {
-                // Each holder needs a CC upload OR a CC already on file.
-                $satisfied = $holderIds->filter(function ($hid) use ($uploadedForReq, $identityHolderIds) {
+                // One slot per holder; satisfied by a CC upload OR a CC on file.
+                $total += $perHolderCount;
+                $filled += $holderIds->filter(function ($hid) use ($uploadedForReq, $identityHolderIds) {
                     return $uploadedForReq->contains('account_holder_id', $hid) || $identityHolderIds->contains($hid);
                 })->count();
-                if ($satisfied < $perHolderCount) {
-                    return false;
-                }
                 continue;
             }
 
             if ($req->is_per_holder) {
-                // Every holder needs at least one file for this slot.
-                $satisfied = $holderIds->filter(
+                // One slot per holder; satisfied by at least one file.
+                $total += $perHolderCount;
+                $filled += $holderIds->filter(
                     fn ($hid) => $uploadedForReq->contains('account_holder_id', $hid)
                 )->count();
-                if ($satisfied < $perHolderCount) {
-                    return false;
-                }
             } else {
-                // Shared document — at least one file (account_holder_id null).
-                if ($uploadedForReq->isEmpty()) {
-                    return false;
-                }
+                // Shared document — single slot, satisfied by at least one file.
+                $total += 1;
+                $filled += $uploadedForReq->isEmpty() ? 0 : 1;
             }
         }
 
-        return true;
+        return ['filled' => $filled, 'total' => $total];
     }
 
     public function proposalDetails()

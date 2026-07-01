@@ -215,6 +215,18 @@ class EmailNotificationService
             }
         }
 
+        // Add the assigned user (responsável atribuído) when enabled — resolved
+        // from the related model's assigned_id. Never for client-facing emails.
+        if ($setting->include_assigned
+            && $relatedModel
+            && $setting->user_related_field !== 'form_email'
+            && !empty($relatedModel->assigned_id)) {
+            $assigned = User::find($relatedModel->assigned_id);
+            if ($assigned) {
+                $recipients[] = $assigned;
+            }
+        }
+
         // Remove duplicates
         $uniqueRecipients = [];
         $seenEmails = [];

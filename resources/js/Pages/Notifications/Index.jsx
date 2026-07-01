@@ -132,9 +132,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const ref = data.proposal_id ? `#${data.proposal_id}` : '';
                 const who = data.client_name ? ` de ${data.client_name}` : '';
                 const count = data.documents_count
-                    ? ` (${data.documents_count} documento${data.documents_count > 1 ? 's' : ''})`
+                    ? (data.documents_total
+                        ? ` (${data.documents_count}/${data.documents_total})`
+                        : ` (${data.documents_count} documento${data.documents_count > 1 ? 's' : ''})`)
                     : '';
-                return `Cliente${who} submeteu os documentos da proposta ${ref}${count}`;
+                const verb = data.is_resubmission ? 'adicionou mais documentos' : 'submeteu os documentos';
+                return `Cliente${who} ${verb} da proposta ${ref}${count}`;
             }
             case 'funding_documents_approved': {
                 const ref = data.proposal_id ? `#${data.proposal_id}` : '';

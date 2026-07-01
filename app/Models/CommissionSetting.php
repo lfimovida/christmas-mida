@@ -259,4 +259,19 @@ class CommissionSetting extends Model
 
         return (float) config("commissions.fundings.global_commissions.{$role}", 0);
     }
+
+    // -------------------------------------------------------
+    // Credit-team override percentage (Gestor(a) de Crédito)
+    // Flat fee on the total escriturado (funding deed_amount) of her whole
+    // structure for the month. Defaults to 0.00225 (0,225%).
+    // -------------------------------------------------------
+    public static function getCreditTeamOverrideRate(string $role = 'CreditTeamManager', ?Carbon $date = null): float
+    {
+        $value = self::getRate('credit_team_override', $role, null, 'percentage', $date);
+        if ($value !== null) {
+            return (float) $value;
+        }
+
+        return (float) config("commissions.fundings.credit_team_override.{$role}", 0.00225);
+    }
 }

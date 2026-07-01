@@ -16,7 +16,8 @@ class GenericCommissionMethods
             'JuniorDistrictDirector' => JuniorDistrictDirectorCommission::class,
             'Coordinator' => CoordinatorCommission::class,
             'NationalCoordinator' => NationalCoordinatorCommission::class,
-            'OperationsDirector' => OperationsDirectorCommission::class
+            'OperationsDirector' => OperationsDirectorCommission::class,
+            'CreditTeamManager' => CreditTeamManagerCommission::class,
         ];
     }
 

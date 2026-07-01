@@ -9,6 +9,7 @@ use App\Models\CommissionInsuranceTotal;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
 use App\Models\CommissionFundingTotal;
+use App\Models\CommissionTeamOverride;
 use App\Models\User;
 use App\Models\RoleHistory;
 use Illuminate\Support\Facades\DB;
@@ -273,6 +274,11 @@ class CommissionToDBConverter
                 self::saveFundings($commission, $commissionSummary, $type, $userId);
             }
 
+            // Save per-member team override rows (CreditTeamManager only; empty for all other roles)
+            if (!$commissionSummary->getTeamOverride()->isEmpty()) {
+                self::saveTeamOverrides($commission, $commissionSummary);
+            }
+
             // Re-apply preserved exclusions to the freshly-created commission_policies rows.
             // We match by (policy_number, type, status) since IDs change on regeneration.
             if (!empty($preservedExclusions ?? [])) {
@@ -466,5 +472,20 @@ class CommissionToDBConverter
             'commission' => $funding['commission'],
             'user_id' => $userId,
         ]);
+    }
+
+    private static function saveTeamOverrides(Commission $commission, CommissionSummary $summary): void
+    {
+        foreach ($summary->getTeamOverride()->getMembers() as $row) {
+            CommissionTeamOverride::create([
+                'commission_id'   => $commission->id,
+                'member_user_id'  => $row['member_user_id'],
+                'member_name'     => $row['member_name'],
+                'member_role'     => $row['member_role'],
+                'base_amount'     => $row['base_amount'],
+                'override_rate'   => $row['override_rate'],
+                'override_amount' => $row['override_amount'],
+            ]);
+        }
     }
 }

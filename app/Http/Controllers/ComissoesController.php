@@ -112,7 +112,7 @@ class ComissoesController extends Controller
 
         // Get monthly commission summaries (only for real users, mock already set above)
         if (!$monthlySummaries->isNotEmpty() || ($user_role != 'Trainee' || !MockModeService::isMockModeEnabled())) {
-            $monthlySummariesQuery = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals', 'commissionFundingTotals', 'commissionFundings', 'policies', 'receipt'])
+            $monthlySummariesQuery = \App\Models\Commission::with(['commissionStatus', 'commissionInsuranceTotals', 'commissionFundingTotals', 'commissionFundings', 'commissionTeamOverrides', 'policies', 'receipt'])
                 ->where('user_id', $user->id);
 
             if (!$isPrivilegedUser) {
@@ -212,6 +212,7 @@ class ComissoesController extends Controller
             'commissionInsuranceTotals',
             'commissionFundingTotals',
             'commissionFundings',
+            'commissionTeamOverrides',
             'policies',
             'adjustments'
         ]);
