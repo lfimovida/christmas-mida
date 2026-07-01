@@ -240,6 +240,20 @@ Route::middleware('auth')->group(function () {
         Route::post('/gerar-post', [CommissionController::class, 'generateCommissionsPost'])->name('commissions.generate-post');
     });
 
+    // Sincronização RVS — refresh policy/payment status without generating
+    // commissions. Financial roles only (shares the importer with generation).
+    Route::middleware(['role:CEO|FinancialDirector'])->prefix('rvs')->group(function () {
+        Route::get('/sincronizacao', [\App\Http\Controllers\RvsSyncController::class, 'index'])->name('rvs.sync');
+        Route::post('/sincronizacao', [\App\Http\Controllers\RvsSyncController::class, 'store'])->name('rvs.sync.store');
+    });
+
+    // Reminders lists. Visible to all authenticated users; the controller scopes
+    // data to the user's own portfolio unless they are a top-level financial role.
+    Route::prefix('lembretes')->group(function () {
+        Route::get('/aniversarios', [\App\Http\Controllers\RemindersController::class, 'anniversaries'])->name('reminders.anniversaries');
+        Route::get('/apolices-em-risco', [\App\Http\Controllers\RemindersController::class, 'atRisk'])->name('reminders.at-risk');
+    });
+
 
     // Insurance policies — credit-only users are walled off (default true keeps
     // every existing user's access unchanged).

@@ -56,6 +56,8 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_documents_submitted': 'Documentos em validação',
             'funding_documents_approved': 'Documentos Aprovados',
             'funding_documents_rejected': 'Documentos Devolvidos',
+            'client_birthday_upcoming': 'Aniversário de Cliente',
+            'policy_payment_at_risk': 'Apólice em Risco',
         };
         return titles[type] || 'Notificação';
     };
@@ -153,6 +155,19 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Comissão gerada${data.month && data.year ? ` referente a ${data.month}/${data.year}` : ''}`;
             case 'new_user_registered':
                 return `Novo utilizador registado: ${data.user_name || 'N/A'}${data.role ? ` (${data.role})` : ''}`;
+            case 'client_birthday_upcoming': {
+                const who = data.client_name ? ` de ${data.client_name}` : '';
+                if ((data.lead_days ?? 0) > 0) {
+                    return `Faltam ${data.lead_days} dia(s) para o aniversário${who}`;
+                }
+                return `Hoje é o aniversário${who}`;
+            }
+            case 'policy_payment_at_risk': {
+                const ref = data.policy_number ? ` ${data.policy_number}` : '';
+                const who = data.holder_name ? ` — ${data.holder_name}` : '';
+                const days = (data.days_overdue ?? 0) > 0 ? ` (${data.days_overdue} dias em atraso)` : '';
+                return `Apólice${ref} em risco de cancelamento${who}${days}`;
+            }
             default:
                 return 'Nova notificação';
         }
@@ -250,6 +265,16 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'commission_generated':
                 // Go to commissions financial page
                 router.visit(route('commissions.financial'));
+                break;
+
+            case 'client_birthday_upcoming':
+                // Pre-fill the anniversaries search with the client's NIF so the
+                // birthday client is immediately isolated in the list.
+                router.visit(route('reminders.anniversaries', data.nif ? { search: data.nif } : {}));
+                break;
+
+            case 'policy_payment_at_risk':
+                router.visit(route('reminders.at-risk'));
                 break;
 
             case 'new_user_registered':
