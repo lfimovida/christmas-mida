@@ -3,7 +3,9 @@
 namespace App\Services\Reminders;
 
 use App\Models\Policy;
+use App\Models\Policyholder;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\DB;
 
 /**
  * Lists policies whose payments put them at risk of cancellation, sourced from
@@ -40,13 +42,23 @@ class AtRiskPolicyService
             ->when($ownerUserId, fn ($q) => $q->where('user_id', $ownerUserId))
             ->get();
 
-        return $policies->map(function (Policy $policy) {
+        // Fallback for the client name: holder_name is only populated once an RVS
+        // sync imports the Tomador, so it is blank for most policies. Resolve the
+        // name the same way the birthday service does — by NIF, then by the
+        // proposal chain — batched to avoid N+1.
+        [$nameByNif, $nameByProposal] = $this->resolveClientNames($policies);
+
+        return $policies->map(function (Policy $policy) use ($nameByNif, $nameByProposal) {
             $worst = $policy->payments->first();
+
+            $clientName = $policy->holder_name
+                ?: ($nameByNif[trim((string) $policy->taxpayer_number)]
+                    ?? ($policy->proposal_id ? ($nameByProposal[$policy->proposal_id] ?? null) : null));
 
             return [
                 'policy_id'       => $policy->id,
                 'policy_number'   => $policy->number,
-                'holder_name'     => $policy->holder_name,
+                'holder_name'     => $clientName,
                 'nif'             => $policy->taxpayer_number,
                 'owner_user_id'   => $policy->user_id,
                 'owner_name'      => $policy->user->name ?? null,
@@ -62,6 +74,49 @@ class AtRiskPolicyService
         })
         ->sortByDesc('days_overdue')
         ->values();
+    }
+
+    /**
+     * Build [nameByNif, nameByProposalId] lookups for the policies missing a
+     * holder_name, resolving the client name from policyholders (by NIF and by
+     * the proposal chain). Two batched queries — no per-row lookups.
+     *
+     * @return array{0: \Illuminate\Support\Collection, 1: \Illuminate\Support\Collection}
+     */
+    private function resolveClientNames(Collection $policies): array
+    {
+        $needName = $policies->filter(fn (Policy $p) => empty($p->holder_name));
+
+        if ($needName->isEmpty()) {
+            return [collect(), collect()];
+        }
+
+        $nifs = $needName->pluck('taxpayer_number')
+            ->map(fn ($n) => trim((string) $n))
+            ->filter()
+            ->unique()
+            ->values();
+
+        $proposalIds = $needName->pluck('proposal_id')->filter()->unique()->values();
+
+        $nameByNif = $nifs->isEmpty() ? collect() : Policyholder::query()
+            ->whereIn('taxpayer_number', $nifs->all())
+            ->whereNotNull('name')
+            ->where('name', '<>', '')
+            ->get(['taxpayer_number', 'name'])
+            ->keyBy(fn (Policyholder $ph) => trim((string) $ph->taxpayer_number))
+            ->map(fn (Policyholder $ph) => $ph->name);
+
+        $nameByProposal = $proposalIds->isEmpty() ? collect() : collect(
+            DB::table('policyholders')
+                ->join('insurance_proposals', 'policyholders.insurance_proposal_id', '=', 'insurance_proposals.id')
+                ->whereIn('insurance_proposals.proposal_id', $proposalIds->all())
+                ->whereNotNull('policyholders.name')
+                ->where('policyholders.name', '<>', '')
+                ->get(['insurance_proposals.proposal_id', 'policyholders.name'])
+        )->keyBy('proposal_id')->map(fn ($r) => $r->name);
+
+        return [$nameByNif, $nameByProposal];
     }
 
     /** Counts for badges/summary. */
