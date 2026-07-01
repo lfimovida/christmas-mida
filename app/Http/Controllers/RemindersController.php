@@ -27,6 +27,9 @@ class RemindersController extends Controller
             'leadDays'   => (int) config('reminders.birthday.lead_days', 7),
             'windowDays' => (int) config('reminders.birthday.upcoming_window_days', 60),
             'canSeeAll'  => $seeAll,
+            // Pre-fill from ?search= (e.g. when opened from a birthday notification,
+            // which passes the client NIF to isolate them in the list).
+            'initialSearch' => (string) request('search', ''),
         ]);
     }
 

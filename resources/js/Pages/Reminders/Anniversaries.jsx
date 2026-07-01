@@ -1,5 +1,6 @@
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import React, { useMemo, useState } from "react";
+import { Link } from "@inertiajs/react";
 import { FaBirthdayCake } from "react-icons/fa";
 
 const fmtDate = (d) => {
@@ -11,8 +12,8 @@ const fmtDate = (d) => {
     }
 };
 
-export default function Anniversaries({ auth, clients = [], leadDays = 7, windowDays = 60, canSeeAll = false }) {
-    const [query, setQuery] = useState("");
+export default function Anniversaries({ auth, clients = [], leadDays = 7, windowDays = 60, canSeeAll = false, initialSearch = "" }) {
+    const [query, setQuery] = useState(initialSearch);
 
     const filtered = useMemo(() => {
         const q = query.trim().toLowerCase();
@@ -60,11 +61,13 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                 <tr className="bg-gray-100 text-gray-700 text-left">
                                     <th className="p-2 border">Cliente</th>
                                     <th className="p-2 border">NIF</th>
+                                    <th className="p-2 border">Contacto</th>
                                     <th className="p-2 border">Aniversário</th>
                                     <th className="p-2 border">Lembrete (dia útil)</th>
                                     <th className="p-2 border text-center">Faz</th>
                                     <th className="p-2 border text-center">Faltam</th>
                                     {canSeeAll && <th className="p-2 border">Consultor</th>}
+                                    {canSeeAll && <th className="p-2 border">Contacto Consultor</th>}
                                     <th className="p-2 border text-center">Apólices</th>
                                 </tr>
                             </thead>
@@ -73,6 +76,7 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                     <tr key={`${c.owner_user_id}-${c.nif}-${idx}`} className="odd:bg-white even:bg-gray-50">
                                         <td className="p-2 border font-medium">{c.name || "—"}</td>
                                         <td className="p-2 border font-mono">{c.nif || "—"}</td>
+                                        <td className="p-2 border font-mono">{c.client_phone || "—"}</td>
                                         <td className="p-2 border">{fmtDate(c.next_birthday)}</td>
                                         <td className="p-2 border">
                                             {fmtDate(c.observed_date)}
@@ -91,7 +95,25 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                             )}
                                         </td>
                                         {canSeeAll && <td className="p-2 border">{c.owner_name || "—"}</td>}
-                                        <td className="p-2 border text-center">{c.policies?.length ?? 0}</td>
+                                        {canSeeAll && <td className="p-2 border font-mono">{c.owner_phone || "—"}</td>}
+                                        <td className="p-2 border">
+                                            {c.policies?.length ? (
+                                                <div className="flex flex-col gap-1">
+                                                    {c.policies.map((pol, i) => (
+                                                        <Link
+                                                            key={pol.id ?? i}
+                                                            href={route("proposal.review-policy", { id: pol.id })}
+                                                            className="font-mono text-primary hover:underline"
+                                                            title="Abrir apólice"
+                                                        >
+                                                            {pol.number}
+                                                        </Link>
+                                                    ))}
+                                                </div>
+                                            ) : (
+                                                "—"
+                                            )}
+                                        </td>
                                     </tr>
                                 ))}
                             </tbody>

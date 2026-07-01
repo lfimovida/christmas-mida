@@ -32,7 +32,7 @@ class BirthdayReminderService
         [$nifMap, $proposalMap] = $this->buildBirthMaps();
 
         // Active book only: a cancelled policy is not someone we still call.
-        $policies = Policy::with(['user:id,name', 'insuranceType:id,name,acronym'])
+        $policies = Policy::with(['user:id,name,phone_number', 'insuranceType:id,name,acronym'])
             ->whereNull('cancel_date')
             ->get(['id', 'number', 'taxpayer_number', 'holder_name', 'user_id', 'proposal_id', 'insurance_type_id', 'current_payment_status']);
 
@@ -58,6 +58,7 @@ class BirthdayReminderService
                 $clients[$key] = [
                     'owner_user_id' => $policy->user_id,
                     'owner_name'    => $policy->user->name ?? null,
+                    'owner_phone'   => $policy->user->phone_number ?? null,
                     'nif'           => $nif,
                     // Stable per-client identifier for the reminder ledger: the NIF
                     // when present, otherwise a proposal-based key so NIF-less
@@ -65,12 +66,14 @@ class BirthdayReminderService
                     // reminder_logs.client_nif column).
                     'client_key'    => $nif !== '' ? $nif : 'p' . $policy->proposal_id,
                     'name'          => $resolved['name'] ?: $policy->holder_name,
+                    'client_phone'  => $resolved['phone'] ?? null,
                     'birth_date'    => $birth->format('Y-m-d'),
                     'policies'      => [],
                 ];
             }
 
             $clients[$key]['policies'][] = [
+                'id'             => $policy->id,
                 'number'         => $policy->number,
                 'insurance_type' => $policy->insuranceType->acronym ?? ($policy->insuranceType->name ?? null),
                 'payment_status' => $policy->current_payment_status,
@@ -172,13 +175,13 @@ class BirthdayReminderService
         Policyholder::query()
             ->whereNotNull('birth_date')
             ->where('birth_date', '<>', '')
-            ->get(['taxpayer_number', 'birth_date', 'name'])
+            ->get(['taxpayer_number', 'birth_date', 'name', 'phone_number'])
             ->each(function (Policyholder $ph) use (&$nifMap) {
                 $nif = trim((string) $ph->taxpayer_number);
                 if ($nif === '' || isset($nifMap[$nif])) {
                     return;
                 }
-                $nifMap[$nif] = ['birth_date' => $ph->birth_date, 'name' => $ph->name];
+                $nifMap[$nif] = ['birth_date' => $ph->birth_date, 'name' => $ph->name, 'phone' => $ph->phone_number];
             });
 
         // proposal_id -> birth/name (covers cases where the policy NIF differs
@@ -189,12 +192,12 @@ class BirthdayReminderService
             ->whereNotNull('policyholders.birth_date')
             ->where('policyholders.birth_date', '<>', '')
             ->whereNotNull('insurance_proposals.proposal_id')
-            ->get(['insurance_proposals.proposal_id', 'policyholders.birth_date', 'policyholders.name'])
+            ->get(['insurance_proposals.proposal_id', 'policyholders.birth_date', 'policyholders.name', 'policyholders.phone_number'])
             ->each(function ($row) use (&$proposalMap) {
                 if (isset($proposalMap[$row->proposal_id])) {
                     return;
                 }
-                $proposalMap[$row->proposal_id] = ['birth_date' => $row->birth_date, 'name' => $row->name];
+                $proposalMap[$row->proposal_id] = ['birth_date' => $row->birth_date, 'name' => $row->name, 'phone' => $row->phone_number];
             });
 
         return [$nifMap, $proposalMap];
