@@ -1,5 +1,6 @@
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import React, { useMemo, useState } from "react";
+import { Link } from "@inertiajs/react";
 import { FaExclamationTriangle } from "react-icons/fa";
 
 const STATUS_LABELS = {
@@ -121,7 +122,15 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                             <tbody>
                                 {filtered.map((p) => (
                                     <tr key={p.policy_id} className="odd:bg-white even:bg-gray-50">
-                                        <td className="p-2 border font-mono font-semibold">{p.policy_number}</td>
+                                        <td className="p-2 border font-mono font-semibold">
+                                            <Link
+                                                href={route("policies", { id: p.policy_id })}
+                                                className="text-primary hover:underline"
+                                                title="Abrir apólice"
+                                            >
+                                                {p.policy_number}
+                                            </Link>
+                                        </td>
                                         <td className="p-2 border">{p.holder_name || "—"}</td>
                                         <td className="p-2 border font-mono">{p.nif || "—"}</td>
                                         <td className="p-2 border">{p.insurance_type || "—"}</td>
