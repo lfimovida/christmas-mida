@@ -31,7 +31,7 @@ class AtRiskPolicyService
         }
 
         $policies = Policy::with([
-                'user:id,name',
+                'user:id,name,phone_number',
                 'insuranceType:id,name,acronym',
                 'payments' => fn ($q) => $q->whereIn('payment_status', array_merge(self::RISK_PAYMENT_STATUSES, ['cancelled']))
                     ->orderByDesc('days_overdue'),
@@ -50,6 +50,7 @@ class AtRiskPolicyService
                 'nif'             => $policy->taxpayer_number,
                 'owner_user_id'   => $policy->user_id,
                 'owner_name'      => $policy->user->name ?? null,
+                'owner_phone'     => $policy->user->phone_number ?? null,
                 'insurance_type'  => $policy->insuranceType->acronym ?? ($policy->insuranceType->name ?? null),
                 'status'          => $policy->current_payment_status,
                 'days_overdue'    => (int) ($worst->days_overdue ?? 0),

@@ -32,7 +32,7 @@ class BirthdayReminderService
         [$nifMap, $proposalMap] = $this->buildBirthMaps();
 
         // Active book only: a cancelled policy is not someone we still call.
-        $policies = Policy::with(['user:id,name', 'insuranceType:id,name,acronym'])
+        $policies = Policy::with(['user:id,name,phone_number', 'insuranceType:id,name,acronym'])
             ->whereNull('cancel_date')
             ->get(['id', 'number', 'taxpayer_number', 'holder_name', 'user_id', 'proposal_id', 'insurance_type_id', 'current_payment_status']);
 
@@ -58,6 +58,7 @@ class BirthdayReminderService
                 $clients[$key] = [
                     'owner_user_id' => $policy->user_id,
                     'owner_name'    => $policy->user->name ?? null,
+                    'owner_phone'   => $policy->user->phone_number ?? null,
                     'nif'           => $nif,
                     // Stable per-client identifier for the reminder ledger: the NIF
                     // when present, otherwise a proposal-based key so NIF-less

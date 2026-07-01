@@ -65,6 +65,7 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                     <th className="p-2 border text-center">Faz</th>
                                     <th className="p-2 border text-center">Faltam</th>
                                     {canSeeAll && <th className="p-2 border">Consultor</th>}
+                                    {canSeeAll && <th className="p-2 border">Contacto</th>}
                                     <th className="p-2 border text-center">Apólices</th>
                                 </tr>
                             </thead>
@@ -91,6 +92,7 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                             )}
                                         </td>
                                         {canSeeAll && <td className="p-2 border">{c.owner_name || "—"}</td>}
+                                        {canSeeAll && <td className="p-2 border font-mono">{c.owner_phone || "—"}</td>}
                                         <td className="p-2 border text-center">{c.policies?.length ?? 0}</td>
                                     </tr>
                                 ))}

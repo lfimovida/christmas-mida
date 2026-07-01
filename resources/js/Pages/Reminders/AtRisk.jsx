@@ -115,6 +115,7 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                                     <th className="p-2 border">Vencimento</th>
                                     <th className="p-2 border">Posição SDD</th>
                                     {canSeeAll && <th className="p-2 border">Consultor</th>}
+                                    {canSeeAll && <th className="p-2 border">Contacto</th>}
                                 </tr>
                             </thead>
                             <tbody>
@@ -133,6 +134,7 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                                         <td className="p-2 border">{fmtDate(p.due_date)}</td>
                                         <td className="p-2 border">{p.posicao_sdd || "—"}</td>
                                         {canSeeAll && <td className="p-2 border">{p.owner_name || "—"}</td>}
+                                        {canSeeAll && <td className="p-2 border font-mono">{p.owner_phone || "—"}</td>}
                                     </tr>
                                 ))}
                             </tbody>
