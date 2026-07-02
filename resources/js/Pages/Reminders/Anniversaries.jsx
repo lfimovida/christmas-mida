@@ -12,7 +12,7 @@ const fmtDate = (d) => {
     }
 };
 
-export default function Anniversaries({ auth, clients = [], leadDays = 7, windowDays = 60, canSeeAll = false, initialSearch = "" }) {
+export default function Anniversaries({ auth, clients = [], leadDays = 7, windowDays = 60, canSeeAll = false, showOwner = false, initialSearch = "" }) {
     const [query, setQuery] = useState(initialSearch);
 
     const filtered = useMemo(() => {
@@ -39,7 +39,7 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                             <p className="text-xs text-gray-500">
                                 Lembretes automáticos {leadDays} dia(s) antes e no próprio dia. Fins de semana e feriados
                                 são antecipados para o dia útil anterior.
-                                {canSeeAll ? " (a ver toda a empresa)" : " (a ver a sua carteira)"}
+                                {canSeeAll ? " (a ver toda a empresa)" : showOwner ? " (a ver a sua equipa)" : " (a ver a sua carteira)"}
                             </p>
                         </div>
                     </div>
@@ -66,8 +66,8 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                     <th className="p-2 border">Lembrete (dia útil)</th>
                                     <th className="p-2 border text-center">Faz</th>
                                     <th className="p-2 border text-center">Faltam</th>
-                                    {canSeeAll && <th className="p-2 border">Consultor</th>}
-                                    {canSeeAll && <th className="p-2 border">Contacto Consultor</th>}
+                                    {showOwner && <th className="p-2 border">Consultor</th>}
+                                    {showOwner && <th className="p-2 border">Contacto Consultor</th>}
                                     <th className="p-2 border text-center">Apólices</th>
                                 </tr>
                             </thead>
@@ -94,8 +94,8 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                                 `${c.days_until} dia(s)`
                                             )}
                                         </td>
-                                        {canSeeAll && <td className="p-2 border">{c.owner_name || "—"}</td>}
-                                        {canSeeAll && <td className="p-2 border font-mono">{c.owner_phone || "—"}</td>}
+                                        {showOwner && <td className="p-2 border">{c.owner_name || "—"}</td>}
+                                        {showOwner && <td className="p-2 border font-mono">{c.owner_phone || "—"}</td>}
                                         <td className="p-2 border">
                                             {c.policies?.length ? (
                                                 <div className="flex flex-col gap-1">

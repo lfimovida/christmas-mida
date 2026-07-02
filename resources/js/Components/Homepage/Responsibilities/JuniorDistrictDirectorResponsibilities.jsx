@@ -14,7 +14,11 @@ import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFol
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
+import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
+import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
+import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
+import { isGodMode } from "@/Utils/featureFlags";
 
 export default function JuniorDistrictDirectorResponsibilities({ user }) {
     // The personal follow-up card is only useful for the 30 days right after
@@ -34,6 +38,9 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             <CreditCard invertColors />
+            {isGodMode() && <ClientAnniversariesCard invertColors />}
+            {isGodMode() && <PoliciesAtRiskCard invertColors />}
+            {isGodMode() && <SincronizacaoRVSCard invertColors />}
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
             <PostTrainingFollowupCard invertColors />

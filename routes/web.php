@@ -241,8 +241,10 @@ Route::middleware('auth')->group(function () {
     });
 
     // Sincronização RVS — refresh policy/payment status without generating
-    // commissions. Financial roles only (shares the importer with generation).
-    Route::middleware(['role:CEO|FinancialDirector'])->prefix('rvs')->group(function () {
+    // commissions. Opened to producer roles (behind the god-mode card) so they
+    // can reach the page. NOTE: a sync imports the whole RVS file and updates
+    // company-wide policy status — it is NOT scoped per book.
+    Route::middleware(['role:CEO|FinancialDirector|Consultant|TeamDirector|JuniorDistrictDirector'])->prefix('rvs')->group(function () {
         Route::get('/sincronizacao', [\App\Http\Controllers\RvsSyncController::class, 'index'])->name('rvs.sync');
         Route::post('/sincronizacao', [\App\Http\Controllers\RvsSyncController::class, 'store'])->name('rvs.sync.store');
     });

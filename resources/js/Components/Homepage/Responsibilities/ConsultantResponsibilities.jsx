@@ -11,6 +11,10 @@ import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluat
 import CreditCard from "../ResponsibilityCards/Credit";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
+import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
+import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
+import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
+import { isGodMode } from "@/Utils/featureFlags";
 
 export default function ConsultantResponsibilities() {
     // The follow-up card is only useful for the 30 days right after the
@@ -30,6 +34,9 @@ export default function ConsultantResponsibilities() {
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             <CreditCard invertColors />
+            {isGodMode() && <ClientAnniversariesCard invertColors />}
+            {isGodMode() && <PoliciesAtRiskCard invertColors />}
+            {isGodMode() && <SincronizacaoRVSCard invertColors />}
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
         </ResponsibilityContainer>
     );
