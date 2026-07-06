@@ -107,33 +107,32 @@ class CreditTeamManagerCommission extends BaseCommissionCalculator
         // -------------------------------------------------------------------
         $personalSummary = (new ConsultantCommission($this->user, $this->month, $this->year))->calculate();
 
-        if ($this->user->can_access_insurance) {
-            $personalGross = round($personalSummary->gross_commission, 2);
-            $personalNet = round($personalSummary->net_amount, 2);
-            $personalRetention = round($personalSummary->retention_fund, 2);
-        } else {
-            // Credit-only Gestora: only her personal funding (credit) production
-            // counts; her insurance side is walled off.
-            $personalGross = round($personalSummary->getPersonalFunding()->commission_receivable, 2);
-            $personalRetention = BaseCommissionCalculator::computeRetentionFund(
-                $personalGross, $this->user->id, $this->month, $this->year, $this->date
-            );
-            $personalNet = round($personalGross - $personalRetention, 2);
-        }
-
-        Log::info("CreditTeamManager {$this->user->name}: personal production gross {$personalGross}€ "
-            . "(net {$personalNet}€, retention {$personalRetention}€)");
+        // Her personal producer gross. If she is credit-only, only her funding
+        // (credit) production counts; her insurance side is walled off.
+        $personalGross = $this->user->can_access_insurance
+            ? round($personalSummary->gross_commission, 2)
+            : round($personalSummary->getPersonalFunding()->commission_receivable, 2);
 
         // -------------------------------------------------------------------
         // Total = personal production (full producer rate) + team override.
-        // The override itself is not subject to the retention fund (it is a
-        // management override, not a per-policy commission); the retention fund
-        // applies only to her personal production, handled above.
+        // The retention fund applies to the WHOLE commission — personal AND the
+        // team override — computed in a SINGLE capped call so the accumulated
+        // retention cap is respected (two separate calls would each see the same
+        // prior balance and over-withhold).
         // -------------------------------------------------------------------
+        $totalGross = round($override + $personalGross, 2);
+        $totalRetention = BaseCommissionCalculator::computeRetentionFund(
+            $totalGross, $this->user->id, $this->month, $this->year, $this->date
+        );
+        $totalNet = round($totalGross - $totalRetention, 2);
+
+        Log::info("CreditTeamManager {$this->user->name}: gross {$totalGross}€ "
+            . "(personal {$personalGross}€ + override {$override}€), retention {$totalRetention}€, net {$totalNet}€");
+
         $this->commissionsSummary->total_api = round($base, 2); // expose escriturado base for verification
-        $this->commissionsSummary->gross_commission = round($override + $personalGross, 2);
-        $this->commissionsSummary->retention_fund = $personalRetention;
-        $this->commissionsSummary->net_amount = round($override + $personalNet, 2);
+        $this->commissionsSummary->gross_commission = $totalGross;
+        $this->commissionsSummary->retention_fund = $totalRetention;
+        $this->commissionsSummary->net_amount = $totalNet;
 
         // Carry over the personal production detail sub-objects so the receipt
         // shows itemized policies/fundings. Guard credit-only case: insurance
