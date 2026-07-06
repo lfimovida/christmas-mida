@@ -17,8 +17,10 @@ Schedule::command('rgpd:check-expired')
 // Client birthday reminders. Runs daily; the command itself applies the
 // weekend/holiday "previous business day" shift and the lead + day-of offsets,
 // and is idempotent via the reminder_logs ledger.
-Schedule::command('reminders:send-birthdays')
-    ->dailyAt('07:15')
-    ->timezone('Europe/Lisbon')
-    ->onOneServer()
-    ->withoutOverlapping();
+// [GOD MODE] Envio automático de lembretes de aniversário desativado enquanto a
+// feature "Aniversários" está em god mode. Descomentar para reativar o envio diário.
+// Schedule::command('reminders:send-birthdays')
+//     ->dailyAt('07:15')
+//     ->timezone('Europe/Lisbon')
+//     ->onOneServer()
+//     ->withoutOverlapping();
