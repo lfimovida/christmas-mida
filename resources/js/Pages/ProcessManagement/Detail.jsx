@@ -2404,7 +2404,145 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import AssignmentCard from "@/Components/AssignmentCard";
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [] }) {
+// Registry of every email sent for this process (requests, reminders,
+// rejections, approvals — client-facing and internal). Fed by the
+// proposal_email_logs ledger; newest first.
+function EmailLogCard({ logs = [] }) {
+    const [expanded, setExpanded] = useState(false);
+    const visibleLogs = expanded ? logs : logs.slice(0, 5);
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
+                Emails enviados
+            </h3>
+            {logs.length === 0 ? (
+                <p className="text-sm text-gray-500">
+                    Ainda não foi registado o envio de emails neste processo. (O registo abrange apenas emails enviados após a ativação desta funcionalidade.)
+                </p>
+            ) : (
+                <>
+                    <div className="space-y-2">
+                        {visibleLogs.map((log) => (
+                            <div key={log.id} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 bg-gray-50 rounded-lg px-3 py-2">
+                                <span className="text-xs text-gray-500 whitespace-nowrap sm:w-28">{log.sent_at_formatted}</span>
+                                <div className="flex-1 min-w-0">
+                                    <p className="text-sm font-semibold text-gray-800 truncate">{log.type_name}</p>
+                                    <p className="text-xs text-gray-500 truncate">
+                                        Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
+                                    </p>
+                                </div>
+                                {log.reminder_day != null && (
+                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${log.is_final_day ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>
+                                        {log.is_final_day ? 'Último dia' : `Dia ${log.reminder_day} · faltam ${log.days_left} ${log.days_left === 1 ? 'dia' : 'dias'}`}
+                                    </span>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                    {logs.length > 5 && (
+                        <button
+                            type="button"
+                            onClick={() => setExpanded((v) => !v)}
+                            className="mt-3 text-sm font-semibold text-primary hover:underline"
+                        >
+                            {expanded ? 'Mostrar menos' : `Mostrar todos (${logs.length})`}
+                        </button>
+                    )}
+                </>
+            )}
+        </div>
+    );
+}
+
+// DEV-ONLY card to simulate "day N" of the RGPD / documents reminder windows.
+// Backdates the real anchor timestamps and runs the real scheduled commands
+// scoped to this proposal. The backend route 404s in production.
+function DevReminderDebugCard({ proposalId }) {
+    const [window_, setWindow] = useState('rgpd');
+    const [day, setDay] = useState(2);
+    const [reset, setReset] = useState(false);
+    const [running, setRunning] = useState(false);
+    const [output, setOutput] = useState(null);
+
+    const run = async () => {
+        if (running) return;
+        setRunning(true);
+        setOutput(null);
+        try {
+            const { data } = await axios.post(
+                route('process.dev.simulate-reminder-day', { proposalId }),
+                { window: window_, day: Number(day), reset }
+            );
+            setOutput(data.output || 'OK');
+            handleToast({ message: `Simulado dia ${day} (${window_ === 'rgpd' ? 'RGPD' : 'documentos'}).`, type: 'success' });
+            router.reload({ only: ['proposal'] });
+        } catch (e) {
+            const msg = e?.response?.data?.message || 'Falha ao simular o dia.';
+            setOutput(msg);
+            handleToast({ message: msg, type: 'error' });
+        } finally {
+            setRunning(false);
+        }
+    };
+
+    return (
+        <div className="bg-amber-50 border-2 border-dashed border-amber-400 rounded-2xl p-4 sm:p-6">
+            <h3 className="text-amber-800 font-extrabold text-base sm:text-lg mb-1">
+                🛠️ DEV — Simulador de lembretes
+            </h3>
+            <p className="text-xs text-amber-700 mb-4">
+                Recua a data de envio ({window_ === 'rgpd' ? 'consentimentos RGPD pendentes' : 'pedido de documentos'}) para simular o dia N da janela e corre os comandos reais de lembrete/expiração para este processo. Apenas visível fora de produção.
+            </p>
+            <div className="flex flex-wrap items-end gap-3">
+                <label className="text-xs font-bold text-amber-800">
+                    Janela
+                    <select
+                        value={window_}
+                        onChange={(e) => setWindow(e.target.value)}
+                        className="block mt-1 rounded-lg border-amber-300 text-sm"
+                    >
+                        <option value="rgpd">RGPD (7 dias — lembretes 2, 4, 6, 7; expira ≥ 8)</option>
+                        <option value="docs">Documentos (30 dias — lembretes 5,10,15,20,25 + 26–30; cancela ≥ 31)</option>
+                    </select>
+                </label>
+                <label className="text-xs font-bold text-amber-800">
+                    Dia
+                    <input
+                        type="number"
+                        min="0"
+                        max="60"
+                        value={day}
+                        onChange={(e) => setDay(e.target.value)}
+                        className="block mt-1 w-24 rounded-lg border-amber-300 text-sm"
+                    />
+                </label>
+                <label className="flex items-center gap-2 text-xs font-bold text-amber-800 pb-2">
+                    <input
+                        type="checkbox"
+                        checked={reset}
+                        onChange={(e) => setReset(e.target.checked)}
+                        className="rounded border-amber-300"
+                    />
+                    Limpar registo de lembretes desta janela (permite repetir dias)
+                </label>
+                <button
+                    type="button"
+                    onClick={run}
+                    disabled={running}
+                    className="px-4 py-2 rounded-lg bg-amber-500 hover:bg-amber-600 text-white text-sm font-bold disabled:opacity-50"
+                >
+                    {running ? 'A correr…' : 'Simular dia e disparar'}
+                </button>
+            </div>
+            {output && (
+                <pre className="mt-4 text-[11px] leading-relaxed bg-amber-100 text-amber-900 rounded-lg p-3 whitespace-pre-wrap">{output}</pre>
+            )}
+        </div>
+    );
+}
+
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], devDebug = {} }) {
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
@@ -3705,7 +3843,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         </section>
 
                         {/* Simulation Map Section */}
-                        <section>
+                        <section className="mb-6 sm:mb-8">
                             <SimulationMapCard
                                 processId={processId}
                                 proposalId={proposal?.id}
@@ -3714,6 +3852,20 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                             />
                         </section>
+
+                        {/* Sent Emails Registry */}
+                        {!proposal?.is_mock && (
+                            <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
+                                <EmailLogCard logs={proposal?.emailLogs || []} />
+                            </section>
+                        )}
+
+                        {/* DEV-only reminder-day simulator */}
+                        {devDebug?.remindersEnabled && !proposal?.is_mock && (
+                            <section>
+                                <DevReminderDebugCard proposalId={proposal?.id} />
+                            </section>
+                        )}
                     </div>
                 </div>
             </div>

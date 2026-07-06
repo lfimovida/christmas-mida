@@ -1,0 +1,203 @@
+<?php
+
+namespace App\Console\Commands;
+
+use App\Models\Proposal;
+use App\Models\ProposalEmailLog;
+use App\Models\ProposalRgpdConsent;
+use App\Services\EmailNotificationService;
+use Illuminate\Console\Command;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Daily reminder emails for the two client-side deadlines of a credit process:
+ *
+ *  - RGPD consent: the client has 7 days to sign. Reminders on days 2, 4 and 6
+ *    plus a final alert on day 7 (last day). Expiry itself stays in
+ *    rgpd:check-expired, which fires from day 8 on.
+ *  - Document upload: the client has 30 days after "Documentos requisitados".
+ *    Reminders on days 5, 10, 15, 20 and 25, then daily on the last 5 days
+ *    (26–30, day 30 being the final alert).
+ *
+ * Day counting is calendar-based (send date → today), matching the daily cron.
+ * Idempotency: each send is recorded in proposal_email_logs with a dedupe_key;
+ * a reminder whose key already exists is skipped, so re-runs on the same day
+ * (or the dev day-simulator) never double-send.
+ */
+class SendCreditProcessReminders extends Command
+{
+    protected $signature = 'reminders:credit-process {--proposal= : Limit to a single proposal id}';
+
+    protected $description = 'Send RGPD-consent and document-upload reminder emails for pending credit processes.';
+
+    public const RGPD_WINDOW_DAYS = 7;
+    public const RGPD_REMINDER_DAYS = [2, 4, 6, 7];
+
+    public const DOCS_WINDOW_DAYS = 30;
+    public const DOCS_REMINDER_DAYS = [5, 10, 15, 20, 25, 26, 27, 28, 29, 30];
+
+    /** Stages where the process is closed — never remind. */
+    private const TERMINAL_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
+    public function handle(): int
+    {
+        $proposalId = $this->option('proposal') ? (int) $this->option('proposal') : null;
+
+        $rgpdSent = $this->sendRgpdReminders($proposalId);
+        $docsSent = $this->sendDocsReminders($proposalId);
+
+        $this->info("Sent {$rgpdSent} RGPD reminder(s) and {$docsSent} documents reminder(s).");
+
+        return self::SUCCESS;
+    }
+
+    private function sendRgpdReminders(?int $proposalId): int
+    {
+        $consents = ProposalRgpdConsent::query()
+            ->whereNull('signed_at')
+            ->whereNull('rejected_at')
+            ->whereNull('superseded_at')
+            ->whereNotNull('sent_at')
+            ->whereHas('proposal', fn ($q) => $q->whereNotIn('stage', self::TERMINAL_STAGES))
+            ->when($proposalId, fn ($q) => $q->where('proposal_id', $proposalId))
+            ->with('proposal.creator')
+            ->get();
+
+        $sent = 0;
+        foreach ($consents as $consent) {
+            try {
+                $day = (int) $consent->sent_at->copy()->startOfDay()->diffInDays(today());
+                if (!in_array($day, self::RGPD_REMINDER_DAYS, true)) {
+                    continue;
+                }
+
+                if (!filter_var($consent->client_email, FILTER_VALIDATE_EMAIL)) {
+                    continue;
+                }
+
+                $dedupeKey = "rgpd_reminder:consent:{$consent->id}:day:{$day}";
+                if (ProposalEmailLog::where('dedupe_key', $dedupeKey)->exists()) {
+                    continue;
+                }
+
+                $proposal = $consent->proposal;
+                $proposal->loadProposalDetails();
+                $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
+
+                $ok = EmailNotificationService::send(
+                    'rgpd_consent_reminder',
+                    [
+                        'client_name'       => $consent->client_name,
+                        'financing_type'    => $proposal->proposalDetails?->financing_type,
+                        'signing_url'       => $signingUrl,
+                        'rgpd_withdraw_url' => $signingUrl,
+                        'proposal_id'       => $proposal->id,
+                        'reminder_day'      => $day,
+                        'reminder_window'   => 'rgpd',
+                        'days_left'         => max(0, self::RGPD_WINDOW_DAYS - $day),
+                        'is_final_day'      => $day >= self::RGPD_WINDOW_DAYS,
+                        'deadline_date'     => $consent->sent_at->copy()->addDays(self::RGPD_WINDOW_DAYS)->format('d-m-Y'),
+                        'consent_id'        => $consent->id,
+                        '_dedupe_key'       => $dedupeKey,
+                    ],
+                    $proposal,
+                    $consent->client_email
+                );
+
+                if ($ok) {
+                    $sent++;
+                    $this->line("RGPD reminder (day {$day}) → proposal {$proposal->id}, {$consent->client_email}");
+                }
+            } catch (\Throwable $e) {
+                Log::error('Failed to send RGPD consent reminder', [
+                    'consent_id' => $consent->id,
+                    'error'      => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $sent;
+    }
+
+    private function sendDocsReminders(?int $proposalId): int
+    {
+        // Only while the ball is on the client's side: docs requested but not
+        // (re)submitted nor approved. A rejection rolls docs_submitted_at back
+        // to null, so the remaining schedule resumes automatically.
+        $proposals = Proposal::query()
+            ->where('stage', 'Documentos requisitados')
+            ->whereNotNull('docs_request_sent_at')
+            ->whereNotNull('docs_request_token')
+            ->whereNull('docs_submitted_at')
+            ->whereNull('docs_approved_at')
+            ->when($proposalId, fn ($q) => $q->where('id', $proposalId))
+            ->get();
+
+        $sent = 0;
+        foreach ($proposals as $proposal) {
+            try {
+                $day = (int) $proposal->docs_request_sent_at->copy()->startOfDay()->diffInDays(today());
+                if (!in_array($day, self::DOCS_REMINDER_DAYS, true)) {
+                    continue;
+                }
+
+                // A resend resets docs_request_sent_at, restarting the 30-day
+                // window — the anchor date in the key keeps cycles apart.
+                $anchor = $proposal->docs_request_sent_at->format('Ymd');
+                $dedupeKey = "docs_reminder:proposal:{$proposal->id}:anchor:{$anchor}:day:{$day}";
+                if (ProposalEmailLog::where('dedupe_key', $dedupeKey)->exists()) {
+                    continue;
+                }
+
+                $proposal->loadProposalDetails();
+                $details = $proposal->proposalDetails;
+                $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
+                    ?? $details?->accountHolders()->first();
+
+                if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    continue;
+                }
+
+                $summary = null;
+                try {
+                    $summary = $proposal->fundingDocumentSlotSummary();
+                } catch (\Throwable $e) {
+                    // Progress counts are a nice-to-have in the email body only.
+                }
+
+                $ok = EmailNotificationService::send(
+                    'funding_documents_reminder',
+                    [
+                        'client_name'       => $firstHolder->name,
+                        'financing_type'    => $details?->financing_type,
+                        'upload_url'        => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+                        'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+                        'proposal_id'       => $proposal->id,
+                        'reminder_day'      => $day,
+                        'reminder_window'   => 'docs',
+                        'days_left'         => max(0, self::DOCS_WINDOW_DAYS - $day),
+                        'is_final_day'      => $day >= self::DOCS_WINDOW_DAYS,
+                        'deadline_date'     => $proposal->docs_request_sent_at->copy()->addDays(self::DOCS_WINDOW_DAYS)->format('d-m-Y'),
+                        'documents_filled'  => $summary['filled'] ?? null,
+                        'documents_total'   => $summary['total'] ?? null,
+                        '_dedupe_key'       => $dedupeKey,
+                    ],
+                    $proposal,
+                    $firstHolder->email
+                );
+
+                if ($ok) {
+                    $sent++;
+                    $this->line("Docs reminder (day {$day}) → proposal {$proposal->id}, {$firstHolder->email}");
+                }
+            } catch (\Throwable $e) {
+                Log::error('Failed to send funding documents reminder', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $sent;
+    }
+}

@@ -72,6 +72,10 @@ class AppServiceProvider extends ServiceProvider
             Request::HEADER_X_FORWARDED_AWS_ELB
         );
 
+        // NOTE: App\Listeners\LogProposalEmail (proposal email ledger) is wired
+        // by Laravel's event auto-discovery — do NOT also register it here or
+        // every email gets logged twice.
+
         // Redirect every outgoing email to a single inbox (test/staging only).
         // Set MAIL_OVERRIDE_RECIPIENT in .env to enable. Optional MAIL_OVERRIDE_SUBJECT_PREFIX
         // tags the subject so test mail is easy to spot.
