@@ -7,26 +7,24 @@
     @php
         $financingType = !empty($data['financing_type']) ? $data['financing_type'] : 'Análise de Crédito';
         $signingUrl    = $data['signing_url'] ?? '#';
-        $daysLeft      = $data['days_left'] ?? null;
         $isFinalDay    = !empty($data['is_final_day']);
-        $deadlineDate  = $data['deadline_date'] ?? null;
     @endphp
 
     {{-- ============ TÍTULO ============ --}}
     <tr>
         <td align="center" style="padding: 4px 32px 0;">
             <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Tratamento de Dados</span></p>
-            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">
+            <p style="margin: 0 0 14px; color: #000000; font-size: 22px; font-weight: 900;">
                 @if($isFinalDay)
-                    Último dia para autorizares o teu pedido de
+                    Amanhã o teu processo será
                 @else
-                    O teu pedido continua à tua espera:
+                    Relembramos que deves dar-nos o teu
                 @endif
             </p>
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
-                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ $financingType }}</span>
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ $isFinalDay ? 'Descontinuado' : 'Consentimento' }}</span>
                     </td>
                 </tr>
             </table>
@@ -41,17 +39,11 @@
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            Ainda não recebemos o teu consentimento para tratamento de dados
-                            pessoais, necessário para darmos seguimento à análise do teu
-                            pedido de crédito.
                             @if($isFinalDay)
-                                <strong>O prazo termina hoje{{ $deadlineDate ? ' (' . $deadlineDate . ')' : '' }}.</strong>
-                                Sem o consentimento, o pedido expira automaticamente e o
-                                processo é encerrado.
-                            @elseif(!is_null($daysLeft))
-                                Tens <strong>{{ $daysLeft }} {{ $daysLeft === 1 ? 'dia' : 'dias' }}</strong>
-                                para o fazer{{ $deadlineDate ? ' (até ' . $deadlineDate . ')' : '' }} —
-                                após esse prazo o pedido expira automaticamente.
+                                O teu pedido de financiamento será descontinuado amanhã. Para evitarmos isso precisamos do teu consentimento para o tratamento de dados e para podermos prosseguir.<br><br>
+                                Por questões de segurança e privacidade, o sistema irá descontinuar o processo automaticamente amanhã. Se ainda quiseres avançar, só precisas de autorizar aqui:
+                            @else
+                                Relembramos que, para podermos dar seguimento ao teu processo de <strong>{{ $financingType }}</strong>, precisamos que assines digitalmente o documento de consentimento para tratamento dos teus dados pessoais enviado anteriormente.
                             @endif
                         </p>
                     </td>
@@ -62,7 +54,7 @@
 
     {{-- ============ BOTÃO ============ --}}
     <tr>
-        <td align="center" style="padding: 28px 32px 0;">
+        <td align="center" style="padding: 26px 32px 0;">
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px;">
@@ -75,7 +67,7 @@
 
     {{-- ============ LINK DE FALLBACK ============ --}}
     <tr>
-        <td align="center" style="padding: 18px 32px 0;">
+        <td align="center" style="padding: 16px 32px 0;">
             <p style="margin: 0 0 10px; color: #000000; font-size: 13px; font-weight: bold;">Se o botão não funcionar, utiliza o link abaixo:</p>
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 12px;">
                 <tr>
@@ -89,33 +81,38 @@
                     </td>
                 </tr>
             </table>
+            <p style="margin: 12px 0 0; color: #888888; font-size: 11px;">*Este consentimento poderá ser revogado a qualquer momento</p>
         </td>
     </tr>
 
-    {{-- ============ AVISO AUTOMÁTICO ============ --}}
+    {{-- ============ CARD DE FECHO ============ --}}
     <tr>
-        <td align="center" style="padding: 22px 32px 0;">
-            <p style="margin: 0; color: #E2A90C; font-size: 11px; line-height: 1.5;">| Este email foi gerado <strong>automaticamente</strong>. Caso tenha recebido este email por engano, ignore e <strong>elimine esta mensagem</strong>. |</p>
-        </td>
-    </tr>
-
-    {{-- ============ ASSINATURA ============ --}}
-    <tr>
-        <td style="padding: 16px 32px 0;">
+        <td style="padding: 22px 32px 0;">
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
                 <tr>
-                    <td align="center" style="padding: 22px 28px;">
-                        <p style="margin: 0 0 16px; color: #000000; font-size: 13px; line-height: 1.6;">Se já autorizaste o tratamento de dados entretanto, podes ignorar este lembrete.</p>
-                        <p style="margin: 0; color: #000000; font-size: 13px; line-height: 1.6;">Com os melhores cumprimentos,<br>Equipa L&amp;F</p>
+                    <td align="center" style="padding: 24px 28px;">
+                        <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Por motivos de conformidade legal e segurança dos teus dados, se o documento não for assinado no <strong>prazo de 7 dias após o primeiro contacto</strong>, o teu processo será automaticamente descontinuado por nós.</p>
+                        <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Se já assinaste o documento nas últimas horas, por favor desconsidera esta mensagem.</p>
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Com os melhores cumprimentos,<br>Equipa L&amp;F</p>
                     </td>
                 </tr>
             </table>
         </td>
     </tr>
 
+    {{-- ============ CONTACTOS ============ --}}
+    @include('emails.partials.help-contacts', ['helpIntro' => 'Caso tenhas alguma dúvida, a nossa equipa poderá ajudar.'])
+
+    {{-- ============ AVISO AUTOMÁTICO ============ --}}
+    <tr>
+        <td align="center" style="padding: 22px 32px 0;">
+            <p style="margin: 0; color: #E2A90C; font-size: 11px; line-height: 1.5;">| Este email foi gerado <strong>automaticamente</strong>. Caso tenhas recebido este email por engano, ignora e <strong>elimina esta mensagem</strong>. |</p>
+        </td>
+    </tr>
+
     {{-- ============ POLÍTICA DE PRIVACIDADE ============ --}}
     <tr>
-        <td align="center" style="padding: 18px 32px 0;">
+        <td align="center" style="padding: 16px 32px 0;">
             <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">
                 Para saberes mais sobre como protegemos os teus dados, consulta a nossa
                 <a href="{{ route('privacy-policy') }}" target="_blank" rel="noopener noreferrer" style="color: #E2A90C; text-decoration: none; font-weight: bold;">Política de Privacidade</a>.
