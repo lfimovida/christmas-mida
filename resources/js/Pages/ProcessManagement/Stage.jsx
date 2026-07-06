@@ -347,6 +347,11 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                 <p className="text-black text-sm mb-4">
                     <span className="font-bold">N°</span> GC {consultant.gcNumber}
                 </p>
+                {consultant.gcTeam && (
+                    <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 mb-3 whitespace-nowrap">
+                        Estrutura GC: {consultant.gcTeam}
+                    </span>
+                )}
 
                 <div className="flex items-center gap-3 mb-3">
                     <div className="flex gap-2">
@@ -405,6 +410,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
         processId: proposal.processId,
         clientName: proposal.clientName,
         gcNumber: proposal.gcNumber,
+        gcTeam: proposal.gcTeam,
         submittedBy: proposal.submittedBy,
         responsibleBy: proposal.responsibleBy,
         stage: proposal.stage,
@@ -422,6 +428,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
             processId: proposal.processId,
             clientName: proposal.clientName,
             gcNumber: proposal.gcNumber,
+        gcTeam: proposal.gcTeam,
             submittedBy: proposal.submittedBy,
             responsibleBy: proposal.responsibleBy,
             stage: proposal.stage,

@@ -2746,6 +2746,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         role: null
     };
 
+    // Gestor(a) de Crédito of this process's structure — rendered as its own
+    // card so she never masquerades as "Superior Hierárquico" (issue 290).
+    const gcManagerData = proposal?.gcManager || null;
+    // "GC: {nome}" badge so the Super Gestor(a) instantly spots processes that
+    // belong to a Gestor(a) de Crédito's partner structure (issue 291).
+    const gcTeamName = proposal?.gcTeamName || null;
+
     // Check if there is an assigned responsible person
     const hasResponsible = !!proposal?.responsible;
     // Check if the responsible person is the same as the submitter
@@ -3092,6 +3099,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <span className="font-black text-xl sm:text-2xl text-accent mt-1">
                                         N° GC {processId}
                                     </span>
+                                    {gcTeamName && (
+                                        <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
+                                            Estrutura GC: {gcTeamName}
+                                        </span>
+                                    )}
                                 </div>
                                 {/* Contact Cards on Mobile */}
                                 {isPublicSubmission ? (
@@ -3117,6 +3129,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 emissionDate={proposal?.created_at_formatted}
                                             />
                                         )}
+                                        {gcManagerData && (
+                                            <ContactCard
+                                                title="Gestor(a) de Crédito"
+                                                name={gcManagerData.name}
+                                                phone={gcManagerData.phone}
+                                                email={gcManagerData.email}
+                                            />
+                                        )}
                                         <ContactCard
                                             title="Superior Hierárquico"
                                             name={superiorData.name}
@@ -3136,6 +3156,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
                                         N° GC {processId}
                                     </span>
+                                    {gcTeamName && (
+                                        <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
+                                            Estrutura GC: {gcTeamName}
+                                        </span>
+                                    )}
                                 </div>
                                 {/* Contact Cards on Desktop - aligned to end */}
                                 {isPublicSubmission ? (
@@ -3159,6 +3184,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 phone={consultantData.phone}
                                                 email={consultantData.email}
                                                 emissionDate={proposal?.created_at_formatted}
+                                            />
+                                        )}
+                                        {gcManagerData && (
+                                            <ContactCard
+                                                title="Gestor(a) de Crédito"
+                                                name={gcManagerData.name}
+                                                phone={gcManagerData.phone}
+                                                email={gcManagerData.email}
                                             />
                                         )}
                                         <ContactCard

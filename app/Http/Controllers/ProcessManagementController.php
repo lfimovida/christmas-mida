@@ -591,23 +591,31 @@ class ProcessManagementController extends Controller
      * (approve / reject). Kept separate from canEditProposal because these
      * actions have a stricter audience than the rest of the detail page.
      */
-    private function canManageDocsValidation(): bool
+    private function canManageDocsValidation($proposal = null): bool
     {
         $user = Auth::user();
         if (!$user) return false;
         $role = $user->getRoleNames()->first();
-        return in_array($role, ['CreditManager', 'CEO'], true);
+        if (in_array($role, ['CreditManager', 'CEO'], true)) {
+            return true;
+        }
+        // Gestor(a) de Crédito approves/returns documentation for her own
+        // structure's processes — the Super Gestor(a) keeps global authority.
+        if ($role === 'CreditTeamManager' && $proposal) {
+            return $this->proposalInGcStructure($proposal, $user);
+        }
+        return false;
     }
 
     public function approveDocs(Request $request, $proposalId)
     {
         $this->checkAccess();
 
-        if (!$this->canManageDocsValidation()) {
-            abort(403, 'Apenas Gestor(a) de Crédito e CEO podem aprovar a documentação.');
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode aprovar a documentação.');
         }
 
-        $proposal = Proposal::findOrFail($proposalId);
         if (!$proposal->docs_submitted_at) {
             return back()->withErrors(['docs_validate' => 'O cliente ainda não submeteu a documentação.']);
         }
@@ -628,8 +636,9 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        if (!$this->canManageDocsValidation()) {
-            abort(403, 'Apenas Gestor(a) de Crédito e CEO podem rejeitar a documentação.');
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode rejeitar a documentação.');
         }
 
         $validated = $request->validate([
@@ -640,7 +649,6 @@ class ProcessManagementController extends Controller
             'note.max'      => 'A nota não pode exceder 1000 caracteres.',
         ]);
 
-        $proposal = Proposal::findOrFail($proposalId);
         if (!$proposal->docs_submitted_at) {
             return back()->withErrors(['docs_validate' => 'O cliente ainda não submeteu a documentação.']);
         }
@@ -679,12 +687,60 @@ class ProcessManagementController extends Controller
      * Check if user can view client documents on a credit proposal.
      * Only CEO/CreditManager or internal users (is_interno) are allowed.
      */
+    /**
+     * Map of user-id => Gestor(a) de Crédito name covering every
+     * CreditTeamManager's structure (the GC herself included). Computed once
+     * per request. Powers the "GC: {nome}" badge the Super Gestor(a) needs to
+     * tell partner-structure processes apart, and the structure-scoped
+     * document access/validation of the GC role.
+     */
+    private ?array $gcTeamMapCache = null;
+
+    private function gcTeamMap(): array
+    {
+        if ($this->gcTeamMapCache !== null) {
+            return $this->gcTeamMapCache;
+        }
+        $map = [];
+        foreach (User::role('CreditTeamManager')->get() as $gc) {
+            $map[$gc->id] = $gc->name;
+            foreach ($gc->getTeamMembers()->pluck('id') as $memberId) {
+                $map[$memberId] = $gc->name;
+            }
+        }
+        return $this->gcTeamMapCache = $map;
+    }
+
+    /** Name of the GC whose structure this proposal belongs to, or null. */
+    private function gcTeamNameFor($proposal): ?string
+    {
+        $map = $this->gcTeamMap();
+        return $map[$proposal->creator_id]
+            ?? ($proposal->assigned_id ? ($map[$proposal->assigned_id] ?? null) : null);
+    }
+
+    /** Whether the proposal sits inside the given GC's own structure. */
+    private function proposalInGcStructure($proposal, User $gc): bool
+    {
+        $ids = $gc->getTeamMembers()->pluck('id')->push($gc->id);
+        return $ids->contains($proposal->creator_id)
+            || ($proposal->assigned_id && $ids->contains($proposal->assigned_id));
+    }
+
     private function canViewProposalDocuments($proposal): bool
     {
         $user = Auth::user();
         $user_role = $user->getRoleNames()->first();
 
         if (in_array($user_role, ['CreditManager', 'CEO'])) {
+            return true;
+        }
+
+        // Gestor(a) de Crédito manages her structure's processes end-to-end —
+        // she needs the client documents without depending on the Super
+        // Gestor(a). Scoped strictly to her own structure; outside it she
+        // falls back to the generic internal/external rule.
+        if ($user_role === 'CreditTeamManager' && $this->proposalInGcStructure($proposal, $user)) {
             return true;
         }
 
@@ -885,6 +941,8 @@ class ProcessManagementController extends Controller
             'requestedCapital' => $proposal->proposalDetails->requested_capital ?? null,
             'escrituradoDate' => $proposal->escriturado_at?->toIso8601String(),
             'createdAt' => $proposal->created_at?->toDateTimeString(),
+            // "GC: {nome}" badge on the list/kanban cards (see gcTeamMap()).
+            'gcTeam' => $this->gcTeamNameFor($proposal),
         ];
     }
 
@@ -1555,8 +1613,33 @@ class ProcessManagementController extends Controller
             ->latest('id')
             ->first();
 
-        // Get supervisor info - don't anonymize
-        $supervisor = $proposal->creator ? $proposal->creator->supervisor : null;
+        // Get supervisor info - don't anonymize.
+        // The Gestor(a) de Crédito must never appear as "Superior Hierárquico":
+        // she gets her own dedicated card instead. The supervisor card shows
+        // the DIRECT superior only when they are not a GC; when the creator
+        // hangs directly under the GC there is no commercial superior → N/A.
+        $creatorUser = $proposal->creator;
+        $directSupervisor = $creatorUser?->supervisor;
+
+        // Find the GC anywhere up the chain (the creator herself included),
+        // with a cycle guard for malformed supervisor data.
+        $gcManagerUser = null;
+        $chainNode = $creatorUser;
+        $chainVisited = [];
+        while ($chainNode && !in_array($chainNode->id, $chainVisited, true)) {
+            $chainVisited[] = $chainNode->id;
+            if ($chainNode->getRoleNames()->first() === 'CreditTeamManager') {
+                $gcManagerUser = $chainNode;
+                break;
+            }
+            // Explicit find (not the lazy relation) — the chain can be walked
+            // several levels and each hop is a fresh model.
+            $chainNode = $chainNode->supervisor_id ? User::find($chainNode->supervisor_id) : null;
+        }
+
+        $supervisor = ($directSupervisor && $gcManagerUser && $directSupervisor->id === $gcManagerUser->id)
+            ? null
+            : $directSupervisor;
         $supervisorData = null;
         if ($supervisor) {
             $supervisorRole = Role::where('name', $supervisor->getRoleNames()->first())->first();
@@ -1567,6 +1650,19 @@ class ProcessManagementController extends Controller
                 'email' => $supervisor->email,
                 'phone' => $supervisor->phone_number,
                 'role' => $supervisorRole ? $supervisorRole->display_name : null,
+            ];
+        }
+
+        // Dedicated Gestor(a) de Crédito card (see chain walk above).
+        $gcManagerData = null;
+        if ($gcManagerUser) {
+            $gcRole = Role::where('name', 'CreditTeamManager')->first();
+            $gcManagerData = [
+                'id'    => $gcManagerUser->id,
+                'name'  => $gcManagerUser->name,
+                'email' => $gcManagerUser->email,
+                'phone' => $gcManagerUser->phone_number,
+                'role'  => $gcRole?->display_name ?? 'Gestor(a) de Crédito',
             ];
         }
 
@@ -1626,6 +1722,11 @@ class ProcessManagementController extends Controller
             ] : null,
             'responsible' => $responsibleData,
             'supervisor' => $supervisorData,
+            // Gestor(a) de Crédito of this process's structure (dedicated card).
+            'gcManager' => $gcManagerData,
+            // "GC: {nome}" badge — lets the Super Gestor(a) spot partner-structure
+            // processes at a glance (covers creator OR assignee membership).
+            'gcTeamName' => $this->gcTeamNameFor($proposal),
             'fundingProposal' => [
                 'id' => $proposal->proposalDetails->id ?? null,
                 'requested_capital' => $proposal->proposalDetails->requested_capital ?? null,
