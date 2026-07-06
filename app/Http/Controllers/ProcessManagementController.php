@@ -1615,9 +1615,10 @@ class ProcessManagementController extends Controller
 
         // Get supervisor info - don't anonymize.
         // The Gestor(a) de Crédito must never appear as "Superior Hierárquico":
-        // she gets her own dedicated card instead. The supervisor card shows
-        // the DIRECT superior only when they are not a GC; when the creator
-        // hangs directly under the GC there is no commercial superior → N/A.
+        // she gets her own dedicated card instead. When the creator hangs
+        // directly under the GC, the supervisor card climbs past her and shows
+        // her own superior (client decision 2026-07-06, replacing the initial
+        // N/A behaviour).
         $creatorUser = $proposal->creator;
         $directSupervisor = $creatorUser?->supervisor;
 
@@ -1637,9 +1638,17 @@ class ProcessManagementController extends Controller
             $chainNode = $chainNode->supervisor_id ? User::find($chainNode->supervisor_id) : null;
         }
 
-        $supervisor = ($directSupervisor && $gcManagerUser && $directSupervisor->id === $gcManagerUser->id)
-            ? null
-            : $directSupervisor;
+        // The Superior Hierárquico card never shows the GC (she has her own
+        // card) — when the creator hangs directly under the GC, climb PAST her
+        // and show her own superior (e.g. the CEO/Super Gestora) instead.
+        $supervisor = $directSupervisor;
+        $climbVisited = [];
+        while ($supervisor
+            && $supervisor->getRoleNames()->first() === 'CreditTeamManager'
+            && !in_array($supervisor->id, $climbVisited, true)) {
+            $climbVisited[] = $supervisor->id;
+            $supervisor = $supervisor->supervisor_id ? User::find($supervisor->supervisor_id) : null;
+        }
         $supervisorData = null;
         if ($supervisor) {
             $supervisorRole = Role::where('name', $supervisor->getRoleNames()->first())->first();
