@@ -113,6 +113,21 @@
         </tr>
     @endif
 
+    {{-- ============ BANNER MARKETING (Transferência) ============ --}}
+    @if($financingType === 'Transferência')
+        <tr>
+            <td style="padding: 22px 32px 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E2A90C; border-radius: 16px;">
+                    <tr>
+                        <td align="center" style="padding: 26px 28px;">
+                            <p style="margin: 0; color: #000000; font-size: 18px; font-weight: 900; line-height: 1.4;">Já ajudámos cerca de <span style="font-size: 22px;">50 pessoas</span> a poupar no seu financiamento com a transferência!</p>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
+
     {{-- ============ NOTA DE AJUDA ============ --}}
     <tr>
         <td align="center" style="padding: 16px 32px 0;">
@@ -151,6 +166,15 @@
                     </td>
                 </tr>
             </table>
+        </td>
+    </tr>
+
+    {{-- ============ PRAZO 30 DIAS ============ --}}
+    <tr>
+        <td align="center" style="padding: 20px 32px 0;">
+            <p style="margin: 0; color: #000000; font-size: 13px; line-height: 1.6;">
+                Tens <strong>30 dias</strong> para enviar e submeter os documentos. Após esse período, o processo é <strong>cancelado automaticamente</strong>.
+            </p>
         </td>
     </tr>
 

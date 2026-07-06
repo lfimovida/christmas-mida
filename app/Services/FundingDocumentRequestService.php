@@ -329,6 +329,10 @@ class FundingDocumentRequestService
 
         DB::transaction(function () use ($proposal, $rejecter, $note) {
             $proposal->docs_submitted_at = null; // reopens upload page for the client
+            // "Devolver ao cliente" restarts the 30-day docs window: the
+            // client gets a fresh full deadline (and fresh reminder schedule —
+            // the reminder dedupe keys are anchored on this timestamp's date).
+            $proposal->docs_request_sent_at = now();
             $proposal->docs_last_rejection_at = now();
             $proposal->docs_last_rejection_note = $note;
             $proposal->docs_last_rejection_by_user_id = $rejecter->id;

@@ -84,5 +84,30 @@ abstract class BaseNotification extends Notification implements ShouldQueue
      * Get the notification type key
      */
     abstract protected function getTypeKey(): string;
+
+    /**
+     * Public accessors used by the NotificationSent listener that writes the
+     * per-proposal email ledger (proposal_email_logs). They just expose the
+     * protected template methods/state — no behaviour change.
+     */
+    public function logTypeKey(): string
+    {
+        return $this->getTypeKey();
+    }
+
+    public function logSubject(): string
+    {
+        return $this->getSubject();
+    }
+
+    public function logRelatedModel(): ?Model
+    {
+        return $this->relatedModel;
+    }
+
+    public function logData(): array
+    {
+        return $this->data;
+    }
 }
 

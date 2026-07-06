@@ -321,6 +321,10 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateAccountHolder'])
             ->name('process.update-holder');
 
+        // DEV-ONLY reminder-day simulator (404s in production; see controller)
+        Route::post('/{proposalId}/dev/simulate-reminder-day', [\App\Http\Controllers\DevReminderDebugController::class, 'simulateReminderDay'])
+            ->name('process.dev.simulate-reminder-day');
+
         // Per-holder RGPD resend (button on the detail page)
         Route::post('/{proposalId}/holder/{holderId}/rgpd/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendRgpdForHolder'])
             ->name('process.holder.rgpd-resend');
@@ -703,6 +707,62 @@ if (app()->environment('local')) {
                 'client_name'     => 'Maria Silva',
                 'old_stage'       => 'Documentos em validação',
                 'new_stage'       => 'Documentos Aprovados',
+            ],
+            // --- Lembretes automáticos (LF-143/144). Estado via ?day=N e ?final=1 ---
+            'rgpd-consent-reminder' => (function () {
+                $day   = (int) request('day', request('final') ? 7 : 4);
+                $final = (bool) request('final') || $day >= 7;
+                return [
+                    'client_name'       => 'Maria Silva',
+                    'financing_type'    => request('type', 'Análise de Crédito'),
+                    'signing_url'       => url('/public/rgpd/preview-token-1234'),
+                    'rgpd_withdraw_url'  => url('/public/rgpd/preview-token-1234'),
+                    'proposal_id'       => 9999,
+                    'reminder_day'      => $day,
+                    'reminder_window'   => 'rgpd',
+                    'days_left'         => max(0, 7 - $day),
+                    'is_final_day'      => $final,
+                    'deadline_date'     => now()->addDays(max(0, 7 - $day))->format('d-m-Y'),
+                    'consent_id'        => 1,
+                ];
+            })(),
+            'funding-documents-reminder' => (function () {
+                $day = (int) request('day', 5);
+                return [
+                    'client_name'       => 'Maria Silva',
+                    'financing_type'    => request('type', 'Crédito Pessoal'),
+                    'upload_url'         => url('/public/docs/preview-token-1234'),
+                    'rgpd_withdraw_url'  => url('/public/rgpd/preview-token-1234'),
+                    'proposal_id'       => 9999,
+                    'reminder_day'      => $day,
+                    'reminder_window'   => 'docs',
+                    'days_left'         => max(0, 30 - $day),
+                    'is_final_day'      => $day >= 30,
+                    'deadline_date'     => now()->addDays(max(0, 30 - $day))->format('d-m-Y'),
+                    'documents_filled'  => request('filled'),
+                    'documents_total'   => request('total'),
+                ];
+            })(),
+            'funding-documents-expired' => [
+                'client_name'       => 'Maria Silva',
+                'proposal_id'       => 9999,
+                'proposal_number'   => 'GC-2026-0042',
+                'financing_type'    => 'Crédito Pessoal',
+                'status_label'      => request('status', 'Cancelado'),
+                'reason'            => request('reason_text'),
+                'window_days'       => 30,
+                'requested_at'      => now()->subDays(31)->format('d-m-Y'),
+                'rgpd_withdraw_url' => url('/public/rgpd/preview-token-1234'),
+            ],
+            'funding-documents-expired-consultant' => [
+                'client_name'         => 'Maria Silva',
+                'client_email'        => 'maria@example.com',
+                'proposal_id'         => 9999,
+                'proposal_number'     => 'GC-2026-0042',
+                'financing_type'      => 'Crédito Pessoal',
+                'window_days'         => 30,
+                'requested_at'        => now()->subDays(31)->format('d-m-Y'),
+                'proposal_detail_url' => url('/processos/detalhe/9999'),
             ],
         ];
 

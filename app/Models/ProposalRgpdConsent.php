@@ -89,12 +89,17 @@ class ProposalRgpdConsent extends Model
 
     public function scopeExpiredUnsigned($query, int $days = 7)
     {
+        // Calendar-day arithmetic (send DATE → today), matching the reminder
+        // command: the client keeps the whole of day 7 (which gets the
+        // "expira hoje" final reminder) and expiry only fires from day 8 on.
+        // Timestamp comparison would let a morning send expire on the same
+        // 07:00 run that delivers the last-day alert.
         return $query
             ->whereNull('signed_at')
             ->whereNull('rejected_at')
             ->whereNull('superseded_at')
             ->whereNotNull('sent_at')
-            ->where('sent_at', '<', now()->subDays($days));
+            ->whereDate('sent_at', '<=', today()->subDays($days + 1));
     }
 
     public function isPending(): bool
