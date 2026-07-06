@@ -1940,7 +1940,7 @@ class ProcessManagementController extends Controller
                     'last_rejection_at_formatted' => $proposal->docs_last_rejection_at?->format('d-m-Y H:i'),
                     'last_rejection_note'         => $proposal->docs_last_rejection_note,
                     'last_rejection_by_name'      => $rejectedByUser?->name,
-                    'can_validate'                => $this->canManageDocsValidation(),
+                    'can_validate'                => $this->canManageDocsValidation($proposal),
                 ];
             })(),
             // Legacy processes (no RGPD consent records) aren't driven by the
