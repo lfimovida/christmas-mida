@@ -117,7 +117,11 @@ class RvsSyncController extends Controller
             ], 422);
         }
 
-        $atRiskNotified = $this->notifyAtRisk($result['newly_at_risk_policy_ids']);
+        // [GOD MODE] Notificações de "Apólice em Risco" (policy_payment_at_risk)
+        // desativadas enquanto a feature "Apólices em Risco" está em god mode.
+        // Descomentar a linha abaixo (e remover o = 0) para reativar o envio.
+        // $atRiskNotified = $this->notifyAtRisk($result['newly_at_risk_policy_ids']);
+        $atRiskNotified = 0;
 
         $sync = RvsSync::create([
             'user_id' => Auth::id(),

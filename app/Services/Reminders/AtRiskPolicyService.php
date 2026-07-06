@@ -22,10 +22,10 @@ class AtRiskPolicyService
     public const RISK_PAYMENT_STATUSES = ['overdue', 'in_collection', 'pending_cancellation'];
 
     /**
-     * @param int|null $ownerUserId  Restrict to one consultant's book (null = all).
-     * @param bool     $includeCancelled  Also include already-cancelled policies.
+     * @param int[]|null $ownerUserIds  Restrict to these owners' books (null = all).
+     * @param bool       $includeCancelled  Also include already-cancelled policies.
      */
-    public function list(?int $ownerUserId = null, bool $includeCancelled = false): Collection
+    public function list(?array $ownerUserIds = null, bool $includeCancelled = false): Collection
     {
         $statuses = self::AT_RISK_STATUSES;
         if ($includeCancelled) {
@@ -39,7 +39,7 @@ class AtRiskPolicyService
                     ->orderByDesc('days_overdue'),
             ])
             ->whereIn('current_payment_status', $statuses)
-            ->when($ownerUserId, fn ($q) => $q->where('user_id', $ownerUserId))
+            ->when($ownerUserIds !== null, fn ($q) => $q->whereIn('user_id', $ownerUserIds))
             ->get();
 
         // Fallback for the client name: holder_name is only populated once an RVS
@@ -120,9 +120,9 @@ class AtRiskPolicyService
     }
 
     /** Counts for badges/summary. */
-    public function counts(?int $ownerUserId = null): array
+    public function counts(?array $ownerUserIds = null): array
     {
-        $base = Policy::query()->when($ownerUserId, fn ($q) => $q->where('user_id', $ownerUserId));
+        $base = Policy::query()->when($ownerUserIds !== null, fn ($q) => $q->whereIn('user_id', $ownerUserIds));
 
         return [
             'some_overdue'  => (clone $base)->where('current_payment_status', 'some_overdue')->count(),

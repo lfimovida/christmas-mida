@@ -24,7 +24,7 @@ const fmtDate = (d) => {
     }
 };
 
-export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = false }) {
+export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = false, showOwner = false }) {
     const [query, setQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState("");
 
@@ -59,7 +59,7 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                     <FaExclamationTriangle className="text-amber-500" size={26} />
                     <p className="text-xs text-gray-500">
                         Apólices com pagamentos pendentes/em cobrança, atualizadas via Sincronização RVS.
-                        {canSeeAll ? " A ver toda a empresa." : " A ver a sua carteira."}
+                        {canSeeAll ? " A ver toda a empresa." : showOwner ? " A ver a sua equipa." : " A ver a sua carteira."}
                     </p>
                 </div>
 
@@ -115,8 +115,8 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                                     <th className="p-2 border text-right">Dias em atraso</th>
                                     <th className="p-2 border">Vencimento</th>
                                     <th className="p-2 border">Posição SDD</th>
-                                    {canSeeAll && <th className="p-2 border">Consultor</th>}
-                                    {canSeeAll && <th className="p-2 border">Contacto</th>}
+                                    {showOwner && <th className="p-2 border">Consultor</th>}
+                                    {showOwner && <th className="p-2 border">Contacto</th>}
                                 </tr>
                             </thead>
                             <tbody>
@@ -131,7 +131,13 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                                                 {p.policy_number}
                                             </Link>
                                         </td>
-                                        <td className="p-2 border">{p.holder_name || "—"}</td>
+                                        <td className="p-2 border">
+                                            {p.holder_name
+                                                ? p.holder_name
+                                                : p.nif
+                                                    ? <span className="text-gray-400 italic">Cliente (NIF {p.nif})</span>
+                                                    : "—"}
+                                        </td>
                                         <td className="p-2 border font-mono">{p.nif || "—"}</td>
                                         <td className="p-2 border">{p.insurance_type || "—"}</td>
                                         <td className="p-2 border">
@@ -142,8 +148,8 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                                         <td className="p-2 border text-right">{p.days_overdue > 0 ? p.days_overdue : "—"}</td>
                                         <td className="p-2 border">{fmtDate(p.due_date)}</td>
                                         <td className="p-2 border">{p.posicao_sdd || "—"}</td>
-                                        {canSeeAll && <td className="p-2 border">{p.owner_name || "—"}</td>}
-                                        {canSeeAll && <td className="p-2 border font-mono">{p.owner_phone || "—"}</td>}
+                                        {showOwner && <td className="p-2 border">{p.owner_name || "—"}</td>}
+                                        {showOwner && <td className="p-2 border font-mono">{p.owner_phone || "—"}</td>}
                                     </tr>
                                 ))}
                             </tbody>

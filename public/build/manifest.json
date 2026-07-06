@@ -565,9 +565,9 @@
       "_ResponsibilityCard-D_gyXwIG.js"
     ]
   },
-  "_RichTextEditor-!~{04h}~.js": {
+  "_RichTextEditor-!~{04i}~.js": {
     "file": "assets/RichTextEditor-DZrYvFpI.css",
-    "src": "_RichTextEditor-!~{04h}~.js"
+    "src": "_RichTextEditor-!~{04i}~.js"
   },
   "_RichTextEditor-2NA79nNF.js": {
     "file": "assets/RichTextEditor-2NA79nNF.js",
@@ -1001,7 +1001,8 @@
     "file": "assets/index-ToXLB--C.js",
     "name": "index",
     "imports": [
-      "resources/js/app.jsx"
+      "resources/js/app.jsx",
+      "_index-B2ZYpe3i.js"
     ]
   },
   "_index-jaM6kI_I.js": {

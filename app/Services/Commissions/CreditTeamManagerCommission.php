@@ -12,12 +12,10 @@ use Illuminate\Support\Facades\Log;
  *
  * Her monthly pay has TWO independent parts:
  *
- *   1. PERSONAL PRODUCTION — paid exactly like any other producer. Her own
- *      policies + fundings are run through the standard Consultant calculator
- *      (the same first-year insurance + funding/royal rates, configurable in the
- *      commission settings), so she earns the full producer commission on what
- *      she personally sells/originates. If she is flagged credit-only
- *      (can_access_insurance = false) only her funding production counts.
+ *   1. PERSONAL PRODUCTION — CREDIT ONLY. Only her own funding (escriturado)
+ *      production counts, at the standard producer funding/royal rates. She
+ *      NEVER earns insurance commission, even if she can access the insurance
+ *      modules (can_access_insurance) — a Gestora de Crédito is paid on credit.
  *
  *   2. TEAM OVERRIDE — a flat management override (default 0.225%, configurable
  *      under the "credit_team_override" category) on the TOTAL ESCRITURADO of her
@@ -32,8 +30,8 @@ use Illuminate\Support\Facades\Log;
  *      management are distinct layers, so this is not double counting. Team
  *      members keep their normal rates; they are untouched here.
  *
- * The two parts are simply summed. The override is not subject to the retention
- * fund (that applies only to her personal production, handled in part 1).
+ * The two parts are simply summed. The retention fund applies to the WHOLE
+ * commission (personal production + team override), computed in one capped call.
  */
 class CreditTeamManagerCommission extends BaseCommissionCalculator
 {
@@ -107,42 +105,34 @@ class CreditTeamManagerCommission extends BaseCommissionCalculator
         // -------------------------------------------------------------------
         $personalSummary = (new ConsultantCommission($this->user, $this->month, $this->year))->calculate();
 
-        if ($this->user->can_access_insurance) {
-            $personalGross = round($personalSummary->gross_commission, 2);
-            $personalNet = round($personalSummary->net_amount, 2);
-            $personalRetention = round($personalSummary->retention_fund, 2);
-        } else {
-            // Credit-only Gestora: only her personal funding (credit) production
-            // counts; her insurance side is walled off.
-            $personalGross = round($personalSummary->getPersonalFunding()->commission_receivable, 2);
-            $personalRetention = BaseCommissionCalculator::computeRetentionFund(
-                $personalGross, $this->user->id, $this->month, $this->year, $this->date
-            );
-            $personalNet = round($personalGross - $personalRetention, 2);
-        }
-
-        Log::info("CreditTeamManager {$this->user->name}: personal production gross {$personalGross}€ "
-            . "(net {$personalNet}€, retention {$personalRetention}€)");
+        // Credit only: her personal commission is just her own funding
+        // (escriturado) production — insurance never counts, regardless of the
+        // can_access_insurance flag. A Gestora de Crédito is paid on credit.
+        $personalGross = round($personalSummary->getPersonalFunding()->commission_receivable, 2);
 
         // -------------------------------------------------------------------
         // Total = personal production (full producer rate) + team override.
-        // The override itself is not subject to the retention fund (it is a
-        // management override, not a per-policy commission); the retention fund
-        // applies only to her personal production, handled above.
+        // The retention fund applies to the WHOLE commission — personal AND the
+        // team override — computed in a SINGLE capped call so the accumulated
+        // retention cap is respected (two separate calls would each see the same
+        // prior balance and over-withhold).
         // -------------------------------------------------------------------
-        $this->commissionsSummary->total_api = round($base, 2); // expose escriturado base for verification
-        $this->commissionsSummary->gross_commission = round($override + $personalGross, 2);
-        $this->commissionsSummary->retention_fund = $personalRetention;
-        $this->commissionsSummary->net_amount = round($override + $personalNet, 2);
+        $totalGross = round($override + $personalGross, 2);
+        $totalRetention = BaseCommissionCalculator::computeRetentionFund(
+            $totalGross, $this->user->id, $this->month, $this->year, $this->date
+        );
+        $totalNet = round($totalGross - $totalRetention, 2);
 
-        // Carry over the personal production detail sub-objects so the receipt
-        // shows itemized policies/fundings. Guard credit-only case: insurance
-        // sub-objects stay empty, only funding detail is carried.
-        if ($this->user->can_access_insurance) {
-            $this->commissionsSummary->setPersonal($personalSummary->getPersonal());
-            $this->commissionsSummary->setPersonalWallet($personalSummary->getPersonalWallet());
-            $this->commissionsSummary->setTeamWallet($personalSummary->getTeamWallet());
-        }
+        Log::info("CreditTeamManager {$this->user->name}: gross {$totalGross}€ "
+            . "(personal {$personalGross}€ + override {$override}€), retention {$totalRetention}€, net {$totalNet}€");
+
+        $this->commissionsSummary->total_api = round($base, 2); // expose escriturado base for verification
+        $this->commissionsSummary->gross_commission = $totalGross;
+        $this->commissionsSummary->retention_fund = $totalRetention;
+        $this->commissionsSummary->net_amount = $totalNet;
+
+        // Credit-only receipt detail: carry the funding items only. The
+        // insurance / wallet sub-objects are never part of her commission.
         $this->commissionsSummary->setPersonalFunding($personalSummary->getPersonalFunding());
 
         return $this->commissionsSummary;
