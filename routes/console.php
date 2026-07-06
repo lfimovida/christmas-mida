@@ -14,6 +14,25 @@ Schedule::command('rgpd:check-expired')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Docs-window expiry: cancels processes whose documents were not submitted
+// within 30 days of the request (day 30 gets the final reminder below; expiry
+// fires from day 31 on). Runs before the reminders, like rgpd:check-expired.
+Schedule::command('docs:check-expired')
+    ->dailyAt('07:05')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// Credit-process client reminders (RGPD consent day 2/4/6/7; documents upload
+// day 5/10/15/20/25 + daily on 26-30). Idempotent via proposal_email_logs
+// dedupe keys. Runs after rgpd:check-expired so a consent expired today (day
+// 8+) is already terminal before reminders are evaluated.
+Schedule::command('reminders:credit-process')
+    ->dailyAt('07:10')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // Client birthday reminders. Runs daily; the command itself applies the
 // weekend/holiday "previous business day" shift and the lead + day-of offsets,
 // and is idempotent via the reminder_logs ledger.

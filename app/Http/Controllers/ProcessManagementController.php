@@ -1878,6 +1878,30 @@ class ProcessManagementController extends Controller
                     'size' => $doc->size,
                 ];
             })->toArray(),
+            // Registry of every email sent for this process (written by the
+            // NotificationSent listener). Type keys are resolved to their
+            // human names via the email_notification_types table.
+            'emailLogs' => (function () use ($proposal) {
+                $logs = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+                    ->orderByDesc('sent_at')
+                    ->limit(200)
+                    ->get();
+                $typeNames = \App\Models\EmailNotificationType::whereIn('key', $logs->pluck('email_type_key')->unique())
+                    ->pluck('name', 'key');
+                return $logs->map(fn ($log) => [
+                    'id'                => $log->id,
+                    'type_key'          => $log->email_type_key,
+                    'type_name'         => $typeNames[$log->email_type_key] ?? $log->email_type_key,
+                    'recipient_email'   => $log->recipient_email,
+                    'recipient_name'    => $log->recipient_name,
+                    'subject'           => $log->subject,
+                    'reminder_day'      => $log->context['reminder_day'] ?? null,
+                    'reminder_window'   => $log->context['reminder_window'] ?? null,
+                    'days_left'         => $log->context['days_left'] ?? null,
+                    'is_final_day'      => (bool) ($log->context['is_final_day'] ?? false),
+                    'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
+                ])->values()->all();
+            })(),
             'simulationMaps' => \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
                 ->get()
                 ->map(function ($map) {
@@ -1939,6 +1963,12 @@ class ProcessManagementController extends Controller
             'docsTotalCount' => $docsSlotSummary['total'],
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'assignableUsers' => $assignableUsers,
+            // DEV-only reminder-day simulator card. The backend route is
+            // independently gated (404 in production) — this flag only
+            // controls frontend visibility.
+            'devDebug' => [
+                'remindersEnabled' => !app()->environment('production'),
+            ],
         ]);
     }
 

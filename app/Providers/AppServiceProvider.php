@@ -72,6 +72,13 @@ class AppServiceProvider extends ServiceProvider
             Request::HEADER_X_FORWARDED_AWS_ELB
         );
 
+        // Ledger every mail notification tied to a Proposal into
+        // proposal_email_logs (rendered on the credit process detail page).
+        Event::listen(
+            \Illuminate\Notifications\Events\NotificationSent::class,
+            \App\Listeners\LogProposalEmail::class
+        );
+
         // Redirect every outgoing email to a single inbox (test/staging only).
         // Set MAIL_OVERRIDE_RECIPIENT in .env to enable. Optional MAIL_OVERRIDE_SUBJECT_PREFIX
         // tags the subject so test mail is easy to spot.

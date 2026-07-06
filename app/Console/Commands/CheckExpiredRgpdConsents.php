@@ -13,7 +13,9 @@ use Illuminate\Support\Facades\Log;
 
 class CheckExpiredRgpdConsents extends Command
 {
-    protected $signature = 'rgpd:check-expired {--days=7 : Number of days after which an unsigned consent expires}';
+    protected $signature = 'rgpd:check-expired
+        {--days=7 : Number of days after which an unsigned consent expires}
+        {--proposal= : Limit to a single proposal id (used by the dev reminder simulator)}';
 
     protected $description = 'Mark unsigned RGPD consent requests as rejected after the configured number of days, notify the client and the consultant.';
 
@@ -27,7 +29,12 @@ class CheckExpiredRgpdConsents extends Command
             return self::FAILURE;
         }
 
-        $expired = ProposalRgpdConsent::expiredUnsigned($days)->with('proposal')->get();
+        $proposalId = $this->option('proposal') ? (int) $this->option('proposal') : null;
+
+        $expired = ProposalRgpdConsent::expiredUnsigned($days)
+            ->when($proposalId, fn ($q) => $q->where('proposal_id', $proposalId))
+            ->with('proposal')
+            ->get();
 
         if ($expired->isEmpty()) {
             $this->info('No expired RGPD consents.');
