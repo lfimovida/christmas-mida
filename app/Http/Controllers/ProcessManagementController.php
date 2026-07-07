@@ -714,6 +714,12 @@ class ProcessManagementController extends Controller
     /** Name of the GC whose structure this proposal belongs to, or null. */
     private function gcTeamNameFor($proposal): ?string
     {
+        // A badge "Estrutura GC" só é mostrada à Super Gestora de Crédito
+        // (CreditManager) — mais nenhum papel a vê (nem o CEO).
+        if (Auth::user()?->getRoleNames()->first() !== 'CreditManager') {
+            return null;
+        }
+
         $map = $this->gcTeamMap();
         return $map[$proposal->creator_id]
             ?? ($proposal->assigned_id ? ($map[$proposal->assigned_id] ?? null) : null);
