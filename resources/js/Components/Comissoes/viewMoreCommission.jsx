@@ -47,6 +47,11 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
     retry: 1,
   });
 
+  // Gestor(a) de Crédito: recibo só de financiamentos — esconder tudo o que é
+  // seguros (Total API, Valor em Carteira, Apólices). O role é o do dono do
+  // recibo, para que CEO/Direção Financeira também o vejam credit-only.
+  const isCreditManager = commissionSummary?.user?.role === 'CreditTeamManager';
+
   const translateStatus = (status) => {
     switch (status) {
       case 'pending-receipt': return 'Pendente de Recibo';
@@ -216,27 +221,31 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   </div>
                 </div>
 
-                <div className="px-4 flex items-center gap-2 mt-4">
-                  <div className="p-3 bg-sky-100 rounded-lg">
-                    <Calendar className="text-primary" />
+                {!isCreditManager && (
+                  <div className="px-4 flex items-center gap-2 mt-4">
+                    <div className="p-3 bg-sky-100 rounded-lg">
+                      <Calendar className="text-primary" />
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="font-medium text-primary">Total API</span>
+                      <span className="text-sm">{formatarCurrency(commissionSummary?.total_api || 0)}</span>
+                    </div>
                   </div>
-                  <div className="flex flex-col">
-                    <span className="font-medium text-primary">Total API</span>
-                    <span className="text-sm">{formatarCurrency(commissionSummary?.total_api || 0)}</span>
-                  </div>
-                </div>
+                )}
 
-                <div className="px-4 flex items-center gap-2 mt-4">
-                  <div className="p-3 bg-green-100 rounded-lg">
-                    <Wallet className="text-green-600" />
+                {!isCreditManager && (
+                  <div className="px-4 flex items-center gap-2 mt-4">
+                    <div className="p-3 bg-green-100 rounded-lg">
+                      <Wallet className="text-green-600" />
+                    </div>
+                    <div className="flex flex-col">
+                      <span className="font-medium text-primary">Valor em Carteira</span>
+                      <span className="text-sm font-bold text-green-600">
+                        {formatarCurrency(commissionSummary?.user?.wallet_value || 0)}
+                      </span>
+                    </div>
                   </div>
-                  <div className="flex flex-col">
-                    <span className="font-medium text-primary">Valor em Carteira</span>
-                    <span className="text-sm font-bold text-green-600">
-                      {formatarCurrency(commissionSummary?.user?.wallet_value || 0)}
-                    </span>
-                  </div>
-                </div>
+                )}
 
                 {commissionSummary?.cancellation_debt_created > 0 && (
                   <div className="px-4 mt-4">
@@ -340,6 +349,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                   </div>
                 )}
 
+                {!isCreditManager && (
+                <>
                 <div className="w-full bg-slate-100 h-[1px] mt-6"></div>
                 <div className="mt-2">
                   <span className="uppercase text-xs text-primary px-4 font-bold">Apólices:</span>
@@ -419,6 +430,8 @@ export function ViewMoreCommission({ children, commissionId, month, year }) {
                     }
                   </ScrollArea>
                 </div>
+                </>
+                )}
 
                 {/* Override de Equipa — apenas para Gestora de Crédito */}
                 {commissionSummary?.team_overrides && commissionSummary.team_overrides.length > 0 && (

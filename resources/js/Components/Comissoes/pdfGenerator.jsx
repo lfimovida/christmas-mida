@@ -363,6 +363,9 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   // Get user role label
   const userRole = groupData?.user?.role;
   const roleLabel = ROLE_LABELS[userRole] || userRole || 'Consultor(a)';
+  // Gestor(a) de Crédito: recibo só de financiamentos — esconder tudo de seguros
+  // (API pessoais/equipa, Valor em Carteira, Produção Pessoal, Carteira de Clientes).
+  const isCreditManager = userRole === 'CreditTeamManager';
 
   // Formatar data do documento — uses commission period, not generation date
   const formatarData = () => {
@@ -468,6 +471,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 <Text style={styles.financialValue}>{formatarCurrency(retentionFund).replace(' €', '€')}</Text>
               </View>
 
+              {!isCreditManager && (
+                <>
               <View style={styles.infoSection}>
                 <Text style={styles.financialTitle}>API Pessoais:</Text>
                 <Text style={styles.financialValue}>{formatarCurrency(insuranceTotals?.P?.active_api || personalTotalApi).replace(' €', '€')}</Text>
@@ -486,10 +491,14 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                   {formatarCurrency(groupData?.user?.wallet_value || 0).replace(' €', '€')}
                 </Text>
               </View>
+                </>
+              )}
             </View>
           </View>
         </View>
 
+        {!isCreditManager && (
+        <>
         {/* Tabela de comissões - PRODUCAO PESSOAL */}
         <View style={{ padding: '0 40px' }}>
           <Text style={styles.sectionTitle}>PRODUCAO PESSOAL</Text>
@@ -673,11 +682,15 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </View>
           </View>
         )}
+        </>
+        )}
 
         {/* Cancelled personal policies are now shown in the PRODUCAO PESSOAL section above */}
 
         {/* Segunda página */}
         <View style={{ marginTop: 50, padding: '0 40px' }}>
+          {!isCreditManager && (
+          <>
           <Text style={styles.carteiraTitulo}>CARTEIRA DE CLIENTES</Text>
 
           <View style={styles.tableHeader}>
@@ -792,6 +805,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, styles.tableCol8]}>{formatarCurrency(walletTotalCommission)}</Text>
             </View>
           )}
+          </>
+          )}
 
           {/* FINANCIAMENTOS PESSOAIS */}
           {personalFundings.length > 0 && (
@@ -903,6 +918,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
               <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right', fontSize: 9, color: '#999' }]}>Comissão</Text>
             </View>
 
+            {!isCreditManager && (
+            <>
             {/* Subtotal Produção Pessoal */}
             <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
               <Text style={[styles.tableRowText, { width: '40%' }]}>Produção Pessoal</Text>
@@ -961,6 +978,8 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(walletTotalApi)}</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(walletTotalCommission)}</Text>
               </View>
+            )}
+            </>
             )}
 
             {/* Subtotal Financiamentos */}
