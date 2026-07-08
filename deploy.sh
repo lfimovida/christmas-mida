@@ -16,6 +16,11 @@ git pull origin main
 echo "🗄️  Running migrations..."
 php artisan migrate --force
 
+# Seed roles first — new roles (e.g. CreditTeamManager) must exist before any
+# code path queries them. RolesSeeder uses findOrCreate, safe on every deploy.
+echo "🌱 Seeding roles..."
+php artisan db:seed --class=RolesSeeder --force
+
 # Seed commission settings and role history (idempotent)
 echo "🌱 Seeding commission settings..."
 php artisan seed:commission-settings

@@ -702,7 +702,15 @@ class ProcessManagementController extends Controller
             return $this->gcTeamMapCache;
         }
         $map = [];
-        foreach (User::role('CreditTeamManager')->get() as $gc) {
+        // A missing role (e.g. seeder not yet run on a fresh deploy) must not
+        // take down the whole processos module — degrade to "no GC structures".
+        try {
+            $gcs = User::role('CreditTeamManager')->get();
+        } catch (\Spatie\Permission\Exceptions\RoleDoesNotExist $e) {
+            Log::warning('CreditTeamManager role missing — run RolesSeeder; GC badges/access disabled until then.');
+            return $this->gcTeamMapCache = [];
+        }
+        foreach ($gcs as $gc) {
             $map[$gc->id] = $gc->name;
             foreach ($gc->getTeamMembers()->pluck('id') as $memberId) {
                 $map[$memberId] = $gc->name;
