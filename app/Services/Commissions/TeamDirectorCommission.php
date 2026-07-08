@@ -626,7 +626,7 @@ class TeamDirectorCommission implements CommissionInterface
         $totalAPICancelled = 0;
         $totalCancelledCharged = 0;
         $totalBonusRefund = 0;
-        $allowedRappelSlugs = CommissionSetting::getRappelInsuranceSlugs('TeamDirector');
+        $rappelCancelledPolicies = [];
 
         foreach ($policies as $policy) {
             $cancelDate = $policy->cancel_date ? Carbon::parse($policy->cancel_date) : $this->date;
@@ -639,7 +639,11 @@ class TeamDirectorCommission implements CommissionInterface
             // floor() so a partial month does not count as fully paid (Carbon 3
             // diffInMonths returns a float) — matches the Consultant path and
             // reflects only the whole months whose receipts were actually paid.
-            $monthsCompleted = min(12, max(1, (int) floor($startDate->diffInMonths($cancelDate))));
+            // Prefer the real number of paid months (RVS receipts); the old
+            // date arithmetic remains only as a fallback for legacy policies
+            // without imported receipt data.
+            $monthsCompleted = BaseCommissionCalculator::monthsPaidFromReceipts($policy)
+                ?? min(12, max(1, (int) floor($startDate->diffInMonths($cancelDate))));
             $monthsRemaining = 12 - $monthsCompleted;
 
             // Use the team rate in force WHEN THE POLICY WAS SOLD so the refund matches
@@ -653,29 +657,10 @@ class TeamDirectorCommission implements CommissionInterface
             $totalCancelledCharged += $policy->getTotalChargedAmountAt($cancelDate);
             $proportionalFactor = $monthsRemaining / 12;
 
-            // Calculate rappel refund proportionally
-            if ($policy->insuranceType) {
-                $insuranceSlug = $policy->insuranceType->slug;
-                $eligibleForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
-
-                if ($eligibleForRappel && $policy->start_date) {
-                    $originalMonth = $startDate->month;
-                    $originalYear = $startDate->year;
-
-                    $originalTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, null, true);
-                    $newTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, $policy, false);
-
-                    $originalRappel = $this->calculateRappel($originalTotalAPIForRappel);
-                    $newRappel = $this->calculateRappel($newTotalAPIForRappel);
-
-                    $rappelRefund = round(($originalRappel - $newRappel) * $proportionalFactor, 2);
-
-                    if ($rappelRefund > 0) {
-                        $totalBonusRefund += $rappelRefund;
-                        Log::info("Team Policy {$policy->number} -> Rappel refund: €{$rappelRefund} (proportional {$proportionalFactor})");
-                    }
-                }
-            }
+            // Rappel clawback is computed AFTER the loop for all cancelled
+            // policies at once (per emission month, award basis) — see
+            // rappelRefundForCancelledPolicies().
+            $rappelCancelledPolicies[] = $policy;
 
             Log::info("Team Policy {$policy->number} -> Months completed: {$monthsCompleted}, Clawback: €{$commissionToReturn}");
 
@@ -700,6 +685,7 @@ class TeamDirectorCommission implements CommissionInterface
         $teamMonth->cancelled_api = $totalAPICancelled;
         $teamMonth->cancelled_charged = $totalCancelledCharged;
         $teamMonth->commission_refund = $totalCommissionToReturn;
+        $totalBonusRefund += BaseCommissionCalculator::rappelRefundForCancelledPolicies($this->teamDirector, $rappelCancelledPolicies, 'TeamDirector');
         $teamMonth->bonus_refund = $totalBonusRefund;
 
         if ($totalBonusRefund > 0) {

@@ -642,6 +642,7 @@ class ConsultantCommission implements CommissionInterface
         $totalAPICancelled = 0;
         $totalCancelledCharged = 0;
         $totalBonusRefund = 0;
+        $rappelCancelledPolicies = [];
 
         $personalMonth = $this->commissionsSummary->getPersonal();
 
@@ -691,7 +692,11 @@ class ConsultantCommission implements CommissionInterface
             $policyAPI = $policy->totalApiAt($this->date);
             $apiAt = $policy->apiAt($this->date);
             $annualCommission = $policy->getTotalCommissionAt($this->date, $commissionRates['base'], $commissionRates['complementary']);
-            $monthsCompleted = min(12, max(1, (int) floor($startDate->diffInMonths($cancelDate))));
+            // Prefer the real number of paid months (RVS receipts); the old
+            // date arithmetic remains only as a fallback for legacy policies
+            // without imported receipt data.
+            $monthsCompleted = BaseCommissionCalculator::monthsPaidFromReceipts($policy)
+                ?? min(12, max(1, (int) floor($startDate->diffInMonths($cancelDate))));
             $monthsRemaining = 12 - $monthsCompleted;
             $proportionalFactor = $monthsRemaining / 12;
 
@@ -701,27 +706,10 @@ class ConsultantCommission implements CommissionInterface
             $totalAPICancelled += $policyAPI;
             $totalCancelledCharged += $payments->sum('premium_commercial');
 
-            // Calculate rappel refund proportionally
-            $insuranceSlug = $policy->insuranceType->slug;
-            $eligibleForRappel = in_array($insuranceSlug, $allowedRappelSlugs);
-
-            if ($eligibleForRappel && $policy->start_date) {
-                $originalMonth = $startDate->month;
-                $originalYear = $startDate->year;
-
-                $originalTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, null, true);
-                $newTotalAPIForRappel = $this->calculateTotalAPIForRappelInMonth($originalMonth, $originalYear, $policy, false);
-
-                $originalRappel = $this->calculateRappel($originalTotalAPIForRappel);
-                $newRappel = $this->calculateRappel($newTotalAPIForRappel);
-
-                $rappelRefund = round(($originalRappel - $newRappel) * $proportionalFactor, 2);
-
-                if ($rappelRefund > 0) {
-                    $totalBonusRefund += $rappelRefund;
-                    Log::info("Policy {$policy->number} -> Rappel refund: €{$rappelRefund} (proportional {$proportionalFactor})");
-                }
-            }
+            // Rappel clawback is computed AFTER the loop for all cancelled
+            // policies at once (per emission month, award basis) — see
+            // rappelRefundForCancelledPolicies().
+            $rappelCancelledPolicies[] = $policy;
 
             Log::info("Policy {$policy->number} -> Annual comm: €{$annualCommission}, Months completed: {$monthsCompleted}, Remaining: {$monthsRemaining}, Clawback: €{$policyCommissionToReturn}");
 
@@ -741,6 +729,8 @@ class ConsultantCommission implements CommissionInterface
             ];
             $personalMonth->addCancelledPolicy($policySummary);
         }
+
+        $totalBonusRefund += BaseCommissionCalculator::rappelRefundForCancelledPolicies($this->consultant, $rappelCancelledPolicies, 'Consultant');
 
         $personalMonth->cancelled_api = $totalAPICancelled;
         $personalMonth->cancelled_charged = $totalCancelledCharged;

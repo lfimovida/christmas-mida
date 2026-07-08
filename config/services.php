@@ -47,6 +47,10 @@ return [
     'mida' => [
         'enabled' => env('MIDA_ENABLED', false),
         'provider' => env('MIDA_PROVIDER', 'azure'),
+        // When on, Mida knows her own origin story (created by Francisco with
+        // his daughter Luana's help) and tells it when asked where she came
+        // from. Flag-gated so it can be turned on/off per environment.
+        'origin_story' => env('MIDA_ORIGIN_STORY', false),
 
         'azure' => [
             'endpoint' => env('MIDA_AZURE_ENDPOINT'),

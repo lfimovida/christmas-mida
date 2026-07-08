@@ -99,6 +99,147 @@ abstract class BaseCommissionCalculator implements CommissionInterface
 
     abstract protected function getCommissionRole(): string;
 
+    /**
+     * Months of the policy the client ACTUALLY paid, derived from the imported
+     * RVS receipts (policy_payments). Cancellation clawbacks must be
+     * proportional to what was really collected — date arithmetic overstates
+     * it whenever SDD collections failed or the policy was re-issued (e.g. a
+     * policy "3 months old" with a single paid receipt must refund 11/12 of
+     * the annual commission, not 9/12).
+     *
+     * A receipt counts the months its period spans (mensal = 1, trimestral =
+     * 3, anual = 12). Rows without a positive premium are ignored — the
+     * extrato import records bookkeeping rows (estornos/anulações) with NULL
+     * premium that must never count as collected months.
+     *
+     * Returns null when the policy has no usable receipt data (legacy
+     * policies predating the RVS imports) so callers can fall back to the old
+     * date arithmetic.
+     */
+    /**
+     * Rappel clawback for first-year cancellations, computed on the SAME basis
+     * the monthly rappel is AWARDED on: the annualized API of the policies
+     * EMITTED in a month (não os recibos cobrados — o caminho antigo usava a
+     * base de cobranças e devolvia sempre 0€). Per emission month, the refund
+     * is the tier difference between the rappel as awarded (with the now-
+     * cancelled policies) and the rappel recomputed without them. Cancelled
+     * policies of the same month are removed TOGETHER — excluding them one by
+     * one would claw back the same tier drop once per policy.
+     *
+     * The refund is the FULL tier delta (not proportional to months): the
+     * rappel is an emission bonus, and a first-year cancellation voids it
+     * (regra confirmada com exemplo do Francisco: 2 apólices VH de fevereiro,
+     * rappel 100€ do escalão 1.000 → devolve 100€).
+     */
+    public static function rappelRefundForCancelledPolicies($ownerUser, $cancelledPolicies, string $roleForSettings): float
+    {
+        $allowedSlugs = CommissionSetting::getRappelInsuranceSlugs($roleForSettings);
+        $tiers = CommissionSetting::getRappelTiers($roleForSettings);
+        if (empty($allowedSlugs) || empty($tiers)) {
+            return 0.0;
+        }
+
+        $tierFor = function (float $api) use ($tiers): float {
+            if ($api <= 0) {
+                return 0.0;
+            }
+            return (float) (collect($tiers)->filter(fn ($value, $key) => $api >= $key)->max() ?? 0);
+        };
+
+        $eligible = collect($cancelledPolicies)->filter(
+            fn ($p) => $p->start_date && $p->insuranceType && in_array($p->insuranceType->slug, $allowedSlugs, true)
+        );
+        if ($eligible->isEmpty()) {
+            return 0.0;
+        }
+
+        $refund = 0.0;
+        foreach ($eligible->groupBy(fn ($p) => Carbon::parse($p->start_date)->format('Y-m')) as $ym => $group) {
+            [$year, $month] = array_map('intval', explode('-', $ym));
+            $cancelledIds = $group->pluck('id')->all();
+
+            // Every rappel-eligible policy the user emitted that month, as it
+            // counted for the award: currently-active ones + the policies being
+            // clawed back now. Policies cancelled in earlier cycles are out —
+            // their rappel was (or should have been) clawed back back then.
+            $emitted = $ownerUser->policies()
+                ->whereYear('start_date', $year)
+                ->whereMonth('start_date', $month)
+                ->whereHas('insuranceType', fn ($q) => $q->whereIn('slug', $allowedSlugs))
+                ->where(function ($q) use ($cancelledIds) {
+                    $q->where(function ($active) {
+                        $active->whereNull('cancellation_cycle_year')->whereNull('cancel_date');
+                    })->orWhereIn('id', $cancelledIds);
+                })
+                ->with('insuranceType')
+                ->get();
+
+            $originalApi = 0.0;
+            $cancelledApi = 0.0;
+            foreach ($emitted as $p) {
+                $api = (float) $p->totalApiAt(Carbon::parse($p->start_date));
+                $originalApi += $api;
+                if (in_array($p->id, $cancelledIds, true)) {
+                    $cancelledApi += $api;
+                }
+            }
+
+            $monthRefund = round($tierFor($originalApi) - $tierFor($originalApi - $cancelledApi), 2);
+            if ($monthRefund > 0) {
+                $refund += $monthRefund;
+                Log::info("Rappel clawback {$ym}: original API {$originalApi} -> refund EUR {$monthRefund}");
+            }
+        }
+
+        return $refund;
+    }
+
+    /** Earliest paid receipt we have imported — memoised per request. */
+    private static ?string $receiptCoverageStart = null;
+    private static bool $receiptCoverageResolved = false;
+
+    public static function monthsPaidFromReceipts($policy): ?int
+    {
+        // Receipt data is only authoritative for policies whose WHOLE life is
+        // inside our RVS import coverage. For a policy older than the first
+        // imported receipt, counting rows would UNDERSTATE the months paid
+        // (early receipts predate the imports) and unfairly inflate the
+        // clawback — those fall back to the date arithmetic, matching the
+        // historically accepted numbers.
+        if (! self::$receiptCoverageResolved) {
+            self::$receiptCoverageStart = \App\Models\PolicyPayment::where('payment_status', 'paid')
+                ->where('premium_total', '>', 0)
+                ->min('payment_date');
+            self::$receiptCoverageResolved = true;
+        }
+        if (! self::$receiptCoverageStart
+            || ! $policy->start_date
+            || Carbon::parse($policy->start_date)->lt(Carbon::parse(self::$receiptCoverageStart))) {
+            return null;
+        }
+
+        $paid = $policy->payments()
+            ->where('payment_status', 'paid')
+            ->where('premium_total', '>', 0)
+            ->get(['period_from', 'period_to']);
+
+        if ($paid->isEmpty()) {
+            return null;
+        }
+
+        $months = 0;
+        foreach ($paid as $receipt) {
+            if ($receipt->period_from && $receipt->period_to) {
+                $spanDays = abs($receipt->period_from->diffInDays($receipt->period_to));
+                $months += max(1, (int) round($spanDays / 30));
+            } else {
+                $months += 1;
+            }
+        }
+
+        return min(12, max(1, $months));
+    }
+
     protected function getCommissionRatesForPolicy(Policy $policy, ?Carbon $at = null)
     {
         // For cancellation refunds, callers pass $policy->start_date so the
