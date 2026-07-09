@@ -38,7 +38,7 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             <CreditCard invertColors />
-            {isGodMode() && <ClientAnniversariesCard invertColors />}
+            <ClientAnniversariesCard invertColors />
             {isGodMode() && <PoliciesAtRiskCard invertColors />}
             {isGodMode() && <SincronizacaoRVSCard invertColors />}
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}

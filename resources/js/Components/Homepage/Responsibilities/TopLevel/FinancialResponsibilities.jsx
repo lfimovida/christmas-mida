@@ -16,8 +16,8 @@ import PoliciesAtRiskCard from "../../ResponsibilityCards/PoliciesAtRisk";
 import { isGodMode } from "@/Utils/featureFlags";
 
 export default function FinancialResponsibilities({ isOpen, userRole }) {
-    // Reminders (anniversaries / at-risk) are gated behind god mode (?mode=god)
-    // until validated in prod — hidden from normal users, visible to reviewers.
+    // Policies-at-risk stays gated behind god mode (?mode=god) until validated
+    // in prod; the anniversaries card is generally available.
     const godMode = isGodMode();
 
     const getDashboardTitle = () => (
@@ -50,7 +50,7 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
                 />
                 <GenerateCommissionsCard />
                 <SincronizacaoRVSCard />
-                {godMode && <ClientAnniversariesCard />}
+                <ClientAnniversariesCard />
                 {godMode && <PoliciesAtRiskCard />}
                 <CommissionSettingsCard />
                 <PdeadsEligibleCard />
@@ -73,7 +73,7 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
         <ResponsibilityContainer isOpen={isOpen}>
             {<DashboardCard title={getDashboardTitle()} specificRoute="dashboard.payments" />}
             {<SincronizacaoRVSCard />}
-            {godMode && <ClientAnniversariesCard />}
+            <ClientAnniversariesCard />
             {godMode && <PoliciesAtRiskCard />}
             {<StaffEvaluationCard />}
             {shouldShowInternalPayments && <InternalPaymentsCard />}

@@ -41,7 +41,7 @@ export default function TeamDirectorResponsibilities({ user }) {
             <PerformanceEvaluationCard invertColors />
             {<NationalRankingCard invertColors />}
             <CreditCard invertColors />
-            {isGodMode() && <ClientAnniversariesCard invertColors />}
+            <ClientAnniversariesCard invertColors />
             {isGodMode() && <PoliciesAtRiskCard invertColors />}
             {isGodMode() && <SincronizacaoRVSCard invertColors />}
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}

@@ -34,7 +34,7 @@ export default function ConsultantResponsibilities() {
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             <CreditCard invertColors />
-            {isGodMode() && <ClientAnniversariesCard invertColors />}
+            <ClientAnniversariesCard invertColors />
             {isGodMode() && <PoliciesAtRiskCard invertColors />}
             {isGodMode() && <SincronizacaoRVSCard invertColors />}
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
