@@ -49,14 +49,6 @@ class EmailNotificationService
     public static function send(string $typeKey, array $data = [], ?Model $relatedModel = null, ?string $dynamicEmail = null, ?int $excludeUserId = null): bool
     {
         try {
-            // [TEMP] Emails de RGPD desligados temporariamente enquanto o fluxo/layouts
-            // não estão fechados. Apanha todos os tipos rgpd_* (request, reminder,
-            // rejected, expired, confirmed). REMOVER este bloco para reativar.
-            if (str_starts_with($typeKey, 'rgpd_')) {
-                Log::info("[TEMP] Email RGPD '{$typeKey}' não enviado — desligado temporariamente.");
-                return false;
-            }
-
             // Get notification type
             $notificationType = EmailNotificationType::where('key', $typeKey)
                 ->where('is_active', true)
