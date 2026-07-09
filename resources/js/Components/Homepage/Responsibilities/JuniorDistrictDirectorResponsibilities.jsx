@@ -16,7 +16,6 @@ import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
-import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
 import { isGodMode } from "@/Utils/featureFlags";
 
@@ -40,7 +39,6 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             <CreditCard invertColors />
             <ClientAnniversariesCard invertColors />
             {isGodMode() && <PoliciesAtRiskCard invertColors />}
-            {isGodMode() && <SincronizacaoRVSCard invertColors />}
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
             <PostTrainingFollowupCard invertColors />

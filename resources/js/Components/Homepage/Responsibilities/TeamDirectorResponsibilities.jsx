@@ -18,7 +18,6 @@ import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
-import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
 import { isGodMode } from "@/Utils/featureFlags";
 
 export default function TeamDirectorResponsibilities({ user }) {
@@ -43,7 +42,6 @@ export default function TeamDirectorResponsibilities({ user }) {
             <CreditCard invertColors />
             <ClientAnniversariesCard invertColors />
             {isGodMode() && <PoliciesAtRiskCard invertColors />}
-            {isGodMode() && <SincronizacaoRVSCard invertColors />}
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
             <PostTrainingFollowupCard invertColors />
             <StaffRegistrationsCard invertColors />
