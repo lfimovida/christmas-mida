@@ -218,7 +218,8 @@ class EmailSettingsController extends Controller
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
         $validated = $request->validate([
-            'email' => 'required|string|email',
+            'email'   => 'required|string|email',
+            'variant' => 'nullable|string|in:reminder,ending,ultimatum',
         ]);
 
         $notificationType = EmailNotificationType::findOrFail($id);
@@ -239,12 +240,15 @@ class EmailSettingsController extends Controller
                 return redirect()->back()->with('error', 'Classe de notificação não encontrada.');
             }
 
-            // Create notification instance
-            $notification = new $notificationClass([
-                'test' => true,
-                'message' => 'Este é um email de teste para verificar a configuração.',
-                'notification_type' => $notificationType->name,
-            ]);
+            // Build representative sample data. For the day-driven reminder
+            // types a variant (reminder/ending/ultimatum) fills in the real
+            // fields (name, days_left, is_final_day) so the correct visual
+            // variant AND subject render; other types keep the generic payload.
+            $testData = $this->buildTestData($notificationType, $request->input('variant'));
+
+            // Create notification instance with the same data so getSubject()
+            // (which depends on is_final_day) matches the rendered body.
+            $notification = new $notificationClass($testData);
 
             // Use reflection to access protected methods
             $reflection = new \ReflectionClass($notification);
@@ -261,11 +265,7 @@ class EmailSettingsController extends Controller
             \Illuminate\Support\Facades\Mail::send(
                 $view,
                 [
-                    'data' => [
-                        'test' => true,
-                        'message' => 'Este é um email de teste para verificar a configuração.',
-                        'notification_type' => $notificationType->name,
-                    ],
+                    'data' => $testData,
                     'relatedModel' => null,
                     'notifiable' => $validated['email'],
                 ],
@@ -284,6 +284,63 @@ class EmailSettingsController extends Controller
             ]);
             return redirect()->back()->with('error', 'Erro ao enviar email de teste: ' . $e->getMessage());
         }
+    }
+
+    /**
+     * Build the sample payload for a test email.
+     *
+     * For the two day-driven reminder types, an optional variant
+     * (reminder | ending | ultimatum) fills in the real template fields
+     * (client_name, days_left, is_final_day, …) so the "Testar Email
+     * (customizado)" preview renders the exact variant the client would
+     * receive — normal reminder, "faltam X dias", or the ultimatum — subject
+     * included. Any other notification type keeps the generic test payload.
+     */
+    private function buildTestData(EmailNotificationType $type, ?string $variant): array
+    {
+        $generic = [
+            'test' => true,
+            'message' => 'Este é um email de teste para verificar a configuração.',
+            'notification_type' => $type->name,
+        ];
+
+        $common = [
+            'client_name' => 'Nome Apelido',
+            'financing_type' => 'Crédito Habitação',
+            'proposal_id' => 0,
+            'rgpd_withdraw_url' => url('/'),
+        ];
+
+        if ($type->key === 'rgpd_consent_reminder') {
+            $v = $variant === 'ultimatum'
+                ? ['reminder_day' => 7, 'days_left' => 0, 'is_final_day' => true]
+                : ['reminder_day' => 4, 'days_left' => 3, 'is_final_day' => false];
+
+            return $generic + $common + $v + [
+                'reminder_window' => 'rgpd',
+                'signing_url' => url('/'),
+                'consent_id' => 0,
+                'deadline_date' => now()->addDays(7)->format('d-m-Y'),
+            ];
+        }
+
+        if ($type->key === 'funding_documents_reminder') {
+            $v = match ($variant) {
+                'ultimatum' => ['reminder_day' => 30, 'days_left' => 0, 'is_final_day' => true],
+                'ending'    => ['reminder_day' => 25, 'days_left' => 5, 'is_final_day' => false],
+                default     => ['reminder_day' => 10, 'days_left' => 20, 'is_final_day' => false],
+            };
+
+            return $generic + $common + $v + [
+                'reminder_window' => 'docs',
+                'upload_url' => url('/'),
+                'documents_filled' => 2,
+                'documents_total' => 5,
+                'deadline_date' => now()->addDays(30)->format('d-m-Y'),
+            ];
+        }
+
+        return $generic;
     }
 
     /**

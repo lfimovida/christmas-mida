@@ -1,0 +1,59 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Proposal;
+use Illuminate\Support\Facades\Log;
+
+/**
+ * Notifies the co-holders who DID sign the RGPD consent that the funding
+ * process was closed because it could not proceed — covering the three
+ * cancellation paths (day-8 expiry, explicit refusal, post-acceptance
+ * withdrawal). Reuses the generic client-facing 'funding_cancelled_client'
+ * email so the message never names or exposes the holder who failed/refused.
+ *
+ * Callers are responsible for building the recipient list (the actor must
+ * already be excluded). For the withdrawal path the list must be captured
+ * BEFORE anonymisation, since the consent rows are wiped inside the tx.
+ */
+class RgpdCancellationNotifier
+{
+    /**
+     * @param array<int, array{email: ?string, name: ?string}> $coHolders
+     *        Signed co-holders to notify (actor already excluded).
+     */
+    public static function notify(Proposal $proposal, array $coHolders): void
+    {
+        foreach ($coHolders as $holder) {
+            $email = $holder['email'] ?? null;
+
+            // Skips missing/invalid addresses and the anonymisation placeholder
+            // 'removido@removido.local' (not a routable address anyway).
+            if (!$email || !filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                continue;
+            }
+
+            try {
+                EmailNotificationService::send(
+                    'funding_cancelled_client',
+                    [
+                        'proposal_id'     => $proposal->id,
+                        'proposal_number' => $proposal->number,
+                        'old_stage'       => 'RGPD enviado',
+                        // Anything other than 'Descontinuado' yields the
+                        // "cancelada" wording in the shared template.
+                        'new_stage'       => 'Cancelado',
+                        'client_name'     => $holder['name'] ?? null,
+                    ],
+                    $proposal,
+                    $email
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Failed to notify signed co-holder of RGPD cancellation', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+    }
+}

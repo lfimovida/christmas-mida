@@ -7,6 +7,7 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Services\EmailNotificationService;
 use App\Services\FundingDocumentRequestService;
+use App\Services\RgpdCancellationNotifier;
 use App\Services\RgpdConsentWithdrawalService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -294,6 +295,23 @@ class RgpdConsentController extends Controller
                     'consent_id' => $consent->id,
                     'error'      => $e->getMessage(),
                 ]);
+            }
+
+            // Warn co-holders who already signed that the process was closed.
+            // The refusing consent is unsigned, so it's naturally excluded.
+            if ($consent->proposal) {
+                $signed = $consent->proposal->proposalRgpdConsents()
+                    ->whereNotNull('signed_at')
+                    ->whereNull('rejected_at')
+                    ->whereNull('superseded_at')
+                    ->get(['client_email', 'client_name']);
+
+                if ($signed->isNotEmpty()) {
+                    RgpdCancellationNotifier::notify(
+                        $consent->proposal,
+                        $signed->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])->all()
+                    );
+                }
             }
         }
 

@@ -2,8 +2,27 @@ import { Head, useForm, router, usePage } from "@inertiajs/react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
+import Modal from "@/Components/Modal";
+import SelectInput from "@/Components/SelectInput";
+import TextInput from "@/Components/TextInput";
 import { useState, useEffect } from "react";
 import { handleToast } from "@/Components/toast";
+
+// Notifications whose look changes by day: the "Testar Email (customizado)"
+// modal shows a variant picker so the client can preview each version with
+// the real fields filled in. Values must match the backend validation
+// (EmailSettingsController::buildTestData).
+const TEST_VARIANTS = {
+    rgpd_consent_reminder: [
+        { value: "reminder", label: "Lembrete (2 em 2 dias)" },
+        { value: "ultimatum", label: "Último dia (ultimato)" },
+    ],
+    funding_documents_reminder: [
+        { value: "reminder", label: "Lembrete (5 em 5 dias)" },
+        { value: "ending", label: "A terminar — faltam 5 dias" },
+        { value: "ultimatum", label: "Último dia (ultimato)" },
+    ],
+};
 
 export default function EmailSettings({ auth, notificationTypes, roles, userRelatedFields, categories }) {
     const { flash } = usePage().props;
@@ -15,6 +34,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
     const [hasChanges, setHasChanges] = useState(false);
     const [saving, setSaving] = useState(false);
     const [sendingTest, setSendingTest] = useState({});
+    const [testModal, setTestModal] = useState({ open: false, typeId: null, typeKey: null, email: "", variant: "" });
 
     // Initialize settings state from props
     useEffect(() => {
@@ -206,12 +226,21 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
         );
     };
 
-    const sendTestEmailCustom = (typeId) => {
-        const email = prompt("Para onde deseja enviar o email de teste?\n\nIntroduza o endereço de email:");
-        
-        if (!email) {
-            return; // User cancelled
-        }
+    const openTestModal = (type) => {
+        const variants = TEST_VARIANTS[type.key];
+        setTestModal({
+            open: true,
+            typeId: type.id,
+            typeKey: type.key,
+            email: "",
+            variant: variants ? variants[0].value : "",
+        });
+    };
+
+    const closeTestModal = () => setTestModal((prev) => ({ ...prev, open: false }));
+
+    const submitTestEmailCustom = () => {
+        const email = (testModal.email || "").trim();
 
         // Basic email validation
         if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) {
@@ -223,16 +252,17 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
             return;
         }
 
+        const typeId = testModal.typeId;
         setSendingTest((prev) => ({ ...prev, [typeId]: true }));
 
         router.post(
             route("admin.email-settings.test-custom", typeId),
-            { email: email },
+            { email, variant: testModal.variant || null },
             {
                 preserveScroll: true,
-                onSuccess: (page) => {
+                onSuccess: () => {
                     setSendingTest((prev) => ({ ...prev, [typeId]: false }));
-                    // Flash messages are handled by useEffect above
+                    closeTestModal();
                 },
                 onError: (errors) => {
                     setSendingTest((prev) => ({ ...prev, [typeId]: false }));
@@ -382,7 +412,7 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                                                                     {sendingTest[type.id] ? "A enviar..." : "Testar Email"}
                                                                 </SecondaryButton>
                                                                 <SecondaryButton
-                                                                    onClick={() => sendTestEmailCustom(type.id)}
+                                                                    onClick={() => openTestModal(type)}
                                                                     disabled={sendingTest[type.id]}
                                                                     className="text-xs"
                                                                 >
@@ -630,6 +660,58 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
                         </div>
                     </div>
                 )}
+                <Modal show={testModal.open} onClose={closeTestModal} maxWidth="md">
+                    <div className="p-6 space-y-4">
+                        <h2 className="text-lg font-semibold text-gray-900">
+                            Enviar email de teste
+                        </h2>
+                        <p className="text-sm text-gray-600">
+                            O email será enviado para o endereço indicado, com dados de exemplo.
+                        </p>
+
+                        {TEST_VARIANTS[testModal.typeKey] && (
+                            <SelectInput
+                                title="Variante"
+                                value={testModal.variant}
+                                onChange={(e) =>
+                                    setTestModal((prev) => ({ ...prev, variant: e.target.value }))
+                                }
+                            >
+                                {TEST_VARIANTS[testModal.typeKey].map((v) => (
+                                    <option key={v.value} value={v.value}>
+                                        {v.label}
+                                    </option>
+                                ))}
+                            </SelectInput>
+                        )}
+
+                        <TextInput
+                            title="Email de destino"
+                            type="email"
+                            value={testModal.email}
+                            onChange={(e) =>
+                                setTestModal((prev) => ({ ...prev, email: e.target.value }))
+                            }
+                            placeholder="nome@exemplo.pt"
+                            className="px-4 py-3"
+                        />
+
+                        <div className="flex justify-end gap-2 pt-2">
+                            <SecondaryButton
+                                onClick={closeTestModal}
+                                disabled={sendingTest[testModal.typeId]}
+                            >
+                                Cancelar
+                            </SecondaryButton>
+                            <PrimaryButton
+                                onClick={submitTestEmailCustom}
+                                disabled={sendingTest[testModal.typeId]}
+                            >
+                                {sendingTest[testModal.typeId] ? "A enviar..." : "Enviar teste"}
+                            </PrimaryButton>
+                        </div>
+                    </div>
+                </Modal>
             </AuthenticatedLayout>
         </>
     );

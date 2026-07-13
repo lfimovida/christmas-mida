@@ -9,8 +9,8 @@
         $uploadUrl     = $data['upload_url'] ?? '#';
         $daysLeft      = $data['days_left'] ?? null;
         $reminderDay   = (int) ($data['reminder_day'] ?? 0);
-        // 3 níveis de urgência: normal (<26) · a terminar (26-29) · último dia (>=30)
-        $tier = $reminderDay >= 30 ? 'last' : ($reminderDay >= 26 ? 'ending' : 'normal');
+        // 3 níveis de urgência: normal (<25) · a terminar / últimos 5 dias (25-29) · último dia (>=30)
+        $tier = $reminderDay >= 30 ? 'last' : ($reminderDay >= 25 ? 'ending' : 'normal');
     @endphp
 
     {{-- ============ TÍTULO ============ --}}

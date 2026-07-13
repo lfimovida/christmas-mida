@@ -65,6 +65,18 @@ class RgpdConsentWithdrawalService
             'had_bank_simulations' => $proposal
                 ? DB::table('funding_simulation_maps')->where('proposal_id', $proposal->id)->exists()
                 : false,
+            // Signed co-holders (excluding the one withdrawing) captured here
+            // because anonymiseAllConsents() wipes their name/email in the tx.
+            'co_holders'           => $proposal
+                ? $proposal->proposalRgpdConsents()
+                    ->whereNotNull('signed_at')
+                    ->whereNull('rejected_at')
+                    ->whereNull('superseded_at')
+                    ->where('id', '!=', $consent->id)
+                    ->get(['client_email', 'client_name'])
+                    ->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])
+                    ->all()
+                : [],
         ];
 
         DB::transaction(function () use ($consent, $request, $proposal) {
@@ -82,6 +94,10 @@ class RgpdConsentWithdrawalService
         // Best-effort post-transaction notifications.
         self::notifyClient($consent, $proposal, $context);
         self::notifyStaff($consent, $proposal, $context);
+        // Warn the co-holders who had signed (data captured pre-anonymisation).
+        if ($proposal) {
+            RgpdCancellationNotifier::notify($proposal, $context['co_holders'] ?? []);
+        }
 
         return self::RESULT_OK;
     }
