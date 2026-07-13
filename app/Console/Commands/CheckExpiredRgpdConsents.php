@@ -7,6 +7,7 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\RgpdCancellationNotifier;
 use Illuminate\Console\Command;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -42,6 +43,9 @@ class CheckExpiredRgpdConsents extends Command
         }
 
         $processed = 0;
+        // Tracks proposals already warned so a proposal with two expired
+        // consents doesn't email its signed co-holders twice.
+        $notified = collect();
         foreach ($expired as $consent) {
             try {
                 DB::transaction(function () use ($consent, $rejectedStatusId) {
@@ -89,6 +93,24 @@ class CheckExpiredRgpdConsents extends Command
                     ],
                     $consent->proposal
                 );
+
+                // Warn co-holders who DID sign that the process was closed
+                // because RGPD wasn't completed by all holders.
+                if ($consent->proposal && !$notified->contains($consent->proposal_id)) {
+                    $signed = $consent->proposal->proposalRgpdConsents()
+                        ->whereNotNull('signed_at')
+                        ->whereNull('rejected_at')
+                        ->whereNull('superseded_at')
+                        ->get(['client_email', 'client_name']);
+
+                    if ($signed->isNotEmpty()) {
+                        RgpdCancellationNotifier::notify(
+                            $consent->proposal,
+                            $signed->map(fn ($c) => ['email' => $c->client_email, 'name' => $c->client_name])->all()
+                        );
+                        $notified->push($consent->proposal_id);
+                    }
+                }
 
                 $processed++;
             } catch (\Throwable $e) {
