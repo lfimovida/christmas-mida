@@ -138,6 +138,9 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
     const handleFilterChange = (newFilters) => {
         const updatedFilters = { ...filters, ...newFilters };
         setFilters(updatedFilters);
+        // Selection is per page-view: clear it so a stale off-screen selection
+        // can't be acted on (e.g. bulk "Marcar como Pagas") after navigating.
+        setSelectedCommissionIds([]);
 
         // Update URL and reload. Dropping the `page` param resets to page 1,
         // which is what we want whenever a filter changes.
@@ -159,6 +162,8 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
 
     const goToPage = (url) => {
         if (!url) return;
+        // Clear selection when moving between pages — see handleFilterChange.
+        setSelectedCommissionIds([]);
         router.get(url, {}, { preserveState: true, preserveScroll: true });
     };
 

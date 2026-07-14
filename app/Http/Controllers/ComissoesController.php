@@ -280,10 +280,14 @@ class ComissoesController extends Controller
                 $query->orderBy($userColumn('name'), 'desc');
                 break;
             case 'number_asc':
-                $query->orderBy($userColumn('agent_code'), 'asc');
-                break;
             case 'number_desc':
-                $query->orderBy($userColumn('agent_code'), 'desc');
+                // Numeric-aware order on agent_code, with empty/null codes always
+                // pushed to the bottom (not floated to the top by MySQL NULL-first).
+                $dir = $sort === 'number_asc' ? 'asc' : 'desc';
+                $agentSub = '(select agent_code from users where users.id = commissions.user_id)';
+                $query->orderByRaw("($agentSub is null or $agentSub = '') asc")
+                    ->orderByRaw("cast($agentSub as unsigned) $dir")
+                    ->orderByRaw("$agentSub $dir");
                 break;
             default: // date_desc
                 $query->orderBy('year', 'desc')
