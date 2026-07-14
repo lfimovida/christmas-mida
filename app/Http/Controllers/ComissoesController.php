@@ -256,15 +256,19 @@ class ComissoesController extends Controller
             $query->doesntHave('receipt');
         }
 
-        // Filter by payment status
-        if ($paymentStatus) {
-            $statusSlug = $paymentStatus === 'paid' ? 'paid' : ($paymentStatus === 'unpaid' ? 'pending-payment' : null);
-            if ($statusSlug) {
-                $status = CommissionStatus::where('slug', $statusSlug)->first();
-                if ($status) {
-                    $query->where('commission_status_id', $status->id);
-                }
-            }
+        // Look up the "paid" status id once — reused by the payment filter below
+        // and the row mapping further down (avoids re-querying it per row).
+        $paidStatusId = CommissionStatus::where('slug', 'paid')->value('id');
+
+        // Filter by payment status. "Pagas" = paid; "Não Pagas" = anything not yet
+        // paid (both pending-receipt and pending-payment), matching the label.
+        if ($paymentStatus === 'paid' && $paidStatusId !== null) {
+            $query->where('commission_status_id', $paidStatusId);
+        } elseif ($paymentStatus === 'unpaid' && $paidStatusId !== null) {
+            $query->where(function ($q) use ($paidStatusId) {
+                $q->where('commission_status_id', '!=', $paidStatusId)
+                    ->orWhereNull('commission_status_id');
+            });
         }
 
         // Apply sort at the DB level so pagination sorts the whole result set,
@@ -295,10 +299,6 @@ class ComissoesController extends Controller
                     ->orderBy('created_at', 'desc');
                 break;
         }
-
-        // Look up the "paid" status id ONCE instead of re-querying it per row
-        // (isPaid() did a fresh query for every commission).
-        $paidStatusId = CommissionStatus::where('slug', 'paid')->value('id');
 
         // Paginate — never load the entire commissions table at once. On a slow
         // host the old ->get() over every row (each firing extra receipt/status
