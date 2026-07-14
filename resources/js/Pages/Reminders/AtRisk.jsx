@@ -2,6 +2,7 @@ import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import React, { useMemo, useState } from "react";
 import { Link } from "@inertiajs/react";
 import { FaExclamationTriangle } from "react-icons/fa";
+import SearchableUserSelect from "@/Components/SearchableUserSelect";
 
 const STATUS_LABELS = {
     some_overdue: "Em atraso",
@@ -27,11 +28,27 @@ const fmtDate = (d) => {
 export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = false, showOwner = false }) {
     const [query, setQuery] = useState("");
     const [statusFilter, setStatusFilter] = useState("");
+    const [consultorFilter, setConsultorFilter] = useState("");
+
+    // Distinct consultants (owners) present in the list, for the quick filter.
+    // Only relevant when the user sees more than one owner's book (showOwner).
+    const consultores = useMemo(() => {
+        const byId = new Map();
+        policies.forEach((p) => {
+            if (p.owner_user_id && !byId.has(p.owner_user_id)) {
+                byId.set(p.owner_user_id, p.owner_name || `#${p.owner_user_id}`);
+            }
+        });
+        return [...byId.entries()]
+            .map(([id, name]) => ({ id: String(id), name }))
+            .sort((a, b) => a.name.localeCompare(b.name, "pt"));
+    }, [policies]);
 
     const filtered = useMemo(() => {
         const q = query.trim().toLowerCase();
         return policies.filter((p) => {
             if (statusFilter && p.status !== statusFilter) return false;
+            if (consultorFilter && String(p.owner_user_id) !== consultorFilter) return false;
             if (!q) return true;
             return (
                 (p.policy_number || "").toLowerCase().includes(q) ||
@@ -40,7 +57,7 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                 (p.owner_name || "").toLowerCase().includes(q)
             );
         });
-    }, [policies, query, statusFilter]);
+    }, [policies, query, statusFilter, consultorFilter]);
 
     // The list only carries at-risk policies (some_overdue / in_collection), so
     // only those cards filter the table. "Canceladas" is shown as context
@@ -93,14 +110,33 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                     )}
                 </div>
 
-                <div className="flex justify-end mb-4">
-                    <input
-                        type="text"
-                        value={query}
-                        onChange={(e) => setQuery(e.target.value)}
-                        placeholder="Pesquisar apólice, cliente, NIF ou consultor..."
-                        className="border p-2 rounded-md text-sm w-80 focus:border-primary"
-                    />
+                <div className="flex flex-wrap justify-end items-end gap-3 mb-4">
+                    {showOwner && (
+                        <div className="w-64">
+                            <SearchableUserSelect
+                                title="Consultor"
+                                optional
+                                placeholder="Todos os consultores"
+                                options={[{ id: "", name: "Todos os consultores" }, ...consultores]}
+                                value={consultorFilter}
+                                onChange={(id) => setConsultorFilter(id)}
+                            />
+                        </div>
+                    )}
+                    <div className="flex flex-col w-80">
+                        <div className="inline-flex">
+                            <span className="text-primary uppercase font-bold">Pesquisar</span>
+                        </div>
+                        <div className="relative mt-2">
+                            <input
+                                type="text"
+                                value={query}
+                                onChange={(e) => setQuery(e.target.value)}
+                                placeholder="Apólice, cliente, NIF ou consultor..."
+                                className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2"
+                            />
+                        </div>
+                    </div>
                 </div>
 
                 {filtered.length === 0 ? (
