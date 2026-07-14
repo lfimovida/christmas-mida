@@ -17,6 +17,7 @@ import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import PdeadsEligibleCard from "../ResponsibilityCards/PdeadsEligible";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
+import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -91,6 +92,7 @@ export default function FinancialDirectorResponsibilities() {
             <StaffRegistrationsCard invertColors />
             <GenerateCommissionsCard invertColors />
             <SincronizacaoRVSCard invertColors />
+            <PoliciesAtRiskCard invertColors />
             <CommissionSettingsCard invertColors />
             <PdeadsEligibleCard invertColors />
         </ResponsibilityContainer>

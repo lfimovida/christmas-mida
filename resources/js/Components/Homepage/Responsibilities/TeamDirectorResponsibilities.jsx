@@ -17,8 +17,6 @@ import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowu
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
-import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function TeamDirectorResponsibilities({ user }) {
     // The personal follow-up card is only useful for the 30 days right after
@@ -41,7 +39,6 @@ export default function TeamDirectorResponsibilities({ user }) {
             {<NationalRankingCard invertColors />}
             <CreditCard invertColors />
             <ClientAnniversariesCard invertColors />
-            {isGodMode() && <PoliciesAtRiskCard invertColors />}
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
             <PostTrainingFollowupCard invertColors />
             <StaffRegistrationsCard invertColors />

@@ -13,13 +13,8 @@ import WalletsCard from "../../ResponsibilityCards/Wallets";
 import SincronizacaoRVSCard from "../../ResponsibilityCards/SincronizacaoRVS";
 import ClientAnniversariesCard from "../../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../../ResponsibilityCards/PoliciesAtRisk";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function FinancialResponsibilities({ isOpen, userRole }) {
-    // Policies-at-risk stays gated behind god mode (?mode=god) until validated
-    // in prod; the anniversaries card is generally available.
-    const godMode = isGodMode();
-
     const getDashboardTitle = () => (
         <>
             Dashboard<br></br>Financeira
@@ -51,7 +46,7 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
                 <GenerateCommissionsCard />
                 <SincronizacaoRVSCard />
                 <ClientAnniversariesCard />
-                {godMode && <PoliciesAtRiskCard />}
+                <PoliciesAtRiskCard />
                 <CommissionSettingsCard />
                 <PdeadsEligibleCard />
                 <WalletsCard specificRoute="dashboard.wallets" />
@@ -74,7 +69,7 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
             {<DashboardCard title={getDashboardTitle()} specificRoute="dashboard.payments" />}
             {<SincronizacaoRVSCard />}
             <ClientAnniversariesCard />
-            {godMode && <PoliciesAtRiskCard />}
+            <PoliciesAtRiskCard />
             {<StaffEvaluationCard />}
             {shouldShowInternalPayments && <InternalPaymentsCard />}
             {shouldShowCEODebug && (

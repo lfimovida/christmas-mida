@@ -249,11 +249,15 @@ Route::middleware('auth')->group(function () {
         Route::post('/sincronizacao', [\App\Http\Controllers\RvsSyncController::class, 'store'])->name('rvs.sync.store');
     });
 
-    // Reminders lists. Visible to all authenticated users; the controller scopes
-    // data to the user's own portfolio unless they are a top-level financial role.
+    // Reminders lists. Anniversaries is visible to all authenticated users (the
+    // controller scopes data to their portfolio). "Apólices em Risco" exposes
+    // client contacts of at-risk policies, so it is restricted to top financial
+    // roles only (CEO / FinancialDirector).
     Route::prefix('lembretes')->group(function () {
         Route::get('/aniversarios', [\App\Http\Controllers\RemindersController::class, 'anniversaries'])->name('reminders.anniversaries');
-        Route::get('/apolices-em-risco', [\App\Http\Controllers\RemindersController::class, 'atRisk'])->name('reminders.at-risk');
+        Route::get('/apolices-em-risco', [\App\Http\Controllers\RemindersController::class, 'atRisk'])
+            ->middleware('role:CEO|FinancialDirector')
+            ->name('reminders.at-risk');
     });
 
 

@@ -12,8 +12,6 @@ import CreditCard from "../ResponsibilityCards/Credit";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
-import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
-import { isGodMode } from "@/Utils/featureFlags";
 
 export default function ConsultantResponsibilities() {
     // The follow-up card is only useful for the 30 days right after the
@@ -34,7 +32,6 @@ export default function ConsultantResponsibilities() {
             {<CalendarCard invertColors />}
             <CreditCard invertColors />
             <ClientAnniversariesCard invertColors />
-            {isGodMode() && <PoliciesAtRiskCard invertColors />}
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
         </ResponsibilityContainer>
     );

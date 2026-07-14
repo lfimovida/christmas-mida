@@ -80,11 +80,14 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                         ) : (
                             <div
                                 key={c.key}
-                                className={`text-left p-4 rounded-xl border border-gray-200 ${c.bg}`}
-                                title="Apólices já canceladas (fora da lista de risco)"
+                                className="text-left p-4 rounded-xl border border-dashed border-gray-300 bg-gray-50 cursor-default"
+                                title="Apólices já canceladas (fora da lista de risco) — apenas informativo"
                             >
-                                <p className="text-3xl font-bold text-gray-800">{c.value}</p>
-                                <p className="text-sm text-gray-600">{c.label}</p>
+                                <p className="text-3xl font-bold text-gray-500">{c.value}</p>
+                                <p className="text-sm text-gray-500">
+                                    {c.label}
+                                    <span className="ml-1 text-[10px] uppercase tracking-wide text-gray-400">(informativo)</span>
+                                </p>
                             </div>
                         )
                     )}
