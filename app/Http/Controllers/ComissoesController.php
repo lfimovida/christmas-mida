@@ -203,12 +203,15 @@ class ComissoesController extends Controller
         $endDate = request()->get('end_date');
         $receiptStatus = request()->get('receipt_status'); // 'with_receipt', 'without_receipt', null
         $paymentStatus = request()->get('payment_status'); // 'paid', 'unpaid', null
+        $search = request()->get('search'); // free-text: user name/email/agent_code or month/year
+        $sort = request()->get('sort', 'date_desc'); // date_desc | name_asc | name_desc | number_asc | number_desc
 
-        // Build query
+        // Build query. Only load the relations actually used below — no receipt.document
+        // (only receipt->file_name is read) and a slim user select.
         $query = Commission::with([
-            'user',
+            'user:id,name,email,agent_code',
             'commissionStatus',
-            'receipt.document',
+            'receipt',
             'commissionInsuranceTotals',
             'commissionFundingTotals',
             'commissionFundings',
@@ -220,6 +223,18 @@ class ComissoesController extends Controller
         // Filter by user
         if ($userId) {
             $query->where('user_id', $userId);
+        }
+
+        // Free-text search (moved server-side so it works across the whole dataset,
+        // not just the current page).
+        if ($search) {
+            $query->where(function ($q) use ($search) {
+                $q->whereHas('user', function ($uq) use ($search) {
+                    $uq->where('name', 'LIKE', "%{$search}%")
+                        ->orWhere('email', 'LIKE', "%{$search}%")
+                        ->orWhere('agent_code', 'LIKE', "%{$search}%");
+                })->orWhereRaw("CONCAT(month, '/', year) LIKE ?", ["%{$search}%"]);
+            });
         }
 
         // Filter by date range
@@ -252,15 +267,44 @@ class ComissoesController extends Controller
             }
         }
 
-        // Get commissions
-        $commissions = $query->orderBy('year', 'desc')
-            ->orderBy('month', 'desc')
-            ->orderBy('created_at', 'desc')
-            ->get()
-            ->map(function ($commission) {
+        // Apply sort at the DB level so pagination sorts the whole result set,
+        // not just the rows on the current page. Name / agent-code sorts use a
+        // correlated sub-query on users to avoid a join clobbering commissions.*.
+        $userColumn = fn ($col) => \App\Models\User::select($col)
+            ->whereColumn('users.id', 'commissions.user_id');
+        switch ($sort) {
+            case 'name_asc':
+                $query->orderBy($userColumn('name'), 'asc');
+                break;
+            case 'name_desc':
+                $query->orderBy($userColumn('name'), 'desc');
+                break;
+            case 'number_asc':
+                $query->orderBy($userColumn('agent_code'), 'asc');
+                break;
+            case 'number_desc':
+                $query->orderBy($userColumn('agent_code'), 'desc');
+                break;
+            default: // date_desc
+                $query->orderBy('year', 'desc')
+                    ->orderBy('month', 'desc')
+                    ->orderBy('created_at', 'desc');
+                break;
+        }
+
+        // Look up the "paid" status id ONCE instead of re-querying it per row
+        // (isPaid() did a fresh query for every commission).
+        $paidStatusId = CommissionStatus::where('slug', 'paid')->value('id');
+
+        // Paginate — never load the entire commissions table at once. On a slow
+        // host the old ->get() over every row (each firing extra receipt/status
+        // queries) is what timed the page out.
+        $commissions = $query->paginate(20)
+            ->withQueryString()
+            ->through(function ($commission) use ($paidStatusId) {
                 $personalTotals = $commission->commissionInsuranceTotals->where('type', 'P')->first();
                 $teamTotals = $commission->commissionInsuranceTotals->where('type', 'T')->first();
-                
+
                 $activeGross = $commission->getActiveOnlyGrossCommission();
 
                 return [
@@ -281,8 +325,10 @@ class ComissoesController extends Controller
                     'retention_fund' => (float) $commission->retention_fund,
                     'bonus_receivable' => (float) ($personalTotals->bonus_receivable ?? 0) + (float) ($teamTotals->bonus_receivable ?? 0),
                     'bonus_refund' => (float) ($personalTotals->bonus_refund ?? 0) + (float) ($teamTotals->bonus_refund ?? 0),
-                    'has_receipt' => $commission->hasReceipt(),
-                    'is_paid' => $commission->isPaid(),
+                    // Use the already eager-loaded relations instead of firing a
+                    // fresh query per row (the old hasReceipt()/isPaid() N+1).
+                    'has_receipt' => $commission->receipt !== null,
+                    'is_paid' => $paidStatusId !== null && $commission->commission_status_id === $paidStatusId,
                     'receipt_file_name' => $commission->receipt->file_name ?? null,
                     'created_at' => $commission->created_at,
                 ];
@@ -290,7 +336,8 @@ class ComissoesController extends Controller
 
         // Get all users for filter dropdown - include all users, not just those with commissions
         // This ensures the selected user appears in the dropdown even if they don't have commissions yet
-        $users = \App\Models\User::with('roles')
+        $users = \App\Models\User::select('id', 'name', 'email', 'agent_code')
+            ->with('roles')
             ->get()
             ->map(function ($user) {
                 return [
@@ -313,6 +360,8 @@ class ComissoesController extends Controller
                 'end_date' => $endDate,
                 'receipt_status' => $receiptStatus,
                 'payment_status' => $paymentStatus,
+                'search' => $search,
+                'sort' => $sort,
             ],
         ]);
     }

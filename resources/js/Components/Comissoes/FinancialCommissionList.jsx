@@ -1,4 +1,4 @@
-import { useState, useMemo, useRef, useEffect } from 'react';
+import { useState, useRef, useEffect } from 'react';
 import { router } from '@inertiajs/react';
 import { useQueryClient } from '@tanstack/react-query';
 import { Card, CardContent } from '@/Components/ui/card';
@@ -67,8 +67,17 @@ const getStatusBadgeColor = (status) => {
     }
 };
 
-export default function FinancialCommissionList({ commissions = [], users = [], initialFilters = {} }) {
+export default function FinancialCommissionList({ commissions = {}, users = [], initialFilters = {} }) {
     const queryClient = useQueryClient();
+
+    // The server now paginates: `commissions` is a Laravel paginator object
+    // ({ data, links, total, from, to, ... }). Fall back to an array for safety.
+    const commissionsData = Array.isArray(commissions) ? commissions : (commissions?.data ?? []);
+    const paginationLinks = Array.isArray(commissions) ? [] : (commissions?.links ?? []);
+    const total = Array.isArray(commissions) ? commissions.length : (commissions?.total ?? commissionsData.length);
+    const from = Array.isArray(commissions) ? null : commissions?.from;
+    const to = Array.isArray(commissions) ? null : commissions?.to;
+
     const [selectedCommissionIds, setSelectedCommissionIds] = useState([]);
     const [filters, setFilters] = useState({
         user_id: initialFilters.user_id ? String(initialFilters.user_id) : '',
@@ -76,9 +85,11 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
         end_date: initialFilters.end_date || '',
         receipt_status: initialFilters.receipt_status || '',
         payment_status: initialFilters.payment_status || '',
-        search: '',
+        search: initialFilters.search || '',
+        sort: initialFilters.sort || 'date_desc',
     });
-    const [sortBy, setSortBy] = useState('date_desc');
+    // Local, immediate value for the search box; debounced into a server request.
+    const [searchInput, setSearchInput] = useState(initialFilters.search || '');
     const [isBulkMarking, setIsBulkMarking] = useState(false);
     const [isExporting, setIsExporting] = useState(false);
 
@@ -121,73 +132,34 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
         handleFilterChange({ user_id: userId ? String(userId) : '' });
     };
 
-    // Filter commissions
-    const filteredCommissions = useMemo(() => {
-        let result = [...commissions];
-
-        // Filter by user
-        if (filters.user_id) {
-            result = result.filter(c => c.user_id === parseInt(filters.user_id));
-        }
-
-        // Filter by receipt status
-        if (filters.receipt_status === 'with_receipt') {
-            result = result.filter(c => c.has_receipt);
-        } else if (filters.receipt_status === 'without_receipt') {
-            result = result.filter(c => !c.has_receipt);
-        }
-
-        // Filter by payment status
-        if (filters.payment_status === 'paid') {
-            result = result.filter(c => c.is_paid);
-        } else if (filters.payment_status === 'unpaid') {
-            result = result.filter(c => !c.is_paid);
-        }
-
-        // Filter by search
-        if (filters.search) {
-            const searchLower = filters.search.toLowerCase();
-            result = result.filter(c =>
-                c.user_name?.toLowerCase().includes(searchLower) ||
-                c.user_email?.toLowerCase().includes(searchLower) ||
-                c.agent_code?.toLowerCase().includes(searchLower) ||
-                `${c.month}/${c.year}`.includes(searchLower)
-            );
-        }
-
-        // Sort
-        const compareAgentCode = (a, b) =>
-            (a.agent_code || '￿').localeCompare(b.agent_code || '￿', 'pt', { numeric: true });
-        switch (sortBy) {
-            case 'name_asc':
-                result.sort((a, b) => (a.user_name || '').localeCompare(b.user_name || '', 'pt'));
-                break;
-            case 'name_desc':
-                result.sort((a, b) => (b.user_name || '').localeCompare(a.user_name || '', 'pt'));
-                break;
-            case 'number_asc':
-                result.sort(compareAgentCode);
-                break;
-            case 'number_desc':
-                result.sort((a, b) => compareAgentCode(b, a));
-                break;
-            default:
-                // 'date_desc' — keep server order (year/month desc)
-                break;
-        }
-
-        return result;
-    }, [commissions, filters, sortBy]);
-
+    // Filtering, searching and sorting now happen on the server (so they cover
+    // the whole dataset, not just the current page). The rows to render come
+    // straight from the paginator.
     const handleFilterChange = (newFilters) => {
         const updatedFilters = { ...filters, ...newFilters };
         setFilters(updatedFilters);
-        
-        // Update URL and reload
+
+        // Update URL and reload. Dropping the `page` param resets to page 1,
+        // which is what we want whenever a filter changes.
         router.get(route('commissions.financial'), updatedFilters, {
             preserveState: true,
             preserveScroll: true,
+            replace: true,
         });
+    };
+
+    // Debounce the search box into a server request so we don't hit the backend
+    // on every keystroke.
+    useEffect(() => {
+        if (searchInput === (filters.search || '')) return;
+        const timer = setTimeout(() => handleFilterChange({ search: searchInput }), 450);
+        return () => clearTimeout(timer);
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [searchInput]);
+
+    const goToPage = (url) => {
+        if (!url) return;
+        router.get(url, {}, { preserveState: true, preserveScroll: true });
     };
 
     const handleBulkMarkPaid = async () => {
@@ -259,10 +231,10 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
     };
 
     const toggleSelectAll = () => {
-        if (selectedCommissionIds.length === filteredCommissions.length) {
+        if (selectedCommissionIds.length === commissionsData.length) {
             setSelectedCommissionIds([]);
         } else {
-            setSelectedCommissionIds(filteredCommissions.map(c => c.id));
+            setSelectedCommissionIds(commissionsData.map(c => c.id));
         }
     };
 
@@ -301,8 +273,8 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                             <input
                                 type="text"
                                 placeholder="Pesquisar por nome, código de agente, email ou mês/ano..."
-                                value={filters.search}
-                                onChange={(e) => setFilters({ ...filters, search: e.target.value })}
+                                value={searchInput}
+                                onChange={(e) => setSearchInput(e.target.value)}
                                 className="w-full pl-10 pr-4 py-2 border rounded-lg"
                             />
                         </div>
@@ -375,8 +347,8 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                         <div>
                             <label className="block text-sm font-medium mb-2">Ordenar por</label>
                             <select
-                                value={sortBy}
-                                onChange={(e) => setSortBy(e.target.value)}
+                                value={filters.sort}
+                                onChange={(e) => handleFilterChange({ sort: e.target.value })}
                                 className="w-full border rounded-lg px-3 py-2"
                             >
                                 <option value="date_desc">Mais recentes</option>
@@ -474,7 +446,7 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
 
             {/* Commissions List */}
             <div className="space-y-4">
-                {filteredCommissions.length === 0 ? (
+                {commissionsData.length === 0 ? (
                     <Card className="border-0 shadow-xl rounded-3xl">
                         <CardContent className="p-12 text-center">
                             <Calendar size={64} className="text-slate-400 mx-auto mb-4" />
@@ -484,22 +456,27 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                 ) : (
                     <>
                         {/* Select All Checkbox */}
-                        {filteredCommissions.length > 0 && (
+                        {commissionsData.length > 0 && (
                             <Card className="border-0 shadow-xl rounded-3xl">
-                                <CardContent className="p-4">
+                                <CardContent className="p-4 flex items-center justify-between gap-2">
                                     <div className="flex items-center gap-2">
                                         <Checkbox
-                                            checked={selectedCommissionIds.length === filteredCommissions.length && filteredCommissions.length > 0}
+                                            checked={selectedCommissionIds.length === commissionsData.length && commissionsData.length > 0}
                                             onCheckedChange={toggleSelectAll}
                                         />
                                         <label className="text-sm font-medium cursor-pointer" onClick={toggleSelectAll}>
-                                            Selecionar todas ({filteredCommissions.length})
+                                            Selecionar todas nesta página ({commissionsData.length})
                                         </label>
                                     </div>
+                                    {from && to && (
+                                        <span className="text-sm text-gray-500">
+                                            A mostrar {from}–{to} de {total}
+                                        </span>
+                                    )}
                                 </CardContent>
                             </Card>
                         )}
-                        {filteredCommissions.map((commission) => (
+                        {commissionsData.map((commission) => (
                         <Card
                             key={commission.id}
                             className={`border-2 shadow-xl rounded-3xl ${getStatusColor(commission.status)}`}
@@ -694,6 +671,28 @@ export default function FinancialCommissionList({ commissions = [], users = [], 
                             </CardContent>
                         </Card>
                         ))}
+
+                        {/* Pagination */}
+                        {paginationLinks.length > 3 && (
+                            <div className="flex flex-wrap items-center justify-center gap-1 pt-2">
+                                {paginationLinks.map((link, index) => (
+                                    <button
+                                        key={index}
+                                        type="button"
+                                        disabled={!link.url}
+                                        onClick={() => goToPage(link.url)}
+                                        className={`min-w-9 px-3 py-2 text-sm rounded-lg border transition-colors ${
+                                            link.active
+                                                ? 'bg-primary text-white border-primary'
+                                                : link.url
+                                                    ? 'bg-white text-gray-700 border-gray-300 hover:bg-gray-100'
+                                                    : 'bg-gray-50 text-gray-300 border-gray-200 cursor-not-allowed'
+                                        }`}
+                                        dangerouslySetInnerHTML={{ __html: link.label }}
+                                    />
+                                ))}
+                            </div>
+                        )}
                     </>
                 )}
             </div>
