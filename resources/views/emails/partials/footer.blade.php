@@ -24,10 +24,10 @@
 
                     <table role="presentation" cellpadding="0" cellspacing="0" border="0">
                         <tr>
-                            <td style="padding-right: 10px;"><a href="https://www.facebook.com/lfimovida" target="_blank" rel="noopener noreferrer"><img src="{{ asset('img/email/facebook.png') }}" alt="Facebook" width="26" style="display: block; width: 26px; height: auto; border: 0;"></a></td>
-                            <td style="padding-right: 10px;"><a href="https://www.instagram.com/lfimovida" target="_blank" rel="noopener noreferrer"><img src="{{ asset('img/email/instagram.png') }}" alt="Instagram" width="26" style="display: block; width: 26px; height: auto; border: 0;"></a></td>
+                            <td style="padding-right: 10px;"><a href="https://www.facebook.com/seguroslf" target="_blank" rel="noopener noreferrer"><img src="{{ asset('img/email/facebook.png') }}" alt="Facebook" width="26" style="display: block; width: 26px; height: auto; border: 0;"></a></td>
+                            <td style="padding-right: 10px;"><a href="https://www.instagram.com/lf_seguros_financiamentos/" target="_blank" rel="noopener noreferrer"><img src="{{ asset('img/email/instagram.png') }}" alt="Instagram" width="26" style="display: block; width: 26px; height: auto; border: 0;"></a></td>
                             <td style="padding-right: 10px;"><a href="https://wa.me/351912653866" target="_blank" rel="noopener noreferrer"><img src="{{ asset('img/email/whatsapp.png') }}" alt="WhatsApp" width="26" style="display: block; width: 26px; height: auto; border: 0;"></a></td>
-                            <td><a href="https://www.linkedin.com/company/lfimovida" target="_blank" rel="noopener noreferrer"><img src="{{ asset('img/email/linkedin.png') }}" alt="LinkedIn" width="26" style="display: block; width: 26px; height: auto; border: 0;"></a></td>
+                            <td><a href="https://pt.linkedin.com/company/grupolf" target="_blank" rel="noopener noreferrer"><img src="{{ asset('img/email/linkedin.png') }}" alt="LinkedIn" width="26" style="display: block; width: 26px; height: auto; border: 0;"></a></td>
                         </tr>
                     </table>
                 </td>

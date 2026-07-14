@@ -73,7 +73,7 @@ export default function GuestFooter({ variant = "default" }) {
                 {/* Social + links — linha única, bem junta */}
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pt-4 border-t border-white/10">
                     <div className="flex gap-2 sm:gap-3 items-center">
-                        <a href="https://web.facebook.com/seguroslf" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="Facebook">
+                        <a href="https://www.facebook.com/seguroslf" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="Facebook">
                             <FaFacebook size={14} />
                         </a>
                         <a href="https://wa.me/351912653866" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="WhatsApp">
@@ -82,7 +82,7 @@ export default function GuestFooter({ variant = "default" }) {
                         <a href="https://www.instagram.com/lf_seguros_financiamentos/" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="Instagram">
                             <FaInstagram size={14} />
                         </a>
-                        <a href="https://linkedin.com/company/lfsegurosefinanciamentos" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="LinkedIn">
+                        <a href="https://pt.linkedin.com/company/grupolf" target="_blank" rel="noopener noreferrer" className="p-2 rounded-full bg-white/10 text-accent hover:bg-white/20 transition-colors" aria-label="LinkedIn">
                             <FaLinkedinIn size={14} />
                         </a>
                     </div>
