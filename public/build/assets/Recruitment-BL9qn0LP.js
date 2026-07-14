@@ -1,1 +1,0 @@
-import{j as t}from"./app-BinloGvo.js";import{R as e}from"./ResponsibilityCard-BGiei1IW.js";import{p as n}from"./AuthenticatedLayout-CS0irKC4.js";function c({...o}){return t.jsx(e,{Icon:n,title:"Recrutamento",onClick:o.onClick||`${route("coming-soon")}?feature=${encodeURIComponent("Recrutamento")}`,...o})}export{c as R};
