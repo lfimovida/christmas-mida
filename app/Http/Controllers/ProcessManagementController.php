@@ -2250,6 +2250,23 @@ class ProcessManagementController extends Controller
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
                 }
             }
+
+            // Escritura: além do genérico 'funding_stage_changed' acima, envia um
+            // email dedicado ao responsável (staff) e ao cliente. Guarda no
+            // oldStage para não reenviar se 'Escriturado' for gravado novamente.
+            if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado') {
+                $deededData = [
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'old_stage'       => $oldStage,
+                    'new_stage'       => $newStage,
+                    'client_name'     => $clientName,
+                ];
+                \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal);
+                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
+                }
+            }
         } catch (\Exception $e) {
             Log::warning('Failed to send funding stage changed notification: ' . $e->getMessage());
         }
@@ -2366,6 +2383,23 @@ class ProcessManagementController extends Controller
                 \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
                 if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
+                }
+            }
+
+            // Escritura: além do genérico 'funding_stage_changed' acima, envia um
+            // email dedicado ao responsável (staff) e ao cliente. Guarda no
+            // oldStage para não reenviar se 'Escriturado' for gravado novamente.
+            if ($newStage === 'Escriturado' && $oldStage !== 'Escriturado') {
+                $deededData = [
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'old_stage'       => $oldStage,
+                    'new_stage'       => $newStage,
+                    'client_name'     => $clientName,
+                ];
+                \App\Services\EmailNotificationService::send('funding_deeded', $deededData, $proposal);
+                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    \App\Services\EmailNotificationService::send('funding_deeded_client', $deededData, $proposal, $firstHolder->email);
                 }
             }
         } catch (\Exception $e) {
