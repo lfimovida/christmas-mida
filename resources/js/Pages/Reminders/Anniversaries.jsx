@@ -37,8 +37,9 @@ export default function Anniversaries({ auth, clients = [], leadDays = 7, window
                                 {filtered.length} aniversário(s) nos próximos {windowDays} dias
                             </p>
                             <p className="text-xs text-gray-500">
-                                Lembretes automáticos {leadDays} dia(s) antes e no próprio dia. Fins de semana e feriados
-                                são antecipados para o dia útil anterior.
+                                Lembretes automáticos {leadDays} dia(s) antes e no próprio dia; fins de semana e feriados
+                                são antecipados para o dia útil anterior. Só aparecem clientes com apólice ativa
+                                (proposta aprovada ou já na carteira) e data de nascimento registada.
                                 {canSeeAll ? " (a ver toda a empresa)" : showOwner ? " (a ver a sua equipa)" : " (a ver a sua carteira)"}
                             </p>
                         </div>
