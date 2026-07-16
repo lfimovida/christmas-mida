@@ -38,28 +38,51 @@ export default function NotificationsIndex({ auth, notifications }) {
             'lead_wants_contact': 'Lead Quer Ser Contactado',
             'contact_form_submitted': 'Formulário de Contacto',
             'recruitment_form_submitted': 'Formulário de Recrutamento',
+            'recruitment_candidate_confirmation': 'Candidatura Recebida',
             'new_funding_proposal': 'Nova Proposta de Financiamento',
             'new_insurance_proposal': 'Nova Proposta de Seguro',
             'proposal_status_changed': 'Estado da Proposta Alterado',
+            'proposal_assigned': 'Proposta de Seguro Atribuída',
             'funding_stage_changed': 'Estado do Financiamento Alterado',
+            'funding_cancelled': 'Processo Cancelado/Descontinuado',
+            'funding_cancelled_client': 'Financiamento Terminado',
+            'funding_deeded': 'Processo Escriturado',
+            'funding_deeded_client': 'Financiamento Escriturado',
+            'process_assigned': 'Processo Atribuído',
             'process_note_added': 'Nova Nota no Processo',
             'policy_created': 'Apólice Criada',
+            'policy_status_changed': 'Estado da Apólice Alterado',
             'funding_created': 'Financiamento Escriturado',
             'commission_generated': 'Comissão Gerada',
             'new_user_registered': 'Novo Utilizador Registado',
-            'post_training_followup_form_sent': 'Formulário de Acompanhamento Pós-Formação',            'post_training_followup_form_submitted': 'Formulário de Acompanhamento Pós-Formação Submetido',
+            'post_training_followup_form_sent': 'Formulário de Acompanhamento Pós-Formação',
+            'post_training_followup_form_submitted': 'Formulário de Acompanhamento Pós-Formação Submetido',
             'pdeads_eligible': 'Consultor Elegível para PDEADS',
+            'trainee_registered': 'Bem-vindo(a) à Academia',
             'trainee_reproved': 'Formando Reprovado',
+            'quiz_available': 'Novo Teste de Avaliação',
+            'schedule_created': 'Novo Agendamento na Academia',
+            'rgpd_consent_request': 'Pedido de Consentimento RGPD',
+            'rgpd_consent_reminder': 'Lembrete de Consentimento RGPD',
             'rgpd_consent_expired': 'Consentimento RGPD Expirado',
             'rgpd_consent_confirmed': 'Consentimento RGPD Aceite',
             'rgpd_consent_rejected': 'Consentimento RGPD Recusado',
+            'funding_rgpd_signed': 'RGPD Assinado por Todos os Titulares',
+            'funding_documents_request': 'Pedido de Documentos',
+            'funding_documents_reminder': 'Lembrete de Documentos',
             'funding_documents_submitted': 'Documentos em validação',
             'funding_documents_approved': 'Documentos Aprovados',
             'funding_documents_rejected': 'Documentos Devolvidos',
+            'funding_documents_rejected_consultant': 'Documentação Devolvida ao Cliente',
+            'funding_documents_expired': 'Processo Cancelado — Documentos Não Recebidos',
+            'funding_documents_expired_consultant': 'Processo Cancelado — Documentos Não Recebidos',
             'client_birthday_upcoming': 'Aniversário de Cliente',
             'policy_payment_at_risk': 'Apólice em Risco',
         };
-        return titles[type] || 'Notificação';
+        // The backend stores the email subject in data.title (new types always
+        // stay readable); the map covers existing types and old notifications,
+        // which don't have a stored title.
+        return titles[type] || notification.data?.title || 'Notificação';
     };
 
     const getNotificationMessage = (notification) => {
@@ -168,8 +191,69 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const days = (data.days_overdue ?? 0) > 0 ? ` (${data.days_overdue} dias em atraso)` : '';
                 return `Apólice${ref} em risco de cancelamento${who}${days}`;
             }
-            default:
-                return 'Nova notificação';
+            case 'funding_cancelled': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const label = data.new_stage === 'Descontinuado' ? 'descontinuado' : 'cancelado';
+                const who = data.client_name ? ` — ${data.client_name}` : '';
+                const reason = data.cancel_reason ? `. Motivo: ${data.cancel_reason}` : '';
+                return `Processo ${ref} ${label}${who}${reason}`;
+            }
+            case 'funding_deeded': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const who = data.client_name ? ` — ${data.client_name}` : '';
+                return `Processo ${ref} escriturado${who}`;
+            }
+            case 'funding_rgpd_signed': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const who = data.client_name ? ` — ${data.client_name}` : '';
+                return `Todos os titulares assinaram o RGPD na proposta ${ref}${who}. O processo avançou para Documentos requisitados.`;
+            }
+            case 'funding_documents_expired_consultant': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const who = data.client_name ? ` — ${data.client_name}` : '';
+                return `Processo ${ref} cancelado automaticamente por não receção dos documentos no prazo${who}`;
+            }
+            case 'funding_documents_rejected_consultant': {
+                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const who = data.client_name ? ` de ${data.client_name}` : '';
+                return `Documentação devolvida ao cliente na proposta ${ref}${who}`;
+            }
+            case 'process_assigned': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const to = data.assigned_to_name ? ` a ${data.assigned_to_name}` : '';
+                const by = data.assigned_by_name ? ` por ${data.assigned_by_name}` : '';
+                return `Processo ${ref} atribuído${to}${by}`;
+            }
+            case 'proposal_assigned': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const to = data.assigned_to_name ? ` a ${data.assigned_to_name}` : '';
+                const by = data.assigned_by_name ? ` por ${data.assigned_by_name}` : '';
+                return `Proposta de seguro ${ref} atribuída${to}${by}`;
+            }
+            case 'policy_status_changed': {
+                const ref = data.policy_number ? ` ${data.policy_number}` : '';
+                const from = data.old_status ? ` de "${data.old_status}"` : '';
+                return `Apólice${ref} mudou${from} para "${data.new_status || 'N/A'}"`;
+            }
+            case 'quiz_available':
+                return `Novo teste de avaliação disponível${data.quiz_title ? `: ${data.quiz_title}` : ''}`;
+            case 'schedule_created':
+                return `Novo agendamento na Academia${data.schedule_title ? `: ${data.schedule_title}` : ''}`;
+            case 'trainee_registered':
+                return 'Foste registado(a) na Academia L&F. Consulta os teus agendamentos e testes.';
+            default: {
+                // Fallback: compose a description from the common payload
+                // fields instead of the generic "Nova notificação".
+                const parts = [];
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                if (ref) parts.push(`Processo ${ref}`);
+                if (data.policy_number) parts.push(`Apólice ${data.policy_number}`);
+                if (data.client_name) parts.push(data.client_name);
+                if (data.new_stage) parts.push(`Estado: ${data.new_stage}`);
+                if (data.new_status) parts.push(`Estado: ${data.new_status}`);
+                if (parts.length) return parts.join(' — ');
+                return notification.data?.title || 'Consulta os detalhes na plataforma.';
+            }
         }
     };
 
@@ -223,7 +307,8 @@ export default function NotificationsIndex({ auth, notifications }) {
             }
 
             case 'new_insurance_proposal':
-            case 'proposal_status_changed': {
+            case 'proposal_status_changed':
+            case 'proposal_assigned': {
                 const proposalId = data.proposal_id || notification.data?.related_model_id;
                 if (proposalId) {
                     router.visit(route('proposal.review-insurance-specific', { id: proposalId }));
@@ -235,13 +320,19 @@ export default function NotificationsIndex({ auth, notifications }) {
 
             case 'funding_stage_changed':
             case 'funding_created':
+            case 'funding_cancelled':
+            case 'funding_deeded':
+            case 'funding_rgpd_signed':
             case 'process_note_added':
+            case 'process_assigned':
             case 'rgpd_consent_expired':
             case 'rgpd_consent_confirmed':
             case 'rgpd_consent_rejected':
             case 'funding_documents_submitted':
             case 'funding_documents_approved':
-            case 'funding_documents_rejected': {
+            case 'funding_documents_rejected':
+            case 'funding_documents_rejected_consultant':
+            case 'funding_documents_expired_consultant': {
                 // Navigate to the specific process if we have the ID
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
@@ -294,6 +385,29 @@ export default function NotificationsIndex({ auth, notifications }) {
 
             case 'pdeads_eligible':
                 router.visit(route('pdeads.eligible'));
+                break;
+
+            case 'policy_status_changed': {
+                const policyId = data.policy_id || notification.data?.related_model_id;
+                if (policyId) {
+                    router.visit(route('proposal.review-policy', { id: policyId }));
+                } else {
+                    router.visit(route('proposal.review'));
+                }
+                break;
+            }
+
+            // Academy types: today they are only sent by email (recipient is a
+            // raw address, so no bell record), but the mapping is ready for
+            // the day the settings route them to users. Payloads carry no ids —
+            // navigate to the index pages.
+            case 'quiz_available':
+                router.visit(route('academy.quizzes.index'));
+                break;
+
+            case 'schedule_created':
+            case 'trainee_registered':
+                router.visit(route('academy.schedule.index'));
                 break;
 
             case 'trainee_reproved':

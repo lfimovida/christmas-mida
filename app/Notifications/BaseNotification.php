@@ -64,6 +64,10 @@ abstract class BaseNotification extends Notification implements ShouldQueue
     {
         return [
             'type' => $this->getTypeKey(),
+            // Human-readable title stored with the notification: the bell uses
+            // it as a fallback, so a new type never renders as the generic
+            // "Notificação" even if the frontend map doesn't know it yet.
+            'title' => $this->getSubject(),
             'data' => $this->data,
             'related_model_type' => $this->relatedModel ? get_class($this->relatedModel) : null,
             'related_model_id' => $this->relatedModel ? $this->relatedModel->id : null,
