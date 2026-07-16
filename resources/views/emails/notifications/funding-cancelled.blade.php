@@ -52,6 +52,7 @@
                         <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                             @if(!empty($data['proposal_id']))<strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}<br>@endif
                             @if(!empty($data['proposal_number']))<strong>Nº da Proposta:</strong> {{ $data['proposal_number'] }}<br>@endif
+                            @include('emails.partials.consultant-info')
                             @if(!empty($data['old_stage']))<strong>Estado anterior:</strong> {{ $data['old_stage'] }}@endif
                         </td>
                     </tr>

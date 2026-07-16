@@ -43,6 +43,7 @@
                         @if(isset($data['proposal_id']))<strong>ID do Processo:</strong> #{{ $data['proposal_id'] }}<br>@endif
                         @if(isset($data['proposal_number']))<strong>Número do Processo:</strong> {{ $data['proposal_number'] }}<br>@endif
                         @if(!empty($data['client_name']))<strong>Cliente:</strong> {{ $data['client_name'] }}<br>@endif
+                        @include('emails.partials.consultant-info')
                         @if(isset($data['old_stage']))<strong>Estado Anterior:</strong> {{ $data['old_stage'] }}<br>@endif
                         <strong>Novo Estado:</strong> <span style="color: #E2A90C; font-weight: bold;">{{ $data['new_stage'] ?? 'N/A' }}</span>
                     </td>

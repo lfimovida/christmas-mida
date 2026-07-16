@@ -22,6 +22,7 @@
             @if(!empty($data['client_name']))
             <p style="margin: 10px 0;"><strong>Cliente:</strong> {{ $data['client_name'] }}</p>
             @endif
+            @include('emails.partials.consultant-info', ['paragraph' => true])
             <p style="margin: 10px 0;"><strong>Novo responsável:</strong> <span style="color: #00A4DF; font-weight: bold;">{{ $data['assigned_to_name'] ?? 'N/A' }}</span></p>
             @if(!empty($data['assigned_by_name']))
             <p style="margin: 10px 0;"><strong>Atribuído por:</strong> {{ $data['assigned_by_name'] }}</p>

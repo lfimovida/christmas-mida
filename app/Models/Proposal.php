@@ -98,6 +98,17 @@ class Proposal extends Model
         return $this->belongsTo(User::class, 'assigned_id');
     }
 
+    /**
+     * Consultor responsável pelo processo: o atribuído (assigned_id) se existir,
+     * senão o criador. Usa queries explícitas em vez de acesso lazy porque
+     * preventLazyLoading está ativo fora de produção e o BaseNotification faz
+     * unsetRelations() antes de serializar para a queue.
+     */
+    public function responsibleConsultant(): ?User
+    {
+        return $this->assignee()->first() ?? $this->creator()->first();
+    }
+
     public function funding()
     {
         return $this->hasOne(Funding::class);

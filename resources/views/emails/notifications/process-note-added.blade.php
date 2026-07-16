@@ -25,6 +25,7 @@
             @if(!empty($data['client_name']))
             <p style="margin: 10px 0;"><strong>Cliente:</strong> {{ $data['client_name'] }}</p>
             @endif
+            @include('emails.partials.consultant-info', ['paragraph' => true])
             @if(!empty($data['author_name']))
             <p style="margin: 10px 0;"><strong>Adicionada por:</strong> {{ $data['author_name'] }}</p>
             @endif

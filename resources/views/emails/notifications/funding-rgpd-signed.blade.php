@@ -26,7 +26,7 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong> e os restantes titulares assinaram@else Todos os titulares assinaram @endif
+                            @if(!empty($data['client_name']))<strong>{{ $data['client_name'] }}</strong> e os restantes titulares assinaram @else Todos os titulares assinaram @endif
                             o consentimento <strong>RGPD</strong>. O processo avançou automaticamente para <strong>Documentos requisitados</strong> e o cliente já recebeu o pedido de documentos.
                         </p>
                     </td>
@@ -44,6 +44,7 @@
                         <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                             @if(!empty($data['proposal_id']))<strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}<br>@endif
                             @if(!empty($data['proposal_number']))<strong>Nº da Proposta:</strong> {{ $data['proposal_number'] }}<br>@endif
+                            @include('emails.partials.consultant-info')
                             @if(!empty($data['financing_type']))<strong>Tipo:</strong> {{ $data['financing_type'] }}<br>@endif
                             @if(!empty($data['signed_at_formatted']))<strong>Assinado em:</strong> {{ $data['signed_at_formatted'] }}@endif
                         </td>

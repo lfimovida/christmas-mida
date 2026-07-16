@@ -66,6 +66,7 @@
                     <tr>
                         <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                             @if(!empty($data['proposal_id']))<strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}<br>@endif
+                            @include('emails.partials.consultant-info')
                             @if(!empty($data['financing_type']))<strong>Tipo:</strong> {{ $data['financing_type'] }}<br>@endif
                             @if(!empty($data['rejected_at_formatted']))<strong>Devolvida em:</strong> {{ $data['rejected_at_formatted'] }}@endif
                         </td>

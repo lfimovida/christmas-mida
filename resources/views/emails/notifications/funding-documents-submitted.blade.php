@@ -50,6 +50,7 @@
                     <tr>
                         <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                             @if(!empty($data['proposal_id']))<strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}<br>@endif
+                            @include('emails.partials.consultant-info')
                             @if(!empty($data['financing_type']))<strong>Tipo:</strong> {{ $data['financing_type'] }}<br>@endif
                             @if(!empty($data['submitted_at_formatted']))<strong>Submetido em:</strong> {{ $data['submitted_at_formatted'] }}<br>@endif
                             @if(!empty($data['documents_total']))<strong>Documentos entregues:</strong> {{ $data['documents_count'] ?? 0 }} de {{ $data['documents_total'] }}@elseif(!empty($data['documents_count']))<strong>Total de ficheiros:</strong> {{ $data['documents_count'] }}@endif

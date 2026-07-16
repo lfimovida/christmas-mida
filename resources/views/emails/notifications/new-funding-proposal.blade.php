@@ -42,6 +42,7 @@
                     <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
                         @if(isset($data['proposal_id']))<strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}<br>@endif
                         @if(isset($data['client_name']))<strong>Nome do Cliente:</strong> {{ $data['client_name'] }}<br>@endif
+                        @include('emails.partials.consultant-info')
                         @if(isset($data['client_email']))<strong>Email:</strong> {{ $data['client_email'] }}<br>@endif
                         @if(isset($data['client_phone']))<strong>Telefone:</strong> {{ $data['client_phone'] }}<br>@endif
                         @if(isset($data['requested_capital']))<strong>Capital Solicitado:</strong> {{ number_format($data['requested_capital'], 2, ',', '.') }} €<br>@endif
