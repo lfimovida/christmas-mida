@@ -132,7 +132,7 @@
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
             <tr>
                 <td align="center" style="padding: 22px 28px;">
-                    <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Caso tenhas alguma dúvida na obtenção dos documentos, a nossa equipa poderá ajudar.</p>
+                    <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Caso tenhas alguma dúvida, a nossa equipa poderá ajudar.</p>
                     <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Com os melhores cumprimentos,<br>Equipa L&amp;F</p>
                 </td>
             </tr>
