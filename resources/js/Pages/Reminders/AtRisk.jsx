@@ -48,6 +48,9 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
         const q = query.trim().toLowerCase();
         return policies.filter((p) => {
             if (statusFilter && p.status !== statusFilter) return false;
+            // Sem filtro ativo, a tabela mostra apenas as apólices em risco;
+            // as canceladas só aparecem ao clicar no card "Canceladas".
+            if (!statusFilter && p.status === "cancelled") return false;
             if (consultorFilter && String(p.owner_user_id) !== consultorFilter) return false;
             if (!q) return true;
             return (
@@ -59,14 +62,13 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
         });
     }, [policies, query, statusFilter, consultorFilter]);
 
-    // The list only carries at-risk policies (some_overdue / in_collection), so
-    // only those cards filter the table. "Canceladas" is shown as context
-    // (already-cancelled policies are past risk and not in this list), so it is
-    // informational rather than a filter that would yield an empty table.
+    // Todos os cards filtram a tabela. Por omissão só as apólices em risco são
+    // listadas; "Canceladas" mostra as já canceladas (o backend inclui-as com
+    // includeCancelled: true) enquanto o card estiver ativo.
     const cards = [
-        { key: "some_overdue", label: "Em atraso", value: counts.some_overdue ?? 0, bg: "bg-yellow-50", interactive: true },
-        { key: "in_collection", label: "Em cobrança", value: counts.in_collection ?? 0, bg: "bg-orange-50", interactive: true },
-        { key: "cancelled", label: "Canceladas", value: counts.cancelled ?? 0, bg: "bg-red-50", interactive: false },
+        { key: "some_overdue", label: "Em atraso", value: counts.some_overdue ?? 0, bg: "bg-yellow-50" },
+        { key: "in_collection", label: "Em cobrança", value: counts.in_collection ?? 0, bg: "bg-orange-50" },
+        { key: "cancelled", label: "Canceladas", value: counts.cancelled ?? 0, bg: "bg-red-50" },
     ];
 
     return (
@@ -81,33 +83,19 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                 </div>
 
                 <div className="grid grid-cols-3 gap-4 mb-6">
-                    {cards.map((c) =>
-                        c.interactive ? (
-                            <button
-                                key={c.key}
-                                type="button"
-                                onClick={() => setStatusFilter(statusFilter === c.key ? "" : c.key)}
-                                className={`text-left p-4 rounded-xl border transition ${
-                                    statusFilter === c.key ? "border-primary ring-2 ring-primary/30" : "border-gray-200"
-                                } ${c.bg}`}
-                            >
-                                <p className="text-3xl font-bold text-gray-800">{c.value}</p>
-                                <p className="text-sm text-gray-600">{c.label}</p>
-                            </button>
-                        ) : (
-                            <div
-                                key={c.key}
-                                className="text-left p-4 rounded-xl border border-dashed border-gray-300 bg-gray-50 cursor-default"
-                                title="Apólices já canceladas (fora da lista de risco) — apenas informativo"
-                            >
-                                <p className="text-3xl font-bold text-gray-500">{c.value}</p>
-                                <p className="text-sm text-gray-500">
-                                    {c.label}
-                                    <span className="ml-1 text-[10px] uppercase tracking-wide text-gray-400">(informativo)</span>
-                                </p>
-                            </div>
-                        )
-                    )}
+                    {cards.map((c) => (
+                        <button
+                            key={c.key}
+                            type="button"
+                            onClick={() => setStatusFilter(statusFilter === c.key ? "" : c.key)}
+                            className={`text-left p-4 rounded-xl border transition ${
+                                statusFilter === c.key ? "border-primary ring-2 ring-primary/30" : "border-gray-200"
+                            } ${c.bg}`}
+                        >
+                            <p className="text-3xl font-bold text-gray-800">{c.value}</p>
+                            <p className="text-sm text-gray-600">{c.label}</p>
+                        </button>
+                    ))}
                 </div>
 
                 <div className="flex flex-wrap justify-end items-end gap-3 mb-4">
@@ -140,7 +128,9 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                 </div>
 
                 {filtered.length === 0 ? (
-                    <p className="text-gray-500 text-sm py-8 text-center">Sem apólices em risco.</p>
+                    <p className="text-gray-500 text-sm py-8 text-center">
+                        {statusFilter === "cancelled" ? "Sem apólices canceladas." : "Sem apólices em risco."}
+                    </p>
                 ) : (
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm border-collapse">

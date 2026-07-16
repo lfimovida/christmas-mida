@@ -40,8 +40,11 @@ class RemindersController extends Controller
         [$scope, $canSeeAll, $showOwner] = $this->resolveScope($user);
         $ownerIds = is_array($scope) ? $scope : null;
 
+        // includeCancelled: o card "Canceladas" filtra a tabela para as apólices
+        // já canceladas; a vista por omissão continua a mostrar só as em risco
+        // (o frontend exclui 'cancelled' sem filtro ativo).
         return Inertia::render('Reminders/AtRisk', [
-            'policies'  => $service->list($ownerIds, includeCancelled: false),
+            'policies'  => $service->list($ownerIds, includeCancelled: true),
             'counts'    => $service->counts($ownerIds),
             'canSeeAll' => $canSeeAll,
             'showOwner' => $showOwner,
