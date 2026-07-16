@@ -109,6 +109,29 @@ class Proposal extends Model
         return $this->assignee()->first() ?? $this->creator()->first();
     }
 
+    /**
+     * Gestor(a) de Crédito do processo: sobe a cadeia de supervisores do
+     * consultor responsável até encontrar um CreditTeamManager (role
+     * "team-scoped" — a gestora da estrutura desse consultor). Sem equipa
+     * definida, cai no CreditManager ("Super Gestor(a) de Crédito"), que
+     * acompanha todos os processos. loadMissing/queries explícitas por causa
+     * do preventLazyLoading fora de produção.
+     */
+    public function responsibleCreditManager(): ?User
+    {
+        $node = $this->responsibleConsultant();
+        for ($i = 0; $node && $i < 10; $i++) {
+            $node->loadMissing('roles');
+            if ($node->hasRole('CreditTeamManager')) {
+                return $node;
+            }
+            $node = $node->supervisor()->first();
+        }
+
+        return User::whereHas('roles', fn ($q) => $q->where('name', 'CreditManager'))
+            ->orderBy('id')->first();
+    }
+
     public function funding()
     {
         return $this->hasOne(Funding::class);

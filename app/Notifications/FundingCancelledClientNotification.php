@@ -6,8 +6,13 @@ class FundingCancelledClientNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        $label = ($this->data['new_stage'] ?? '') === 'Descontinuado' ? 'descontinuada' : 'cancelada';
-        return "A tua proposta de financiamento foi {$label}";
+        // Mesmo mapeamento do template (funding-cancelled-client.blade.php):
+        // Descontinuado | Recusado* (RGPD) | resto -> Cancelado.
+        $newStage = $this->data['new_stage'] ?? '';
+        $label = $newStage === 'Descontinuado'
+            ? 'descontinuado'
+            : (str_starts_with($newStage, 'Recusado') ? 'recusado' : 'cancelado');
+        return "O teu financiamento foi {$label}";
     }
 
     protected function getView(): string

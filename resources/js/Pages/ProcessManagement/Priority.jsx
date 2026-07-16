@@ -2,6 +2,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import SearchInput from "@/Components/SearchInput";
 import { PersonIcon } from "@/Components/Icons";
+import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import { useState, useEffect, useRef } from "react";
 import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExclamationTriangle } from "react-icons/fa";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
@@ -490,6 +491,40 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
         setConsultants(filtered);
     };
 
+    // Motivo obrigatório ao largar um processo em Cancelados/Descontinuados —
+    // segue no email enviado ao cliente ("Esta ação deveu-se a ...").
+    const [cancelModal, setCancelModal] = useState(null); // { consultant, stage }
+    const [cancelReason, setCancelReason] = useState('');
+    const [cancelSaving, setCancelSaving] = useState(false);
+
+    const patchStage = (consultant, newStage, extra = {}, callbacks = {}) => {
+        router.patch(route('process.update-stage', { id: consultant.id }), {
+            stage: newStage,
+            ...extra,
+        }, {
+            preserveScroll: true,
+            preserveState: false,
+            onSuccess: () => handleToast({ message: `Processo movido para "${newStage}"`, type: 'success' }),
+            onError: (errors) => handleToast({ message: errors?.cancel_reason || errors?.stage || 'Falha ao mover o processo.', type: 'error' }),
+            ...callbacks,
+        });
+    };
+
+    const confirmCancelReason = () => {
+        if (!cancelModal) return;
+        setCancelSaving(true);
+        // O modal só fecha no sucesso — num erro (permissões, validação) o
+        // motivo escrito mantém-se para o utilizador corrigir e reenviar.
+        patchStage(cancelModal.consultant, cancelModal.stage, { cancel_reason: cancelReason.trim() }, {
+            onSuccess: () => {
+                handleToast({ message: `Processo movido para "${cancelModal.stage}"`, type: 'success' });
+                setCancelModal(null);
+                setCancelReason('');
+            },
+            onFinish: () => setCancelSaving(false),
+        });
+    };
+
     const handleDrop = async (consultant, targetType) => {
         try {
             if (targetType === "alta" || targetType === "media" || targetType === "baixa") {
@@ -509,14 +544,13 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
                     "cancelados": "Cancelado"
                 };
                 const newStage = stageMap[targetType];
-                await router.patch(route('process.update-stage', { id: consultant.id }), {
-                    stage: newStage
-                }, {
-                    preserveScroll: true,
-                    preserveState: false,
-                    onSuccess: () => handleToast({ message: `Processo movido para "${newStage}"`, type: 'success' }),
-                    onError: (errors) => handleToast({ message: errors?.stage || 'Falha ao mover o processo.', type: 'error' }),
-                });
+                if (newStage === 'Cancelado' || newStage === 'Descontinuado') {
+                    setCancelReason('');
+                    setCancelModal({ consultant, stage: newStage });
+                    return;
+                }
+
+                await patchStage(consultant, newStage);
             }
         } catch (error) {
             console.error('Error updating proposal:', error);
@@ -681,6 +715,15 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
                     </div>
                 </div>
             </div>
+            <CancelReasonModal
+                open={!!cancelModal}
+                status={cancelModal?.stage}
+                value={cancelReason}
+                onChange={setCancelReason}
+                onConfirm={confirmCancelReason}
+                onClose={() => { setCancelModal(null); setCancelReason(''); }}
+                saving={cancelSaving}
+            />
         </AuthenticatedLayout>
     );
 }

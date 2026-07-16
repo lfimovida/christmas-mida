@@ -12,6 +12,7 @@ import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { maybeCompressImage } from "@/lib/compressImage";
 import { processZipFile, processFolderFiles } from "@/lib/zipProcessor";
 import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
+import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import axios from "axios";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -3019,6 +3020,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     const [rejectModalOpen, setRejectModalOpen] = useState(false);
     const [rejectNote, setRejectNote] = useState('');
+    const [cancelReasonModalOpen, setCancelReasonModalOpen] = useState(false);
+    const [cancelReason, setCancelReason] = useState('');
     const [docsRejecting, setDocsRejecting] = useState(false);
     const handleDocsReject = useCallback(() => {
         if (!proposal?.id || !rejectNote.trim() || docsRejecting) return;
@@ -3073,6 +3076,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             preserveScroll: true,
             onSuccess: () => {
                 handleToast({ message: 'Processo guardado com sucesso!', type: 'success' });
+                setCancelReasonModalOpen(false);
+                setCancelReason('');
             },
             onError: (errors) => {
                 console.error('Error saving stage:', errors);
@@ -3089,7 +3094,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                     return;
                 }
                 handleToast({
-                    message: errors?.stage || 'Erro ao guardar processo',
+                    message: errors?.cancel_reason || errors?.stage || 'Erro ao guardar processo',
                     type: 'error',
                 });
             },
@@ -3101,7 +3106,20 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     const handleSave = async () => {
         if (!proposal?.id) return;
+        // Mover PARA Cancelado/Descontinuado exige motivo (segue no email ao
+        // cliente) — pede-o num modal antes de submeter.
+        if (['Cancelado', 'Descontinuado'].includes(currentStage) && proposal?.stage !== currentStage) {
+            setCancelReason('');
+            setCancelReasonModalOpen(true);
+            return;
+        }
         submitStageUpdate();
+    };
+
+    const handleConfirmCancelReason = () => {
+        // O modal só fecha no sucesso (ver submitStageUpdate) — num erro o
+        // motivo escrito mantém-se para o utilizador corrigir e reenviar.
+        submitStageUpdate({ cancel_reason: cancelReason.trim() });
     };
 
     // Handle back navigation based on where user came from
@@ -3724,6 +3742,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         )}
 
                         {/* Reject docs modal */}
+                        <CancelReasonModal
+                            open={cancelReasonModalOpen}
+                            status={currentStage}
+                            value={cancelReason}
+                            onChange={setCancelReason}
+                            onConfirm={handleConfirmCancelReason}
+                            onClose={() => { setCancelReasonModalOpen(false); setCancelReason(''); }}
+                            saving={isSaving}
+                        />
+
                         {rejectModalOpen && (
                             <div
                                 className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"

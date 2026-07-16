@@ -2176,6 +2176,7 @@ class ProcessManagementController extends Controller
 
         $validated = $request->validate([
             'stage' => ['required', 'string', 'in:' . implode(',', $validStages)],
+            'cancel_reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -2187,6 +2188,19 @@ class ProcessManagementController extends Controller
 
         $oldStage = $proposal->stage;
         $newStage = $validated['stage'];
+
+        // Motivo obrigatório (mín. 5 caracteres, como no modal) ao mover PARA
+        // Cancelado/Descontinuado — segue no email ao cliente ("Esta ação
+        // deveu-se a ..."). Re-gravações de um processo já nesse estado não o
+        // exigem.
+        $cancelReason = trim((string) ($validated['cancel_reason'] ?? ''));
+        if (in_array($newStage, ['Cancelado', 'Descontinuado'], true)
+            && $oldStage !== $newStage
+            && mb_strlen($cancelReason) < 5) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'cancel_reason' => 'Indica o motivo para ' . ($newStage === 'Descontinuado' ? 'descontinuar' : 'cancelar') . ' o processo (mínimo 5 caracteres).',
+            ]);
+        }
 
         // Check if trying to set final stage (only CreditManager/CEO can)
         $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
@@ -2236,14 +2250,17 @@ class ProcessManagementController extends Controller
 
             // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
             // crédito + responsáveis) e o cliente (email próprio). O texto dos
-            // templates adapta-se ao estado (Cancelado/Descontinuado).
-            if (in_array($newStage, ['Cancelado', 'Descontinuado'], true)) {
+            // templates adapta-se ao estado (Cancelado/Descontinuado). O guard
+            // oldStage !== newStage evita reenvios ao re-gravar um processo que
+            // já estava nesse estado.
+            if (in_array($newStage, ['Cancelado', 'Descontinuado'], true) && $oldStage !== $newStage) {
                 $cancelData = [
                     'proposal_id'     => $proposal->id,
                     'proposal_number' => $proposal->number,
                     'old_stage'       => $oldStage,
                     'new_stage'       => $newStage,
                     'client_name'     => $clientName,
+                    'cancel_reason'   => $cancelReason,
                 ];
                 \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
                 if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
@@ -2311,6 +2328,7 @@ class ProcessManagementController extends Controller
         $validated = $request->validate([
             'stage' => ['required', 'string', 'in:' . implode(',', $validStages)],
             'notes' => 'nullable|string|max:1000',
+            'cancel_reason' => ['nullable', 'string', 'max:1000'],
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -2322,6 +2340,19 @@ class ProcessManagementController extends Controller
 
         $oldStage = $proposal->stage;
         $newStage = $validated['stage'];
+
+        // Motivo obrigatório (mín. 5 caracteres, como no modal) ao mover PARA
+        // Cancelado/Descontinuado — segue no email ao cliente ("Esta ação
+        // deveu-se a ..."). Re-gravações de um processo já nesse estado não o
+        // exigem.
+        $cancelReason = trim((string) ($validated['cancel_reason'] ?? ''));
+        if (in_array($newStage, ['Cancelado', 'Descontinuado'], true)
+            && $oldStage !== $newStage
+            && mb_strlen($cancelReason) < 5) {
+            throw \Illuminate\Validation\ValidationException::withMessages([
+                'cancel_reason' => 'Indica o motivo para ' . ($newStage === 'Descontinuado' ? 'descontinuar' : 'cancelar') . ' o processo (mínimo 5 caracteres).',
+            ]);
+        }
 
         // Check if trying to set final stage (only CreditManager/CEO can)
         $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
@@ -2371,14 +2402,17 @@ class ProcessManagementController extends Controller
 
             // Cancelamento/Descontinuação: notifica o staff (consultor + gestão de
             // crédito + responsáveis) e o cliente (email próprio). O texto dos
-            // templates adapta-se ao estado (Cancelado/Descontinuado).
-            if (in_array($newStage, ['Cancelado', 'Descontinuado'], true)) {
+            // templates adapta-se ao estado (Cancelado/Descontinuado). O guard
+            // oldStage !== newStage evita reenvios ao re-gravar um processo que
+            // já estava nesse estado.
+            if (in_array($newStage, ['Cancelado', 'Descontinuado'], true) && $oldStage !== $newStage) {
                 $cancelData = [
                     'proposal_id'     => $proposal->id,
                     'proposal_number' => $proposal->number,
                     'old_stage'       => $oldStage,
                     'new_stage'       => $newStage,
                     'client_name'     => $clientName,
+                    'cancel_reason'   => $cancelReason,
                 ];
                 \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
                 if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {

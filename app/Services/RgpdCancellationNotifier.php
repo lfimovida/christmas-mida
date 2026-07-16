@@ -40,10 +40,13 @@ class RgpdCancellationNotifier
                         'proposal_id'     => $proposal->id,
                         'proposal_number' => $proposal->number,
                         'old_stage'       => 'RGPD enviado',
-                        // Anything other than 'Descontinuado' yields the
-                        // "cancelada" wording in the shared template.
-                        'new_stage'       => 'Cancelado',
+                        // Espelha a etapa real do processo: o template mapeia
+                        // "Recusado*" para a pill "Recusado" (design XD).
+                        'new_stage'       => 'Recusado RGPD',
                         'client_name'     => $holder['name'] ?? null,
+                        // Motivo mostrado no email sem nunca identificar o
+                        // titular que recusou/retirou o consentimento.
+                        'cancel_reason'   => 'não ter sido possível obter o consentimento RGPD de todos os titulares',
                     ],
                     $proposal,
                     $email
