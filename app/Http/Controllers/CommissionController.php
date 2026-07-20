@@ -14,7 +14,10 @@ use App\Services\Commissions\CommissionGenerator;
 use App\Services\WalletUnlock\WalletUnlockVerifier;
 use App\Services\MockModeService;
 use Illuminate\Http\Request;
+use App\Services\Rvs\RvsFileDetector;
+use App\Services\Rvs\RvsSnapshotSync;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Carbon\Carbon;
 use Inertia\Inertia;
@@ -72,6 +75,9 @@ class CommissionController extends Controller
             'cancellation_process_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
             'cancelled_receipts_file' => 'nullable|mimes:csv,xls,xlsx|max:16384', // 16MB max
             'extract_pdf_file'   => 'nullable|mimes:pdf|max:16384',
+            // Files the browser could not name-match, routed by content below.
+            'unclassified_files' => 'nullable|array',
+            'unclassified_files.*' => 'file|mimes:csv,xls,xlsx|max:16384',
             'month' => 'required|integer|min:1|max:12',
             'year' => 'required|integer|min:2020|max:2030'
         ]);
@@ -93,6 +99,38 @@ class CommissionController extends Controller
                 'error'   => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro em "Comissões geradas".',
                 'message' => 'Não é possível regenerar comissões já publicadas. Despublique o mês primeiro em "Comissões geradas".',
             ], 422);
+        }
+
+        // The RVS Excel reports for this run, keyed by the field the importers
+        // expect. Held locally rather than pushed back into the Request:
+        // Request::allFiles() memoises into $convertedFiles the first time it
+        // runs — which validation above already did — so files injected
+        // afterwards are invisible to hasFile() and would be silently skipped.
+        $rvsFiles = [];
+        foreach (self::RVS_FIELD_BY_REPORT as $field) {
+            if ($request->hasFile($field)) {
+                $rvsFiles[$field] = $request->file($field);
+            }
+        }
+
+        // Files the browser could not classify by name go to the detector, which
+        // reads the columns instead. RVS exports every report as
+        // "ListaDeRecibos.xls", so name-matching silently dropped them and the
+        // close then ran with no files at all, generating from stale data.
+        //
+        // A name-matched file always wins: a slot already filled is never
+        // overwritten, so a correctly named upload follows exactly the path it
+        // follows today.
+        if ($request->hasFile('unclassified_files')) {
+            $stillUnknown = $this->routeUnclassifiedFiles($request->file('unclassified_files'), $rvsFiles);
+
+            if ($stillUnknown) {
+                return response()->json([
+                    'success' => false,
+                    'message' => 'Não foi possível identificar: ' . implode(', ', $stillUnknown)
+                        . '. Confirme que são exportações de recibos da Real Vida, ou remova-os antes de gerar.',
+                ], 422);
+            }
         }
 
         // Commission source policy:
@@ -158,7 +196,7 @@ class CommissionController extends Controller
         }
 
         foreach ($realVidaFiles as $fileKey => $importer) {
-            if ($request->hasFile($fileKey)) {
+            if (isset($rvsFiles[$fileKey])) {
                 try {
                     $importer->setTargetMonth((int) $month, (int) $year);
 
@@ -169,7 +207,7 @@ class CommissionController extends Controller
                         return false;
                     });
                     try {
-                        Excel::import($importer, $request->file($fileKey));
+                        Excel::import($importer, $rvsFiles[$fileKey]);
                     } finally {
                         restore_error_handler();
                     }
@@ -291,6 +329,15 @@ class CommissionController extends Controller
             $message .= " Erros: " . implode(', ', $errors);
         }
 
+        // Refresh the "Apólices em Risco" mirror from the same uploads, so the
+        // close does not leave it a month behind. Runs last and in isolation:
+        // it writes only rvs_snapshot_receipts, and a failure here must never
+        // fail or roll back commissions that are already generated.
+        $snapshotMessage = $this->refreshRvsSnapshot($rvsFiles);
+        if ($snapshotMessage) {
+            $message .= ' ' . $snapshotMessage;
+        }
+
         // Return JSON response with statistics for AJAX requests
         if (request()->expectsJson() || request()->ajax()) {
             return response()->json([
@@ -304,7 +351,104 @@ class CommissionController extends Controller
         }
 
         return redirect()->intended(route('homepage'))->with('success', $message);
+    }
 
+    /** Detector report key => the request field the importers read. */
+    private const RVS_FIELD_BY_REPORT = [
+        'in-collection'        => 'in_collection_file',
+        'overdue'              => 'overdue_file',
+        'cancellation-process' => 'cancellation_process_file',
+        'paid-receipts'        => 'paid_receipts_file',
+        'cancelled-receipts'   => 'cancelled_receipts_file',
+    ];
+
+    /**
+     * Assign name-unmatched uploads to their slot by reading the file itself.
+     *
+     * Only fills EMPTY slots — a file the browser matched by name keeps
+     * precedence, so nothing about the existing path changes.
+     *
+     * @param  \Illuminate\Http\UploadedFile[]  $uploads
+     * @param  array<string,\Illuminate\Http\UploadedFile>  $rvsFiles  filled in place
+     * @return string[] names of files that could not be identified at all
+     */
+    private function routeUnclassifiedFiles(array $uploads, array &$rvsFiles): array
+    {
+        $detector = app(RvsFileDetector::class);
+        $stillUnknown = [];
+
+        foreach ($uploads as $file) {
+            // Needs a real extension for PhpSpreadsheet to pick a reader.
+            $ext = $file->getClientOriginalExtension() ?: ($file->guessExtension() ?: 'xls');
+            $stored = $file->storeAs('rvs-detect-tmp', uniqid('det_', true) . '.' . $ext);
+
+            try {
+                $match = $detector->detect(Storage::path($stored));
+            } finally {
+                Storage::delete($stored);
+            }
+
+            $field = $match ? (self::RVS_FIELD_BY_REPORT[$match['key']] ?? null) : null;
+
+            if (! $field) {
+                $stillUnknown[] = $file->getClientOriginalName();
+                continue;
+            }
+
+            if (isset($rvsFiles[$field])) {
+                Log::info("Unclassified file matched {$match['key']} but {$field} was already filled; keeping the named file.");
+                continue;
+            }
+
+            Log::info("Routed unclassified file to {$field} by content", ['name' => $file->getClientOriginalName()]);
+            $rvsFiles[$field] = $file;
+        }
+
+        return $stillUnknown;
+    }
+
+    /**
+     * Rewrite the dashboard mirror from the Excel reports in this request.
+     *
+     * The PDF extract is deliberately not a source: it is a current-account
+     * statement between RVS and L&F, and carries none of what the dashboard
+     * needs (no Tomador, NIF, due date, SDD position or total premium). A close
+     * done with the PDF alone therefore leaves the mirror untouched rather than
+     * emptying it, and says so.
+     *
+     * @param  array<string,\Illuminate\Http\UploadedFile>  $rvsFiles
+     * @return string|null sentence to append to the success message
+     */
+    private function refreshRvsSnapshot(array $rvsFiles): ?string
+    {
+        $files = array_values($rvsFiles);
+
+        if (! $files) {
+            return 'O quadro de Apólices em Risco não foi atualizado: o Extrato PDF não contém essa '
+                . 'informação. Para o atualizar, carregue os relatórios Excel em "Sincronização RVS".';
+        }
+
+        try {
+            $snapshot = app(RvsSnapshotSync::class);
+            $result = $snapshot->fromUploadedFiles($files, RvsSnapshotSync::ORIGIN_COMMISSION, Auth::id());
+
+            if (! $result['imported']) {
+                return 'O quadro de Apólices em Risco não foi atualizado: nenhum dos ficheiros '
+                    . 'corresponde a um relatório de recibos da Real Vida.';
+            }
+
+            return 'Quadro de Apólices em Risco atualizado — ' . $snapshot->summarise($result);
+        } catch (\Throwable $e) {
+            // Commissions are already generated and committed; the mirror is a
+            // read-only view and must never take them down with it.
+            Log::error('RVS snapshot refresh from commission close failed: ' . $e->getMessage(), [
+                'trace' => $e->getTraceAsString(),
+            ]);
+
+            return 'As comissões foram geradas, mas não foi possível atualizar o quadro de Apólices '
+                . 'em Risco. Os dados anteriores do quadro mantêm-se — pode atualizá-lo em '
+                . '"Sincronização RVS".';
+        }
     }
 
     public function generateCommissionForUser(Request $request) {

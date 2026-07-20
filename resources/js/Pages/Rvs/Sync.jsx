@@ -246,18 +246,20 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
                         <table className="w-full text-sm border-collapse">
                             <thead>
                                 <tr className="bg-gray-100 text-gray-700 text-left">
-                                    <th className="p-2 border">Data</th>
-                                    <th className="p-2 border">Por</th>
-                                    <th className="p-2 border">Relatórios</th>
-                                    <th className="p-2 border text-right">Apólices</th>
-                                    <th className="p-2 border text-right">Recibos</th>
-                                    <th className="p-2 border text-right">Não encontradas</th>
+                                    <th scope="col" className="p-2 border">Data</th>
+                                    <th scope="col" className="p-2 border">Origem</th>
+                                    <th scope="col" className="p-2 border">Por</th>
+                                    <th scope="col" className="p-2 border">Relatórios</th>
+                                    <th scope="col" className="p-2 border text-right">Apólices</th>
+                                    <th scope="col" className="p-2 border text-right">Recibos</th>
+                                    <th scope="col" className="p-2 border text-right">Sem consultor</th>
                                 </tr>
                             </thead>
                             <tbody>
                                 {recentSyncs.map((s) => (
                                     <tr key={s.id} className="odd:bg-white even:bg-gray-50">
                                         <td className="p-2 border">{s.created_at ? new Date(s.created_at).toLocaleString("pt-PT") : "—"}</td>
+                                        <td className="p-2 border">{s.origin || "—"}</td>
                                         <td className="p-2 border">{s.user_name}</td>
                                         <td className="p-2 border">{Array.isArray(s.files) ? s.files.join(", ") : "—"}</td>
                                         <td className="p-2 border text-right">{s.policies_matched}</td>

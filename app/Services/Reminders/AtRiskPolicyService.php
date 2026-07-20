@@ -3,7 +3,9 @@
 namespace App\Services\Reminders;
 
 use App\Models\RvsSnapshotReceipt;
+use App\Models\RvsSync;
 use App\Models\User;
+use App\Services\Rvs\RvsSnapshotSync;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Collection;
@@ -68,9 +70,15 @@ class AtRiskPolicyService
             ->selectRaw('COUNT(*) AS receipts')
             ->selectRaw('COALESCE(SUM(premium_total), 0) AS amount')
             ->selectRaw('MAX(updated_at) AS synced_at')
+            ->selectRaw('MAX(rvs_sync_id) AS sync_id')
             ->groupBy('report')
             ->get()
             ->keyBy('report');
+
+        // Where each report's figures came from. All rows of a report share the
+        // sync that wrote them, so one extra lookup covers every card.
+        $origins = RvsSync::whereIn('id', $rows->pluck('sync_id')->filter()->all())
+            ->pluck('origin', 'id');
 
         $cards = [];
         $lastSync = null;
@@ -84,12 +92,15 @@ class AtRiskPolicyService
             // printing "Invalid Date". Normalised to ISO-8601 here.
             $syncedAt = $row?->synced_at ? Carbon::parse($row->synced_at)->toIso8601String() : null;
 
+            $origin = $row?->sync_id ? ($origins[$row->sync_id] ?? null) : null;
+
             $cards[$report] = [
                 'label'     => $label,
                 'policies'  => (int) ($row->policies ?? 0),
                 'receipts'  => (int) ($row->receipts ?? 0),
                 'amount'    => round((float) ($row->amount ?? 0), 2),
                 'synced_at' => $syncedAt,
+                'origin'    => $origin ? (RvsSnapshotSync::ORIGIN_LABELS[$origin] ?? $origin) : null,
             ];
 
             if ($syncedAt && (! $lastSync || $syncedAt > $lastSync)) {

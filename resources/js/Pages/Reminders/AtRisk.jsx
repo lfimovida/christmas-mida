@@ -208,12 +208,12 @@ export default function AtRisk({
                     <div className="flex items-center gap-3">
                         <FaExclamationTriangle className="text-amber-500" size={26} />
                         <p className="text-xs text-gray-500">
-                            Retrato da carteira na Real Vida Seguros, atualizado via Sincronização RVS.
+                            Retrato da carteira na Real Vida Seguros, a partir dos relatórios de recibos.
                             {canSeeAll ? " A ver toda a empresa." : showOwner ? " A ver a sua equipa." : " A ver a sua carteira."}
                         </p>
                     </div>
                     <p className="text-xs text-gray-500">
-                        Sincronização mais recente:{" "}
+                        Dados atualizados a{" "}
                         <span className="font-semibold text-gray-700">{fmtDateTime(lastSync)}</span>
                     </p>
                 </div>
@@ -244,11 +244,20 @@ export default function AtRisk({
                                 <p className="text-xs font-semibold text-gray-700 mb-1 leading-tight min-h-[2.5rem]">
                                     {card.label}
                                 </p>
-                                {/* Per-report date: the header only shows the most
-                                    recent sync across all five, so a card left out
-                                    of the last upload would otherwise look fresh. */}
-                                <p className="text-[10px] text-gray-400 mb-2">
-                                    {card.synced_at ? `Atualizado a ${fmtDateTime(card.synced_at)}` : "Sem dados"}
+                                {/* Per-report date AND origin: the header only shows
+                                    the most recent update across all five, so a card
+                                    left out of the last upload would otherwise look
+                                    fresh — and the figures can now come either from a
+                                    sync or from the monthly commission close. */}
+                                <p className="text-[10px] text-gray-400 mb-2 leading-tight">
+                                    {card.synced_at ? (
+                                        <>
+                                            Atualizado a {fmtDateTime(card.synced_at)}
+                                            {card.origin && <> · {card.origin}</>}
+                                        </>
+                                    ) : (
+                                        "Sem dados"
+                                    )}
                                 </p>
                                 <dl className="space-y-1 text-xs text-gray-600">
                                     <div className="flex items-center justify-between gap-2">
