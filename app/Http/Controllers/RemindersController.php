@@ -40,15 +40,77 @@ class RemindersController extends Controller
         [$scope, $canSeeAll, $showOwner] = $this->resolveScope($user);
         $ownerIds = is_array($scope) ? $scope : null;
 
-        // includeCancelled: o card "Canceladas" filtra a tabela para as apólices
-        // já canceladas; a vista por omissão continua a mostrar só as em risco
-        // (o frontend exclui 'cancelled' sem filtro ativo).
+        // One report at a time: the "Recibos cobrados" table alone reaches ~900
+        // policies, so shipping all five would be far too much payload. The
+        // frontend switches report with a partial visit (only: ['policies']).
+        $card = (string) request('card', AtRiskPolicyService::DEFAULT_CARD);
+        if (! array_key_exists($card, AtRiskPolicyService::CARDS)) {
+            $card = AtRiskPolicyService::DEFAULT_CARD;
+        }
+
+        // A search spans all five reports: whoever looks a policy up does not
+        // know which report holds it — if they did, they would not be searching.
+        $search = trim((string) request('search', ''));
+
+        // Consultant filter: a user id, 'none' for the policies RVS reports that
+        // do not exist in the platform, or empty for everyone.
+        $owner = trim((string) request('owner', ''));
+
+        // Memoised and lazy: the cards are not part of partial visits (paging,
+        // searching, filtering), and without the closure they were computed —
+        // scanning the whole table — only for Inertia to discard them.
+        $summary = null;
+        $counts = function () use (&$summary, $service, $ownerIds) {
+            return $summary ??= $service->counts($ownerIds);
+        };
+
         return Inertia::render('Reminders/AtRisk', [
-            'policies'  => $service->list($ownerIds, includeCancelled: true),
-            'counts'    => $service->counts($ownerIds),
-            'canSeeAll' => $canSeeAll,
-            'showOwner' => $showOwner,
+            'policies'   => fn () => $this->paginate(
+                $search !== ''
+                    ? $service->search($ownerIds, $search, $owner)
+                    : $service->list($ownerIds, $card, $owner)
+            ),
+            'cards'       => fn () => $counts()['cards'],
+            'lastSync'    => fn () => $counts()['last_sync'],
+            'avgDays'     => fn () => $counts()['average_collection_days'],
+            'activeCard'  => $card,
+            'search'      => $search,
+            'owner'       => $owner,
+            'consultants' => fn () => $service->consultants($ownerIds, $card),
+            'canSeeAll'   => $canSeeAll,
+            'showOwner'   => $showOwner,
         ]);
+    }
+
+    /** Rows per page on "Apólices em Risco". */
+    private const AT_RISK_PER_PAGE = 50;
+
+    /**
+     * Slice one page out of the already-aggregated rows.
+     *
+     * The aggregation (one row per policy, with its receipt count and amount)
+     * has to happen over the whole report before any slicing, otherwise the
+     * totals per row would only reflect the page. The set is small enough
+     * (~1900 receipts at most) that building it and slicing in PHP is cheap —
+     * what this saves is the payload and the DOM: the "em cobrança" report was
+     * shipping 1197 rows to the browser on every visit.
+     *
+     * @param \Illuminate\Support\Collection $rows
+     */
+    private function paginate($rows): array
+    {
+        $page = max(1, (int) request('page', 1));
+        $total = $rows->count();
+        $lastPage = max(1, (int) ceil($total / self::AT_RISK_PER_PAGE));
+        $page = min($page, $lastPage);
+
+        return [
+            'data'         => $rows->forPage($page, self::AT_RISK_PER_PAGE)->values(),
+            'current_page' => $page,
+            'last_page'    => $lastPage,
+            'per_page'     => self::AT_RISK_PER_PAGE,
+            'total'        => $total,
+        ];
     }
 
     /**

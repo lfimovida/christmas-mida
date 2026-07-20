@@ -1,82 +1,60 @@
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import React, { useState } from "react";
-import TitleInput from "@/Components/TitleInput";
 import PrimaryButton from "@/Components/PrimaryButton";
+import { router } from "@inertiajs/react";
 import { FiUploadCloud } from "react-icons/fi";
-import { useForm } from "@inertiajs/react";
-import DatePicker, { registerLocale } from "react-datepicker";
-import { pt } from "date-fns/locale";
-import "react-datepicker/dist/react-datepicker.css";
 import { handleToast } from "@/Components/toast";
 
-registerLocale("pt", pt);
+const MAX_BYTES = 16 * 1024 * 1024;
 
-const FILE_SLOTS = [
-    { key: "extract_pdf_file", label: "Extrato RVS (PDF)", color: "blue" },
-    { key: "in_collection_file", label: "Apólices em Cobrança", color: "orange" },
-    { key: "paid_receipts_file", label: "Recibos Cobrados", color: "green" },
-    { key: "overdue_file", label: "Apólices com Atraso", color: "yellow" },
-    { key: "cancellation_process_file", label: "Apólices em Anulação", color: "red" },
-    { key: "cancelled_receipts_file", label: "Recibos Anulados", color: "gray" },
-];
+/** "1 recibo" / "2 recibos" — "(s)" reads as sloppy in a manager-facing panel. */
+const plural = (n, singular, plural_) => `${n} ${n === 1 ? singular : plural_}`;
 
-export default function RvsSync({ auth, commissionSource, recentSyncs = [] }) {
-    const previousMonth = new Date();
-    previousMonth.setMonth(previousMonth.getMonth() - 1);
+export default function RvsSync({ auth, recentSyncs = [] }) {
+    const [files, setFiles] = useState([]);
     const [isProcessing, setIsProcessing] = useState(false);
     const [result, setResult] = useState(null);
 
-    const { data, setData } = useForm({
-        extract_pdf_file: null,
-        paid_receipts_file: null,
-        overdue_file: null,
-        in_collection_file: null,
-        cancellation_process_file: null,
-        cancelled_receipts_file: null,
-        month: previousMonth,
-        year: previousMonth,
-    });
+    // Files are not classified here: RVS exports every report under the same
+    // name ("ListaDeRecibos.xls"), so only the content tells them apart — the
+    // server identifies them, by columns and by Situacao.
+    //
+    // File identity = name + size + date. NEVER the name alone: RVS exports all
+    // five reports as "ListaDeRecibos.xls", so de-duplicating by name silently
+    // dropped four of them, and removing one row removed them all.
+    const fileKey = (f) => `${f.name}|${f.size}|${f.lastModified}`;
 
-    const classifyAndSetFiles = (files) => {
-        const patterns = [
-            { pattern: /extrato.*conta.*efectiva|extrato_conta_efectiva|^extrato.*\.pdf$/i, field: "extract_pdf_file" },
-            { pattern: /recibos?\s*cobrad/i, field: "paid_receipts_file" },
-            { pattern: /atraso/i, field: "overdue_file" },
-            { pattern: /cobran/i, field: "in_collection_file" },
-            { pattern: /anulados/i, field: "cancelled_receipts_file" },
-            { pattern: /anula/i, field: "cancellation_process_file" },
-        ];
-        const updates = {};
-        const unclassified = [];
-        files.forEach((file) => {
-            if (file.size > 16 * 1024 * 1024) {
-                handleToast({ type: "error", message: `Ficheiro ${file.name} excede 16MB.` });
-                return;
+    const addFiles = (incoming) => {
+        const valid = incoming.filter((file) => {
+            if (file.size > MAX_BYTES) {
+                handleToast({ type: "error", message: `O ficheiro «${file.name}» excede o limite de 16 MB.` });
+                return false;
             }
-            const name = file.name.normalize("NFC");
-            let matched = false;
-            for (const { pattern, field } of patterns) {
-                if (pattern.test(name)) {
-                    updates[field] = file;
-                    matched = true;
-                    break;
-                }
-            }
-            if (!matched) unclassified.push(file.name);
+            return true;
         });
-        if (Object.keys(updates).length > 0) setData((d) => ({ ...d, ...updates }));
-        if (unclassified.length > 0) {
-            handleToast({ type: "warning", message: `Ficheiros não classificados: ${unclassified.join(", ")}` });
-        } else if (Object.keys(updates).length > 0) {
-            handleToast({ type: "success", message: `${Object.keys(updates).length} ficheiros classificados.` });
-        }
+        if (valid.length === 0) return;
+
+        setFiles((current) => {
+            const seen = new Set(current.map(fileKey));
+            const fresh = valid.filter((f) => !seen.has(fileKey(f)));
+            const repeated = valid.length - fresh.length;
+            if (repeated > 0) {
+                handleToast({
+                    type: "warning",
+                    message: repeated === 1
+                        ? "Um ficheiro já tinha sido adicionado e foi ignorado."
+                        : `${repeated} ficheiros já tinham sido adicionados e foram ignorados.`,
+                });
+            }
+            return [...current, ...fresh];
+        });
     };
 
-    const hasAnyFile = FILE_SLOTS.some(({ key }) => data[key]);
+    const removeFile = (key) => setFiles((current) => current.filter((f) => fileKey(f) !== key));
 
     const handleSubmit = async (event) => {
         event.preventDefault();
-        if (!hasAnyFile) {
+        if (files.length === 0) {
             handleToast({ type: "error", message: "Carregue pelo menos um ficheiro RVS." });
             return;
         }
@@ -84,26 +62,31 @@ export default function RvsSync({ auth, commissionSource, recentSyncs = [] }) {
         setResult(null);
 
         const formData = new FormData();
-        formData.append("month", data.month ? data.month.getMonth() + 1 : new Date().getMonth() + 1);
-        formData.append("year", data.year ? data.year.getFullYear() : new Date().getFullYear());
-        FILE_SLOTS.forEach(({ key }) => {
-            if (data[key]) formData.append(key, data[key]);
-        });
+        files.forEach((file) => formData.append("files[]", file));
 
         try {
             const response = await window.axios.post(route("rvs.sync.store"), formData);
             setResult(response.data);
+            setFiles([]);
+            // An unidentified or superseded file does not block the sync, but
+            // announcing a plain "concluída" would let the user believe all five
+            // reports landed when only four did.
+            const withCaveats = (response.data.unknown?.length || 0) + (response.data.superseded?.length || 0) > 0;
             handleToast({
-                type: "success",
-                message: "Sincronização concluída",
+                type: withCaveats ? "warning" : "success",
+                message: withCaveats ? "Sincronização concluída com ressalvas" : "Sincronização concluída",
                 description: response.data.message,
             });
+            // The POST goes through axios, outside the Inertia cycle, so the sync
+            // history would otherwise keep showing the pre-upload state.
+            router.reload({ only: ["recentSyncs"] });
         } catch (error) {
             if (error.response?.status === 419) {
                 handleToast({ type: "warning", message: "Sessão expirada — a recarregar..." });
                 setTimeout(() => window.location.reload(), 1500);
                 return;
             }
+            setResult(error.response?.data ?? null);
             handleToast({
                 type: "error",
                 message: "Erro na sincronização",
@@ -132,12 +115,21 @@ export default function RvsSync({ auth, commissionSource, recentSyncs = [] }) {
                 <div className="flex flex-col space-y-8">
                     <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
                         <p className="text-sm text-blue-800">
-                            Atualize o estado das apólices e pagamentos a partir dos ficheiros RVS{" "}
-                            <strong>sem gerar comissões</strong>. Os mesmos ficheiros da geração de comissões são aceites; aqui
-                            apenas atualizamos pagamentos, aniversários e apólices em risco.
-                            <span className="block mt-1 text-blue-600">
-                                Fonte de comissões configurada: <strong>{commissionSource}</strong>
-                            </span>
+                            Atualiza o quadro da carteira com os relatórios da Real Vida. Cada ficheiro é identificado
+                            pelo conteúdo, por isso não interessa o nome nem a ordem — arraste os cinco de uma vez.
+                        </p>
+                        <ul className="text-sm text-blue-800 list-disc list-inside mt-2 space-y-0.5">
+                            <li>Apólices com recibos em cobrança</li>
+                            <li>Apólices com atraso de pagamento</li>
+                            <li>Apólices em processo de anulação</li>
+                            <li>Recibos cobrados</li>
+                            <li>Recibos anulados</li>
+                        </ul>
+                        <p className="text-xs text-blue-600 mt-2">
+                            Cada relatório <strong>substitui</strong> o anterior, tal como na Real Vida, onde o quadro
+                            mostra sempre a posição atual. Só os relatórios incluídos neste envio são substituídos — os
+                            restantes mantêm os dados da sincronização anterior. Esta página{" "}
+                            <strong>não gera nem altera comissões</strong>.
                         </p>
                     </div>
 
@@ -145,94 +137,99 @@ export default function RvsSync({ auth, commissionSource, recentSyncs = [] }) {
                         <div className="border-b pb-2">
                             <h2 className="text-xl font-bold text-primary">Ficheiros Real Vida Seguros</h2>
                             <p className="text-sm text-gray-600 mt-1">
-                                Arraste todos os ficheiros RVS para a zona abaixo. Serão classificados automaticamente pelo nome.
+                                Arraste os ficheiros para a zona abaixo. Não é preciso indicar mês nem separar por tipo.
                             </p>
                         </div>
 
-                        <div
-                            className="border-2 border-dashed border-gray-300 rounded-xl p-8 text-center hover:border-primary hover:bg-blue-50 transition cursor-pointer"
+                        {/* <label> instead of <div onClick>, and sr-only instead of
+                            hidden: display:none drops the input out of the tab order,
+                            which made the page impossible to use with a keyboard —
+                            there was no way at all to upload a file. */}
+                        <label
+                            htmlFor="rvs_sync_input"
+                            className="block border-2 border-dashed border-gray-300 rounded-xl p-8 text-center hover:border-primary hover:bg-blue-50 focus-within:border-primary focus-within:ring-2 focus-within:ring-primary/30 transition cursor-pointer"
                             onDragOver={(e) => { e.preventDefault(); e.currentTarget.classList.add("border-primary", "bg-blue-50"); }}
                             onDragLeave={(e) => e.currentTarget.classList.remove("border-primary", "bg-blue-50")}
                             onDrop={(e) => {
                                 e.preventDefault();
                                 e.currentTarget.classList.remove("border-primary", "bg-blue-50");
-                                classifyAndSetFiles(Array.from(e.dataTransfer.files));
+                                addFiles(Array.from(e.dataTransfer.files));
                             }}
-                            onClick={() => document.getElementById("rvs_sync_input").click()}
                         >
                             <FiUploadCloud size={48} className="text-gray-400 mx-auto mb-3" />
                             <p className="text-gray-600 font-medium">Arraste os ficheiros RVS aqui ou clique para selecionar</p>
-                            <p className="text-xs text-gray-400 mt-1">Aceita PDF do Extrato + .xls, .xlsx, .csv (max. 16MB cada)</p>
-                        </div>
-                        <input
-                            type="file"
-                            id="rvs_sync_input"
-                            accept=".csv,.xls,.xlsx,.pdf"
-                            multiple
-                            className="hidden"
-                            onChange={(e) => classifyAndSetFiles(Array.from(e.target.files))}
-                        />
+                            <p className="text-xs text-gray-400 mt-1">Aceita .xls, .xlsx e .csv (máx. 16 MB por ficheiro)</p>
+                            <input
+                                type="file"
+                                id="rvs_sync_input"
+                                accept=".csv,.xls,.xlsx"
+                                multiple
+                                aria-label="Ficheiros de recibos da Real Vida"
+                                className="sr-only"
+                                onChange={(e) => { addFiles(Array.from(e.target.files)); e.target.value = ""; }}
+                            />
+                        </label>
 
-                        {hasAnyFile && (
+                        {files.length > 0 && (
                             <div className="space-y-2">
-                                {FILE_SLOTS.map(({ key, label, color }) => data[key] && (
-                                    <div key={key} className={`flex items-center justify-between px-4 py-2 bg-${color}-50 border border-${color}-200 rounded-lg`}>
-                                        <div className="flex items-center space-x-2">
-                                            <span className={`text-${color}-600 font-medium text-sm`}>{label}</span>
-                                            <span className="text-gray-500 text-xs">— {data[key].name}</span>
-                                        </div>
-                                        <button type="button" onClick={() => setData(key, null)} className="text-gray-400 hover:text-red-500 text-lg">&times;</button>
+                                {files.map((file) => (
+                                    <div key={fileKey(file)} className="flex items-center justify-between px-4 py-2 bg-gray-50 border border-gray-200 rounded-lg">
+                                        <span className="text-gray-700 text-sm">
+                                            {file.name}
+                                            <span className="text-gray-400"> — {(file.size / 1024).toFixed(0)} KB</span>
+                                        </span>
+                                        <button
+                                            type="button"
+                                            onClick={() => removeFile(fileKey(file))}
+                                            className="text-gray-400 hover:text-red-500 text-lg"
+                                            aria-label={`Remover ${file.name} (${(file.size / 1024).toFixed(0)} KB)`}
+                                        >
+                                            &times;
+                                        </button>
                                     </div>
                                 ))}
                             </div>
                         )}
                     </div>
 
-                    <div className="flex flex-col space-y-2">
-                        <TitleInput title="Mês/ano de referência dos recibos" />
-                        <div className="flex items-end gap-6">
-                            <div className="flex flex-col">
-                                <label className="font-medium text-primary text-sm">Mês</label>
-                                <DatePicker
-                                    selected={data.month}
-                                    onChange={(date) => setData("month", date)}
-                                    dateFormat="MMMM"
-                                    showMonthYearPicker
-                                    locale="pt"
-                                    className="border p-2 rounded-md text-black text-sm w-28 focus:border-primary"
-                                />
-                            </div>
-                            <div className="flex flex-col">
-                                <label className="font-medium text-primary text-sm">Ano</label>
-                                <DatePicker
-                                    selected={data.year}
-                                    onChange={(date) => setData("year", date)}
-                                    dateFormat="yyyy"
-                                    showYearPicker
-                                    locale="pt"
-                                    className="border p-2 rounded-md text-sm w-20 focus:border-primary"
-                                />
-                            </div>
-                        </div>
-                    </div>
-
                     <div className="flex justify-end">
-                        <PrimaryButton type="submit" disabled={isProcessing || !hasAnyFile}>
+                        <PrimaryButton type="submit" disabled={isProcessing || files.length === 0}>
                             {isProcessing ? "A sincronizar..." : "Sincronizar RVS"}
                         </PrimaryButton>
                     </div>
 
                     {result && (
-                        <div className="bg-green-50 border border-green-200 rounded-lg p-4">
-                            <p className="text-green-800 font-medium">{result.message}</p>
-                            {result.newly_at_risk > 0 && (
+                        <div
+                            role="status"
+                            aria-live="polite"
+                            className={`border rounded-lg p-4 ${result.success ? "bg-green-50 border-green-200" : "bg-red-50 border-red-200"}`}
+                        >
+                            <p className={`font-medium ${result.success ? "text-green-800" : "text-red-800"}`}>{result.message}</p>
+                            {result.imported?.length > 0 && (
+                                <ul className="text-sm text-gray-700 mt-2 list-disc list-inside">
+                                    {result.imported.map((r) => (
+                                        <li key={r.label}>
+                                            {r.label}: {plural(r.receipts, "recibo", "recibos")} em{" "}
+                                            {plural(r.policies, "apólice", "apólices")}
+                                        </li>
+                                    ))}
+                                </ul>
+                            )}
+                            {result.superseded?.length > 0 && (
+                                <p className="text-sm text-amber-700 mt-2">
+                                    Foi carregado mais do que um ficheiro do mesmo relatório
+                                    ({result.superseded.join(", ")}). Só o último de cada foi considerado.
+                                </p>
+                            )}
+                            {result.unknown?.length > 0 && (
                                 <p className="text-sm text-amber-700 mt-1">
-                                    {result.newly_at_risk} apólice(s) entraram em risco de cancelamento nesta sincronização.
+                                    Ignorado por não corresponder a nenhum relatório: {result.unknown.join(", ")}
                                 </p>
                             )}
                             {result.unmatched?.length > 0 && (
                                 <p className="text-sm text-gray-600 mt-1">
-                                    {result.unmatched.length} apólice(s) dos ficheiros não foram encontradas no sistema.
+                                    Não foi possível associar {plural(result.unmatched.length, "apólice", "apólices")}{" "}
+                                    a registos do sistema. Aparecem no quadro em «Sem consultor atribuído».
                                 </p>
                             )}
                         </div>
@@ -251,11 +248,10 @@ export default function RvsSync({ auth, commissionSource, recentSyncs = [] }) {
                                 <tr className="bg-gray-100 text-gray-700 text-left">
                                     <th className="p-2 border">Data</th>
                                     <th className="p-2 border">Por</th>
-                                    <th className="p-2 border">Período</th>
+                                    <th className="p-2 border">Relatórios</th>
                                     <th className="p-2 border text-right">Apólices</th>
                                     <th className="p-2 border text-right">Recibos</th>
                                     <th className="p-2 border text-right">Não encontradas</th>
-                                    <th className="p-2 border text-right">Em risco notif.</th>
                                 </tr>
                             </thead>
                             <tbody>
@@ -263,11 +259,10 @@ export default function RvsSync({ auth, commissionSource, recentSyncs = [] }) {
                                     <tr key={s.id} className="odd:bg-white even:bg-gray-50">
                                         <td className="p-2 border">{s.created_at ? new Date(s.created_at).toLocaleString("pt-PT") : "—"}</td>
                                         <td className="p-2 border">{s.user_name}</td>
-                                        <td className="p-2 border">{String(s.month).padStart(2, "0")}/{s.year}</td>
+                                        <td className="p-2 border">{Array.isArray(s.files) ? s.files.join(", ") : "—"}</td>
                                         <td className="p-2 border text-right">{s.policies_matched}</td>
                                         <td className="p-2 border text-right">{s.payments_written}</td>
                                         <td className="p-2 border text-right">{s.unmatched_count}</td>
-                                        <td className="p-2 border text-right">{s.at_risk_notified}</td>
                                     </tr>
                                 ))}
                             </tbody>
