@@ -33,6 +33,8 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
     const previousMonth = new Date();
     previousMonth.setMonth(previousMonth.getMonth() - 1);
     const [isProcessing, setIsProcessing] = useState(false);
+    // Uploads whose name matched no pattern; the server identifies them by content.
+    const [unclassifiedFiles, setUnclassifiedFiles] = useState([]);
     const [showStatsModal, setShowStatsModal] = useState(false);
     const [importStats, setImportStats] = useState(null);
 
@@ -77,7 +79,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
         ];
 
         const updates = {};
-        const unclassified = [];
+        const unnamed = [];
 
         files.forEach((file) => {
             if (file.size > 16 * 1024 * 1024) {
@@ -94,16 +96,26 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
                     break;
                 }
             }
-            if (!matched) unclassified.push(file.name);
+            if (!matched) unnamed.push(file);
         });
 
         if (Object.keys(updates).length > 0) {
             setData(data => ({ ...data, ...updates }));
         }
-        if (unclassified.length > 0) {
-            handleToast({ type: 'warning', message: `Ficheiros não classificados: ${unclassified.join(', ')}` });
+        // Files the name patterns miss are no longer thrown away: they are sent
+        // along and the server identifies them by their columns. RVS exports
+        // every report as "ListaDeRecibos.xls", so dropping them here meant the
+        // close ran with no files at all and generated from stale data.
+        if (unnamed.length > 0) {
+            setUnclassifiedFiles(current => [...current, ...unnamed]);
+            handleToast({
+                type: 'info',
+                message: unnamed.length === 1
+                    ? '1 ficheiro será identificado pelo conteúdo.'
+                    : `${unnamed.length} ficheiros serão identificados pelo conteúdo.`,
+            });
         }
-        if (Object.keys(updates).length > 0 && unclassified.length === 0) {
+        if (Object.keys(updates).length > 0 && unnamed.length === 0) {
             handleToast({ type: 'success', message: `${Object.keys(updates).length} ficheiros classificados automaticamente.` });
         }
     };
@@ -175,6 +187,9 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
         if (data.cancelled_receipts_file) {
             formData.append('cancelled_receipts_file', data.cancelled_receipts_file);
         }
+        unclassifiedFiles.forEach((file) => {
+            formData.append('unclassified_files[]', file);
+        });
 
 
         try {
@@ -182,6 +197,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
             const responseData = response.data;
 
             setIsProcessing(false);
+            setUnclassifiedFiles([]);
 
             // Show statistics modal if available
             if (responseData.importStats && Object.keys(responseData.importStats).length > 0) {
@@ -238,6 +254,16 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
                                     Comissões calculadas para {importStats.commissionsGenerated} utilizadores no sistema
                                 </p>
                             </div>
+
+                            {/* Whether the "Apólices em Risco" mirror was refreshed from
+                                these same uploads. Lives here because the modal replaces
+                                the success toast whenever there are import stats, and the
+                                message would otherwise never reach the user. */}
+                            {importStats.message && (
+                                <div className="bg-blue-50 border border-blue-200 rounded-lg p-4">
+                                    <p className="text-blue-900 text-sm">{importStats.message}</p>
+                                </div>
+                            )}
 
                             {/* Import Statistics by File */}
                             {Object.keys(importStats.importStats).length > 0 && (
@@ -392,7 +418,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
                     <div className="flex flex-col space-y-6">
                         <div className="border-b pb-2">
                             <h2 className="text-xl font-bold text-primary">Ficheiros Real Vida Seguros</h2>
-                            <p className="text-sm text-gray-600 mt-1">Arraste todos os ficheiros RVS para a zona abaixo. Os ficheiros serão classificados automaticamente pelo nome.</p>
+                            <p className="text-sm text-gray-600 mt-1">Arraste todos os ficheiros RVS para a zona abaixo. São identificados pelo nome e, quando o nome não chega, pelo conteúdo — não é preciso renomeá-los.</p>
                         </div>
 
                         {/* Drop Zone */}
@@ -438,6 +464,29 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
                                             <span className="text-gray-500 text-xs">— {data[key].name}</span>
                                         </div>
                                         <button type="button" onClick={() => setData(key, null)} className="text-gray-400 hover:text-red-500 text-lg">&times;</button>
+                                    </div>
+                                ))}
+                            </div>
+                        )}
+
+                        {/* Files the name patterns missed — shown so they are visibly
+                            part of the upload instead of silently discarded. */}
+                        {unclassifiedFiles.length > 0 && (
+                            <div className="space-y-2">
+                                {unclassifiedFiles.map((file, i) => (
+                                    <div key={`${file.name}-${file.size}-${file.lastModified}-${i}`} className="flex items-center justify-between px-4 py-2 bg-blue-50 border border-blue-200 rounded-lg">
+                                        <div className="flex items-center space-x-2">
+                                            <span className="text-blue-700 font-medium text-sm">A identificar pelo conteúdo</span>
+                                            <span className="text-gray-500 text-xs">— {file.name}</span>
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setUnclassifiedFiles(current => current.filter((_, idx) => idx !== i))}
+                                            className="text-gray-400 hover:text-red-500 text-lg"
+                                            aria-label={`Remover ${file.name}`}
+                                        >
+                                            &times;
+                                        </button>
                                     </div>
                                 ))}
                             </div>

@@ -1,19 +1,19 @@
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
-import React, { useMemo, useState } from "react";
-import { Link } from "@inertiajs/react";
+import React, { useEffect, useMemo, useRef, useState } from "react";
+import { Link, router } from "@inertiajs/react";
 import { FaExclamationTriangle } from "react-icons/fa";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
 
-const STATUS_LABELS = {
-    some_overdue: "Em atraso",
-    in_collection: "Em cobrança",
-    cancelled: "Cancelada",
-};
+// Same order and wording as the Real Vida dashboard, so the two screens can be
+// compared side by side without mental translation.
+const CARD_ORDER = ["in_collection", "overdue", "pending_cancellation", "paid", "cancelled"];
 
-const STATUS_STYLES = {
-    some_overdue: "bg-yellow-100 text-yellow-800",
-    in_collection: "bg-orange-100 text-orange-800",
-    cancelled: "bg-red-100 text-red-800",
+const CARD_STYLES = {
+    in_collection: { bg: "bg-slate-50", badge: "bg-slate-200 text-slate-800" },
+    overdue: { bg: "bg-amber-50", badge: "bg-amber-100 text-amber-800" },
+    pending_cancellation: { bg: "bg-orange-50", badge: "bg-orange-100 text-orange-800" },
+    paid: { bg: "bg-emerald-50", badge: "bg-emerald-100 text-emerald-800" },
+    cancelled: { bg: "bg-rose-50", badge: "bg-rose-100 text-rose-800" },
 };
 
 const fmtDate = (d) => {
@@ -25,158 +25,431 @@ const fmtDate = (d) => {
     }
 };
 
-export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = false, showOwner = false }) {
-    const [query, setQuery] = useState("");
-    const [statusFilter, setStatusFilter] = useState("");
-    const [consultorFilter, setConsultorFilter] = useState("");
-
-    // Distinct consultants (owners) present in the list, for the quick filter.
-    // Only relevant when the user sees more than one owner's book (showOwner).
-    const consultores = useMemo(() => {
-        const byId = new Map();
-        policies.forEach((p) => {
-            if (p.owner_user_id && !byId.has(p.owner_user_id)) {
-                byId.set(p.owner_user_id, p.owner_name || `#${p.owner_user_id}`);
-            }
+const fmtDateTime = (d) => {
+    if (!d) return "—";
+    try {
+        return new Date(d).toLocaleString("pt-PT", {
+            day: "2-digit",
+            month: "2-digit",
+            year: "numeric",
+            hour: "2-digit",
+            minute: "2-digit",
         });
-        return [...byId.entries()]
-            .map(([id, name]) => ({ id: String(id), name }))
-            .sort((a, b) => a.name.localeCompare(b.name, "pt"));
-    }, [policies]);
+    } catch {
+        return d;
+    }
+};
 
-    const filtered = useMemo(() => {
-        const q = query.trim().toLowerCase();
-        return policies.filter((p) => {
-            if (statusFilter && p.status !== statusFilter) return false;
-            // Sem filtro ativo, a tabela mostra apenas as apólices em risco;
-            // as canceladas só aparecem ao clicar no card "Canceladas".
-            if (!statusFilter && p.status === "cancelled") return false;
-            if (consultorFilter && String(p.owner_user_id) !== consultorFilter) return false;
-            if (!q) return true;
-            return (
-                (p.policy_number || "").toLowerCase().includes(q) ||
-                (p.holder_name || "").toLowerCase().includes(q) ||
-                (p.nif || "").includes(q) ||
-                (p.owner_name || "").toLowerCase().includes(q)
-            );
+// useGrouping "always": pt-PT only groups thousands from 5 digits up ("3020,67 €"),
+// while Real Vida always writes "3 020,67 €". Forced so the two screens line up
+// visually.
+const fmtMoney = (v) =>
+    new Intl.NumberFormat("pt-PT", {
+        style: "currency",
+        currency: "EUR",
+        useGrouping: "always",
+    }).format(Number(v) || 0);
+
+const fmtNumber = (v) => new Intl.NumberFormat("pt-PT").format(Number(v) || 0);
+
+/** "1 apólice" / "2 apólices" — "(s)" reads as sloppy in a manager-facing panel. */
+const plural = (n, singular, plural_) => `${fmtNumber(n)} ${n === 1 ? singular : plural_}`;
+
+/**
+ * Pages to show: first, last, and a window around the current one, with an
+ * ellipsis marking the gaps. Avoids 24 buttons on the "em cobrança" report.
+ */
+const pageWindow = (current, last) => {
+    if (last <= 7) return Array.from({ length: last }, (_, i) => i + 1);
+
+    const pages = new Set([1, last, current]);
+    for (let i = current - 1; i <= current + 1; i++) {
+        if (i > 1 && i < last) pages.add(i);
+    }
+
+    const sorted = [...pages].sort((a, b) => a - b);
+    return sorted.flatMap((page, i) =>
+        i > 0 && page - sorted[i - 1] > 1 ? ["…", page] : [page],
+    );
+};
+
+export default function AtRisk({
+    auth,
+    policies = { data: [], current_page: 1, last_page: 1, total: 0 },
+    cards = {},
+    lastSync = null,
+    avgDays = null,
+    activeCard = "overdue",
+    search = "",
+    owner = "",
+    consultants = [],
+    canSeeAll = false,
+    showOwner = false,
+}) {
+    const [query, setQuery] = useState(search);
+    const [loadingCard, setLoadingCard] = useState(null);
+
+    const isSearching = search !== "";
+
+    // "consultants" belongs here because its counts are for the active report.
+    const ONLY = ["policies", "activeCard", "search", "owner", "consultants"];
+
+    const visit = (params, options = {}) =>
+        router.get(route("reminders.at-risk"), params, {
+            only: ONLY,
+            preserveState: true,
+            preserveScroll: true,
+            ...options,
         });
-    }, [policies, query, statusFilter, consultorFilter]);
 
-    // Todos os cards filtram a tabela. Por omissão só as apólices em risco são
-    // listadas; "Canceladas" mostra as já canceladas (o backend inclui-as com
-    // includeCancelled: true) enquanto o card estiver ativo.
-    const cards = [
-        { key: "some_overdue", label: "Em atraso", value: counts.some_overdue ?? 0, bg: "bg-yellow-50" },
-        { key: "in_collection", label: "Em cobrança", value: counts.in_collection ?? 0, bg: "bg-orange-50" },
-        { key: "cancelled", label: "Canceladas", value: counts.cancelled ?? 0, bg: "bg-red-50" },
-    ];
+    // Last term we actually asked the server for. The debounce fires against
+    // this, NOT against the `search` prop, which only arrives with the response.
+    // Without it, clearing the box on a card switch scheduled a second request
+    // carrying the OLD card from the closure; that request cancelled the first
+    // and undid the user's click whenever the response outlasted the debounce.
+    const submittedSearch = useRef(search);
+    const debounce = useRef(null);
+
+    // Switching report reloads only the table — the cards all come precomputed.
+    // The consultant filter survives (the empty state explains when they have
+    // nothing here); the search does not, since it ignores the report by design.
+    const selectCard = (key) => {
+        if (key === activeCard && !isSearching) return;
+        setLoadingCard(key);
+        clearTimeout(debounce.current);
+        submittedSearch.current = "";
+        setQuery("");
+        visit({ card: key, owner }, { onFinish: () => setLoadingCard(null) });
+    };
+
+    const selectOwner = (id) => visit({ card: activeCard, search, owner: id || "" });
+
+    // Resync the box when the search changes from outside it: browser
+    // back/forward, or a card click. Without this the box and the table drift.
+    useEffect(() => {
+        if (search !== submittedSearch.current) {
+            submittedSearch.current = search;
+            setQuery(search);
+        }
+    }, [search]);
+
+    // Search runs server-side because it spans all five reports and only the
+    // active one is loaded client-side. Debounced so it does not fire on every
+    // keystroke; the input keeps local state so it still responds instantly.
+    useEffect(() => {
+        const term = query.trim();
+        if (term === submittedSearch.current) return;
+        clearTimeout(debounce.current);
+        debounce.current = setTimeout(() => {
+            submittedSearch.current = term;
+            visit({ card: activeCard, owner, ...(term ? { search: term } : {}) });
+        }, 350);
+        return () => clearTimeout(debounce.current);
+    }, [query, activeCard, owner]);
+
+    // The list comes from the server and spans all five reports, so it does not
+    // change when switching report. During a search the table spans all five, so
+    // a per-report count would mislead — names only in that case.
+    const consultorOptions = useMemo(
+        () => [
+            { id: "", name: "Todos os consultores" },
+            ...consultants.map((c) => ({
+                id: c.id,
+                name: isSearching ? c.name : `${c.name} (${fmtNumber(c.policies)})`,
+            })),
+        ],
+        [consultants, isSearching],
+    );
+
+    const ownerLabel = useMemo(
+        () => consultants.find((c) => c.id === owner)?.name ?? null,
+        [consultants, owner],
+    );
+
+    // Search, consultant filter and pagination all arrive resolved from the server.
+    const rows = policies.data ?? [];
+    const total = policies.total ?? rows.length;
+    const currentPage = policies.current_page ?? 1;
+    const lastPage = policies.last_page ?? 1;
+
+    // Consecutive "Seguinte" clicks land before the props update, so "next page"
+    // must count from the last page REQUESTED, not the current one — otherwise
+    // four quick clicks advanced a single page.
+    const requestedPage = useRef(null);
+
+    const goToPage = (page) => {
+        const target = Math.min(Math.max(1, page), lastPage);
+        if (target === (requestedPage.current ?? currentPage)) return;
+        requestedPage.current = target;
+        visit(
+            { card: activeCard, search, owner, page: target },
+            {
+                // Clear only if this is still the latest request: on rapid clicks
+                // Inertia cancels the previous visit but still runs its onFinish,
+                // which would otherwise wipe the newer target.
+                onFinish: () => {
+                    if (requestedPage.current === target) requestedPage.current = null;
+                },
+            },
+        );
+    };
+
+    const stepPage = (delta) => goToPage((requestedPage.current ?? currentPage) + delta);
+
+    const activeLabel = cards[activeCard]?.label ?? "";
+    // "Dias em atraso" e "Posição SDD" não se aplicam a recibos cobrados; numa
+    // pesquisa há linhas de todos os relatórios, por isso mostram-se sempre.
+    const showOverdueColumns = isSearching || activeCard !== "paid";
 
     return (
         <GenericResponsibilityLayout auth={auth} headerTitle="Apólices em Risco" title="Apólices em Risco de Cancelamento">
             <div className="mt-10 bg-white rounded-3xl rounded-tr-none p-8">
-                <div className="flex items-center gap-3 mb-6">
-                    <FaExclamationTriangle className="text-amber-500" size={26} />
+                <div className="flex flex-wrap items-center justify-between gap-3 mb-6">
+                    <div className="flex items-center gap-3">
+                        <FaExclamationTriangle className="text-amber-500" size={26} />
+                        <p className="text-xs text-gray-500">
+                            Retrato da carteira na Real Vida Seguros, a partir dos relatórios de recibos.
+                            {canSeeAll ? " A ver toda a empresa." : showOwner ? " A ver a sua equipa." : " A ver a sua carteira."}
+                        </p>
+                    </div>
                     <p className="text-xs text-gray-500">
-                        Apólices com pagamentos pendentes/em cobrança, atualizadas via Sincronização RVS.
-                        {canSeeAll ? " A ver toda a empresa." : showOwner ? " A ver a sua equipa." : " A ver a sua carteira."}
+                        Dados atualizados a{" "}
+                        <span className="font-semibold text-gray-700">{fmtDateTime(lastSync)}</span>
                     </p>
                 </div>
 
-                <div className="grid grid-cols-3 gap-4 mb-6">
-                    {cards.map((c) => (
-                        <button
-                            key={c.key}
-                            type="button"
-                            onClick={() => setStatusFilter(statusFilter === c.key ? "" : c.key)}
-                            className={`text-left p-4 rounded-xl border transition ${
-                                statusFilter === c.key ? "border-primary ring-2 ring-primary/30" : "border-gray-200"
-                            } ${c.bg}`}
-                        >
-                            <p className="text-3xl font-bold text-gray-800">{c.value}</p>
-                            <p className="text-sm text-gray-600">{c.label}</p>
-                        </button>
-                    ))}
+                <div className="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-5 gap-4 mb-4">
+                    {CARD_ORDER.map((key) => {
+                        const card = cards[key];
+                        if (!card) return null;
+                        const style = CARD_STYLES[key] || {};
+                        // No card is active during a search: the table spans all
+                        // five reports, not the selected one.
+                        const isActive = !isSearching && activeCard === key;
+                        return (
+                            <button
+                                key={key}
+                                type="button"
+                                onClick={() => selectCard(key)}
+                                aria-pressed={isActive}
+                                aria-busy={loadingCard === key}
+                                disabled={loadingCard !== null}
+                                // The <dl> below reads as a run of numbers to a
+                                // screen reader, so the button states its own name.
+                                aria-label={`${card.label}: ${fmtNumber(card.policies)} apólices, ${fmtNumber(card.receipts)} recibos, ${fmtMoney(card.amount)}`}
+                                className={`text-left p-4 rounded-xl border transition ${
+                                    isActive ? "border-primary ring-2 ring-primary/30" : "border-gray-200 hover:border-gray-300"
+                                } ${style.bg} ${loadingCard === key ? "opacity-60" : ""}`}
+                            >
+                                <p className="text-xs font-semibold text-gray-700 mb-1 leading-tight min-h-[2.5rem]">
+                                    {card.label}
+                                </p>
+                                {/* Per-report date AND origin: the header only shows
+                                    the most recent update across all five, so a card
+                                    left out of the last upload would otherwise look
+                                    fresh — and the figures can now come either from a
+                                    sync or from the monthly commission close. */}
+                                <p className="text-[10px] text-gray-400 mb-2 leading-tight">
+                                    {card.synced_at ? (
+                                        <>
+                                            Atualizado a {fmtDateTime(card.synced_at)}
+                                            {card.origin && <> · {card.origin}</>}
+                                        </>
+                                    ) : (
+                                        "Sem dados"
+                                    )}
+                                </p>
+                                <dl className="space-y-1 text-xs text-gray-600">
+                                    <div className="flex items-center justify-between gap-2">
+                                        <dt>Apólices</dt>
+                                        <dd className={`px-2 py-0.5 rounded font-semibold ${style.badge}`}>
+                                            {fmtNumber(card.policies)}
+                                        </dd>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <dt>Recibos</dt>
+                                        <dd className={`px-2 py-0.5 rounded font-semibold ${style.badge}`}>
+                                            {fmtNumber(card.receipts)}
+                                        </dd>
+                                    </div>
+                                    <div className="flex items-center justify-between gap-2">
+                                        <dt>Valores</dt>
+                                        <dd className={`px-2 py-0.5 rounded font-semibold ${style.badge}`}>
+                                            {fmtMoney(card.amount)}
+                                        </dd>
+                                    </div>
+                                </dl>
+                            </button>
+                        );
+                    })}
                 </div>
 
-                <div className="flex flex-wrap justify-end items-end gap-3 mb-4">
-                    {showOwner && (
-                        <div className="w-64">
-                            <SearchableUserSelect
-                                title="Consultor"
-                                optional
-                                placeholder="Todos os consultores"
-                                options={[{ id: "", name: "Todos os consultores" }, ...consultores]}
-                                value={consultorFilter}
-                                onChange={(id) => setConsultorFilter(id)}
-                            />
-                        </div>
-                    )}
-                    <div className="flex flex-col w-80">
-                        <div className="inline-flex">
-                            <span className="text-primary uppercase font-bold">Pesquisar</span>
-                        </div>
-                        <div className="relative mt-2">
-                            <input
-                                type="text"
-                                value={query}
-                                onChange={(e) => setQuery(e.target.value)}
-                                placeholder="Apólice, cliente, NIF ou consultor..."
-                                className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2"
-                            />
+                <p className="text-xs text-gray-500 mb-6">
+                    {/* Named for what it measures, not for the RVS card: early
+                        payments are excluded, so this is the delay among receipts
+                        collected on or after the due date. */}
+                    <span title="Média de dias entre o vencimento e a cobrança, nos recibos cobrados na data ou depois dela.">
+                        Atraso médio na cobrança:{" "}
+                        <span className="font-semibold text-gray-700">
+                            {avgDays === null ? "—" : `${fmtNumber(avgDays)} dias`}
+                        </span>
+                    </span>
+                </p>
+
+                <div className="flex flex-wrap justify-between items-end gap-3 mb-4">
+                    <p className="text-sm text-gray-600">
+                        {isSearching ? (
+                            <>
+                                A pesquisar <span className="font-semibold">todos os relatórios</span> por “{search}”
+                                {ownerLabel && <> em <span className="font-semibold">{ownerLabel}</span></>} —{" "}
+                                {plural(total, "linha", "linhas")}
+                                {lastPage > 1 && <> (página {currentPage} de {lastPage})</>}. Uma apólice pode
+                                aparecer em mais do que um relatório.
+                            </>
+                        ) : (
+                            <>
+                                A mostrar <span className="font-semibold">«{activeLabel}»</span>
+                                {ownerLabel && <> de <span className="font-semibold">{ownerLabel}</span></>} —{" "}
+                                {plural(total, "apólice", "apólices")}
+                                {lastPage > 1 && <> (página {currentPage} de {lastPage})</>}.
+                            </>
+                        )}
+                    </p>
+                    {/* items-start, not items-end: both columns have a label and a
+                        field of equal height, so they align at the top — and the
+                        consultant hint can grow underneath without pushing the
+                        search field out of line. */}
+                    <div className="flex flex-wrap items-start gap-3">
+                        {showOwner && (
+                            <div className="w-64">
+                                <SearchableUserSelect
+                                    title="Consultor"
+                                    optional
+                                    placeholder="Todos os consultores"
+                                    options={consultorOptions}
+                                    value={owner}
+                                    onChange={selectOwner}
+                                />
+                                {/* Kept short on purpose: the report the count refers
+                                    to is already named in the sentence on the left. */}
+                                {!isSearching && (
+                                    <p className="text-xs text-gray-400 mt-1">
+                                        (n.º) = apólices neste relatório
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                        <div className="flex flex-col w-80">
+                            <div className="inline-flex">
+                                {/* <label htmlFor>, not <span>: without it a screen
+                                    reader announces only the placeholder. */}
+                                <label htmlFor="at-risk-search" className="text-primary uppercase font-bold">
+                                    Pesquisar
+                                </label>
+                            </div>
+                            <div className="relative mt-2">
+                                <input
+                                    id="at-risk-search"
+                                    type="text"
+                                    value={query}
+                                    onChange={(e) => setQuery(e.target.value)}
+                                    placeholder="Apólice, cliente, NIF ou consultor..."
+                                    className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2"
+                                />
+                            </div>
                         </div>
                     </div>
                 </div>
 
-                {filtered.length === 0 ? (
+                {rows.length === 0 ? (
                     <p className="text-gray-500 text-sm py-8 text-center">
-                        {statusFilter === "cancelled" ? "Sem apólices canceladas." : "Sem apólices em risco."}
+                        {/* Never just "sem apólices": with a filter active that reads
+                            as "there is nothing", when what exists is merely hidden. */}
+                        {isSearching
+                            ? `Nenhuma apólice encontrada em nenhum dos relatórios para “${search}”${
+                                  ownerLabel ? ` em ${ownerLabel}` : ""
+                              }.`
+                            : ownerLabel
+                                ? `${ownerLabel} não tem apólices em «${activeLabel}».`
+                                : `Sem apólices em «${activeLabel}».`}
                     </p>
                 ) : (
                     <div className="overflow-x-auto">
                         <table className="w-full text-sm border-collapse">
+                            <caption className="sr-only">
+                                {isSearching
+                                    ? `Resultados da pesquisa por ${search} em todos os relatórios`
+                                    : `Apólices do relatório ${activeLabel}`}
+                            </caption>
                             <thead>
                                 <tr className="bg-gray-100 text-gray-700 text-left">
-                                    <th className="p-2 border">Apólice</th>
-                                    <th className="p-2 border">Cliente</th>
-                                    <th className="p-2 border">NIF</th>
-                                    <th className="p-2 border">Tipo</th>
-                                    <th className="p-2 border">Estado</th>
-                                    <th className="p-2 border text-right">Dias em atraso</th>
-                                    <th className="p-2 border">Vencimento</th>
-                                    <th className="p-2 border">Posição SDD</th>
-                                    {showOwner && <th className="p-2 border">Consultor</th>}
-                                    {showOwner && <th className="p-2 border">Contacto</th>}
+                                    <th scope="col" className="p-2 border">Apólice</th>
+                                    {isSearching && <th scope="col" className="p-2 border">Relatório</th>}
+                                    <th scope="col" className="p-2 border">Cliente</th>
+                                    <th scope="col" className="p-2 border">NIF</th>
+                                    <th scope="col" className="p-2 border">Produto</th>
+                                    <th scope="col" className="p-2 border text-right">Recibos</th>
+                                    <th scope="col" className="p-2 border text-right">Valor</th>
+                                    {showOverdueColumns && <th scope="col" className="p-2 border text-right">Dias em atraso</th>}
+                                    <th scope="col" className="p-2 border">Vencimento</th>
+                                    {showOverdueColumns && (
+                                        <th scope="col" className="p-2 border" title="Estado do débito direto comunicado pela Real Vida">
+                                            Posição SDD
+                                        </th>
+                                    )}
+                                    {showOwner && <th scope="col" className="p-2 border">Consultor</th>}
+                                    {/* "Contacto" alone read as the CLIENT's phone,
+                                        sitting beside their name and NIF. */}
+                                    {showOwner && <th scope="col" className="p-2 border">Contacto do consultor</th>}
                                 </tr>
                             </thead>
                             <tbody>
-                                {filtered.map((p) => (
-                                    <tr key={p.policy_id} className="odd:bg-white even:bg-gray-50">
+                                {rows.map((p) => (
+                                    <tr key={`${p.report}|${p.policy_number}`} className="odd:bg-white even:bg-gray-50">
                                         <td className="p-2 border font-mono font-semibold">
-                                            <Link
-                                                href={route("proposal.review-policy", { id: p.policy_id })}
-                                                className="text-primary hover:underline"
-                                                title="Abrir apólice"
-                                            >
-                                                {p.policy_number}
-                                            </Link>
+                                            {/* Policies RVS reports but the platform does not
+                                                know have no record to open — plain text only. */}
+                                            {p.policy_id ? (
+                                                <Link
+                                                    href={route("proposal.review-policy", { id: p.policy_id })}
+                                                    className="text-primary hover:underline"
+                                                    title="Abrir apólice"
+                                                >
+                                                    {p.policy_number}
+                                                </Link>
+                                            ) : (
+                                                <span className="text-gray-500" title="Apólice não encontrada no sistema">
+                                                    {p.policy_number}
+                                                </span>
+                                            )}
                                         </td>
+                                        {isSearching && (
+                                            <td className="p-2 border">
+                                                <span
+                                                    className={`text-xs px-2 py-0.5 rounded-full font-medium ${
+                                                        CARD_STYLES[p.report]?.badge || "bg-gray-100 text-gray-700"
+                                                    }`}
+                                                >
+                                                    {p.report_label}
+                                                </span>
+                                            </td>
+                                        )}
                                         <td className="p-2 border">
-                                            {p.holder_name
-                                                ? p.holder_name
-                                                : p.nif
-                                                    ? <span className="text-gray-400 italic">Cliente (NIF {p.nif})</span>
-                                                    : "—"}
+                                            {/* Do not invent a name: "Cliente (NIF …)"
+                                                in italics passed for a real one. */}
+                                            {p.holder_name || (
+                                                <span className="text-gray-400 italic">Nome não disponível</span>
+                                            )}
                                         </td>
                                         <td className="p-2 border font-mono">{p.nif || "—"}</td>
-                                        <td className="p-2 border">{p.insurance_type || "—"}</td>
-                                        <td className="p-2 border">
-                                            <span className={`text-xs px-2 py-0.5 rounded-full font-medium ${STATUS_STYLES[p.status] || "bg-gray-100 text-gray-700"}`}>
-                                                {STATUS_LABELS[p.status] || p.status}
-                                            </span>
-                                        </td>
-                                        <td className="p-2 border text-right">{p.days_overdue > 0 ? p.days_overdue : "—"}</td>
+                                        <td className="p-2 border">{p.product || "—"}</td>
+                                        <td className="p-2 border text-right">{fmtNumber(p.receipts)}</td>
+                                        <td className="p-2 border text-right">{fmtMoney(p.amount)}</td>
+                                        {showOverdueColumns && (
+                                            <td className="p-2 border text-right">{p.days_overdue > 0 ? p.days_overdue : "—"}</td>
+                                        )}
                                         <td className="p-2 border">{fmtDate(p.due_date)}</td>
-                                        <td className="p-2 border">{p.posicao_sdd || "—"}</td>
+                                        {showOverdueColumns && <td className="p-2 border">{p.posicao_sdd || "—"}</td>}
                                         {showOwner && <td className="p-2 border">{p.owner_name || "—"}</td>}
                                         {showOwner && <td className="p-2 border font-mono">{p.owner_phone || "—"}</td>}
                                     </tr>
@@ -184,6 +457,51 @@ export default function AtRisk({ auth, policies = [], counts = {}, canSeeAll = f
                             </tbody>
                         </table>
                     </div>
+                )}
+
+                {lastPage > 1 && (
+                    <nav aria-label="Paginação" className="flex flex-wrap justify-center items-center gap-2 mt-6">
+                        <button
+                            type="button"
+                            onClick={() => stepPage(-1)}
+                            disabled={currentPage === 1}
+                            className="px-3 py-1 rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
+                        >
+                            Anterior
+                        </button>
+
+                        {pageWindow(currentPage, lastPage).map((page, i) =>
+                            page === "…" ? (
+                                <span key={`gap-${i}`} className="px-2 text-gray-400">
+                                    …
+                                </span>
+                            ) : (
+                                <button
+                                    key={page}
+                                    type="button"
+                                    onClick={() => goToPage(page)}
+                                    aria-current={page === currentPage ? "page" : undefined}
+                                    aria-label={`Página ${page}`}
+                                    className={`px-3 py-1 rounded ${
+                                        page === currentPage
+                                            ? "bg-primary text-white"
+                                            : "bg-gray-100 text-gray-700 hover:bg-gray-200"
+                                    }`}
+                                >
+                                    {page}
+                                </button>
+                            ),
+                        )}
+
+                        <button
+                            type="button"
+                            onClick={() => stepPage(1)}
+                            disabled={currentPage === lastPage}
+                            className="px-3 py-1 rounded bg-gray-100 text-gray-700 hover:bg-gray-200 disabled:bg-gray-50 disabled:text-gray-400 disabled:cursor-not-allowed"
+                        >
+                            Seguinte
+                        </button>
+                    </nav>
                 )}
             </div>
         </GenericResponsibilityLayout>
