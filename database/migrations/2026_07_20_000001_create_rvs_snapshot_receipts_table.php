@@ -16,21 +16,34 @@ use Illuminate\Support\Facades\Schema;
  * It is a SNAPSHOT, not a history: each sync replaces the rows of the reports
  * it carries. That is what makes the counters agree with the RVS dashboard,
  * which likewise always shows the current position.
+ *
+ * No foreign keys on purpose. rvs_sync_id / policy_id / owner_user_id are
+ * plain indexed columns: an FK made this migration fail on an environment where
+ * the referenced table differed (errno 150), and it left the table created but
+ * the migration unrecorded, so re-running then hit "table already exists". The
+ * constraints bought nothing here — every read already tolerates a missing
+ * relation, because RVS reports policies the platform does not know about.
  */
 return new class extends Migration
 {
     public function up(): void
     {
+        // Idempotent: a previous run may have created the table and then failed
+        // on a constraint, leaving the migration unrecorded.
+        if (Schema::hasTable('rvs_snapshot_receipts')) {
+            return;
+        }
+
         Schema::create('rvs_snapshot_receipts', function (Blueprint $table) {
             $table->id();
-            $table->foreignId('rvs_sync_id')->nullable()->constrained('rvs_syncs')->nullOnDelete();
+            $table->unsignedBigInteger('rvs_sync_id')->nullable()->index();
 
             // One of the five RVS reports: in_collection, overdue,
             // pending_cancellation, paid, cancelled.
             $table->string('report', 32)->index();
 
-            $table->string('receipt_number')->nullable()->index();
-            $table->foreignId('policy_id')->nullable()->constrained('policies')->nullOnDelete();
+            $table->string('receipt_number')->nullable();
+            $table->unsignedBigInteger('policy_id')->nullable()->index();
             $table->string('policy_number')->nullable()->index();
             $table->unsignedBigInteger('owner_user_id')->nullable()->index();
 
