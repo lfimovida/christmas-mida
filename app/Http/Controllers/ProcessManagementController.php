@@ -2026,22 +2026,34 @@ class ProcessManagementController extends Controller
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
-            'simulationMaps' => \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+            // Grouped by scenario ("multiopções") — each scenario has its own
+            // editable loan amount and set of banks. "mensalidade" column holds
+            // the "Valor do crédito"; "prestacao" is the monthly instalment.
+            'simulationScenarios' => \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                ->orderBy('scenario_index')
+                ->orderBy('id')
                 ->get()
-                ->map(function ($map) {
+                ->groupBy('scenario_index')
+                ->map(function ($rows, $idx) {
+                    $first = $rows->first();
                     return [
-                        'bank_name' => $map->bank_name,
-                        'mensalidade' => $map->mensalidade,
-                        'duracao' => $map->duracao,
-                        'seguro_vida' => $map->seguro_vida,
-                        'multirriscos' => $map->multirriscos,
-                        'outras_obrigacoes' => $map->outras_obrigacoes,
-                        'custos_operacao' => $map->custos_operacao,
-                        'despesas_totais' => $map->despesas_totais,
-                        'spread' => $map->spread,
-                        'euribor' => $map->euribor,
+                        'index' => (int) $idx,
+                        'name' => $first->scenario_name,
+                        'loan_amount' => $first->loan_amount,
+                        'banks' => $rows->map(fn ($m) => [
+                            'bank_name' => $m->bank_name,
+                            'valor_credito' => $m->mensalidade,
+                            'prestacao' => $m->prestacao,
+                            'duracao' => $m->duracao,
+                            'seguro_vida' => $m->seguro_vida,
+                            'multirriscos' => $m->multirriscos,
+                            'outras_obrigacoes' => $m->outras_obrigacoes,
+                            'custos_operacao' => $m->custos_operacao,
+                            'spread' => $m->spread,
+                            'euribor' => $m->euribor,
+                        ])->values()->all(),
                     ];
-                })->toArray(),
+                })->values()->all(),
         ];
 
         $sideMenuData = $this->getSideMenuData();
@@ -3199,13 +3211,6 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $validated = $request->validate([
-            'banks' => 'required|array',
-            'banks.*.name' => 'required|string',
-            'banks.*.expenses' => 'required|array',
-            'banks.*.rates' => 'required|array',
-        ]);
-
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
         // Check if user can edit simulation map
@@ -3213,24 +3218,56 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to edit simulation maps');
         }
 
-        // Delete existing simulation maps
+        // New payload: scenarios[] ("multiopções"). Legacy payload: a flat banks[]
+        // is wrapped into a single scenario for backward compatibility.
+        if ($request->has('scenarios')) {
+            $validated = $request->validate([
+                'scenarios' => 'required|array',
+                'scenarios.*.name' => 'nullable|string',
+                'scenarios.*.loan_amount' => 'nullable|string',
+                'scenarios.*.banks' => 'required|array',
+                'scenarios.*.banks.*.name' => 'required|string',
+                'scenarios.*.banks.*.expenses' => 'required|array',
+                'scenarios.*.banks.*.rates' => 'required|array',
+            ]);
+            $scenarios = $validated['scenarios'];
+        } else {
+            $validated = $request->validate([
+                'banks' => 'required|array',
+                'banks.*.name' => 'required|string',
+                'banks.*.expenses' => 'required|array',
+                'banks.*.rates' => 'required|array',
+            ]);
+            $scenarios = [['name' => null, 'loan_amount' => null, 'banks' => $validated['banks']]];
+        }
+
+        // Replace the whole map for this proposal (all scenarios).
         FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
 
-        // Create new simulation maps
-        foreach ($validated['banks'] as $bankData) {
-            FundingSimulationMap::create([
-                'proposal_id' => $proposal->id,
-                'bank_name' => $bankData['name'],
-                'mensalidade' => $bankData['expenses']['mensalidade'] ?? null,
-                'duracao' => $bankData['expenses']['duracao'] ?? null,
-                'seguro_vida' => $bankData['expenses']['seguroVida'] ?? null,
-                'multirriscos' => $bankData['expenses']['multirriscos'] ?? null,
-                'outras_obrigacoes' => $bankData['expenses']['outrasObrigacoes'] ?? null,
-                'custos_operacao' => $bankData['expenses']['custosOperacao'] ?? null,
-                'despesas_totais' => $bankData['expenses']['despesasTotais'] ?? null,
-                'spread' => $bankData['rates']['spread'] ?? null,
-                'euribor' => $bankData['rates']['euribor'] ?? null,
-            ]);
+        foreach ($scenarios as $scenarioIndex => $scenario) {
+            foreach ($scenario['banks'] as $bankData) {
+                $expenses = $bankData['expenses'] ?? [];
+                $rates = $bankData['rates'] ?? [];
+                FundingSimulationMap::create([
+                    'proposal_id' => $proposal->id,
+                    'scenario_index' => $scenarioIndex,
+                    'scenario_name' => $scenario['name'] ?? null,
+                    'loan_amount' => $scenario['loan_amount'] ?? null,
+                    'bank_name' => $bankData['name'],
+                    // "Valor do crédito" is stored in the legacy "mensalidade" column.
+                    'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
+                    // "Mensalidade" (valor da prestação) — the monthly instalment.
+                    'prestacao' => $expenses['prestacao'] ?? null,
+                    'duracao' => $expenses['duracao'] ?? null,
+                    'seguro_vida' => $expenses['seguroVida'] ?? null,
+                    'multirriscos' => $expenses['multirriscos'] ?? null,
+                    'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
+                    'custos_operacao' => $expenses['custosOperacao'] ?? null,
+                    'despesas_totais' => $expenses['despesasTotais'] ?? null,
+                    'spread' => $rates['spread'] ?? null,
+                    'euribor' => $rates['euribor'] ?? null,
+                ]);
+            }
         }
 
         // If this is an Inertia request, redirect back to reload the page
