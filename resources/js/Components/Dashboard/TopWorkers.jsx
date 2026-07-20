@@ -10,6 +10,7 @@ export default function TopWorkers({ type, resultados }) {
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
                 <span className="text-primary font-black text-lg sm:text-xl">
                     Top 3 {type}
+                    <span className="block text-[11px] font-medium text-gray-400">mês anterior</span>
                 </span>
                 <a href={route("ranking.index")} className="text-xs cursor-pointer hover:text-accent">{`Ver mais rankings >>`}</a>
             </div>
