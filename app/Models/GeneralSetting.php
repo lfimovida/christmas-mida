@@ -96,6 +96,16 @@ class GeneralSetting extends Model
     }
 
     /**
+     * Whether the CC upload step is mandatory when EMITTING a funding proposal.
+     * Separate from the global flag (which also covers insurance) so funding can
+     * be made optional without touching insurance. Defaults to false (optional).
+     */
+    public static function isCCUploadMandatoryFunding(): bool
+    {
+        return self::getValue('cc_upload_mandatory_funding', false);
+    }
+
+    /**
      * Which source drives commission generation:
      *   - 'xls'    : the 5 xls importers (legacy).
      *   - 'pdf'    : the RVS PDF importer (cobrados + anulados ignored).
