@@ -266,6 +266,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware('insurance.access')->group(function () {
         Route::get('/apolices', PolicyController::class)->name('policies');
         Route::patch('/apolices/{id}', [PolicyController::class, 'update'])->name('policy.update');
+        Route::patch('/apolices/{id}/api', [PolicyController::class, 'updateApi'])->name('policy.update-api');
         Route::delete('/apolices/{id}', [PolicyController::class, 'delete'])->name('policy.delete');
         Route::post('/apolices/{id}/cancel', [PolicyController::class, 'cancel'])->name('policy.cancel');
         Route::post('/apolices/{id}/reactivate', [PolicyController::class, 'reactivate'])->name('policy.reactivate');
