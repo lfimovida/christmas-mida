@@ -2063,6 +2063,12 @@ class ProcessManagementController extends Controller
             'canUploadDocuments' => $this->canEditProposal($proposal, 'upload_document'),
             'canViewDocuments' => $canViewDocuments,
             'canReassign' => $canReassign,
+            // Enviar documentos aos bancos — Gestora de Crédito, Super Gestora e CEO.
+            'canSendToBanks' => in_array(
+                Auth::user()?->getRoleNames()->first(),
+                ['CreditTeamManager', 'CreditManager', 'CEO'],
+                true
+            ),
         ];
 
         // Required-document slot counts (submitted only — staging) — drives the
@@ -2078,6 +2084,7 @@ class ProcessManagementController extends Controller
             'issuers' => $sideMenuData['issuers'],
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
             'permissions' => $permissions,
+            'bankContacts' => \App\Models\BankContact::orderBy('bank_name')->get(['bank_name', 'email']),
             'ccDocuments' => $ccDocuments,
             'sharedRequiredDocuments' => $sharedChecklist,
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
@@ -3066,6 +3073,201 @@ class ProcessManagementController extends Controller
                 'created_at' => $processNote->created_at,
             ],
         ]);
+    }
+
+    /**
+     * Send the process documents to the banks with the GC's personalised note.
+     * Gestora de Crédito / Super Gestora / CEO only. Bank emails are persisted in
+     * bank_contacts so they are reused next time.
+     */
+    public function sendDocumentsToBanks(Request $request, $id)
+    {
+        $this->checkAccess();
+        MockModeService::ensureNotMockMode();
+
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão para enviar documentos aos bancos.');
+        }
+
+        $validated = $request->validate([
+            'note' => 'required|string|max:5000',
+            'recipients' => 'required|array|min:1',
+            'recipients.*.bank_name' => 'required|string|max:255',
+            'recipients.*.email' => 'required|email|max:255',
+        ], [
+            'note.required' => 'Escreva a nota a enviar aos bancos.',
+            'recipients.required' => 'Selecione pelo menos um banco com email.',
+            'recipients.min' => 'Selecione pelo menos um banco com email.',
+            'recipients.*.email.email' => 'Há um email de banco inválido.',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // Persist bank emails so they are reused next time.
+        foreach ($validated['recipients'] as $r) {
+            \App\Models\BankContact::updateOrCreate(
+                ['bank_name' => $r['bank_name']],
+                ['email' => $r['email']]
+            );
+        }
+
+        // Build the documents ZIP once and attach it to every bank email.
+        $zip = $this->zipProcessDocuments($proposal);
+        if (!$zip) {
+            return redirect()->back()->withErrors(['recipients' => 'Não há documentos submetidos para enviar.']);
+        }
+
+        $proposal->loadProposalDetails();
+        $holders = $proposal->proposalDetails?->accountHolders;
+        $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+        $clientName = $firstHolder?->name;
+        $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
+
+        $sent = [];
+        $failed = [];
+        foreach ($validated['recipients'] as $r) {
+            try {
+                \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessDocumentsToBanksMail(
+                    bankName: $r['bank_name'],
+                    noteText: $validated['note'],
+                    processNumber: $processNumber,
+                    clientName: $clientName,
+                    zipPath: $zip['path'],
+                    zipName: $zip['name'],
+                ));
+                $sent[] = $r['bank_name'];
+
+                try {
+                    \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insert([
+                        'proposal_id'     => $proposal->id,
+                        'email_type_key'  => 'documents_sent_to_bank',
+                        'recipient_email' => $r['email'],
+                        'recipient_name'  => $r['bank_name'],
+                        'subject'         => "Processo de crédito {$processNumber} — Documentação",
+                        'context'         => json_encode(['bank_name' => $r['bank_name']]),
+                        'sent_at'         => now(),
+                        'created_at'      => now(),
+                        'updated_at'      => now(),
+                    ]);
+                } catch (\Throwable $e) {
+                    // The log table shape may differ across environments — never let it block the send.
+                }
+            } catch (\Throwable $e) {
+                $failed[] = $r['bank_name'];
+                Log::error('Falha ao enviar documentos ao banco', [
+                    'proposal_id' => $proposal->id,
+                    'bank'        => $r['bank_name'],
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        if (is_file($zip['path'])) {
+            @unlink($zip['path']);
+        }
+
+        if (!empty($failed)) {
+            return redirect()->back()->withErrors([
+                'recipients' => 'Falha no envio para: ' . implode(', ', $failed) . '.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Documentos enviados a ' . count($sent) . ' banco(s).');
+    }
+
+    /**
+     * Build a ZIP of all the process documents (same gathering as the
+     * "Descarregar todos" download). Returns ['path' => tempFile, 'name' => zip]
+     * or null when there is nothing to send. Caller must unlink the temp file.
+     */
+    private function zipProcessDocuments(Proposal $proposal): ?array
+    {
+        $documents = Document::where('proposal_id', $proposal->id)
+            ->where(fn ($q) => $q->whereNull('funding_required_document_id')->orWhereNotNull('submitted_at'))
+            ->with('fundingRequiredDocument')
+            ->get();
+
+        if ($documents->isEmpty()) {
+            return null;
+        }
+
+        $zipTempPath = tempnam(sys_get_temp_dir(), 'lf_bankzip_');
+        if (!$zipTempPath) {
+            return null;
+        }
+
+        $zip = new \ZipArchive();
+        if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            @unlink($zipTempPath);
+            return null;
+        }
+
+        $addedNames = [];
+        $tempFiles = [];
+        foreach ($documents as $document) {
+            $name = $document->presentationFilename();
+            if (in_array($name, $addedNames)) {
+                $ext = pathinfo($name, PATHINFO_EXTENSION);
+                $base = pathinfo($name, PATHINFO_FILENAME);
+                $i = 2;
+                do {
+                    $name = $base . ' (' . $i . ')' . ($ext ? '.' . $ext : '');
+                    $i++;
+                } while (in_array($name, $addedNames));
+            }
+
+            if ($document->path && Storage::disk('private')->exists($document->path)) {
+                try {
+                    $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
+                    $addedNames[] = $name;
+                    continue;
+                } catch (\Throwable $e) {
+                    // fall through
+                }
+            }
+
+            if ($document->path && Storage::disk('public')->exists($document->path)) {
+                $zip->addFile(Storage::disk('public')->path($document->path), $name);
+                $addedNames[] = $name;
+                continue;
+            }
+
+            if ($document->url) {
+                try {
+                    $content = @file_get_contents($document->url);
+                    if ($content !== false) {
+                        $tf = tempnam(sys_get_temp_dir(), 'lf_doc_');
+                        if ($tf && file_put_contents($tf, $content) !== false) {
+                            $zip->addFile($tf, $name);
+                            $tempFiles[] = $tf;
+                            $addedNames[] = $name;
+                            continue;
+                        }
+                    }
+                } catch (\Throwable $e) {
+                    // skip
+                }
+            }
+        }
+
+        if (empty($addedNames)) {
+            $zip->close();
+            if (file_exists($zipTempPath)) {
+                @unlink($zipTempPath);
+            }
+            foreach ($tempFiles as $tf) {
+                @unlink($tf);
+            }
+            return null;
+        }
+
+        $zip->close();
+        foreach ($tempFiles as $tf) {
+            @unlink($tf);
+        }
+
+        return ['path' => $zipTempPath, 'name' => 'documentos-processo-' . $proposal->id . '.zip'];
     }
 
     /**
