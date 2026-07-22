@@ -147,12 +147,11 @@ export default function DetailModal({ proposal, isOpen, onClose }) {
                                                 proposal.proposal_details
                                                     .policy_holder
                                             }
-                                            showHealthFields={
-                                                proposal.proposal_details
-                                                    ?.insurance_type
-                                                    ?.slug !==
-                                                "health-hospitalization"
-                                            }
+                                            // O tomador (que pode ser a 1ª pessoa segura) também deve
+                                            // mostrar o histórico de problemas de saúde — inclusive nas
+                                            // propostas de saúde. A condição anterior escondia-o
+                                            // exatamente em "health-hospitalization".
+                                            showHealthFields={true}
                                             isCompany={
                                                 proposal.proposal_details
                                                     .policy_holder
