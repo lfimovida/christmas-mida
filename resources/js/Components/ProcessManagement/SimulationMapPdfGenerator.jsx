@@ -112,7 +112,7 @@ const styles = StyleSheet.create({
 });
 
 // Componente para o conteúdo do PDF
-const SimulationMapDocument = ({ expenses, rates, banks, processId, logoUrl = null }) => {
+const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId, logoUrl = null }) => {
   // Formatar data do documento
   const formatarData = () => {
     const data = new Date();
@@ -122,14 +122,10 @@ const SimulationMapDocument = ({ expenses, rates, banks, processId, logoUrl = nu
     return `${dia}-${mes}-${ano}`;
   };
 
-  const expenseRows = [
-    { key: 'mensalidade', label: 'Valor do crédito' },
-    { key: 'duracao', label: 'Duração' },
-    { key: 'seguroVida', label: 'Seguro de Vida' },
-    { key: 'multirriscos', label: 'Multirriscos' },
-    { key: 'outrasObrigacoes', label: 'Outras Obrigações' },
-    { key: 'custosOperacao', label: 'Custos da operação' },
-  ];
+  const firstView = views[0] || { banks: [] };
+  const bankCount = (firstView.banks || []).length || 1;
+  // 20% for the label column, the remaining 80% split across the banks.
+  const colBank = { width: `${80 / bankCount}%` };
 
   return (
     <Document>
@@ -142,6 +138,12 @@ const SimulationMapDocument = ({ expenses, rates, banks, processId, logoUrl = nu
               {processId && (
                 <Text style={styles.dateSection}>Processo N° GC {processId}</Text>
               )}
+              {scenarioName ? (
+                <Text style={styles.dateSection}>Cenário: {scenarioName}</Text>
+              ) : null}
+              {loanAmount ? (
+                <Text style={styles.dateSection}>Valor do empréstimo: {loanAmount}</Text>
+              ) : null}
               <Text style={styles.dateSection}>Data: {formatarData()}</Text>
             </View>
 
@@ -157,84 +159,59 @@ const SimulationMapDocument = ({ expenses, rates, banks, processId, logoUrl = nu
             </View>
           </View>
 
-          {/* Tabela de Despesas */}
-          <View style={styles.tableContainer}>
-            <Text style={styles.tableTitle}>Despesas</Text>
+          {/* Uma tabela por vista (Mensal / Anual / Até fim do empréstimo) */}
+          {views.map((view, vIndex) => (
+            <View key={vIndex} style={styles.tableContainer} wrap={false}>
+              <Text style={styles.tableTitle}>{view.title}</Text>
 
-            {/* Cabeçalho da tabela */}
-            <View style={styles.tableHeader}>
-              <Text style={[styles.tableHeaderText, styles.colLabel]}>Despesas</Text>
-              {banks.map((bank, index) => (
-                <Text key={index} style={[styles.tableHeaderText, styles.colBank]}>
-                  {bank}
-                </Text>
-              ))}
-            </View>
-
-            {/* Linhas de despesas */}
-            {expenseRows.map((expense, rowIndex) => (
-              <View key={rowIndex} style={styles.tableRow}>
-                <Text style={[styles.tableRowLabel, styles.colLabel]}>
-                  {expense.label}
-                </Text>
-                {banks.map((bank, bankIndex) => (
-                  <Text key={bankIndex} style={[styles.tableRowText, styles.colBank]}>
-                    {expenses[expense.key]?.[bankIndex] || '-'}
+              {/* Cabeçalho da tabela */}
+              <View style={styles.tableHeader}>
+                <Text style={[styles.tableHeaderText, styles.colLabel]}>Despesas</Text>
+                {view.banks.map((bank, index) => (
+                  <Text key={index} style={[styles.tableHeaderText, colBank]}>
+                    {bank}
                   </Text>
                 ))}
               </View>
-            ))}
 
-            {/* Linha de Total */}
-            <View style={styles.tableTotalRow}>
-              <Text style={[styles.tableTotalLabel, styles.colLabel]}>
-                Despesas Totais
-              </Text>
-              {banks.map((bank, bankIndex) => (
-                <Text key={bankIndex} style={[styles.tableTotalText, styles.colBank]}>
-                  {expenses.despesasTotais?.[bankIndex] || '-'}
-                </Text>
+              {/* Linhas de despesas */}
+              {view.expenseRows.map((row, rowIndex) => (
+                <View key={rowIndex} style={styles.tableRow}>
+                  <Text style={[styles.tableRowLabel, styles.colLabel]}>{row.label}</Text>
+                  {row.values.map((val, bankIndex) => (
+                    <Text key={bankIndex} style={[styles.tableRowText, colBank]}>
+                      {val || '-'}
+                    </Text>
+                  ))}
+                </View>
+              ))}
+
+              {/* Linha de Total */}
+              <View style={styles.tableTotalRow}>
+                <Text style={[styles.tableTotalLabel, styles.colLabel]}>Despesas Totais</Text>
+                {view.totalRow.map((val, bankIndex) => (
+                  <Text key={bankIndex} style={[styles.tableTotalText, colBank]}>
+                    {val || '-'}
+                  </Text>
+                ))}
+              </View>
+
+              {/* Taxas (Spread / TAN) */}
+              {view.rateRows.map((row, rowIndex) => (
+                <View key={`rate-${rowIndex}`} style={styles.tableRow}>
+                  <Text style={[styles.tableRowLabel, styles.colLabel]}>{row.label}</Text>
+                  {row.values.map((val, bankIndex) => (
+                    <Text key={bankIndex} style={[styles.tableRowText, colBank]}>
+                      {val || '-'}
+                    </Text>
+                  ))}
+                </View>
               ))}
             </View>
-          </View>
-
-          {/* Tabela de Taxas */}
-          <View style={styles.tableContainer}>
-            <Text style={styles.tableTitle}>Taxas</Text>
-
-            {/* Cabeçalho da tabela */}
-            <View style={styles.tableHeader}>
-              <Text style={[styles.tableHeaderText, styles.colLabel]}>Taxas</Text>
-              {banks.map((bank, index) => (
-                <Text key={index} style={[styles.tableHeaderText, styles.colBank]}>
-                  {bank}
-                </Text>
-              ))}
-            </View>
-
-            {/* Linha Spread */}
-            <View style={styles.tableRow}>
-              <Text style={[styles.tableRowLabel, styles.colLabel]}>Spread</Text>
-              {banks.map((bank, bankIndex) => (
-                <Text key={bankIndex} style={[styles.tableRowText, styles.colBank]}>
-                  {rates.spread?.[bankIndex] || '0,00'}
-                </Text>
-              ))}
-            </View>
-
-            {/* Linha Euribor */}
-            <View style={styles.tableRow}>
-              <Text style={[styles.tableRowLabel, styles.colLabel]}>Euribor</Text>
-              {banks.map((bank, bankIndex) => (
-                <Text key={bankIndex} style={[styles.tableRowText, styles.colBank]}>
-                  {rates.euribor?.[bankIndex] || '0,00'}
-                </Text>
-              ))}
-            </View>
-          </View>
+          ))}
 
           {/* Rodapé */}
-          <Text style={styles.footer}>
+          <Text style={styles.footer} fixed>
             Documento gerado em {formatarData()} - GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA
           </Text>
         </View>
@@ -243,39 +220,32 @@ const SimulationMapDocument = ({ expenses, rates, banks, processId, logoUrl = nu
   );
 };
 
-// Hook personalizado para gerar PDF
-export const useSimulationMapPdfGenerator = ({ expenses, rates, banks, processId }) => {
+// Hook personalizado para gerar PDF — um PDF por cenário, com as 3 vistas.
+export const useSimulationMapPdfGenerator = ({ processId, scenarioName, loanAmount, views = [] }) => {
   const [isGenerating, setIsGenerating] = useState(false);
-  const [pdfBlob, setPdfBlob] = useState(null);
-  const [pdfUrl, setPdfUrl] = useState(null);
 
   // Função para gerar o nome do arquivo
   const getFilename = () => {
     const date = new Date();
     const dateStr = `${date.getDate().toString().padStart(2, '0')}-${(date.getMonth() + 1).toString().padStart(2, '0')}-${date.getFullYear()}`;
     const processStr = processId ? `_GC${processId}` : '';
-    return `mapa_simulacoes${processStr}_${dateStr}.pdf`;
+    const scenarioStr = scenarioName ? `_${String(scenarioName).replace(/\s+/g, '-')}` : '';
+    return `mapa_simulacoes${processStr}${scenarioStr}_${dateStr}.pdf`;
   };
 
-  // Função para baixar o PDF
+  // Função para baixar o PDF (regenerado a cada clique — os dados mudam com a edição/cenário)
   const handleDownloadPdf = async () => {
     setIsGenerating(true);
     try {
-      const blob = pdfBlob || await pdf(
+      const blob = await pdf(
         <SimulationMapDocument
-          expenses={expenses}
-          rates={rates}
-          banks={banks}
+          views={views}
+          scenarioName={scenarioName}
+          loanAmount={loanAmount}
           processId={processId}
           logoUrl="/img/logo.png"
         />
       ).toBlob();
-
-      if (!pdfBlob) {
-        setPdfBlob(blob);
-        const url = URL.createObjectURL(blob);
-        setPdfUrl(url);
-      }
 
       saveAs(blob, getFilename());
 

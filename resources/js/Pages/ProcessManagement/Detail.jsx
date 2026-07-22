@@ -1680,116 +1680,204 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
     );
 }
 
+// ---- Simulation Map helpers (shared with the PDF generator) ----
+const SIM_DEFAULT_BANKS = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+
+// Expense rows. kind:
+//  - 'principal' → money, unchanged across views, NOT in Despesas Totais (Valor do crédito)
+//  - 'duration'  → years, unchanged across views, NOT in Despesas Totais
+//  - 'monthly'   → money, ×12 (anual) / ×12×duração (final), counts in Despesas Totais
+const SIM_EXPENSE_ROWS = [
+    { key: "valorCredito", label: "Valor do crédito", kind: "principal" },
+    { key: "prestacao", label: "Mensalidade", kind: "monthly" },
+    { key: "duracao", label: "Duração", kind: "duration" },
+    { key: "seguroVida", label: "Seguro de Vida", kind: "monthly" },
+    { key: "multirriscos", label: "Multirriscos", kind: "monthly" },
+    { key: "outrasObrigacoes", label: "Outras Obrigações", kind: "monthly" },
+    { key: "custosOperacao", label: "Custos da operação", kind: "monthly" },
+];
+const SIM_EXPENSE_KEYS = SIM_EXPENSE_ROWS.map(r => r.key);
+// Rows summed into "Despesas Totais" (monthly expenses only — per the Excel).
+const SIM_TOTAL_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "monthly").map(r => r.key);
+const SIM_RATE_ROWS = [
+    { key: "spread", label: "Spread" },
+    { key: "euribor", label: "TAN" },
+];
+const SIM_VIEWS = [
+    { key: "mensal", label: "Mensal", title: "Poupança Mensal" },
+    { key: "anual", label: "Anual", title: "Poupança Anual" },
+    { key: "final", label: "Até fim do empréstimo", title: "Poupança Até ao Fim do Empréstimo" },
+];
+
+// Parse a PT-formatted number ("1.234,56 €", "3", "3,5") into a float.
+function simParseNum(v) {
+    if (v == null || v === "") return 0;
+    if (typeof v === "number") return v;
+    let s = String(v).trim().replace(/[€\s]/g, "");
+    if (s.includes(",") && s.includes(".")) {
+        s = s.replace(/\./g, "").replace(",", ".");
+    } else if (s.includes(",")) {
+        s = s.replace(",", ".");
+    }
+    const n = parseFloat(s.replace(/[^0-9.\-]/g, ""));
+    return isNaN(n) ? 0 : n;
+}
+
+function simFmtMoney(n) {
+    return `${(Math.round(n * 100) / 100).toFixed(2).replace(".", ",")}€`;
+}
+
+// Append "%" to a rate, preserving whatever decimals the user typed.
+function simFmtPct(v) {
+    if (v == null) return "";
+    const raw = String(v).replace(/%/g, "").trim();
+    return raw === "" ? "" : `${raw}%`;
+}
+
+// Computed value of an expense cell for a given view (monthly/annual/final).
+function simCellValue(scenario, key, kind, bankIdx, view) {
+    const base = simParseNum(scenario.expenses[key][bankIdx]);
+    if (kind === "principal" || kind === "duration") return base;
+    if (view === "anual") return base * 12;
+    if (view === "final") return base * 12 * simParseNum(scenario.expenses.duracao[bankIdx]);
+    return base;
+}
+
+function simTotalValue(scenario, bankIdx, view) {
+    const sum = SIM_TOTAL_KEYS.reduce((acc, k) => acc + simParseNum(scenario.expenses[k][bankIdx]), 0);
+    if (view === "anual") return sum * 12;
+    if (view === "final") return sum * 12 * simParseNum(scenario.expenses.duracao[bankIdx]);
+    return sum;
+}
+
+// Build a fully-computed, string-formatted table for one view (used by the PDF).
+function simBuildView(scenario, viewKey) {
+    const view = SIM_VIEWS.find(v => v.key === viewKey) || SIM_VIEWS[0];
+    const expenseRows = SIM_EXPENSE_ROWS.map(row => ({
+        label: row.label,
+        values: scenario.banks.map((_, i) => {
+            const val = simCellValue(scenario, row.key, row.kind, i, viewKey);
+            return row.kind === "duration" ? (val ? String(val) : "") : simFmtMoney(val);
+        }),
+    }));
+    const totalRow = scenario.banks.map((_, i) => simFmtMoney(simTotalValue(scenario, i, viewKey)));
+    const rateRows = SIM_RATE_ROWS.map(row => ({
+        label: row.label,
+        values: scenario.banks.map((_, i) => scenario.rates[row.key][i] || ""),
+    }));
+    return { title: view.title, banks: scenario.banks, expenseRows, totalRow, rateRows };
+}
+
+// Map a backend scenario (simulationScenarios prop) into editor state shape.
+function simScenarioFromBackend(sc, capital) {
+    const banks = (sc.banks || []).map(b => b.bank_name);
+    const col = (getter) => banks.map((_, i) => getter(sc.banks[i]) || "");
+    return {
+        name: sc.name || "",
+        loanAmount: sc.loan_amount || capital || "",
+        banks,
+        expenses: {
+            valorCredito: col(b => b.valor_credito),
+            prestacao: col(b => b.prestacao),
+            duracao: col(b => b.duracao),
+            seguroVida: col(b => b.seguro_vida),
+            multirriscos: col(b => b.multirriscos),
+            outrasObrigacoes: col(b => b.outras_obrigacoes),
+            custosOperacao: col(b => b.custos_operacao),
+        },
+        rates: {
+            spread: col(b => b.spread),
+            euribor: col(b => b.euribor),
+        },
+    };
+}
+
+function simBlankScenario(indexForName, capital) {
+    const n = SIM_DEFAULT_BANKS.length;
+    const cap = capital ? simFmtMoney(simParseNum(capital)) : "";
+    return {
+        name: `Cenário ${indexForName + 1}`,
+        loanAmount: cap,
+        banks: [...SIM_DEFAULT_BANKS],
+        expenses: {
+            valorCredito: Array(n).fill(cap),
+            prestacao: Array(n).fill(""),
+            duracao: Array(n).fill(""),
+            seguroVida: Array(n).fill(""),
+            multirriscos: Array(n).fill(""),
+            outrasObrigacoes: Array(n).fill(""),
+            custosOperacao: Array(n).fill(""),
+        },
+        rates: { spread: Array(n).fill(""), euribor: Array(n).fill("") },
+    };
+}
+
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], canEdit = false, defaultLoanCapital = "" }) {
-    const defaultBanks = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "" }) {
     const [isSaving, setIsSaving] = useState(false);
+    const [view, setView] = useState("mensal");
+    const [activeIdx, setActiveIdx] = useState(0);
 
-    const getInitialBanks = (maps) => {
-        if (maps && maps.length > 0) return maps.map(m => m.bank_name);
-        return [...defaultBanks];
+    const buildScenarios = (scen, capital) => {
+        if (scen && scen.length > 0) return scen.map(s => simScenarioFromBackend(s, capital));
+        return [simBlankScenario(0, capital)];
     };
 
-    // Initialize expenses and rates from backend data or use defaults
-    const initializeData = (bankList, maps, capital) => {
-        if (maps && maps.length > 0) {
-            const expensesData = {
-                mensalidade: [],
-                duracao: [],
-                seguroVida: [],
-                multirriscos: [],
-                outrasObrigacoes: [],
-                custosOperacao: [],
-                despesasTotais: []
-            };
-            const ratesData = {
-                spread: [],
-                euribor: []
-            };
+    const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital));
 
-            bankList.forEach((bank, index) => {
-                const map = maps.find(m => m.bank_name === bank);
-                expensesData.mensalidade[index] = map?.mensalidade || capital || "";
-                expensesData.duracao[index] = map?.duracao || "";
-                expensesData.seguroVida[index] = map?.seguro_vida || "";
-                expensesData.multirriscos[index] = map?.multirriscos || "";
-                expensesData.outrasObrigacoes[index] = map?.outras_obrigacoes || "";
-                expensesData.custosOperacao[index] = map?.custos_operacao || "";
-                expensesData.despesasTotais[index] = map?.despesas_totais || "";
-                ratesData.spread[index] = map?.spread || "";
-                ratesData.euribor[index] = map?.euribor || "";
-            });
-
-            return { expenses: expensesData, rates: ratesData };
-        }
-
-        const defaultMensalidade = capital || "";
-        const n = bankList.length;
-        return {
-            expenses: {
-                mensalidade: Array(n).fill(defaultMensalidade),
-                duracao: Array(n).fill(""),
-                seguroVida: Array(n).fill(""),
-                multirriscos: Array(n).fill(""),
-                outrasObrigacoes: Array(n).fill(""),
-                custosOperacao: Array(n).fill(""),
-                despesasTotais: Array(n).fill("")
-            },
-            rates: {
-                spread: Array(n).fill(""),
-                euribor: Array(n).fill("")
-            }
-        };
-    };
-
-    const [banks, setBanks] = useState(() => getInitialBanks(initialSimulationMaps));
-
-    const initialData = initializeData(getInitialBanks(initialSimulationMaps), initialSimulationMaps, defaultLoanCapital);
-    const [expenses, setExpenses] = useState(initialData.expenses);
-    const [rates, setRates] = useState(initialData.rates);
-
-    // Update when initialSimulationMaps changes
+    // Reload from backend when props change (after save / navigation).
     useEffect(() => {
-        const newBanks = getInitialBanks(initialSimulationMaps);
-        setBanks(newBanks);
-        const newData = initializeData(newBanks, initialSimulationMaps, defaultLoanCapital);
-        setExpenses(newData.expenses);
-        setRates(newData.rates);
-    }, [initialSimulationMaps, defaultLoanCapital]);
+        setScenarios(buildScenarios(initialScenarios, defaultLoanCapital));
+        setActiveIdx(0);
+    }, [initialScenarios, defaultLoanCapital]);
+
+    const activeScenario = scenarios[activeIdx] || scenarios[0];
+    const banks = activeScenario.banks;
+    const editableInputs = canEdit && view === "mensal";
+
+    // Mutate the active scenario immutably (data is tiny — clone is cheap).
+    const setActive = (mutator) => {
+        setScenarios(prev => prev.map((s, i) => {
+            if (i !== activeIdx) return s;
+            const clone = JSON.parse(JSON.stringify(s));
+            mutator(clone);
+            return clone;
+        }));
+    };
 
     const handleBankNameChange = (index, value) => {
-        const newBanks = [...banks];
-        newBanks[index] = value.toUpperCase();
-        setBanks(newBanks);
+        setActive(s => { s.banks[index] = value.toUpperCase(); });
     };
 
     const handleAddBank = () => {
-        setBanks(prev => [...prev, ""]);
-        setExpenses(prev => {
-            const newExp = {};
-            for (const key in prev) newExp[key] = [...prev[key], ""];
-            return newExp;
-        });
-        setRates(prev => {
-            const newRates = {};
-            for (const key in prev) newRates[key] = [...prev[key], ""];
-            return newRates;
+        setActive(s => {
+            s.banks.push("");
+            for (const key in s.expenses) s.expenses[key].push("");
+            for (const key in s.rates) s.rates[key].push("");
         });
     };
 
     const handleRemoveBank = (index) => {
         if (banks.length <= 1) return;
-        setBanks(prev => prev.filter((_, i) => i !== index));
-        setExpenses(prev => {
-            const newExp = {};
-            for (const key in prev) newExp[key] = prev[key].filter((_, i) => i !== index);
-            return newExp;
+        setActive(s => {
+            s.banks.splice(index, 1);
+            for (const key in s.expenses) s.expenses[key].splice(index, 1);
+            for (const key in s.rates) s.rates[key].splice(index, 1);
         });
-        setRates(prev => {
-            const newRates = {};
-            for (const key in prev) newRates[key] = prev[key].filter((_, i) => i !== index);
-            return newRates;
+    };
+
+    const handleAddScenario = () => {
+        setScenarios(prev => {
+            const next = [...prev, simBlankScenario(prev.length, defaultLoanCapital)];
+            setActiveIdx(next.length - 1);
+            return next;
         });
+    };
+
+    const handleRemoveScenario = (index) => {
+        if (scenarios.length <= 1) return;
+        setScenarios(prev => prev.filter((_, i) => i !== index));
+        setActiveIdx(prev => (index <= prev && prev > 0 ? prev - 1 : prev));
     };
 
     const handleSave = async () => {
@@ -1797,26 +1885,30 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
 
         setIsSaving(true);
         try {
-            // Prepare banks data
-            const banksData = banks.map((bankName, index) => ({
-                name: bankName,
-                expenses: {
-                    mensalidade: expenses.mensalidade[index] || "",
-                    duracao: expenses.duracao[index] || "",
-                    seguroVida: expenses.seguroVida[index] || "",
-                    multirriscos: expenses.multirriscos[index] || "",
-                    outrasObrigacoes: expenses.outrasObrigacoes[index] || "",
-                    custosOperacao: expenses.custosOperacao[index] || "",
-                    despesasTotais: expenses.despesasTotais[index] || ""
-                },
-                rates: {
-                    spread: rates.spread[index] || "",
-                    euribor: rates.euribor[index] || ""
-                }
+            const scenariosData = scenarios.map(s => ({
+                name: s.name || null,
+                loan_amount: s.loanAmount || null,
+                banks: s.banks.map((bankName, index) => ({
+                    name: bankName,
+                    expenses: {
+                        valorCredito: s.expenses.valorCredito[index] || "",
+                        prestacao: s.expenses.prestacao[index] || "",
+                        duracao: s.expenses.duracao[index] || "",
+                        seguroVida: s.expenses.seguroVida[index] || "",
+                        multirriscos: s.expenses.multirriscos[index] || "",
+                        outrasObrigacoes: s.expenses.outrasObrigacoes[index] || "",
+                        custosOperacao: s.expenses.custosOperacao[index] || "",
+                        despesasTotais: simFmtMoney(simTotalValue(s, index, "mensal")),
+                    },
+                    rates: {
+                        spread: s.rates.spread[index] || "",
+                        euribor: s.rates.euribor[index] || "",
+                    },
+                })),
             }));
 
             await router.patch(route('process.update-simulation-map', { id: proposalId }), {
-                banks: banksData
+                scenarios: scenariosData
             }, {
                 preserveScroll: true,
                 onSuccess: () => {
@@ -1843,12 +1935,12 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
         }
     };
 
-    // Use the PDF generator hook
+    // Use the PDF generator hook — one PDF per scenario, with the 3 views.
     const { handleDownloadPdf, isGenerating } = useSimulationMapPdfGenerator({
-        expenses,
-        rates,
-        banks,
-        processId
+        processId,
+        scenarioName: activeScenario.name,
+        loanAmount: activeScenario.loanAmount,
+        views: SIM_VIEWS.map(v => simBuildView(activeScenario, v.key)),
     });
 
     const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
@@ -1856,9 +1948,88 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Title */}
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
+            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
                 Mapa de simulações
             </h3>
+
+            {/* Scenario tabs ("multiopções") */}
+            <div className="flex flex-wrap items-center gap-2 mb-4">
+                {scenarios.map((sc, idx) => (
+                    <div
+                        key={idx}
+                        className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium cursor-pointer transition-colors ${
+                            idx === activeIdx ? 'bg-primary text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                        }`}
+                        onClick={() => setActiveIdx(idx)}
+                    >
+                        <span>{sc.name || `Cenário ${idx + 1}`}</span>
+                        {canEdit && scenarios.length > 1 && (
+                            <button
+                                onClick={(e) => { e.stopPropagation(); handleRemoveScenario(idx); }}
+                                title="Remover cenário"
+                                className={`text-base font-bold leading-none ${idx === activeIdx ? 'text-white/80 hover:text-white' : 'text-red-400 hover:text-red-600'}`}
+                            >
+                                ×
+                            </button>
+                        )}
+                    </div>
+                ))}
+                {canEdit && (
+                    <button
+                        onClick={handleAddScenario}
+                        className="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
+                    >
+                        + Cenário
+                    </button>
+                )}
+            </div>
+
+            {/* Scenario header: editable name + loan amount + view toggle */}
+            <div className="flex flex-wrap items-center gap-3 mb-6">
+                {canEdit && (
+                    <input
+                        type="text"
+                        value={activeScenario.name}
+                        onChange={(e) => setActive(s => { s.name = e.target.value; })}
+                        placeholder="Nome do cenário"
+                        className="rounded-lg px-3 py-2 text-xs sm:text-sm text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-40"
+                    />
+                )}
+                <div className="flex items-center gap-2">
+                    <span className="text-xs sm:text-sm font-medium text-gray-700">Valor do empréstimo:</span>
+                    <input
+                        type="text"
+                        value={activeScenario.loanAmount}
+                        onChange={(e) => setActive(s => { s.loanAmount = e.target.value; })}
+                        onBlur={() => setActive(s => {
+                            if (s.loanAmount !== '' && s.loanAmount != null) s.loanAmount = simFmtMoney(simParseNum(s.loanAmount));
+                        })}
+                        disabled={!canEdit}
+                        placeholder="0,00€"
+                        className={`rounded-lg px-3 py-2 text-xs sm:text-sm font-bold text-gray-800 border-none focus:outline-none focus:ring-2 focus:ring-primary w-32 ${
+                            canEdit ? 'bg-gray-100' : 'bg-gray-200 cursor-not-allowed'
+                        }`}
+                    />
+                </div>
+                <div className="flex items-center gap-1 ml-auto bg-gray-100 rounded-lg p-1">
+                    {SIM_VIEWS.map(v => (
+                        <button
+                            key={v.key}
+                            onClick={() => setView(v.key)}
+                            className={`rounded-md px-3 py-1 text-[10px] sm:text-xs font-medium transition-colors ${
+                                view === v.key ? 'bg-primary text-white' : 'text-gray-600 hover:text-gray-900'
+                            }`}
+                        >
+                            {v.label}
+                        </button>
+                    ))}
+                </div>
+            </div>
+            {view !== 'mensal' && (
+                <p className="text-[10px] sm:text-xs text-gray-400 mb-3 -mt-3">
+                    Valores calculados automaticamente a partir da vista Mensal. Para editar, muda para “Mensal”.
+                </p>
+            )}
 
             {/* Expenses Table */}
             <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
@@ -1897,58 +2068,50 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
                     </div>
 
                     {/* Expense Rows */}
-                    {[
-                        { key: "mensalidade", label: "Valor do crédito" },
-                        { key: "duracao", label: "Duração" },
-                        { key: "seguroVida", label: "Seguro de Vida" },
-                        { key: "multirriscos", label: "Multirriscos" },
-                        { key: "outrasObrigacoes", label: "Outras Obrigações" },
-                        { key: "custosOperacao", label: "Custos da operação" }
-                    ].map((expense) => (
+                    {SIM_EXPENSE_ROWS.map((expense) => (
                         <div key={expense.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
                             <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center">
                                 {expense.label}
                             </div>
                             {banks.map((bank, bankIndex) => (
-                                <input
-                                    key={bankIndex}
-                                    type="text"
-                                    value={expenses[expense.key][bankIndex]}
-                                    onChange={(e) => {
-                                        const newExpenses = { ...expenses };
-                                        newExpenses[expense.key][bankIndex] = e.target.value;
-                                        setExpenses(newExpenses);
-                                    }}
-                                    disabled={!canEdit}
-                                    className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${
-                                        canEdit ? 'bg-gray-100' : 'bg-gray-200 cursor-not-allowed'
-                                    }`}
-                                />
+                                editableInputs ? (
+                                    <input
+                                        key={bankIndex}
+                                        type="text"
+                                        value={activeScenario.expenses[expense.key][bankIndex]}
+                                        onChange={(e) => setActive(s => { s.expenses[expense.key][bankIndex] = e.target.value; })}
+                                        onBlur={expense.kind === 'duration' ? undefined : () => setActive(s => {
+                                            const v = s.expenses[expense.key][bankIndex];
+                                            if (v !== '' && v != null) s.expenses[expense.key][bankIndex] = simFmtMoney(simParseNum(v));
+                                        })}
+                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
+                                    />
+                                ) : (
+                                    <div
+                                        key={bankIndex}
+                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
+                                    >
+                                        {expense.kind === 'duration'
+                                            ? (activeScenario.expenses.duracao[bankIndex] || '')
+                                            : simFmtMoney(simCellValue(activeScenario, expense.key, expense.kind, bankIndex, view))}
+                                    </div>
+                                )
                             ))}
                         </div>
                     ))}
 
-                    {/* Total Expenses Row */}
+                    {/* Total Expenses Row — computed automatically (excl. Valor do crédito e Duração) */}
                     <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-4" style={gridStyle}>
                         <div className="text-[10px] sm:text-xs md:text-sm font-bold text-gray-700 flex items-center">
                             Despesas Totais
                         </div>
                         {banks.map((bank, bankIndex) => (
-                            <input
+                            <div
                                 key={bankIndex}
-                                type="text"
-                                value={expenses.despesasTotais[bankIndex]}
-                                onChange={(e) => {
-                                    const newExpenses = { ...expenses };
-                                    newExpenses.despesasTotais[bankIndex] = e.target.value;
-                                    setExpenses(newExpenses);
-                                }}
-                                disabled={!canEdit}
-                                className={`rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] border-none focus:outline-none focus:ring-2 focus:ring-white/50 w-full placeholder:text-black/60 ${
-                                    canEdit ? 'bg-accent text-black' : 'bg-gray-200 text-gray-500 cursor-not-allowed'
-                                }`}
-                                placeholder="0,00 €"
-                            />
+                                className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black"
+                            >
+                                {simFmtMoney(simTotalValue(activeScenario, bankIndex, view))}
+                            </div>
                         ))}
                     </div>
                 </div>
@@ -1957,29 +2120,29 @@ function SimulationMapCard({ processId, proposalId, initialSimulationMaps = [], 
             {/* Rates Table */}
             <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
                 <div className="min-w-[600px] sm:min-w-full">
-                    {[
-                        { key: "spread", label: "Spread" },
-                        { key: "euribor", label: "TAN" }
-                    ].map((rate) => (
+                    {SIM_RATE_ROWS.map((rate) => (
                         <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
                             <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center">
                                 {rate.label}
                             </div>
                             {banks.map((bank, bankIndex) => (
-                                <input
-                                    key={bankIndex}
-                                    type="text"
-                                    value={rates[rate.key][bankIndex]}
-                                    onChange={(e) => {
-                                        const newRates = { ...rates };
-                                        newRates[rate.key][bankIndex] = e.target.value;
-                                        setRates(newRates);
-                                    }}
-                                    disabled={!canEdit}
-                                    className={`rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full ${
-                                        canEdit ? 'bg-gray-100' : 'bg-gray-200 cursor-not-allowed'
-                                    }`}
-                                />
+                                editableInputs ? (
+                                    <input
+                                        key={bankIndex}
+                                        type="text"
+                                        value={activeScenario.rates[rate.key][bankIndex]}
+                                        onChange={(e) => setActive(s => { s.rates[rate.key][bankIndex] = e.target.value; })}
+                                        onBlur={() => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
+                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
+                                    />
+                                ) : (
+                                    <div
+                                        key={bankIndex}
+                                        className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
+                                    >
+                                        {activeScenario.rates[rate.key][bankIndex] || ''}
+                                    </div>
+                                )
                             ))}
                         </div>
                     ))}
@@ -3875,7 +4038,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             <SimulationMapCard
                                 processId={processId}
                                 proposalId={proposal?.id}
-                                initialSimulationMaps={proposal?.simulationMaps || []}
+                                initialScenarios={proposal?.simulationScenarios || []}
                                 canEdit={effectivePermissions.canEditSimulationMap}
                                 defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                             />
