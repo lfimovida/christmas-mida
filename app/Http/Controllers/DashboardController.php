@@ -121,11 +121,16 @@ class DashboardController extends Controller
             ->whereIn('proposal_status_id', $fundingPendingStatuses)
             ->count();
 
-        // Get top workers for Seguros (Insurance) - by API value
+        // [Ponto 118] Os rankings (Top 3) da dashboard são relativos ao MÊS ANTERIOR.
+        $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth();
+        $prevMonthEnd   = now()->subMonthNoOverflow()->endOfMonth();
+
+        // Get top workers for Seguros (Insurance) - by API value (mês anterior)
         $topWorkersSeguros = User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
             ->join('policies', 'users.id', '=', 'policies.user_id')
             ->where('policies.policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('policies.cancel_date')
+            ->whereBetween('policies.start_date', [$prevMonthStart, $prevMonthEnd])
             ->groupBy('users.id', 'users.name', 'users.photo')
             ->orderByDesc('total_api')
             ->limit(3)
@@ -134,9 +139,10 @@ class DashboardController extends Controller
             ->values()
             ->toArray();
 
-        // Get top workers for Financiamentos (Funding) - by deed_amount
+        // Get top workers for Financiamentos (Funding) - by deed_amount (mês anterior)
         $topWorkersFinanciamentos = User::select('users.name', 'users.photo', DB::raw('SUM(fundings.deed_amount) as total_amount'))
             ->join('fundings', 'users.id', '=', 'fundings.user_id')
+            ->whereBetween('fundings.deed_date', [$prevMonthStart, $prevMonthEnd])
             ->groupBy('users.id', 'users.name', 'users.photo')
             ->orderByDesc('total_amount')
             ->limit(3)

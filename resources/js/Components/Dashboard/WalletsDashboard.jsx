@@ -5,6 +5,10 @@ import RankingTeam from "./RankingTeam";
 import { IoCaretUpOutline } from "react-icons/io5";
 import UserAvatar from "../UserAvatar";
 
+// [Ponto 118] Ocultar os totais de carteira na dashboard. Pôr a false para
+// voltar a mostrar os valores totais de carteira.
+const HIDE_WALLET_TOTALS = true;
+
 export default function WalletsDashboard({ resultados }) {
     const selectedUserIdFromUrl = resultados?.selected_user_id;
     const walletByUser = resultados?.by_user?.wallet_values || [];
@@ -274,6 +278,7 @@ export default function WalletsDashboard({ resultados }) {
                         </div>
                     </div>
                     <div className="w-full xl:w-1/4 xl:pt-14 text-center flex flex-col gap-4 sm:gap-6">
+                        {!HIDE_WALLET_TOTALS && (
                         <div className="p-2 sm:p-4 bg-white rounded-2xl">
                             <p className="font-black text-lg sm:text-xl pb-1 text-primary">
                                 Valor Total em Carteira
@@ -295,6 +300,7 @@ export default function WalletsDashboard({ resultados }) {
                                 Apenas apólices com todos os pagamentos em dia
                             </p>
                         </div>
+                        )}
                         <div className="p-2 sm:p-4 bg-white rounded-2xl">
                             <p className="font-black text-lg sm:text-xl pb-2 text-primary">
                                 Total Pagamentos Esperados
