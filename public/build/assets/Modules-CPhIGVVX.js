@@ -1,0 +1,1 @@
+import{j as t}from"./app-Yt40JleL.js";import{r as n}from"./AuthenticatedLayout-C0FKY03w.js";import{R as r}from"./ResponsibilityCard-BZ0WkNvG.js";function m({...o}){return t.jsx(r,{title:"Módulos",Icon:n,onClick:o.onClick||`${route("coming-soon")}?feature=${encodeURIComponent("Módulos")}`,...o})}export{m as M};
