@@ -32,7 +32,9 @@ class FundingRequiredDocumentsSeeder extends Seeder
             // Cliente já tem um crédito noutro banco; transfere para o L&F.
             // Precisa da escritura do imóvel para analisar a hipoteca atual.
             'Transferência' => array_merge($baseTransferencia, [
-                ['title' => 'Escritura do imóvel', 'subtitle' => 'Documento necessário para análise do imóvel e crédito atual.', 'is_per_holder' => false],
+                // Documentação do imóvel — opcional (não bloqueia a submissão nem
+                // conta como documento em falta; o cliente pode na mesma carregá-la).
+                ['title' => 'Escritura do imóvel', 'subtitle' => 'Documento necessário para análise do imóvel e crédito atual.', 'is_per_holder' => false, 'is_required' => false],
             ]),
 
             // Financiamento a 100% do valor do imóvel (com garantia pública).
@@ -74,7 +76,7 @@ class FundingRequiredDocumentsSeeder extends Seeder
                     [
                         'order'         => $index + 1,
                         'subtitle'      => $doc['subtitle'],
-                        'is_required'   => true,
+                        'is_required'   => $doc['is_required'] ?? true,
                         'is_per_holder' => $doc['is_per_holder'],
                     ]
                 );

@@ -797,12 +797,17 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
         <div className="border border-gray-200 rounded-lg p-3 bg-white">
             <div className="flex items-center justify-between gap-2 mb-2">
                 <div className="flex items-center gap-2 min-w-0">
-                    <span className={row.satisfied ? 'text-green-600' : 'text-orange-500'}>
-                        {row.satisfied ? '✓' : '⚠'}
+                    <span className={row.satisfied ? 'text-green-600' : (row.is_required === false ? 'text-gray-400' : 'text-orange-500')}>
+                        {row.satisfied ? '✓' : (row.is_required === false ? '○' : '⚠')}
                     </span>
-                    <span className="text-sm font-semibold text-gray-800 truncate" title={row.title}>{row.title}</span>
+                    <span className="text-sm font-semibold text-gray-800 truncate" title={row.title}>
+                        {row.title}
+                        {row.is_required === false && (
+                            <span className="ml-1.5 text-xs font-normal text-gray-400">(opcional)</span>
+                        )}
+                    </span>
                 </div>
-                {!row.satisfied && (
+                {!row.satisfied && row.is_required !== false && (
                     <span className="text-xs text-orange-600 font-medium whitespace-nowrap">Em falta</span>
                 )}
             </div>
@@ -896,7 +901,10 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 // shown only after the client has submitted (gated by the caller).
 function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposalId, holderId = null, canUpload = false, canDelete = false, downloadUrl = null }) {
     if (!documents.length) return null;
-    const done = documents.filter((d) => d.satisfied).length;
+    // Optional documents (is_required === false) don't count towards the
+    // "entregues" progress — they still render, just labelled "(opcional)".
+    const requiredDocs = documents.filter((d) => d.is_required !== false);
+    const done = requiredDocs.filter((d) => d.satisfied).length;
     return (
         <div className="mb-6">
             <div className="flex items-start justify-between gap-2 mb-3">
@@ -905,7 +913,9 @@ function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposa
                     {subtitle && <p className="text-xs font-normal text-gray-500 mt-0.5">{subtitle}</p>}
                 </div>
                 <div className="flex items-center gap-3 shrink-0">
-                    <span className="text-xs font-semibold text-gray-500">{done}/{documents.length} entregues</span>
+                    {requiredDocs.length > 0 && (
+                        <span className="text-xs font-semibold text-gray-500">{done}/{requiredDocs.length} entregues</span>
+                    )}
                     {downloadUrl && (
                         <a
                             href={downloadUrl}

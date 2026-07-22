@@ -243,8 +243,12 @@ export default function DocumentsRequest({
     hasSecondHolder,
     requiredDocuments,
 }) {
-    const totalSlots = (requiredDocuments || []).reduce((acc, req) => acc + (req.slots?.length || 0), 0);
-    const filledSlots = (requiredDocuments || []).reduce(
+    // Optional documents (is_required === false) don't count towards the required
+    // progress nor trigger the "missing documents" warning — they can still be
+    // uploaded, they just never block the submission.
+    const requiredOnly = (requiredDocuments || []).filter((req) => req.is_required !== false);
+    const totalSlots = requiredOnly.reduce((acc, req) => acc + (req.slots?.length || 0), 0);
+    const filledSlots = requiredOnly.reduce(
         (acc, req) => acc + (req.slots?.filter(s => (s.uploaded?.length || 0) > 0 || s.on_file).length || 0),
         0
     );
@@ -423,6 +427,9 @@ export default function DocumentsRequest({
                                         <div className="flex-1 min-w-0">
                                             <h4 className="font-bold text-black text-base sm:text-lg">
                                                 {req.title}
+                                                {req.is_required === false && (
+                                                    <span className="ml-2 align-middle text-xs font-semibold text-gray-400">(opcional)</span>
+                                                )}
                                             </h4>
                                             {req.subtitle && (
                                                 <p className="text-sm text-gray-600 mt-1">{req.subtitle}</p>

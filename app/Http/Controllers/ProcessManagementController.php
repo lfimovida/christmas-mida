@@ -1511,6 +1511,7 @@ class ProcessManagementController extends Controller
                     'subtitle'     => $req->subtitle,
                     'order'        => $req->order,
                     'is_per_holder' => (bool) $req->is_per_holder,
+                    'is_required'  => (bool) $req->is_required,
                     'files'        => $files,
                     'satisfied'    => !empty($files),
                 ];
