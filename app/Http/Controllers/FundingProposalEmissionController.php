@@ -261,8 +261,8 @@ class FundingProposalEmissionController extends Controller
 
         $steps = $proposal['steps'];
 
-        // Validate CC document uploads when mandatory
-        if (\App\Models\GeneralSetting::isCCUploadMandatory()) {
+        // Validate CC document uploads when mandatory (funding-specific flag).
+        if (\App\Models\GeneralSetting::isCCUploadMandatoryFunding()) {
             $ccDocuments = $proposal['cc_documents'] ?? [];
             $missingDocs = [];
 
@@ -569,7 +569,7 @@ class FundingProposalEmissionController extends Controller
         return Inertia::render('Proposal/Funding/CCUpload', [
             'previousRoute' => $proposal['previous_route'],
             'titulars' => $titulars,
-            'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatory(),
+            'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatoryFunding(),
             'existingDocuments' => $existingDocuments,
         ]);
     }
