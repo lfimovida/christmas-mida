@@ -12,6 +12,7 @@ export default function GeneralSettings({ auth, settings }) {
 
     const { data, setData, post, processing, errors } = useForm({
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
+        cc_upload_mandatory_funding: settings?.cc_upload_mandatory_funding?.value ?? false,
         vh_default_euribor: settings?.vh_default_euribor?.value ?? '2.217',
         homepage_simulate_url_normal: settings?.homepage_simulate_url_normal?.value ?? 'simulate',
         homepage_simulate_url_god: settings?.homepage_simulate_url_god?.value ?? 'simulate',
@@ -74,11 +75,11 @@ export default function GeneralSettings({ auth, settings }) {
                                                     />
                                                     <div>
                                                         <span className="text-primary font-bold text-sm uppercase">
-                                                            Upload de CC Obrigatório
+                                                            Upload de CC Obrigatório (Seguros)
                                                         </span>
                                                         <p className="text-sm text-gray-600 mt-1">
                                                             {settings?.cc_upload_mandatory?.description ||
-                                                             'Define se o upload do Cartão de Cidadão é obrigatório no processo de criação de propostas.'}
+                                                             'Define se o upload do Cartão de Cidadão é obrigatório na emissão de propostas de seguros.'}
                                                         </p>
                                                     </div>
                                                 </div>
@@ -89,8 +90,37 @@ export default function GeneralSettings({ auth, settings }) {
                                             <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 ml-8">
                                                 <p className="text-sm text-yellow-800">
                                                     <strong>Atenção:</strong> Ao desativar esta opção, os utilizadores poderão
-                                                    submeter propostas sem fazer upload do Cartão de Cidadão. Certifique-se de
-                                                    que esta é a configuração desejada.
+                                                    submeter propostas de seguros sem fazer upload do Cartão de Cidadão.
+                                                </p>
+                                            </div>
+                                        )}
+
+                                        <div className="flex items-start gap-4">
+                                            <div className="flex-1">
+                                                <div className="flex items-center gap-3">
+                                                    <CheckboxInput
+                                                        name="cc_upload_mandatory_funding"
+                                                        checked={data.cc_upload_mandatory_funding}
+                                                        onChange={(e) => setData("cc_upload_mandatory_funding", e.target.checked)}
+                                                    />
+                                                    <div>
+                                                        <span className="text-primary font-bold text-sm uppercase">
+                                                            Upload de CC Obrigatório (Financiamento)
+                                                        </span>
+                                                        <p className="text-sm text-gray-600 mt-1">
+                                                            {settings?.cc_upload_mandatory_funding?.description ||
+                                                             'Define se o upload do Cartão de Cidadão é obrigatório na emissão de propostas de financiamento.'}
+                                                        </p>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        </div>
+
+                                        {!data.cc_upload_mandatory_funding && (
+                                            <div className="bg-yellow-50 border border-yellow-200 rounded-lg p-4 ml-8">
+                                                <p className="text-sm text-yellow-800">
+                                                    <strong>Atenção:</strong> Ao desativar esta opção, os utilizadores poderão
+                                                    emitir propostas de financiamento sem fazer upload do Cartão de Cidadão.
                                                 </p>
                                             </div>
                                         )}
