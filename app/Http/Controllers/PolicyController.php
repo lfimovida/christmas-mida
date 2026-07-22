@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
 use App\Models\PolicyStatusHistory;
+use App\Models\PolicyPriceHistory;
 use App\Models\CommissionPolicy;
 use App\Models\ProposalStatusHistory;
 use Illuminate\Http\Request;
@@ -444,6 +445,67 @@ class PolicyController extends Controller
                 'trace' => $e->getTraceAsString(),
             ]);
             return Redirect::back()->withErrors(['number' => 'Falha ao renumerar a apólice. Tente novamente.']);
+        }
+    }
+
+    /**
+     * Edit a policy's API values (base + complementary). CEO / AdministrativeCoordinator
+     * only. The change is snapshotted in policy_price_history so period-accurate
+     * pricing keeps working.
+     */
+    public function updateApi(Request $request, $id)
+    {
+        $user = Auth::user();
+        $userRole = $user->getRoleNames()->first();
+        if (!in_array($userRole, ['CEO', 'AdministrativeCoordinator'], true)) {
+            abort(403, 'Apenas CEO ou Coordenador Administrativo podem editar o API da apólice.');
+        }
+
+        $validated = $request->validate([
+            'base_api' => 'required|numeric|min:0',
+            'complementary_api' => 'nullable|numeric|min:0',
+        ], [
+            'base_api.required' => 'O API Base é obrigatório.',
+            'base_api.numeric'  => 'O API Base tem de ser um número.',
+        ]);
+
+        $policy = Policy::findOrFail($id);
+        $newBase = round((float) $validated['base_api'], 4);
+        $newComp = round((float) ($validated['complementary_api'] ?? 0), 4);
+        $oldBase = (float) $policy->base_api;
+        $oldComp = (float) $policy->complementary_api;
+
+        if ($oldBase === $newBase && $oldComp === $newComp) {
+            return Redirect::back()->with('success', 'API mantido (sem alterações).');
+        }
+
+        try {
+            DB::beginTransaction();
+
+            // Snapshot in the price history before mutating the policy.
+            PolicyPriceHistory::recordIfChanged($policy, $newBase, $newComp, 'manual-edit');
+
+            $policy->base_api = $newBase;
+            $policy->complementary_api = $newComp;
+            $policy->save();
+
+            DB::commit();
+
+            Log::info('Policy API edited', [
+                'policy_id'  => $policy->id,
+                'old'        => ['base' => $oldBase, 'complementary' => $oldComp],
+                'new'        => ['base' => $newBase, 'complementary' => $newComp],
+                'changed_by' => $user->id,
+            ]);
+
+            return Redirect::back()->with('success', 'API da apólice atualizado.');
+        } catch (\Exception $e) {
+            DB::rollBack();
+            Log::error('Policy API edit failed: ' . $e->getMessage(), [
+                'policy_id' => $id,
+                'trace' => $e->getTraceAsString(),
+            ]);
+            return Redirect::back()->withErrors(['base_api' => 'Falha ao atualizar o API. Tente novamente.']);
         }
     }
 }

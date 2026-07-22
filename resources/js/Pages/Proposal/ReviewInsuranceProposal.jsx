@@ -146,6 +146,46 @@ export default function ReviewInsuranceProposal({
         });
     };
 
+    // Edit the API values of an existing policy (CEO / AdministrativeCoordinator
+    // only). Enforced again server-side in PolicyController::updateApi, which
+    // snapshots the change in policy_price_history.
+    const canEditApi = canManagePolicy;
+    const [isEditApiOpen, setIsEditApiOpen] = useState(false);
+    const [newBaseApi, setNewBaseApi] = useState("");
+    const [newCompApi, setNewCompApi] = useState("");
+    const [savingApi, setSavingApi] = useState(false);
+    const [editApiError, setEditApiError] = useState("");
+
+    const submitApiEdit = (e) => {
+        e.preventDefault();
+        const base = parseFloat(String(newBaseApi).replace(",", "."));
+        const comp = newCompApi === "" ? 0 : parseFloat(String(newCompApi).replace(",", "."));
+        if (isNaN(base) || base < 0) {
+            setEditApiError("O API Base tem de ser um número maior ou igual a 0.");
+            return;
+        }
+        if (isNaN(comp) || comp < 0) {
+            setEditApiError("O API Complementar tem de ser um número maior ou igual a 0.");
+            return;
+        }
+        setSavingApi(true);
+        setEditApiError("");
+        router.patch(route("policy.update-api", policy.id), {
+            base_api: base,
+            complementary_api: comp,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setIsEditApiOpen(false);
+                handleToast({ message: "API da apólice atualizado.", type: "success" });
+            },
+            onError: (errs) => {
+                setEditApiError(errs.base_api || errs.complementary_api || "Erro ao atualizar.");
+            },
+            onFinish: () => setSavingApi(false),
+        });
+    };
+
     const { data, setData, post, processing, errors, reset } = useForm({
         new_status: proposal.status?.id || '',
         base_api: proposal.review_base_api ?? "",
@@ -559,6 +599,70 @@ export default function ReviewInsuranceProposal({
                 </div>
             )}
 
+            {/* Edit policy API modal (CEO / AdministrativeCoordinator) */}
+            {isEditApiOpen && policy && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 px-4"
+                    onClick={() => !savingApi && setIsEditApiOpen(false)}
+                >
+                    <div
+                        className="w-full max-w-md bg-white rounded-2xl shadow-xl p-6"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <h3 className="text-lg font-semibold text-accent mb-1">Editar API da apólice</h3>
+                        <p className="text-xs text-gray-500 mb-4">
+                            A alteração fica registada no histórico de preços da apólice.
+                        </p>
+                        <form onSubmit={submitApiEdit} className="space-y-3">
+                            <div>
+                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-base-api">API Base (€)</label>
+                                <input
+                                    id="policy-new-base-api"
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={newBaseApi}
+                                    onChange={(e) => setNewBaseApi(e.target.value)}
+                                    autoFocus
+                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                />
+                            </div>
+                            <div>
+                                <label className="block text-xs font-medium text-gray-700 mb-1" htmlFor="policy-new-comp-api">API Complementar (€)</label>
+                                <input
+                                    id="policy-new-comp-api"
+                                    type="text"
+                                    inputMode="decimal"
+                                    value={newCompApi}
+                                    onChange={(e) => setNewCompApi(e.target.value)}
+                                    placeholder="0"
+                                    className="w-full border border-gray-300 rounded-lg px-3 py-2 text-sm focus:ring-accent focus:border-accent"
+                                />
+                            </div>
+                            {editApiError && (
+                                <div className="text-sm text-red-600">{editApiError}</div>
+                            )}
+                            <div className="flex justify-end gap-2 pt-2">
+                                <button
+                                    type="button"
+                                    onClick={() => setIsEditApiOpen(false)}
+                                    disabled={savingApi}
+                                    className="px-4 py-2 text-sm border border-gray-300 rounded-lg hover:bg-gray-50"
+                                >
+                                    Cancelar
+                                </button>
+                                <button
+                                    type="submit"
+                                    disabled={savingApi}
+                                    className="px-4 py-2 text-sm bg-accent text-white rounded-lg hover:bg-accent/90 disabled:opacity-60"
+                                >
+                                    {savingApi ? "A guardar..." : "Guardar"}
+                                </button>
+                            </div>
+                        </form>
+                    </div>
+                </div>
+            )}
+
             <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-12 lg:px-20 xl:px-40">
                 {/* Mock Mode Banner */}
                 {isMock && (
@@ -802,6 +906,22 @@ export default function ReviewInsuranceProposal({
                                             />
                                         </div>
                                     </div>
+                                    {canEditApi && (
+                                        <button
+                                            type="button"
+                                            onClick={() => {
+                                                setNewBaseApi(String(policy.base_api ?? ""));
+                                                setNewCompApi(String(policy.complementary_api ?? ""));
+                                                setEditApiError("");
+                                                setIsEditApiOpen(true);
+                                            }}
+                                            title="Editar valores de API da apólice"
+                                            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium text-accent border border-accent/40 bg-accent/5 rounded-md hover:bg-accent/10 hover:border-accent transition-colors"
+                                        >
+                                            <Pencil size={14} />
+                                            Editar API
+                                        </button>
+                                    )}
                                     <PolicyPriceHistory priceHistory={policy.price_history} />
                                     <PolicyNumberHistory numberHistory={numberHistory} />
                                 </div>
