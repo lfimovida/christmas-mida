@@ -13,20 +13,26 @@ use Inertia\Inertia;
 
 class RankingController extends Controller
 {
+    private array $monthsPt = [
+        1 => 'Janeiro', 2 => 'Fevereiro', 3 => 'Março', 4 => 'Abril',
+        5 => 'Maio', 6 => 'Junho', 7 => 'Julho', 8 => 'Agosto',
+        9 => 'Setembro', 10 => 'Outubro', 11 => 'Novembro', 12 => 'Dezembro',
+    ];
+
     /**
-     * National ranking page.
+     * Ranking page with two scopes:
      *
-     * Three role rankings (tabs), each filterable by business sector and period:
-     *   - DDJ  (JuniorDistrictDirector) — team rollup
-     *   - DE   (TeamDirector)           — team rollup
-     *   - Consultores (Consultant)      — own production only
+     *   - GENERAL ("Geral"): national Top 3 per role (DDJ / DE / Consultores).
+     *   - TEAM ("Equipa"): the viewer's chain — everyone in their subtree plus
+     *     their superiors shown only at their own national ranking position.
      *
-     * Metric is value-based per sector:
-     *   - insurances: SUM(base_api + complementary_api) over ACTIVE policies, by start_date
-     *   - fundings:   SUM(deed_amount) over fundings, by deed_date
+     * Metric per sector:
+     *   - insurances: SUM(base_api + complementary_api) over ACTIVE policies, by
+     *     start_date. Values are HIDDEN in the UI (names + position only).
+     *   - fundings:   SUM(deed_amount) over fundings, by deed_date. Values shown.
      *
-     * Period: a full year (month = null) or a single month of that year.
-     * Visibility: any authenticated user sees everyone (no role scoping).
+     * People with zero production never appear. History ("Ver mais rankings")
+     * returns the Top 3 of each of the previous 12 months (loaded on demand).
      */
     public function index(Request $request)
     {
@@ -41,9 +47,6 @@ class RankingController extends Controller
             $year = $currentYear;
         }
 
-        // FIX C1: use is_numeric() before casting so 'abc' → null (year view) instead
-        // of silently casting to 0, passing the < 1 check, and defaulting to year view
-        // without honoring the current-month default.
         $monthInput = $request->input('month', Carbon::now()->month);
         if ($monthInput === '' || $monthInput === 'all' || !is_numeric($monthInput)) {
             $month = null;
@@ -54,61 +57,55 @@ class RankingController extends Controller
             }
         }
 
-        // FIX M1: build sargable date-range predicates instead of YEAR()/MONTH() wrappers
-        // so MySQL can use a B-tree index on start_date / deed_date.
         [$dateFrom, $dateTo] = $this->dateRange($year, $month);
+        [$childrenByParent, $parentById] = $this->orgMaps($dateTo);
 
-        $production = $sector === 'fundings'
-            ? $this->fundingProduction($dateFrom, $dateTo)
-            : $this->insuranceProduction($dateFrom, $dateTo);
-
-        // FIX M2: load only the columns needed for the org-chart map (no roles, no display fields).
-        $allUsers = User::select(['id', 'supervisor_id'])->get();
-
-        // FIX M4: overlay historical supervision data for the period's reference date so
-        // a consultant who moved teams shows under the correct supervisor, not the current one.
-        $historicalParent = Supervision::select(['supervisor_id', 'user_id'])
-            ->where('start_date', '<=', $dateTo)
-            ->where(fn ($q) => $q->whereNull('end_date')->orWhere('end_date', '>=', $dateTo))
-            ->orderBy('start_date', 'desc')
-            ->get()
-            ->unique('user_id')
-            ->pluck('supervisor_id', 'user_id')
-            ->toArray();
-
-        $childrenByParent = [];
-        foreach ($allUsers as $u) {
-            $parentId = $historicalParent[$u->id] ?? $u->supervisor_id;
-            $childrenByParent[$parentId][] = $u->id;
-        }
-
-        // FIX M2 (cont.): load only users who hold a ranking role, with only the display
-        // columns needed, instead of the full user table.
         $rankingUsers = User::select(['id', 'name', 'email', 'photo', 'agent_code', 'supervisor_id'])
             ->with('roles')
             ->whereHas('roles', fn ($q) => $q->whereIn('name', ['JuniorDistrictDirector', 'TeamDirector', 'Consultant']))
             ->get();
 
-        // Display map for the drill-down: a leader's subtree can include members
-        // of any role, so resolve names/photos for every user (display columns only).
-        $displayById = User::select(['id', 'name', 'email', 'photo', 'agent_code'])
-            ->get()
-            ->keyBy('id');
+        // Insurance rankings never expose API values — names + position only.
+        $hideValues = $sector === 'insurances';
 
-        $rankings = [
-            'ddj'         => $this->buildRanking($rankingUsers, 'JuniorDistrictDirector', true,  $production, $childrenByParent, $displayById),
-            'de'          => $this->buildRanking($rankingUsers, 'TeamDirector',           true,  $production, $childrenByParent, $displayById),
-            'consultores' => $this->buildRanking($rankingUsers, 'Consultant',             false, $production, $childrenByParent, $displayById),
+        $national = $this->nationalRankings($sector, $dateFrom, $dateTo, $childrenByParent, $rankingUsers);
+
+        // GENERAL — national Top 3 per role.
+        $general = [
+            'ddj'         => $this->present(array_slice($national['ddj'], 0, 3), $hideValues),
+            'de'          => $this->present(array_slice($national['de'], 0, 3), $hideValues),
+            'consultores' => $this->present(array_slice($national['consultores'], 0, 3), $hideValues),
         ];
+
+        // TEAM — national ranking filtered to the viewer's chain (subtree below +
+        // superiors above, each at their own national position), self included.
+        $visibleIds = $this->visibleIdsFor($request->user(), $childrenByParent, $parentById);
+        $team = [];
+        foreach (['ddj', 'de', 'consultores'] as $key) {
+            $filtered = array_values(array_filter(
+                $national[$key],
+                fn ($row) => isset($visibleIds[$row['id']])
+            ));
+            $team[$key] = $this->present($filtered, $hideValues);
+        }
+
+        // HISTORY — Top 3 of the previous 12 months. Loaded on demand (partial
+        // reload with only:['history']) so the main view stays light.
+        $history = $request->boolean('history')
+            ? $this->buildHistory($sector, $year, $month, $rankingUsers, $hideValues)
+            : null;
 
         $years = range($currentYear, $currentYear - 4);
 
         return Inertia::render('Ranking/Index', [
-            'rankings' => $rankings,
-            'filters'  => [
-                'sector' => $sector,
-                'year'   => $year,
-                'month'  => $month,
+            'general' => $general,
+            'team'    => $team,
+            'history' => $history,
+            'filters' => [
+                'sector'     => $sector,
+                'year'       => $year,
+                'month'      => $month,
+                'hideValues' => $hideValues,
             ],
             'years' => array_values($years),
         ]);
@@ -116,8 +113,6 @@ class RankingController extends Controller
 
     /**
      * Build a sargable [from, to] date range for the selected period.
-     * Returning Carbon instances lets whereBetween generate range predicates
-     * that MySQL can satisfy with a B-tree index on the date column.
      */
     private function dateRange(int $year, ?int $month): array
     {
@@ -132,12 +127,133 @@ class RankingController extends Controller
     }
 
     /**
-     * SUM(base_api + complementary_api) over ACTIVE policies, grouped by user, for the period.
+     * Org-chart maps for a reference date, overlaying historical supervision so a
+     * user who moved teams shows under the supervisor they had during the period.
+     * Returns [childrenByParent, parentById].
+     */
+    private function orgMaps(Carbon $dateTo): array
+    {
+        $allUsers = User::select(['id', 'supervisor_id'])->get();
+
+        $historicalParent = Supervision::select(['supervisor_id', 'user_id'])
+            ->where('start_date', '<=', $dateTo)
+            ->where(fn ($q) => $q->whereNull('end_date')->orWhere('end_date', '>=', $dateTo))
+            ->orderBy('start_date', 'desc')
+            ->get()
+            ->unique('user_id')
+            ->pluck('supervisor_id', 'user_id')
+            ->toArray();
+
+        $childrenByParent = [];
+        $parentById = [];
+        foreach ($allUsers as $u) {
+            $parentId = $historicalParent[$u->id] ?? $u->supervisor_id;
+            $parentById[$u->id] = $parentId;
+            if ($parentId !== null) {
+                $childrenByParent[$parentId][] = $u->id;
+            }
+        }
+
+        return [$childrenByParent, $parentById];
+    }
+
+    /**
+     * National ranking per role for a period. DDJ/DE roll up their subtree;
+     * Consultants use their own production. Zero-production users are excluded.
+     */
+    private function nationalRankings(string $sector, Carbon $dateFrom, Carbon $dateTo, array $childrenByParent, $rankingUsers): array
+    {
+        $production = $sector === 'fundings'
+            ? $this->fundingProduction($dateFrom, $dateTo)
+            : $this->insuranceProduction($dateFrom, $dateTo);
+
+        return [
+            'ddj'         => $this->buildRanking($rankingUsers, 'JuniorDistrictDirector', true,  $production, $childrenByParent),
+            'de'          => $this->buildRanking($rankingUsers, 'TeamDirector',           true,  $production, $childrenByParent),
+            'consultores' => $this->buildRanking($rankingUsers, 'Consultant',             false, $production, $childrenByParent),
+        ];
+    }
+
+    /**
+     * The set of user ids the viewer may see in the TEAM scope: themselves, their
+     * whole subtree (everyone below), and their superiors up the chain (shown at
+     * their own ranking position). Returned as an [id => true] lookup.
+     */
+    private function visibleIdsFor($viewer, array $childrenByParent, array $parentById): array
+    {
+        if (!$viewer) {
+            return [];
+        }
+
+        $visible = [$viewer->id => true];
+
+        // Superiors (ancestors) up the chain.
+        $seen = [$viewer->id => true];
+        $cur = $parentById[$viewer->id] ?? null;
+        while ($cur !== null && !isset($seen[$cur])) {
+            $seen[$cur] = true;
+            $visible[$cur] = true;
+            $cur = $parentById[$cur] ?? null;
+        }
+
+        // Subtree (everyone below).
+        foreach ($this->collectSubtreeIds($viewer->id, $childrenByParent) as $id) {
+            $visible[$id] = true;
+        }
+
+        return $visible;
+    }
+
+    /**
+     * Strip the internal drill-down and, for the insurance sector, remove the
+     * value so only the name and ranking position reach the client.
+     */
+    private function present(array $list, bool $hideValues): array
+    {
+        return array_map(function ($row) use ($hideValues) {
+            unset($row['team']);
+            if ($hideValues) {
+                $row['value'] = null;
+            }
+            return $row;
+        }, $list);
+    }
+
+    /**
+     * Top 3 per role for each of the previous 12 months, relative to the selected
+     * month (or the current month for a full-year view).
+     */
+    private function buildHistory(string $sector, int $anchorYear, ?int $anchorMonth, $rankingUsers, bool $hideValues): array
+    {
+        $anchor = $anchorMonth
+            ? Carbon::create($anchorYear, $anchorMonth, 1)
+            : Carbon::now()->startOfMonth();
+
+        $out = [];
+        for ($i = 1; $i <= 12; $i++) {
+            $m = $anchor->copy()->subMonthsNoOverflow($i);
+            [$from, $to] = $this->dateRange($m->year, $m->month);
+            [$childrenByParent] = $this->orgMaps($to);
+            $national = $this->nationalRankings($sector, $from, $to, $childrenByParent, $rankingUsers);
+
+            $out[] = [
+                'year'        => $m->year,
+                'month'       => $m->month,
+                'label'       => $this->monthsPt[$m->month] . ' ' . $m->year,
+                'ddj'         => $this->present(array_slice($national['ddj'], 0, 3), $hideValues),
+                'de'          => $this->present(array_slice($national['de'], 0, 3), $hideValues),
+                'consultores' => $this->present(array_slice($national['consultores'], 0, 3), $hideValues),
+            ];
+        }
+
+        return $out;
+    }
+
+    /**
+     * SUM(base_api + complementary_api) over ACTIVE policies, grouped by user.
      */
     private function insuranceProduction(Carbon $dateFrom, Carbon $dateTo): array
     {
-        // FIX m1: cache the PolicyStatus id for the lifetime of this request so we
-        // don't fire an extra query every time insuranceProduction is called.
         $activeStatusId = once(fn () => PolicyStatus::where('slug', 'active')->value('id'));
 
         return Policy::query()
@@ -156,7 +272,7 @@ class RankingController extends Controller
     }
 
     /**
-     * SUM(deed_amount) over fundings, grouped by user, for the period (by deed_date).
+     * SUM(deed_amount) over fundings, grouped by user, for the period.
      */
     private function fundingProduction(Carbon $dateFrom, Carbon $dateTo): array
     {
@@ -171,13 +287,11 @@ class RankingController extends Controller
     }
 
     /**
-     * Build a sorted, ranked list of every user holding $roleName.
-     * When $rollup is true, a user's value is the sum over their whole subtree
-     * (self + all descendants). Note: subtree rollup intentionally includes any
-     * nested DDJ/DE within a parent's subtree, so totals across entries do not
-     * partition the full sector production — this is by domain design.
+     * Sorted, ranked list of every user holding $roleName. When $rollup is true a
+     * user's value is the sum over their whole subtree. Users with zero (or less)
+     * production are excluded, so ranks number only real producers.
      */
-    private function buildRanking($users, string $roleName, bool $rollup, array $production, array $childrenByParent, $displayById): array
+    private function buildRanking($users, string $roleName, bool $rollup, array $production, array $childrenByParent): array
     {
         $list = [];
         foreach ($users as $u) {
@@ -188,24 +302,21 @@ class RankingController extends Controller
             $value = $rollup
                 ? $this->subtreeSum($u->id, $production, $childrenByParent)
                 : (float) ($production[$u->id] ?? 0);
+            $value = round($value, 2);
 
-            $row = [
+            // Pessoas a zero não aparecem.
+            if ($value <= 0) {
+                continue;
+            }
+
+            $list[] = [
                 'id'         => $u->id,
                 'name'       => $u->name,
                 'email'      => $u->email,
                 'avatar'     => $u->photo,
                 'agent_code' => $u->agent_code,
-                'value'      => round($value, 2),
+                'value'      => $value,
             ];
-
-            // Drill-down: for rollup roles (DDJ/DE), attach the leader's whole
-            // subtree (flattened — every descendant), each ranked by their own
-            // individual production. Lets the UI expand a leader into their team.
-            if ($rollup) {
-                $row['team'] = $this->buildTeam($u->id, $production, $childrenByParent, $displayById);
-            }
-
-            $list[] = $row;
         }
 
         usort($list, fn ($a, $b) => $b['value'] <=> $a['value'] ?: $a['name'] <=> $b['name']);
@@ -220,7 +331,6 @@ class RankingController extends Controller
 
     /**
      * Sum production across a user's subtree (self + all descendants).
-     * Iterative DFS with a visited guard so a malformed cycle can't loop forever.
      */
     private function subtreeSum(int $rootId, array $production, array $childrenByParent): float
     {
@@ -248,40 +358,7 @@ class RankingController extends Controller
     }
 
     /**
-     * Flattened, ranked team for a leader: every descendant in their subtree
-     * (excluding the leader), each scored by their OWN individual production.
-     */
-    private function buildTeam(int $leaderId, array $production, array $childrenByParent, $displayById): array
-    {
-        $team = [];
-        foreach ($this->collectSubtreeIds($leaderId, $childrenByParent) as $memberId) {
-            $member = $displayById[$memberId] ?? null;
-            if (!$member) {
-                continue;
-            }
-            $team[] = [
-                'id'         => $member->id,
-                'name'       => $member->name,
-                'email'      => $member->email,
-                'avatar'     => $member->photo,
-                'agent_code' => $member->agent_code,
-                'value'      => round((float) ($production[$memberId] ?? 0), 2),
-            ];
-        }
-
-        usort($team, fn ($a, $b) => $b['value'] <=> $a['value'] ?: $a['name'] <=> $b['name']);
-
-        foreach ($team as $i => &$row) {
-            $row['rank'] = $i + 1;
-        }
-        unset($row);
-
-        return $team;
-    }
-
-    /**
      * Collect every descendant id under $rootId (excludes the root itself).
-     * Iterative DFS with a visited guard so a malformed cycle can't loop forever.
      */
     private function collectSubtreeIds(int $rootId, array $childrenByParent): array
     {

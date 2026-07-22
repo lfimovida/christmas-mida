@@ -19,7 +19,7 @@ const RANK_STYLE = {
 };
 const DEFAULT_RANK_STYLE = { ring: "", badge: "bg-primary text-white", glow: "bg-white" };
 
-export default function RankingList({ items = [], unit = "€" }) {
+export default function RankingList({ items = [], unit = "€", hideValues = false }) {
     const [query, setQuery] = useState("");
     const [page, setPage] = useState(1);
     const [expandedId, setExpandedId] = useState(null);
@@ -138,9 +138,11 @@ export default function RankingList({ items = [], unit = "€" }) {
                                                 </div>
                                             )}
                                         </div>
-                                        <div className="flex-shrink-0 text-primary text-xs sm:text-base font-bold whitespace-nowrap">
-                                            {formatValue(item.value, unit)}
-                                        </div>
+                                        {!hideValues && (
+                                            <div className="flex-shrink-0 text-primary text-xs sm:text-base font-bold whitespace-nowrap">
+                                                {formatValue(item.value, unit)}
+                                            </div>
+                                        )}
                                         {expandable && (
                                             <div className="flex-shrink-0 w-4 text-center text-xs text-gray-400">
                                                 {isExpanded ? "▼" : "▶"}
@@ -179,9 +181,11 @@ export default function RankingList({ items = [], unit = "€" }) {
                                                                 </div>
                                                             )}
                                                         </div>
-                                                        <div className="flex-shrink-0 text-primary text-xs font-bold whitespace-nowrap">
-                                                            {formatValue(member.value, unit)}
-                                                        </div>
+                                                        {!hideValues && (
+                                                            <div className="flex-shrink-0 text-primary text-xs font-bold whitespace-nowrap">
+                                                                {formatValue(member.value, unit)}
+                                                            </div>
+                                                        )}
                                                     </div>
                                                 ))}
                                             </div>

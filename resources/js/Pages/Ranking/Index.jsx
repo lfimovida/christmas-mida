@@ -3,6 +3,7 @@ import { Head, router, usePage } from "@inertiajs/react";
 import { useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/Components/ui/tabs";
 import RankingList from "@/Components/Ranking/RankingList";
+import UserAvatar from "@/Components/UserAvatar";
 
 const SECTORS = [
     { value: "insurances", label: "Seguros", unit: "API" },
@@ -20,9 +21,20 @@ const TABS = [
     { value: "consultores", label: "Consultores", hint: "Consultores" },
 ];
 
-// Native <select> with an explicit chevron: appearance-none + an inline SVG
-// arrow pinned to the right. pr-8 reserves room so the arrow never overlaps
-// short values like "2026" (regardless of any global form styling).
+const SCOPES = [
+    { value: "geral", label: "Geral" },
+    { value: "equipa", label: "Equipa" },
+];
+
+const formatValue = (value, unit) => {
+    const n = Number(value || 0).toLocaleString("de-DE", {
+        minimumFractionDigits: 2,
+        maximumFractionDigits: 2,
+    });
+    return unit === "€" ? `${n} €` : `${n} ${unit}`;
+};
+
+// Native <select> with an explicit chevron (see original for rationale).
 const SELECT_CLASS =
     "appearance-none rounded-lg border border-gray-300 bg-white text-sm pl-3 pr-8 py-1.5 bg-no-repeat focus:outline-none focus:ring-2 focus:ring-accent";
 const SELECT_STYLE = {
@@ -32,16 +44,29 @@ const SELECT_STYLE = {
     backgroundSize: "1rem",
 };
 
-export default function RankingIndex({ rankings = {}, filters = {}, years = [] }) {
+const RANK_BADGE = {
+    1: "bg-amber-400 text-white",
+    2: "bg-gray-300 text-gray-800",
+    3: "bg-orange-300 text-white",
+};
+
+export default function RankingIndex({ general = {}, team = {}, history = null, filters = {}, years = [] }) {
     const { auth } = usePage().props;
     const [activeTab, setActiveTab] = useState("consultores");
+    const [scope, setScope] = useState("geral");
     const [loading, setLoading] = useState(false);
+    const [historyOpen, setHistoryOpen] = useState(false);
+    const [historyLoading, setHistoryLoading] = useState(false);
 
     const sector = filters.sector ?? "insurances";
     const year = filters.year ?? new Date().getFullYear();
     const month = filters.month ?? "";
+    const hideValues = !!filters.hideValues;
 
     const unit = SECTORS.find((s) => s.value === sector)?.unit ?? "€";
+    const sectorLabel = sector === "fundings" ? "crédito" : "seguros";
+
+    const rankings = scope === "equipa" ? team : general;
 
     const reload = (next) => {
         router.get(
@@ -51,14 +76,31 @@ export default function RankingIndex({ rankings = {}, filters = {}, years = [] }
                 preserveState: true,
                 preserveScroll: true,
                 replace: true,
-                only: ["rankings", "filters"],
+                only: ["general", "team", "filters"],
                 onStart: () => setLoading(true),
                 onFinish: () => setLoading(false),
             }
         );
     };
 
+    const openHistory = () => {
+        setHistoryOpen(true);
+        router.get(
+            route("ranking.index"),
+            { sector, year, month: month === null ? "" : month, history: 1 },
+            {
+                preserveState: true,
+                preserveScroll: true,
+                replace: true,
+                only: ["history"],
+                onStart: () => setHistoryLoading(true),
+                onFinish: () => setHistoryLoading(false),
+            }
+        );
+    };
+
     const periodLabel = month ? `${MONTHS[Number(month) - 1]} ${year}` : `Ano de ${year}`;
+    const tabLabel = TABS.find((t) => t.value === activeTab)?.label ?? "";
 
     return (
         <AuthenticatedLayout user={auth?.user}>
@@ -69,12 +111,13 @@ export default function RankingIndex({ rankings = {}, filters = {}, years = [] }
                 <div className="mb-6">
                     <h1 className="text-2xl sm:text-3xl font-black text-primary">Ranking Nacional</h1>
                     <p className="text-sm text-gray-500 mt-1">
-                        Produção {sector === "fundings" ? "de crédito" : "de seguros"} · {periodLabel}
+                        Produção de {sectorLabel} · {periodLabel}
+                        {scope === "geral" ? " · Top 3" : " · A minha equipa"}
                     </p>
                 </div>
 
                 {/* Filters: sector + period */}
-                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-5">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                     {/* Sector toggle */}
                     <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
                         {SECTORS.map((s) => (
@@ -118,6 +161,32 @@ export default function RankingIndex({ rankings = {}, filters = {}, years = [] }
                     </div>
                 </div>
 
+                {/* Scope toggle (Geral / Equipa) + history */}
+                <div className="flex items-center justify-between gap-3 mb-5">
+                    <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
+                        {SCOPES.map((s) => (
+                            <button
+                                key={s.value}
+                                onClick={() => setScope(s.value)}
+                                className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                                    scope === s.value
+                                        ? "bg-white text-primary shadow-sm"
+                                        : "text-gray-600 hover:text-primary"
+                                }`}
+                            >
+                                {s.label}
+                            </button>
+                        ))}
+                    </div>
+
+                    <button
+                        onClick={openHistory}
+                        className="text-sm font-medium text-accent hover:underline whitespace-nowrap"
+                    >
+                        Ver mais rankings »
+                    </button>
+                </div>
+
                 {/* Tabs */}
                 <Tabs value={activeTab} onValueChange={setActiveTab}>
                     <TabsList className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex">
@@ -132,15 +201,92 @@ export default function RankingIndex({ rankings = {}, filters = {}, years = [] }
                         <TabsContent key={t.value} value={t.value} className="mt-4">
                             <div className={loading ? "opacity-50 transition-opacity pointer-events-none" : "transition-opacity"}>
                                 <RankingList
-                                    key={`${sector}-${year}-${month}`}
+                                    key={`${scope}-${sector}-${year}-${month}`}
                                     items={rankings[t.value] || []}
                                     unit={unit}
+                                    hideValues={hideValues}
                                 />
                             </div>
                         </TabsContent>
                     ))}
                 </Tabs>
             </div>
+
+            {/* History modal (Top 3 of the previous 12 months) */}
+            {historyOpen && (
+                <div
+                    className="fixed inset-0 z-50 flex items-start justify-center bg-black/50 p-4 overflow-y-auto"
+                    onClick={() => setHistoryOpen(false)}
+                >
+                    <div
+                        className="bg-white rounded-2xl shadow-xl w-full max-w-2xl my-8"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        <div className="flex items-center justify-between border-b border-gray-200 px-5 py-4">
+                            <div>
+                                <h2 className="text-lg font-black text-primary">Histórico de Rankings</h2>
+                                <p className="text-xs text-gray-500 mt-0.5">
+                                    Top 3 · {tabLabel} · {sectorLabel} · últimos 12 meses
+                                </p>
+                            </div>
+                            <button
+                                onClick={() => setHistoryOpen(false)}
+                                className="text-gray-400 hover:text-gray-700 text-2xl leading-none"
+                                aria-label="Fechar"
+                            >
+                                ×
+                            </button>
+                        </div>
+
+                        <div className="px-5 py-4 max-h-[70vh] overflow-y-auto">
+                            {historyLoading || history === null ? (
+                                <div className="py-12 text-center text-sm text-gray-400">A carregar histórico…</div>
+                            ) : history.length === 0 ? (
+                                <div className="py-12 text-center text-sm text-gray-400">Sem histórico disponível.</div>
+                            ) : (
+                                <div className="flex flex-col gap-5">
+                                    {history.map((m) => {
+                                        const top3 = m[activeTab] || [];
+                                        return (
+                                            <div key={`${m.year}-${m.month}`}>
+                                                <h3 className="text-sm font-bold text-primary mb-2">{m.label}</h3>
+                                                {top3.length === 0 ? (
+                                                    <p className="text-xs text-gray-400 pl-1">Sem produção registada.</p>
+                                                ) : (
+                                                    <div className="flex flex-col gap-1.5">
+                                                        {top3.map((item) => (
+                                                            <div
+                                                                key={item.id}
+                                                                className="flex items-center gap-3 rounded-lg border border-gray-100 bg-gray-50/60 px-3 py-2"
+                                                            >
+                                                                <div className={`flex-shrink-0 flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold ${RANK_BADGE[item.rank] || "bg-primary text-white"}`}>
+                                                                    {item.rank}
+                                                                </div>
+                                                                <UserAvatar photo={item.avatar} name={item.name} size="w-8 h-8" />
+                                                                <div className="flex-1 min-w-0">
+                                                                    <div className="text-primary text-xs font-bold truncate">{item.name}</div>
+                                                                    {item.email && (
+                                                                        <div className="text-lf-light-blue text-[10px] truncate">{item.email}</div>
+                                                                    )}
+                                                                </div>
+                                                                {!hideValues && (
+                                                                    <div className="flex-shrink-0 text-primary text-xs font-bold whitespace-nowrap">
+                                                                        {formatValue(item.value, unit)}
+                                                                    </div>
+                                                                )}
+                                                            </div>
+                                                        ))}
+                                                    </div>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+                    </div>
+                </div>
+            )}
         </AuthenticatedLayout>
     );
 }
