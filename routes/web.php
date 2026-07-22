@@ -366,6 +366,9 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/notes', [\App\Http\Controllers\ProcessManagementController::class, 'addProcessNote'])
             ->name('process.add-note');
 
+        Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
+            ->name('process.send-documents-to-banks');
+
         Route::patch('/{id}/funding-details', [\App\Http\Controllers\ProcessManagementController::class, 'updateFundingDetails'])
             ->name('process.update-funding-details');
 
