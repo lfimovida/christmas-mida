@@ -482,7 +482,21 @@ class PolicyController extends Controller
         try {
             DB::beginTransaction();
 
-            // Snapshot in the price history before mutating the policy.
+            // Seed the ORIGINAL value as the first history entry the first time the
+            // API is edited — so the history shows the starting point, not just the
+            // post-edit values. Uses the policy start date (or creation) as the
+            // effective date so it sorts before the new value.
+            if (!PolicyPriceHistory::where('policy_id', $policy->id)->exists()) {
+                PolicyPriceHistory::create([
+                    'policy_id'         => $policy->id,
+                    'base_api'          => $oldBase,
+                    'complementary_api' => $oldComp,
+                    'effective_date'    => \Illuminate\Support\Carbon::parse($policy->start_date ?? $policy->created_at ?? now())->format('Y-m-d'),
+                    'source'            => 'original',
+                ]);
+            }
+
+            // Snapshot the new value in the price history before mutating the policy.
             PolicyPriceHistory::recordIfChanged($policy, $newBase, $newComp, 'manual-edit');
 
             $policy->base_api = $newBase;
