@@ -2043,6 +2043,8 @@ class ProcessManagementController extends Controller
                         'loan_amount' => $first->loan_amount,
                         'banks' => $rows->map(fn ($m) => [
                             'bank_name' => $m->bank_name,
+                            // "Valor do empréstimo" por banco (loan_amount da linha).
+                            'loan_amount' => $m->loan_amount,
                             'valor_credito' => $m->mensalidade,
                             'prestacao' => $m->prestacao,
                             'duracao' => $m->duracao,
@@ -3455,7 +3457,8 @@ class ProcessManagementController extends Controller
                     'proposal_id' => $proposal->id,
                     'scenario_index' => $scenarioIndex,
                     'scenario_name' => $scenario['name'] ?? null,
-                    'loan_amount' => $scenario['loan_amount'] ?? null,
+                    // "Valor do empréstimo" agora é por banco.
+                    'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
                     'bank_name' => $bankData['name'],
                     // "Valor do crédito" is stored in the legacy "mensalidade" column.
                     'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,

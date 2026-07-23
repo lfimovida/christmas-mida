@@ -1698,6 +1698,7 @@ const SIM_DEFAULT_BANKS = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
 //  - 'duration'  → years, unchanged across views, NOT in Despesas Totais
 //  - 'monthly'   → money, ×12 (anual) / ×12×duração (final), counts in Despesas Totais
 const SIM_EXPENSE_ROWS = [
+    { key: "valorEmprestimo", label: "Valor do empréstimo", kind: "principal" },
     { key: "valorCredito", label: "Valor do crédito", kind: "principal" },
     { key: "prestacao", label: "Mensalidade", kind: "monthly" },
     { key: "duracao", label: "Duração", kind: "duration" },
@@ -1784,9 +1785,11 @@ function simScenarioFromBackend(sc, capital) {
     const col = (getter) => banks.map((_, i) => getter(sc.banks[i]) || "");
     return {
         name: sc.name || "",
-        loanAmount: sc.loan_amount || capital || "",
         banks,
         expenses: {
+            // "Valor do empréstimo" por banco — guardado na coluna loan_amount de
+            // cada linha (pode diferir entre bancos: propostas de empréstimo diferentes).
+            valorEmprestimo: col(b => (b.loan_amount ?? (sc.loan_amount || capital))),
             valorCredito: col(b => b.valor_credito),
             prestacao: col(b => b.prestacao),
             duracao: col(b => b.duracao),
@@ -1802,14 +1805,17 @@ function simScenarioFromBackend(sc, capital) {
     };
 }
 
-function simBlankScenario(indexForName, capital) {
-    const n = SIM_DEFAULT_BANKS.length;
+function simBlankScenario(indexForName, capital, isTransfer = false) {
     const cap = capital ? simFmtMoney(simParseNum(capital)) : "";
+    // Transferência: 1ª coluna "ATUAL" (situação atual do empréstimo do cliente)
+    // + os bancos-opção para onde ele pode transferir.
+    const banks = isTransfer ? ["ATUAL", ...SIM_DEFAULT_BANKS] : [...SIM_DEFAULT_BANKS];
+    const n = banks.length;
     return {
         name: `Cenário ${indexForName + 1}`,
-        loanAmount: cap,
-        banks: [...SIM_DEFAULT_BANKS],
+        banks,
         expenses: {
+            valorEmprestimo: Array(n).fill(cap),
             valorCredito: Array(n).fill(cap),
             prestacao: Array(n).fill(""),
             duracao: Array(n).fill(""),
@@ -1823,14 +1829,17 @@ function simBlankScenario(indexForName, capital) {
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "" }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "" }) {
+    // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
+    // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
+    const isTransfer = financingType === 'Transferência';
     const [isSaving, setIsSaving] = useState(false);
     const [view, setView] = useState("mensal");
     const [activeIdx, setActiveIdx] = useState(0);
 
     const buildScenarios = (scen, capital) => {
         if (scen && scen.length > 0) return scen.map(s => simScenarioFromBackend(s, capital));
-        return [simBlankScenario(0, capital)];
+        return [simBlankScenario(0, capital, isTransfer)];
     };
 
     const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital));
@@ -1878,7 +1887,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
     const handleAddScenario = () => {
         setScenarios(prev => {
-            const next = [...prev, simBlankScenario(prev.length, defaultLoanCapital)];
+            const next = [...prev, simBlankScenario(prev.length, defaultLoanCapital, isTransfer)];
             setActiveIdx(next.length - 1);
             return next;
         });
@@ -1897,10 +1906,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         try {
             const scenariosData = scenarios.map(s => ({
                 name: s.name || null,
-                loan_amount: s.loanAmount || null,
                 banks: s.banks.map((bankName, index) => ({
                     name: bankName,
+                    // Valor do empréstimo por banco (guardado na coluna loan_amount).
+                    loan_amount: s.expenses.valorEmprestimo[index] || "",
                     expenses: {
+                        valorEmprestimo: s.expenses.valorEmprestimo[index] || "",
                         valorCredito: s.expenses.valorCredito[index] || "",
                         prestacao: s.expenses.prestacao[index] || "",
                         duracao: s.expenses.duracao[index] || "",
@@ -1949,7 +1960,6 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     const { handleDownloadPdf, isGenerating } = useSimulationMapPdfGenerator({
         processId,
         scenarioName: activeScenario.name,
-        loanAmount: activeScenario.loanAmount,
         views: SIM_VIEWS.map(v => simBuildView(activeScenario, v.key)),
     });
 
@@ -1962,7 +1972,8 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 Mapa de simulações
             </h3>
 
-            {/* Scenario tabs ("multiopções") */}
+            {/* Scenario tabs ("multiopções") — só em Transferência */}
+            {isTransfer && (
             <div className="flex flex-wrap items-center gap-2 mb-4">
                 {scenarios.map((sc, idx) => (
                     <div
@@ -1993,10 +2004,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                     </button>
                 )}
             </div>
+            )}
 
-            {/* Scenario header: editable name + loan amount + view toggle */}
+            {/* Header: nome do cenário (só Transferência) + seletor de vista.
+                O valor do empréstimo passou a ser editável por banco (linha na tabela). */}
             <div className="flex flex-wrap items-center gap-3 mb-6">
-                {canEdit && (
+                {isTransfer && canEdit && (
                     <input
                         type="text"
                         value={activeScenario.name}
@@ -2005,22 +2018,6 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         className="rounded-lg px-3 py-2 text-xs sm:text-sm text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-40"
                     />
                 )}
-                <div className="flex items-center gap-2">
-                    <span className="text-xs sm:text-sm font-medium text-gray-700">Valor do empréstimo:</span>
-                    <input
-                        type="text"
-                        value={activeScenario.loanAmount}
-                        onChange={(e) => setActive(s => { s.loanAmount = e.target.value; })}
-                        onBlur={() => setActive(s => {
-                            if (s.loanAmount !== '' && s.loanAmount != null) s.loanAmount = simFmtMoney(simParseNum(s.loanAmount));
-                        })}
-                        disabled={!canEdit}
-                        placeholder="0,00€"
-                        className={`rounded-lg px-3 py-2 text-xs sm:text-sm font-bold text-gray-800 border-none focus:outline-none focus:ring-2 focus:ring-primary w-32 ${
-                            canEdit ? 'bg-gray-100' : 'bg-gray-200 cursor-not-allowed'
-                        }`}
-                    />
-                </div>
                 <div className="flex items-center gap-1 ml-auto bg-gray-100 rounded-lg p-1">
                     {SIM_VIEWS.map(v => (
                         <button
@@ -4164,6 +4161,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 initialScenarios={proposal?.simulationScenarios || []}
                                 canEdit={effectivePermissions.canEditSimulationMap}
                                 defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
+                                financingType={fundingProposal.financing_type || ""}
                             />
                         </section>
 
