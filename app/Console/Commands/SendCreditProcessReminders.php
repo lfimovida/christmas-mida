@@ -58,7 +58,10 @@ class SendCreditProcessReminders extends Command
             ->whereNull('rejected_at')
             ->whereNull('superseded_at')
             ->whereNotNull('sent_at')
-            ->whereHas('proposal', fn ($q) => $q->whereNotIn('stage', self::TERMINAL_STAGES))
+            // Same stage guard as rgpd:check-expired: once the process moved
+            // past the RGPD phase, stop nagging the client about a consent
+            // deadline that no longer threatens the process.
+            ->whereHas('proposal', fn ($q) => $q->whereIn('stage', Proposal::RGPD_PENDING_STAGES))
             ->when($proposalId, fn ($q) => $q->where('proposal_id', $proposalId))
             ->with('proposal.creator')
             ->get();
