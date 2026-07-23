@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
@@ -33,6 +34,12 @@ class CheckExpiredRgpdConsents extends Command
         $proposalId = $this->option('proposal') ? (int) $this->option('proposal') : null;
 
         $expired = ProposalRgpdConsent::expiredUnsigned($days)
+            // Only refuse processes still inside the RGPD phase. A stale
+            // unsigned consent on a process that advanced past RGPD or already
+            // closed (Cancelado/Descontinuado) is skipped — the 2026-07-23
+            // first live run refused such processes and emailed their clients,
+            // which the client explicitly does not want.
+            ->whereHas('proposal', fn ($q) => $q->whereIn('stage', Proposal::RGPD_PENDING_STAGES))
             ->when($proposalId, fn ($q) => $q->where('proposal_id', $proposalId))
             ->with('proposal')
             ->get();

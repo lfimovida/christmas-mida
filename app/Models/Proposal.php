@@ -49,6 +49,16 @@ class Proposal extends Model
         'Recusado RGPD'                 => null,
     ];
 
+    /**
+     * Stages where the process is still inside the RGPD consent phase. The
+     * consent clock (reminders + auto-refusal) only applies here: a process
+     * that moved past RGPD (manual override, consent collected offline) or
+     * already ended must never be flipped to 'Recusado RGPD' by the cron —
+     * client decision 2026-07-23 after the first live run refused
+     * advanced/closed processes.
+     */
+    public const RGPD_PENDING_STAGES = ['Novo', 'RGPD enviado', 'RGPD Submetido'];
+
     public static function pendingSideForStage(?string $stage): ?string
     {
         return self::STAGE_TO_PENDING_SIDE[$stage] ?? null;
