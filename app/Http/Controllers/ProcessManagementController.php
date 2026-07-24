@@ -1771,8 +1771,33 @@ class ProcessManagementController extends Controller
             ] : null,
             'responsible' => $responsibleData,
             'supervisor' => $supervisorData,
-            // Gestor(a) de Crédito of this process's structure (dedicated card).
+            // Gestor(a) de Crédito assigned to this process (dedicated card).
+            // null = unassigned → Super Gestor(a) de Crédito by default.
             'gcManager' => $gcManagerData,
+            'credit_manager_id' => $proposal->credit_manager_id,
+            // Audit trail of GC (re)assignments, newest first — written by
+            // updateCreditManager() as ProposalStatusHistory entries.
+            'gcAssignmentHistory' => (function () use ($proposal) {
+                return ProposalStatusHistory::where('proposal_id', $proposal->id)
+                    ->where('description', 'like', 'Gestor(a) de Crédito alterada de %')
+                    ->with('user')
+                    ->orderByDesc('created_at')
+                    ->get()
+                    ->map(function ($h) {
+                        $from = null;
+                        $to = null;
+                        if (preg_match('/de «(.*?)» para «(.*?)»/u', $h->description, $m)) {
+                            $from = $m[1];
+                            $to = $m[2];
+                        }
+                        return [
+                            'at_formatted' => $h->created_at?->format('d-m-Y H:i'),
+                            'by_name'      => $h->user?->name,
+                            'from'         => $from,
+                            'to'           => $to,
+                        ];
+                    })->values()->all();
+            })(),
             // "GC: {nome}" badge — lets the Super Gestor(a) spot partner-structure
             // processes at a glance (covers creator OR assignee membership).
             'gcTeamName' => $this->gcTeamNameFor($proposal),
@@ -2109,7 +2134,21 @@ class ProcessManagementController extends Controller
                 ['CreditTeamManager', 'CreditManager', 'CEO'],
                 true
             ),
+            // Atribuir Gestor(a) de Crédito (LF-148) — CEO/CreditManager
+            // anywhere, DDJ inside his own structure.
+            'canAssignGc' => $this->canAssignGc($proposal),
         ];
+
+        // Assignable GCs for the "Atribuir Gestor(a) de Crédito" select. Only
+        // loaded for users who can actually assign.
+        $gcOptions = [];
+        if ($permissions['canAssignGc']) {
+            $gcOptions = collect($this->gcTeamMap())
+                ->map(fn ($name, $gcId) => ['id' => (int) $gcId, 'name' => $name])
+                ->sortBy('name')
+                ->values()
+                ->all();
+        }
 
         // Required-document slot counts (submitted only — staging) — drives the
         // "X/Y submetidos" badge and the partial-approval confirmation.
@@ -2134,6 +2173,7 @@ class ProcessManagementController extends Controller
             'docsTotalCount' => $docsSlotSummary['total'],
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'assignableUsers' => $assignableUsers,
+            'gcOptions' => $gcOptions,
             // DEV-only reminder-day simulator card. The backend route is
             // independently gated (404 in production) — this flag only
             // controls frontend visibility.
@@ -3949,6 +3989,136 @@ class ProcessManagementController extends Controller
             'success' => true,
             'message' => 'Process reassigned successfully',
         ]);
+    }
+
+    /**
+     * Whether the current user may (re)assign the Gestor(a) de Crédito of
+     * this proposal (LF-148). CEO and CreditManager anywhere; the DDJ only
+     * when the process originates inside his own structure (creator or
+     * responsible in his getTeamMembers subtree). Everyone else: no.
+     */
+    private function canAssignGc($proposal): bool
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return false;
+        }
+        $role = $user->getRoleNames()->first();
+
+        if (in_array($role, ['CreditManager', 'CEO'], true)) {
+            return true;
+        }
+
+        if ($role === 'JuniorDistrictDirector') {
+            $teamIds = $user->getTeamMembers()->pluck('id')->push($user->id);
+            return $teamIds->contains($proposal->creator_id)
+                || ($proposal->assigned_id && $teamIds->contains($proposal->assigned_id));
+        }
+
+        return false;
+    }
+
+    /**
+     * Set / change / clear the Gestor(a) de Crédito assigned to a credit
+     * process (LF-148). Audited via ProposalStatusHistory (same pattern as
+     * the financing-type change history) and notifies the assigned GC (and
+     * optionally the Super Gestor(a)) through the configurable email types
+     * gc_process_assigned / gc_process_assigned_cm_copy.
+     */
+    public function updateCreditManager(Request $request, $id)
+    {
+        $this->checkAccess();
+        MockModeService::ensureNotMockMode();
+
+        $validated = $request->validate([
+            'credit_manager_id' => 'nullable|integer|exists:users,id',
+        ], [
+            'credit_manager_id.exists' => 'O utilizador selecionado não existe.',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (!$this->canAssignGc($proposal)) {
+            abort(403, 'Não tens permissão para atribuir a Gestor(a) de Crédito neste processo.');
+        }
+
+        $newGc = null;
+        if (!empty($validated['credit_manager_id'])) {
+            $newGc = User::find($validated['credit_manager_id']);
+            // Only actual GCs are assignable — the rule is role-driven so it
+            // works for any future Gestor(a) de Crédito with zero code changes.
+            if (!$newGc || !$newGc->hasRole('CreditTeamManager')) {
+                return back()->withErrors([
+                    'credit_manager_id' => 'O utilizador selecionado não é Gestor(a) de Crédito.',
+                ]);
+            }
+        }
+
+        $oldGc = $proposal->credit_manager_id ? User::find($proposal->credit_manager_id) : null;
+
+        if (($oldGc?->id ?? null) === ($newGc?->id ?? null)) {
+            return back()->with('info', $newGc
+                ? 'O processo já está atribuído a esta Gestor(a) de Crédito.'
+                : 'O processo já não tem Gestor(a) de Crédito atribuída.');
+        }
+
+        $actor = Auth::user();
+
+        $proposal->credit_manager_id = $newGc?->id;
+        $proposal->save();
+
+        // Audit trail — who assigned, old GC, new GC, when. Rendered in the
+        // GC card's history on the detail page (parsed by gcAssignmentHistory).
+        try {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $actor->id,
+                'description'        => 'Gestor(a) de Crédito alterada de «'
+                    . ($oldGc?->name ?: 'Sem atribuição')
+                    . '» para «' . ($newGc?->name ?: 'Sem atribuição')
+                    . '» por ' . $actor->name . '.',
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write GC assignment history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        // Best-effort notifications — never block the assignment itself.
+        if ($newGc) {
+            try {
+                $proposal->loadProposalDetails();
+                $holders = $proposal->proposalDetails?->accountHolders;
+                $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+
+                $emailData = [
+                    'proposal_id'      => $proposal->id,
+                    'proposal_number'  => $proposal->number,
+                    'client_name'      => $firstHolder?->name,
+                    'gc_name'          => $newGc->name,
+                    'previous_gc_name' => $oldGc?->name,
+                    'assigned_by_name' => $actor->name,
+                    'detail_url'       => url("/processos/detalhe/{$proposal->id}"),
+                ];
+
+                // To the assigned GC (recipient resolved from credit_manager_id).
+                \App\Services\EmailNotificationService::send(
+                    'gc_process_assigned', $emailData, $proposal->fresh(), null, $actor->id
+                );
+                // Optional copy to the Super Gestor(a) de Crédito (CreditManager).
+                \App\Services\EmailNotificationService::send(
+                    'gc_process_assigned_cm_copy', $emailData, $proposal->fresh(), null, $actor->id
+                );
+            } catch (\Throwable $e) {
+                Log::warning('Failed to send GC assignment notification: ' . $e->getMessage());
+            }
+        }
+
+        return back()->with('success', $newGc
+            ? 'Gestor(a) de Crédito atribuída: ' . $newGc->name . '.'
+            : 'Atribuição de Gestor(a) de Crédito removida — processo volta à Super Gestor(a) de Crédito.');
     }
 
     /**

@@ -441,6 +441,37 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'assigned_id',
                 ],
             ],
+            // LF-148 — assignment-based Gestor(a) de Crédito model. Both types
+            // ship DISABLED by default: the prod toggles in
+            // /admin/definicoes-email are the real switches.
+            [
+                'key' => 'gc_process_assigned',
+                'name' => 'Processo Atribuído à Gestor(a) de Crédito',
+                'description' => 'Quando um processo de crédito é atribuído (ou reatribuído) a uma Gestor(a) de Crédito, notifica a GC atribuída.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'credit_manager_id',
+                ],
+            ],
+            [
+                'key' => 'gc_process_assigned_cm_copy',
+                'name' => 'Processo Atribuído à GC (Cópia Super Gestora)',
+                'description' => 'Cópia para a Super Gestor(a) de Crédito (CreditManager) quando um processo de crédito é atribuído a uma Gestor(a) de Crédito. Ativável independentemente da notificação à GC.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CreditManager'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
 
             // Policies
             [

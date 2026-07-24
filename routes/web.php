@@ -382,6 +382,13 @@ Route::middleware('auth')->group(function () {
             ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.update-assignment');
 
+        // LF-148 — assign/reassign/clear the Gestor(a) de Crédito of a credit
+        // process. CEO/CreditManager anywhere; DDJ only inside his own
+        // structure (checked in the controller).
+        Route::post('/{id}/gestora-credito', [\App\Http\Controllers\ProcessManagementController::class, 'updateCreditManager'])
+            ->middleware('role:CreditManager,CEO,JuniorDistrictDirector')
+            ->name('process.update-credit-manager');
+
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
             ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.assignable-users');
