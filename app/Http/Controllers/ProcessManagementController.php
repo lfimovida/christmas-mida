@@ -201,6 +201,18 @@ class ProcessManagementController extends Controller
             return true;
         }
 
+        // Gestor(a) de Crédito manages her structure's processes end-to-end —
+        // uploading/removing client documents included (mirrors the view and
+        // validation branches in canViewProposalDocuments/canManageDocsValidation).
+        // Scoped strictly to her own structure; outside it she falls through to
+        // the generic rules below.
+        if (in_array($action, ['upload_document', 'delete_document'])
+            && $user_role === 'CreditTeamManager'
+            && $proposal
+            && $this->proposalInGcStructure($proposal, $user)) {
+            return true;
+        }
+
         // External users (rede comercial) cannot manage client documents in credit processes
         if (in_array($action, ['upload_document', 'delete_document']) && !$user->is_interno) {
             return false;

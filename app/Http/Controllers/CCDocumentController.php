@@ -760,6 +760,18 @@ class CCDocumentController extends Controller
             return;
         }
 
+        // Gestor(a) de Crédito manages her structure's processes end-to-end —
+        // identity documents included (same scoping as the GC branches in
+        // ProcessManagementController). Outside her structure she falls back
+        // to the generic internal/external rule.
+        if ($userRole === 'CreditTeamManager') {
+            $structureIds = $user->getTeamMembers()->pluck('id')->push($user->id);
+            if ($structureIds->contains($proposal->creator_id)
+                || ($proposal->assigned_id && $structureIds->contains($proposal->assigned_id))) {
+                return;
+            }
+        }
+
         if (!$user->is_interno) {
             abort(403);
         }
