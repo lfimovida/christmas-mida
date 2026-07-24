@@ -355,6 +355,13 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const teamOverrideRatePct = teamOverrides[0]?.override_rate != null
     ? parseFloat((teamOverrides[0].override_rate * 100).toFixed(3)).toString()
     : null;
+  // LF-148: rows written by the assignment-based model are per-process fees
+  // (member_role = 'Processo atribuído'); pre-LF-148 receipts keep the old
+  // per-member override labels.
+  const isGcProcessFee = teamOverrides.some((o) => o.member_role === 'Processo atribuído');
+  const teamOverrideSectionTitle = isGcProcessFee
+    ? (teamOverrideRatePct ? `PROCESSOS ATRIBUÍDOS (${teamOverrideRatePct}%)` : 'PROCESSOS ATRIBUÍDOS')
+    : (teamOverrideRatePct ? `OVERRIDE DE EQUIPA (${teamOverrideRatePct}%)` : 'OVERRIDE DE EQUIPA');
 
   // Total de comissão bruta apenas com apólices ativas (sem canceladas)
   // For CreditTeamManager, teamOverrideTotal is > 0 and adds her management override.
@@ -882,11 +889,11 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           {teamOverrides.length > 0 && (
             <View style={{ marginTop: 30 }}>
               <Text style={styles.carteiraTitulo}>
-                {teamOverrideRatePct ? `OVERRIDE DE EQUIPA (${teamOverrideRatePct}%)` : 'OVERRIDE DE EQUIPA'}
+                {teamOverrideSectionTitle}
               </Text>
               <View style={styles.tableHeader}>
-                <Text style={[styles.tableHeaderText, { width: '40%' }]}>Membro</Text>
-                <Text style={[styles.tableHeaderText, { width: '25%' }]}>Cargo</Text>
+                <Text style={[styles.tableHeaderText, { width: '40%' }]}>{isGcProcessFee ? 'Processo' : 'Membro'}</Text>
+                <Text style={[styles.tableHeaderText, { width: '25%' }]}>{isGcProcessFee ? 'Tipo' : 'Cargo'}</Text>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Escriturado</Text>
                 <Text style={[styles.tableHeaderText, { width: '15%' }]}>Override</Text>
               </View>
@@ -899,7 +906,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 </View>
               ))}
               <View style={styles.summaryRow}>
-                <Text style={[styles.tableRowText, { width: '65%' }]}>Subtotal Override</Text>
+                <Text style={[styles.tableRowText, { width: '65%' }]}>{isGcProcessFee ? 'Subtotal Processos Atribuídos' : 'Subtotal Override'}</Text>
                 <Text style={[styles.tableRowText, { width: '20%' }]}></Text>
                 <Text style={[styles.tableRowText, { width: '15%' }]}>{formatarCurrency(teamOverrideTotal)}</Text>
               </View>
@@ -995,7 +1002,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             {/* Override de Equipa (CreditTeamManager) */}
             {teamOverrideTotal > 0 && (
               <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
-                <Text style={[styles.tableRowText, { width: '40%' }]}>Override de Equipa</Text>
+                <Text style={[styles.tableRowText, { width: '40%' }]}>{isGcProcessFee ? 'Processos Atribuídos (GC)' : 'Override de Equipa'}</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(teamOverrideTotal)}</Text>

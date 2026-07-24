@@ -520,29 +520,36 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                             </div>
                         </Section>
 
-                        {/* 7b. Credit-team override (Gestor(a) de Crédito) */}
-                        <Section title="Override Gestor(a) de Crédito">
+                        {/* 7b. Gestor(a) de Crédito — comissão por processo atribuído (LF-148).
+                            Substitui o antigo "Override Gestor(a) de Crédito" (0,225% sobre a
+                            estrutura), que fica oculto: a linha credit_team_override continua na
+                            BD apenas para regenerações históricas. */}
+                        <Section title="Comissão Gestor(a) de Crédito (por processo)">
                             <p className="text-xs text-gray-500 mb-4">
-                                Percentagem que a Gestor(a) de Crédito recebe sobre o total escriturado
-                                (montante das escrituras) de toda a sua estrutura, ela incluída. Apenas
-                                crédito — a produção de seguros da equipa não conta. Ex.: 0,225%.
+                                Percentagem que a Gestor(a) de Crédito recebe sobre o montante
+                                escriturado de cada processo de crédito que lhe está atribuído,
+                                independentemente de quem o produziu. Sem fundo de retenção sobre
+                                esta comissão. Ex.: 0,25%.
                             </p>
                             <div className="space-y-4">
-                                {[...new Set(allSettings.filter((s) => s.category === "credit_team_override").map((s) => s.role))]
+                                {[...new Set(allSettings.filter((s) => s.category === "credit_gc_process_fee").map((s) => s.role))]
                                     .filter(Boolean)
                                     .map((role) => {
-                                        const setting = getSettingValue("credit_team_override", role, null, "percentage");
+                                        const setting = getSettingValue("credit_gc_process_fee", role, null, "percentage");
                                         return setting ? (
                                             <div key={role} className="flex items-center gap-4">
                                                 <span className="font-medium text-sm w-48">{ROLE_LABELS[role] || role}</span>
                                                 <RateInput
-                                                    label="Percentagem do override"
+                                                    label="Comissão GC por processo atribuído (%)"
                                                     value={pct3(setting.value)}
                                                     onChange={(v) => onChangeRate(setting.id, fromPct(v))}
                                                 />
                                             </div>
                                         ) : null;
                                     })}
+                                {!allSettings.some((s) => s.category === "credit_gc_process_fee") && (
+                                    <p className="text-sm text-gray-500">Sem configuração encontrada. Execute o seeder primeiro.</p>
+                                )}
                             </div>
                         </Section>
 

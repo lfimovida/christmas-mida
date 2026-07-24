@@ -81,9 +81,16 @@ class SeedCommissionSettings extends Command
             $created += $this->createSetting('funding_global', $role, null, 'commission_rate', $rate, 'decimal', $skipped);
         }
 
-        // 7b. Credit-team override (Gestor(a) de Crédito)
+        // 7b. Credit-team override (Gestor(a) de Crédito) — DEPRECATED (LF-148),
+        // kept only for historical regenerations of pre-LF-148 months.
         foreach (config('commissions.fundings.credit_team_override', []) as $role => $rate) {
             $created += $this->createSetting('credit_team_override', $role, null, 'percentage', $rate, 'decimal', $skipped);
+        }
+
+        // 7c. Gestor(a) de Crédito per-process fee (LF-148) — flat % of the
+        // deed amount of every credit process assigned to the GC.
+        foreach (config('commissions.fundings.credit_gc_process_fee', []) as $role => $rate) {
+            $created += $this->createSetting('credit_gc_process_fee', $role, null, 'percentage', $rate, 'decimal', $skipped);
         }
 
         // 8. Retention fund percentage + accumulated cap

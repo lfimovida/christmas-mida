@@ -274,4 +274,20 @@ class CommissionSetting extends Model
 
         return (float) config("commissions.fundings.credit_team_override.{$role}", 0.00225);
     }
+
+    // -------------------------------------------------------
+    // Gestor(a) de Crédito per-process fee (LF-148)
+    // Flat fee on the deed amount of every credit process assigned to the GC
+    // (proposals.credit_manager_id) escriturado in the month. Defaults to
+    // 0.0025 (0,25%). Replaces the structure-based credit_team_override.
+    // -------------------------------------------------------
+    public static function getCreditGcProcessFeeRate(string $role = 'CreditTeamManager', ?Carbon $date = null): float
+    {
+        $value = self::getRate('credit_gc_process_fee', $role, null, 'percentage', $date);
+        if ($value !== null) {
+            return (float) $value;
+        }
+
+        return (float) config("commissions.fundings.credit_gc_process_fee.{$role}", 0.0025);
+    }
 }

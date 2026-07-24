@@ -214,12 +214,20 @@ return [
             'JuniorDistrictDirector' => 0.0004
         ],
 
-        // Gestor(a) de Crédito (CreditTeamManager) override: a flat management
-        // fee on the TOTAL ESCRITURADO (sum of funding deed_amount) of her whole
-        // structure for the month — herself + every descendant. Credit only;
-        // insurance never feeds the override. 0.00225 = 0,225%.
+        // DEPRECATED (LF-148): the structure-based override was superseded by
+        // the per-process fee below. Kept only so historical regenerations of
+        // pre-LF-148 months keep resolving the old setting row.
         'credit_team_override' => [
             'CreditTeamManager' => 0.00225,
+        ],
+
+        // Gestor(a) de Crédito (CreditTeamManager) per-process fee (LF-148):
+        // a flat fee on the deed amount (montante escriturado) of every credit
+        // process ASSIGNED to her (proposals.credit_manager_id) that hits the
+        // commission trigger in the month. 0.0025 = 0,25%. No retention on
+        // this fee.
+        'credit_gc_process_fee' => [
+            'CreditTeamManager' => 0.0025,
         ],
 
     ],
