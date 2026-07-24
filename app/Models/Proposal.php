@@ -14,6 +14,7 @@ class Proposal extends Model
         'assigned_at' => 'datetime',
         'creator_id' => 'integer',
         'assigned_id' => 'integer',
+        'credit_manager_id' => 'integer',
         'business_sector_id' => 'integer',
         'proposal_status_id' => 'integer',
         'docs_request_sent_at' => 'datetime',
@@ -106,6 +107,15 @@ class Proposal extends Model
 
     public function assignee() {
         return $this->belongsTo(User::class, 'assigned_id');
+    }
+
+    /**
+     * Gestor(a) de Crédito assigned to this credit process (LF-148). NULL =
+     * unassigned → the Super Gestor(a) de Crédito (CreditManager) owns it by
+     * default.
+     */
+    public function creditManager() {
+        return $this->belongsTo(User::class, 'credit_manager_id');
     }
 
     /**
