@@ -451,7 +451,10 @@ class EmailNotificationTypesSeeder extends Seeder
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
-                    'is_enabled' => false,
+                    // On by default: a GC who is not told a process was handed to her
+                    // has no way of knowing she owns it. The CM copy below stays off —
+                    // it is an opt-in for the Super Gestor(a).
+                    'is_enabled' => true,
                     'recipient_type' => 'user_related',
                     'recipient_roles' => null,
                     'recipient_emails' => [],

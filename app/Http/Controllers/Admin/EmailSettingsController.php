@@ -74,6 +74,10 @@ class EmailSettingsController extends Controller
             'user_id' => 'Utilizador Associado',
             'assigned_id' => 'Responsável Atribuído',
             'assigned_to_id' => 'Atribuído a',
+            // LF-148: recipient of the GC assignment notification. Without it the
+            // backoffice renders the stored credit_manager_id as "no field chosen",
+            // and any edit silently drops the recipient.
+            'credit_manager_id' => 'Gestor(a) de Crédito Atribuída',
             'form_email' => 'Email do Formulário (dinâmico)', // Only shown for recruitment_candidate_confirmation in frontend
         ];
 
