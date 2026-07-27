@@ -475,6 +475,23 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => null,
                 ],
             ],
+            [
+                'key' => 'gc_process_assigned_agent',
+                'name' => 'Processo Atribuído a GC (Aviso ao Agente)',
+                'description' => 'Avisa o agente associado ao processo (criador) de que o seu processo de crédito já tem Gestor(a) de Crédito, ou de que ela mudou.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    // On by default: a process created outside the credit roles starts
+                    // unassigned, so without this the agent never learns who picked it
+                    // up. Recipient is the creator — the agent associated with it.
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
 
             // Policies
             [

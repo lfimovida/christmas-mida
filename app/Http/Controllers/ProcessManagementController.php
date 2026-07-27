@@ -4383,6 +4383,13 @@ class ProcessManagementController extends Controller
                 \App\Services\EmailNotificationService::send(
                     'gc_process_assigned_cm_copy', $emailData, $proposal->fresh(), null, $actor->id
                 );
+                // To the agent associated with the process (creator_id): his process
+                // sat in the "Por Atribuir" queue and he had no way of learning who
+                // picked it up, or that the handler changed. excludeUserId still
+                // applies, so an agent assigning his own process gets no self-email.
+                \App\Services\EmailNotificationService::send(
+                    'gc_process_assigned_agent', $emailData, $proposal->fresh(), null, $actor->id
+                );
             } catch (\Throwable $e) {
                 Log::warning('Failed to send GC assignment notification: ' . $e->getMessage());
             }
