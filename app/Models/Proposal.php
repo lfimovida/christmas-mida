@@ -110,9 +110,10 @@ class Proposal extends Model
     }
 
     /**
-     * Gestor(a) de Crédito assigned to this credit process (LF-148). NULL =
-     * unassigned → the Super Gestor(a) de Crédito (CreditManager) owns it by
-     * default.
+     * Gestor(a) de Crédito assigned to this credit process (LF-148). NULL means
+     * nobody is assigned yet — NOT that the Super Gestor(a) de Crédito owns it.
+     * Those processes sit in the "Por Atribuir" triage queue until someone
+     * assigns them explicitly.
      */
     public function creditManager() {
         return $this->belongsTo(User::class, 'credit_manager_id');
@@ -130,12 +131,19 @@ class Proposal extends Model
     }
 
     /**
-     * Gestor(a) de Crédito do processo: sobe a cadeia de supervisores do
-     * consultor responsável até encontrar um CreditTeamManager (role
-     * "team-scoped" — a gestora da estrutura desse consultor). Sem equipa
-     * definida, cai no CreditManager ("Super Gestor(a) de Crédito"), que
-     * acompanha todos os processos. loadMissing/queries explícitas por causa
-     * do preventLazyLoading fora de produção.
+     * LEGACY structure-based lookup, predating LF-148: climbs the responsible
+     * consultant's supervisor chain until it finds a CreditTeamManager (the GC
+     * of that consultant's structure), falling back to the CreditManager
+     * ("Super Gestor(a) de Crédito") when there is no team.
+     *
+     * NOT the same thing as creditManager() / credit_manager_id, which is the
+     * explicit assignment LF-148 introduced and the source of truth everywhere
+     * else. Only the funding-deeded-client email still uses this — it was left
+     * on the old model deliberately, so the two can disagree on a process whose
+     * assignment does not match its structure.
+     *
+     * loadMissing/explicit queries because preventLazyLoading is on outside
+     * production.
      */
     public function responsibleCreditManager(): ?User
     {

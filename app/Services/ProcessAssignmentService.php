@@ -67,9 +67,10 @@ class ProcessAssignmentService
     ];
 
     /**
-     * The Super Gestor(a) de Crédito (LF-148). Every credit process belongs to
-     * her unless it is delegated to a Gestor(a) de Crédito, so both creation
-     * flows resolve her here instead of hardcoding a user.
+     * The Super Gestor(a) de Crédito (LF-148). She oversees the whole credit
+     * pipeline and is a valid assignment target like any Gestor(a) de Crédito —
+     * but processes are not implicitly hers: unassigned means unassigned.
+     * Resolved by role here instead of hardcoding a user.
      *
      * Resolved by role, and only when the role is held by exactly one user —
      * with two holders we cannot tell which one owns the process, so callers

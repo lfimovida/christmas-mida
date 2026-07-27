@@ -955,9 +955,9 @@ class ProcessManagementController extends Controller
                         'id' => $gc->id,
                         'name' => $gc->name,
                         'count' => $proposals->count(),
-                        // The Super Gestor(a) owns everything that was never delegated —
-                        // rendered apart (grey, last) so her "almost all of them" card
-                        // never reads as just another delegation.
+                        // After the rollout backfill the Super Gestor(a) holds the bulk of
+                        // the pipeline — rendered apart (grey, last) so her much larger
+                        // card never reads as just another delegation.
                         'isSuper' => (int) $gc->id === (int) $superId,
                         'isMe' => (int) $gc->id === (int) $user->id,
                     ];
@@ -1896,8 +1896,8 @@ class ProcessManagementController extends Controller
         $directSupervisor = $creatorUser?->supervisor;
 
         // Assignment-driven (LF-148): the GC card shows the Gestor(a) de
-        // Crédito explicitly assigned to this process. NULL = unassigned →
-        // the frontend shows "Super Gestor(a) de Crédito (por defeito)".
+        // Crédito explicitly assigned to this process. NULL = nobody assigned
+        // yet, and the frontend renders "Por atribuir".
         $gcManagerUser = $proposal->credit_manager_id
             ? User::find($proposal->credit_manager_id)
             : null;
@@ -1996,7 +1996,7 @@ class ProcessManagementController extends Controller
             'responsible' => $responsibleData,
             'supervisor' => $supervisorData,
             // Gestor(a) de Crédito assigned to this process (dedicated card).
-            // null = unassigned → Super Gestor(a) de Crédito by default.
+            // null = nobody assigned yet, rendered as "Por atribuir".
             'gcManager' => $gcManagerData,
             'credit_manager_id' => $proposal->credit_manager_id,
             // Audit trail of GC (re)assignments, newest first — written by

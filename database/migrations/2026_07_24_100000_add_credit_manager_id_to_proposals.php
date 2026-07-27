@@ -9,10 +9,13 @@ return new class extends Migration
     /**
      * LF-148 — assignment-based Gestor(a) de Crédito model. A credit process
      * (proposals with business_sector_id = 2) can be assigned directly to a GC
-     * (CreditTeamManager) who becomes responsible for its follow-up. NULL means
-     * unassigned → the Super Gestor(a) de Crédito (CreditManager) owns it by
-     * default. No data backfill here — rollout backfills are run manually via
-     * the idempotent `gc:backfill-assignments {gcUserId}` command.
+     * (CreditTeamManager) who becomes responsible for its follow-up. NULL does
+     * NOT mean the Super Gestor(a) de Crédito (CreditManager) owns it: it means
+     * nobody has been assigned yet, and the process shows up in the "Por
+     * Atribuir" triage queue awaiting a manual decision. No data backfill here —
+     * rollout backfills are run manually via the idempotent
+     * `gc:backfill-assignments {gcUserId}` command, followed by
+     * `gc:assign-remaining-to-super` (in that order).
      */
     public function up(): void
     {

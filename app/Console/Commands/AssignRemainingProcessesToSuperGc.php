@@ -9,15 +9,18 @@ use Illuminate\Console\Command;
 /**
  * LF-148 rollout helper — second and last backfill step.
  *
- * Under the assignment model every credit process has a Gestor(a) de Crédito:
- * the Super Gestor(a) by default, or a GC when the process is delegated to her.
- * New processes get that on creation, but everything that already existed when
- * the column was introduced is still NULL, which the UI reads as "submitted
- * through the website and not triaged yet".
+ * Under the assignment model credit_manager_id is NULL until somebody is
+ * assigned; it does NOT implicitly belong to the Super Gestor(a) de Crédito.
+ * Only processes created by a GC or by the Super Gestor(a) herself get one on
+ * creation — everything else (CEO, DDJ, DE, consultant, public website form)
+ * starts unassigned and lands in the "Por Atribuir" triage queue, as does every
+ * process that already existed when the column was introduced.
  *
- * This assigns every remaining unassigned credit process to the Super Gestor(a),
- * EXCEPT the ones that came in through the public form (creator_id IS NULL) —
- * those are genuinely awaiting her triage decision and must stay in the queue.
+ * That pre-existing backlog would swamp the queue, so this hands it to the
+ * Super Gestor(a) in one go instead of forcing her to triage it row by row. It
+ * assigns every remaining unassigned credit process to her, EXCEPT the ones
+ * that came in through the public form (creator_id IS NULL) — those are genuine
+ * incoming leads awaiting her triage decision and must stay in the queue.
  *
  * ORDER MATTERS: run gc:backfill-assignments for each GC FIRST, otherwise the
  * Super Gestor(a) absorbs processes that should have been delegated. Idempotent
