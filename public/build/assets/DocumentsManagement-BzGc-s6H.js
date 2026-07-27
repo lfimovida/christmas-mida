@@ -1,1 +1,0 @@
-import{j as t}from"./app-CxT-nbEx.js";import{s as n}from"./AuthenticatedLayout-CpaoJ-fb.js";import{R as r}from"./ResponsibilityCard-Cx53d6IX.js";function i({...o}){return t.jsx(r,{title:"Gerir Documentos",Icon:n,onClick:route("documents.manage"),...o})}export{i as D};

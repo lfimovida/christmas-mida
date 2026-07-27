@@ -1,1 +1,0 @@
-import{j as t}from"./app-CxT-nbEx.js";import{P as r}from"./AuthenticatedLayout-CpaoJ-fb.js";import{R as s}from"./ResponsibilityCard-Cx53d6IX.js";function a({...o}){return t.jsx(s,{Icon:r,title:"Registos Internos",onClick:route("staff"),...o})}export{a as S};
