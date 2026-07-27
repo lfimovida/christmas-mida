@@ -1758,6 +1758,8 @@ class ProcessManagementController extends Controller
                 'notes' => $proposal->proposalDetails->notes ?? null,
                 'down_payment' => $proposal->proposalDetails->down_payment ?? null,
                 'loan_capital' => $proposal->proposalDetails->loan_capital ?? $proposal->proposalDetails->requested_capital ?? null,
+                'acquisition_value' => $proposal->proposalDetails->acquisition_value ?? null,
+                'acquisition_value_submitted' => $proposal->proposalDetails->acquisition_value_submitted ?? null,
                 'accountHolders' => $proposal->proposalDetails->accountHolders->map(function ($holder) use ($holderDocuments, $requiredChecklist, $isCoordinator) {
                     // Anonymize holder name for Coordinator
                     $holderName = $holder->name;
@@ -1970,12 +1972,16 @@ class ProcessManagementController extends Controller
             // Legacy processes (no RGPD consent records) aren't driven by the
             // online docs flow, so the auto-managed docs stages can be set manually.
             'isLegacyProcess' => !$proposal->isManagedByOnlineDocsFlow(),
-            // History of financing_type changes, newest first, for the detail page.
-            // Both the plain edit and the resend-on-type-change write an entry that
-            // starts with "Tipo de financiamento alterado de «X» para «Y»".
+            // History of funding-detail changes (financing type + Valor de Aquisição),
+            // newest first, for the detail page. Each edit writes an entry starting
+            // with "Tipo de financiamento alterado de «X» para «Y»" or
+            // "Valor de Aquisição alterado de «X» para «Y»".
             'typeChangeHistory' => (function () use ($proposal) {
                 return ProposalStatusHistory::where('proposal_id', $proposal->id)
-                    ->where('description', 'like', 'Tipo de financiamento alterado de %')
+                    ->where(function ($q) {
+                        $q->where('description', 'like', 'Tipo de financiamento alterado de %')
+                          ->orWhere('description', 'like', 'Valor de Aquisição alterado de %');
+                    })
                     ->with('user')
                     ->orderByDesc('created_at')
                     ->get()
@@ -1989,6 +1995,7 @@ class ProcessManagementController extends Controller
                         return [
                             'at_formatted' => $h->created_at?->format('d-m-Y H:i'),
                             'by_name'      => $h->user?->name,
+                            'label'        => str_starts_with($h->description, 'Valor de Aquisição') ? 'Valor de Aquisição' : 'Tipo de financiamento',
                             'from'         => $from,
                             'to'           => $to,
                             'resent'       => str_contains($h->description, 'reenviado'),
@@ -2045,6 +2052,7 @@ class ProcessManagementController extends Controller
                             'bank_name' => $m->bank_name,
                             // "Valor do empréstimo" por banco (loan_amount da linha).
                             'loan_amount' => $m->loan_amount,
+                            'valor_aquisicao' => $m->valor_aquisicao,
                             'valor_credito' => $m->mensalidade,
                             'prestacao' => $m->prestacao,
                             'duracao' => $m->duracao,
@@ -2073,6 +2081,12 @@ class ProcessManagementController extends Controller
             'canSetFinalStage' => $this->canSetFinalStage(),
             'canDeleteDocuments' => $this->canEditProposal($proposal, 'delete_document'),
             'canEditFundingDetails' => $this->canEditProposal($proposal, 'funding_details'),
+            // Valor de Aquisição — restricted to the credit-management roles only.
+            'canEditAcquisition' => in_array(
+                Auth::user()?->getRoleNames()->first(),
+                ['CreditTeamManager', 'CreditManager', 'CEO'],
+                true
+            ),
             'canEditAccountHolder' => $this->canEditProposal($proposal, 'account_holder'),
             'canAddProcessNote' => $this->canEditProposal($proposal, 'add_note'),
             'canUploadDocuments' => $this->canEditProposal($proposal, 'upload_document'),
@@ -3299,6 +3313,7 @@ class ProcessManagementController extends Controller
             'notes' => 'nullable|string|max:5000',
             'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
             'loan_capital' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
+            'acquisition_value' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
             // When true, a financing_type change is logged to the history. The
             // frontend sets it only for FINAL changes (not for changes that will
             // be followed by the resend flow, which logs its own entry, nor for a
@@ -3331,6 +3346,9 @@ class ProcessManagementController extends Controller
             $mockProcess['proposal_details']['notes'] = $validated['notes'] ?? null;
             $mockProcess['proposal_details']['down_payment'] = $validated['down_payment'] ?? null;
             $mockProcess['proposal_details']['loan_capital'] = $validated['loan_capital'] ?? null;
+            if (array_key_exists('acquisition_value', $validated)) {
+                $mockProcess['proposal_details']['acquisition_value'] = $validated['acquisition_value'] ?? null;
+            }
 
             MockModeService::updateMockProcess($id, $mockProcess);
 
@@ -3370,11 +3388,40 @@ class ProcessManagementController extends Controller
 
         $fundingProposal = $proposal->proposalDetails;
         $oldType = $fundingProposal->financing_type;
+        $oldAcquisition = $fundingProposal->acquisition_value;
         $fundingProposal->financing_type = $validated['financing_type'] ?? null;
         $fundingProposal->notes = $validated['notes'] ?? null;
         $fundingProposal->down_payment = $validated['down_payment'] ?? null;
         $fundingProposal->loan_capital = $validated['loan_capital'] ?? null;
+        // Valor de Aquisição — only the credit-management roles (GC / SGC / CEO)
+        // may change it. Other roles that can edit the rest of the funding details
+        // (DE, DDJ, Coordenador…) cannot touch it. The consultant's original
+        // submitted value (acquisition_value_submitted) is never overwritten here.
+        $editorRole = Auth::user()?->getRoleNames()->first();
+        $canEditAcquisition = in_array($editorRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true);
+        $newAcquisition = ($canEditAcquisition && array_key_exists('acquisition_value', $validated))
+            ? $validated['acquisition_value']
+            : $fundingProposal->acquisition_value;
+        $fundingProposal->acquisition_value = $newAcquisition;
         $fundingProposal->save();
+
+        // Log a Valor de Aquisição change to the process history.
+        if ((float) $oldAcquisition !== (float) $newAcquisition) {
+            try {
+                $fmt = fn ($v) => $v !== null && $v !== '' ? number_format((float) $v, 2, ',', '.') . ' €' : '—';
+                ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => Auth::id(),
+                    'description'        => 'Valor de Aquisição alterado de «' . $fmt($oldAcquisition) . '» para «' . $fmt($newAcquisition) . '».',
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write acquisition-value-change history', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
 
         // Log a final financing_type change to the process history (visible on the
         // detail page). Skipped when the change will be followed by the resend flow
@@ -3459,6 +3506,7 @@ class ProcessManagementController extends Controller
                     'scenario_name' => $scenario['name'] ?? null,
                     // "Valor do empréstimo" agora é por banco.
                     'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
+                    'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
                     'bank_name' => $bankData['name'],
                     // "Valor do crédito" is stored in the legacy "mensalidade" column.
                     'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
@@ -3616,6 +3664,7 @@ class ProcessManagementController extends Controller
             'priority' => 'nullable|in:alta,media,baixa',
             'financing_type' => 'nullable|string|max:255',
             'down_payment' => 'nullable|numeric|min:0|max:999999.99',
+            'acquisition_value' => 'nullable|numeric|min:0|max:999999999999.99',
             'notes' => 'nullable|string',
             'has_second_holder' => 'nullable|boolean',
             'second_holder_name' => 'required_if:has_second_holder,true|nullable|string|max:255',
@@ -3725,12 +3774,19 @@ class ProcessManagementController extends Controller
             $requestedCapital = (float) $validated['requested_capital'];
             $downPayment = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : 0;
 
+            $acquisitionValue = isset($validated['acquisition_value']) && $validated['acquisition_value'] !== ''
+                ? (float) $validated['acquisition_value'] : null;
+
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $requestedCapital;
             $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
             $fundingProposal->financing_type = !empty($validated['financing_type']) ? $validated['financing_type'] : null;
             $fundingProposal->notes = $validated['notes'] ?? null;
             $fundingProposal->down_payment = $downPayment > 0 ? $downPayment : null;
+            // Valor de Aquisição — keep the consultant's submitted value both as the
+            // current value and as the immutable "submitted" record.
+            $fundingProposal->acquisition_value = $acquisitionValue;
+            $fundingProposal->acquisition_value_submitted = $acquisitionValue;
             $proposal->proposalDetails()->save($fundingProposal);
 
             // Create first account holder
