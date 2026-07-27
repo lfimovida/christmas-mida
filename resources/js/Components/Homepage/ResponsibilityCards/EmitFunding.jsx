@@ -2,9 +2,13 @@ import { EmitProposalsIcon } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
 
 // Shortcut straight into the funding wizard, for the credit roles (LF-148).
-// Unlike EmitProposals, this one has no can_access_insurance guard: it skips the
-// sector chooser entirely, so it is relevant precisely to the credit-only users
-// that the insurance shortcut hides itself from.
+// It skips the sector chooser entirely.
+//
+// Deliberately unguarded: the Super Gestor(a) carries no EmitProposals card at
+// all, so hiding this one would leave her homepage with no way into the wizard.
+// The Gestor(a) de Crédito does carry both, so SHE gates this card at the call
+// site (CreditTeamManagerResponsibilities) to avoid two entries doing the same
+// thing. Keep that decision there, not here.
 export default function EmitFundingCard({ ...props }) {
     return (
         <ResponsibilityCard

@@ -1,3 +1,4 @@
+import { usePage } from "@inertiajs/react";
 import ResponsibilityContainer from "../ResponsibilityContainer";
 import DashboardCard from "../ResponsibilityCards/Dashboard";
 import DocumentsCard from "../ResponsibilityCards/Documents";
@@ -15,10 +16,17 @@ import EquipaCard from "../ResponsibilityCards/Equipa";
 // Gestor(a) de Crédito (team-scoped). Always credit-focused; the insurance cards
 // (Simular / Ver Simulações / Rever / Emitir) self-hide when the Gestora is flagged
 // credit-only (can_access_insurance === false) and only appear for a Gestora who
-// also carries personal insurance production. "Emitir Financiamento" is always
-// shown — it skips the sector chooser and is the credit counterpart of the
-// insurance shortcut. Data scoping to her own team is enforced server-side.
+// also carries personal insurance production. "Emitir Financiamento" is the exact
+// inverse: it shows ONLY in the credit-only case, so she never sees two entries
+// into the same wizard. Data scoping to her own team is enforced server-side.
 export default function CreditTeamManagerResponsibilities() {
+    // Exact inverse of the EmitProposals guard, so the two are mutually
+    // exclusive: whichever way in she has, she has exactly one. `=== false`
+    // matches EmitProposals, so a missing flag leaves the insurance card
+    // showing and this one hidden — never both, and never neither.
+    const user = usePage().props?.auth?.user;
+    const isCreditOnly = user?.can_access_insurance === false;
+
     return (
         <ResponsibilityContainer isOpen>
             {<DashboardCard invertColors />}
@@ -27,7 +35,7 @@ export default function CreditTeamManagerResponsibilities() {
             <SimulationsCard invertColors />
             <ReviewProposalsCard invertColors />
             <EmitProposalsCard invertColors />
-            <EmitFundingCard invertColors />
+            {isCreditOnly && <EmitFundingCard invertColors />}
             <CreditCard invertColors />
             <PerformanceEvaluationCard invertColors />
             <EquipaCard invertColors />
