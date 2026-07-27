@@ -357,11 +357,11 @@ function ResponsibleCard({ responsible, isAlsoSubmitter = false, emissionDate })
 }
 
 // Gestor(a) de Crédito Card (LF-148 — assignment-based model)
-// Shows the GC assigned to this process. Unassigned processes belong to the
-// Super Gestor(a) de Crédito by default. Assigner roles (CEO/CreditManager
-// anywhere, DDJ in his structure — permissions.canAssignGc) get a select to
-// (re)assign or clear; everyone else sees the name read-only. The assignment
-// history (who changed what, when) is collapsible under the card.
+// Shows the GC assigned to this process; unassigned ones render "Por atribuir"
+// and sit in the triage queue. Assigner roles (CEO/CreditManager anywhere, DDJ
+// in his structure — permissions.canAssignGc) get a select to (re)assign;
+// everyone else sees the name read-only. The assignment history (who changed
+// what, when) is collapsible under the card.
 function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalId, history = [], hasResponsible = true, canReassign = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
@@ -373,7 +373,11 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
     const [savingResponsible, setSavingResponsible] = useState(false);
 
     const handleSave = () => {
-        if (!proposalId) return;
+        // Bail out when nothing is picked: an empty credit_manager_id is read by
+        // the backend as "hand it back to the Super Gestor(a)", so saving the
+        // untouched placeholder would silently reassign the process instead of
+        // leaving it in the "Por atribuir" queue.
+        if (!proposalId || !selectedId) return;
         setIsSaving(true);
         const assignedGc = gcOptions.find((gc) => String(gc.id) === String(selectedId)) || null;
         router.post(route('process.update-credit-manager', { id: proposalId }), {
@@ -467,9 +471,11 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                         onChange={(e) => setSelectedId(e.target.value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
                     >
-                        {/* No "unassign" option: inside the app a process always has a
-                            Gestor(a) de Crédito — handing it back means picking the
-                            Super Gestor(a), who heads the list. */}
+                        {/* No "unassign" option: assigning is a one-way triage step, so
+                            handing a process back means picking the Super Gestor(a)
+                            explicitly — she heads the list. The placeholder is disabled
+                            and gates the save button, because posting an empty value
+                            would reassign to her silently. */}
                         <option value="" disabled>Selecionar…</option>
                         {gcOptions.map((gc) => (
                             <option key={gc.id} value={String(gc.id)}>{gc.name}</option>
@@ -479,8 +485,8 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                         <button
                             type="button"
                             onClick={handleSave}
-                            disabled={isSaving}
-                            className="bg-accent text-black px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
+                            disabled={isSaving || !selectedId}
+                            className="bg-accent text-black px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             {isSaving ? 'A guardar...' : 'Guardar'}
                         </button>
@@ -3350,7 +3356,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     // Gestor(a) de Crédito ASSIGNED to this process (LF-148) — rendered as its
     // own card so she never masquerades as "Superior Hierárquico" (issue 290).
-    // null = unassigned → Super Gestor(a) de Crédito by default.
+    // null = nobody assigned yet, rendered as "Por atribuir".
     const gcManagerData = proposal?.gcManager || null;
     const gcAssignmentHistory = proposal?.gcAssignmentHistory || [];
     // "GC: {nome}" badge so the Super Gestor(a) instantly spots processes
