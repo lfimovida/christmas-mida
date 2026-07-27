@@ -505,12 +505,13 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                     <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
                         <PersonIcon className="w-6 h-6 text-black" />
                     </div>
-                    <div className="flex flex-col gap-1">
+                    {/* min-w-0 lets the long email wrap instead of forcing the card wider */}
+                    <div className="flex flex-col gap-1 min-w-0">
                         {gcManager ? (
                             <>
-                                <p className="text-black font-medium text-sm sm:text-base">{gcManager.name}</p>
+                                <p className="text-black font-medium text-sm sm:text-base break-words">{gcManager.name}</p>
                                 <p className="text-gray-600 text-xs sm:text-sm">{gcManager.phone}</p>
-                                <p className="text-gray-600 text-xs sm:text-sm">{gcManager.email}</p>
+                                <p className="text-gray-600 text-xs sm:text-sm break-words">{gcManager.email}</p>
                             </>
                         ) : (
                             /* Empty means "not triaged yet" — website submissions, plus
@@ -532,15 +533,36 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                         <FaChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
                     </button>
                     {historyExpanded && (
-                        <ul className="space-y-2 mt-2">
+                        // Timeline rather than a flat list: the entries are a sequence,
+                        // and the rule keeps them readable once there are several.
+                        //
+                        // The card is shrink-to-fit, so whatever is widest inside it
+                        // sets its width. The "de X → para Y" lines are far longer than
+                        // the contact block, so before this cap opening the history
+                        // stretched the card and re-flowed the whole row. Capping the
+                        // list (not the card) keeps the collapsed card at its natural
+                        // width and wraps the history inside it. max-h scrolls a long
+                        // history instead of growing past the sibling cards.
+                        //
+                        // The cap is lg-only: below that the card is w-full and the
+                        // history should use all of it, not sit in a narrow strip.
+                        <ul className="mt-3 space-y-3 w-full lg:max-w-[240px] max-h-52 overflow-y-auto pr-1">
                             {history.map((h, i) => (
-                                <li key={i} className="text-xs text-gray-600 flex flex-col">
-                                    <span className="text-gray-400 whitespace-nowrap">
+                                <li key={i} className="border-l-2 border-gray-200 pl-3">
+                                    <p className="text-[11px] text-gray-400 leading-tight break-words">
                                         {h.at_formatted}{h.by_name ? ` · ${h.by_name}` : ''}
-                                    </span>
-                                    <span className="text-gray-800">
-                                        {(h.from || '—')} <span className="text-gray-400">→</span> <strong>{h.to || '—'}</strong>
-                                    </span>
+                                    </p>
+                                    {/* Origin and destination on their own lines: the
+                                        column is narrow, and an inline arrow ends up
+                                        stranded mid-wrap. The destination carries the
+                                        weight — it is the part being read. */}
+                                    <p className="mt-1 text-xs text-gray-500 leading-snug break-words">
+                                        {h.from || 'Por atribuir'}
+                                    </p>
+                                    <p className="text-xs font-semibold text-gray-900 leading-snug break-words">
+                                        <span className="text-gray-400 mr-1" aria-hidden="true">→</span>
+                                        {h.to || 'Por atribuir'}
+                                    </p>
                                 </li>
                             ))}
                         </ul>
