@@ -1,0 +1,1 @@
+import{j as t}from"./app-CxT-nbEx.js";import{s as r}from"./AuthenticatedLayout-CpaoJ-fb.js";import{R as n}from"./ResponsibilityCard-Cx53d6IX.js";function c({title:o,...s}){return t.jsx(n,{Icon:r,title:o||"Documentos",onClick:route("documents"),...s})}export{c as D};
