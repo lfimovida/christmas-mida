@@ -369,6 +369,14 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
             ->name('process.send-documents-to-banks');
 
+        // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
+        Route::post('/{id}/fines', [\App\Http\Controllers\ProcessManagementController::class, 'uploadFine'])
+            ->name('process.fines.upload');
+        Route::delete('/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteFine'])
+            ->name('process.fines.delete');
+        Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
+            ->name('process.client-report.save');
+
         Route::patch('/{id}/funding-details', [\App\Http\Controllers\ProcessManagementController::class, 'updateFundingDetails'])
             ->name('process.update-funding-details');
 

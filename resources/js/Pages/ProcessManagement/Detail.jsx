@@ -3,7 +3,7 @@ import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye, FaGlobe, FaChevronDown } from "react-icons/fa";
+import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye, FaGlobe, FaChevronDown, FaEnvelope } from "react-icons/fa";
 import { Trash2 } from "lucide-react";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
@@ -2816,7 +2816,182 @@ function SendToBanksCard({ proposalId, bankContacts = [] }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], devDebug = {} }) {
+// Gestão dos Bancos Mutuantes (Fase 3): a matrix of the banks' commercial-manager
+// details (columns match the Mapa de Simulações), the submitted FINES and the
+// client report. Placed right after the Simulation Map. Replaces SendToBanksCard.
+const FINE_BANK_SHORT = {
+    "caixa geral de depositos": "CGD",
+    "banco bpi": "BPI",
+    "bpi": "BPI",
+    "santander": "SANTANDER",
+    "banco santander": "SANTANDER",
+    "uci": "UCI",
+    "credito agricola": "CA",
+    "ca credito agricola": "CA",
+    "bankinter": "BANKINTER",
+};
+const bankNorm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
+const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUpperCase();
+const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+
+function GestorPill({ value, placeholder }) {
+    return (
+        <div className={`rounded-lg px-3 py-2 text-center text-sm truncate ${value ? "bg-gray-100 text-gray-800" : "bg-gray-100 text-accent/70"}`} title={value || ""}>
+            {value || placeholder}
+        </div>
+    );
+}
+
+function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, canManage = false }) {
+    const [showReport, setShowReport] = useState(false);
+    const [body, setBody] = useState(clientReport?.body || "");
+    const [busy, setBusy] = useState(false);
+    const [uploading, setUploading] = useState(false);
+    const fileRef = useRef(null);
+
+    const ordered = [...banks].sort((a, b) => {
+        const ia = BANK_COL_ORDER.indexOf(bankShort(a.bank_name));
+        const ib = BANK_COL_ORDER.indexOf(bankShort(b.bank_name));
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+
+    const addFine = (file) => {
+        if (!file) return;
+        setUploading(true);
+        router.post(route('process.fines.upload', { id: proposalId }), { file }, {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'FINE submetida.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'PDF, máx. 20MB.', type: 'error' }),
+            onFinish: () => { setUploading(false); if (fileRef.current) fileRef.current.value = ''; },
+        });
+    };
+
+    const removeFine = (id) => {
+        router.delete(route('process.fines.delete', { fineId: id }), {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'FINE removida.', type: 'success' }),
+        });
+    };
+
+    const saveReport = (action) => {
+        setBusy(true);
+        router.post(route('process.client-report.save', { id: proposalId }), { body, action }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({ message: action === 'send' ? 'Relatório enviado ao cliente.' : 'Rascunho guardado.', type: 'success' });
+                if (action === 'send') setShowReport(false);
+            },
+            onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {/* Dados do Gestor Responsável — matriz por banco (colunas = Mapa de Simulações) */}
+            <div className="overflow-x-auto">
+                <table className="w-full border-collapse">
+                    <thead>
+                        <tr>
+                            <th className="text-left align-bottom font-bold text-gray-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
+                            {ordered.map((b) => (
+                                <th key={b.id} className="text-center font-bold text-gray-900 pb-3 px-2 min-w-[110px]">{bankShort(b.bank_name)}</th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Nome</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorPill value={b.gestor_nome} placeholder="Nome Apelido" /></td>))}
+                        </tr>
+                        <tr>
+                            <td className="text-sm text-gray-700 py-2 pr-4">Email</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorPill value={b.email} placeholder="Email" /></td>))}
+                        </tr>
+                        <tr>
+                            <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Contacto Telefónico</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorPill value={b.gestor_contacto} placeholder="Contacto" /></td>))}
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            {/* FINES submetidas */}
+            <div className="mt-8 border-t border-gray-100 pt-6">
+                <div className="flex items-center gap-3 mb-4">
+                    <h3 className="font-black text-lg text-gray-900">FINES submetidas</h3>
+                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-accent text-white text-xs font-bold">{fines.length}</span>
+                </div>
+                <div className="flex flex-wrap gap-4">
+                    {fines.map((f) => (
+                        <div key={f.id} className="relative w-28 group">
+                            <a href={f.url} target="_blank" rel="noreferrer" className="block bg-white border border-gray-200 rounded-xl p-3 hover:shadow-md transition-shadow">
+                                <div className="flex items-center justify-center h-14 mb-2">
+                                    <FaFile className="text-accent w-9 h-9" />
+                                </div>
+                                <div className="text-center text-xs font-semibold text-gray-800 truncate" title={f.original_name}>{(f.original_name || 'FINE').replace(/\.pdf$/i, '')}</div>
+                                <div className="text-center text-[10px] text-gray-400">Pdf</div>
+                            </a>
+                            {canManage && (
+                                <button type="button" onClick={() => removeFine(f.id)} title="Remover" className="absolute -top-2 -right-2 bg-white border border-gray-200 rounded-full w-5 h-5 flex items-center justify-center text-red-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity">
+                                    <FaTimes size={10} />
+                                </button>
+                            )}
+                        </div>
+                    ))}
+                    {canManage && (
+                        <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="w-28 border-2 border-dashed border-accent/60 rounded-xl p-3 hover:bg-accent/5 transition-colors disabled:opacity-50">
+                            <div className="flex items-center justify-center h-14 mb-2 text-accent">
+                                {uploading ? <FaSpinner className="animate-spin w-8 h-8" /> : <FaPlus className="w-8 h-8" />}
+                            </div>
+                            <div className="text-center text-xs font-semibold text-accent leading-tight">Adiciona<br />mais FINES</div>
+                            <div className="text-center text-[10px] text-accent/60">Pdf</div>
+                        </button>
+                    )}
+                    <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => addFine(e.target.files?.[0])} />
+                </div>
+            </div>
+
+            {/* Relatório para o cliente */}
+            {canManage && (
+                <div className="mt-8">
+                    <button type="button" onClick={() => setShowReport(true)} className="w-full bg-accent text-white py-3 rounded-lg font-bold hover:bg-accent/90 transition-colors inline-flex items-center justify-center gap-2">
+                        <FaEnvelope /> Escrever relatório para enviar ao cliente
+                    </button>
+                    {clientReport?.status === 'sent' && (
+                        <p className="text-xs text-green-600 mt-2 font-semibold text-center">✓ Relatório já enviado ao cliente.</p>
+                    )}
+                </div>
+            )}
+
+            {/* Editor do relatório (modal) */}
+            {showReport && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setShowReport(false)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-2xl shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-4">Relatório para o cliente</h3>
+                        <textarea
+                            value={body}
+                            onChange={(e) => setBody(e.target.value)}
+                            rows={8}
+                            placeholder="Insere aqui as tuas observações…"
+                            className="w-full rounded-lg border border-gray-300 text-sm p-3 focus:outline-none focus:ring-2 focus:ring-accent mb-4"
+                        />
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <button type="button" onClick={() => setShowReport(false)} disabled={busy} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">Cancelar</button>
+                            <button type="button" onClick={() => saveReport('draft')} disabled={busy} className="px-5 py-2 rounded-lg border border-accent text-accent font-bold hover:bg-accent/10 disabled:opacity-50">Guardar Rascunho</button>
+                            <button type="button" onClick={() => saveReport('send')} disabled={busy} className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90 inline-flex items-center gap-2 disabled:opacity-50">
+                                {busy ? (<><FaSpinner className="animate-spin" /> A processar…</>) : 'Enviar'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, bankContacts = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], devDebug = {} }) {
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
@@ -4133,16 +4308,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </section>
                         )}
 
-                        {/* Send documents to banks — after the documents sections */}
-                        {effectivePermissions.canSendToBanks && (
-                            <section className="mb-6 sm:mb-8">
-                                <SendToBanksCard
-                                    proposalId={proposal?.id}
-                                    bankContacts={bankContacts}
-                                />
-                            </section>
-                        )}
-
                         {/* Process Notes Section */}
                         <section className="mb-6 sm:mb-8">
                             <ProcessNotesCard
@@ -4164,6 +4329,20 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 financingType={fundingProposal.financing_type || ""}
                             />
                         </section>
+
+                        {/* Bancos Mutuantes — gestor responsável, FINES e relatório ao cliente
+                            (abaixo do Mapa de Simulações; substitui o antigo "Enviar aos bancos") */}
+                        {effectivePermissions.canSendToBanks && (
+                            <section className="mb-6 sm:mb-8">
+                                <BanksProcessCard
+                                    proposalId={proposal?.id}
+                                    banks={bankContacts}
+                                    fines={bankFines}
+                                    clientReport={clientReport}
+                                    canManage={effectivePermissions.canSendToBanks}
+                                />
+                            </section>
+                        )}
 
                         {/* Sent Emails Registry */}
                         {!proposal?.is_mock && (

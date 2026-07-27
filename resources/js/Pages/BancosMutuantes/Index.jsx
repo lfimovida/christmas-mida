@@ -218,7 +218,7 @@ function BankDetail({ bank, onBack }) {
                 <select
                     value={data.canal_preferencial}
                     onChange={(e) => setData("canal_preferencial", e.target.value)}
-                    className={`${PILL} appearance-none pr-12 cursor-pointer`}
+                    className={`${PILL} appearance-none bg-none pr-12 cursor-pointer`}
                 >
                     <option value="">Whatsapp; Email;</option>
                     <option value="Whatsapp">Whatsapp</option>
