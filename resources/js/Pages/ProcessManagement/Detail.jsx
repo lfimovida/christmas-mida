@@ -3831,9 +3831,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         </span>
                                     )}
                                 </div>
-                                {/* Contact Cards on Desktop - aligned to end */}
+                                {/* Contact Cards on Desktop - aligned to end.
+                                    min-w-0 rather than flex-shrink-0: the latter pinned this
+                                    row at its 3-card max-content width, so between the lg
+                                    breakpoint and roughly 1300px the last card overflowed
+                                    off-screen and was unreachable. Letting the row shrink is
+                                    what allows its own flex-wrap to move cards to a 2nd line. */}
                                 {isPublicSubmission ? (
-                                    <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
+                                    <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
                                         <ResponsibleCard responsible={proposal?.responsible} />
                                         <WebsiteSubmissionCard />
                                         <GcManagerCard
@@ -3847,7 +3852,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         />
                                     </div>
                                 ) : (
-                                    <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
+                                    <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
                                         {hasResponsible && (
                                             <ResponsibleCard
                                                 responsible={proposal?.responsible}
