@@ -376,15 +376,15 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
                         </>
                     ) : (
                         <>
-                            <span className="font-medium">Submetido por </span>
-                            <span>{consultant.submittedBy}</span>
+                            <span className="font-medium">{consultant.submittedBy ? 'Submetido por ' : 'Submetido '}</span>
+                            <span>{consultant.submittedBy || 'pelo próprio cliente, através do website'}</span>
                         </>
                     )}
                 </div>
                 {consultant.responsibleBy && consultant.submittedBy !== consultant.responsibleBy && (
                     <div className="text-sm text-black">
-                        <span className="font-medium">Submetido por </span>
-                        <span>{consultant.submittedBy}</span>
+                        <span className="font-medium">{consultant.submittedBy ? 'Submetido por ' : 'Submetido '}</span>
+                        <span>{consultant.submittedBy || 'pelo próprio cliente, através do website'}</span>
                     </div>
                 )}
             </div>
@@ -400,7 +400,7 @@ function ConsultantCard({ consultant, priority, onDragStart, onDragEnd, onMove, 
     );
 }
 
-export default function Priority({ auth, priority = "alta", proposals = [], stages = [], issuers = [], showIssuers = true, canUseDragAndDrop = false }) {
+export default function Priority({ auth, priority = "alta", proposals = [], stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, canUseDragAndDrop = false }) {
     // Use real proposals from backend
     const initialConsultants = proposals.map(proposal => ({
         id: proposal.id,
@@ -597,6 +597,9 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
                         showIssuers={showIssuers}
+                        creditManagers={creditManagers}
+                        showCreditManagers={showCreditManagers}
+                        unassignedCount={unassignedCount}
                     />
 
                     {/* Main Content */}
@@ -691,10 +694,12 @@ export default function Priority({ auth, priority = "alta", proposals = [], stag
                                     <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-below max-w-md w-full text-center">
                                         <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-gray-300 mx-auto mb-4 sm:mb-6" />
                                         <h3 className="text-primary font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
-                                            Nenhum cliente encontrado
+                                            {searchQuery ? 'Sem resultados' : 'Nenhum cliente encontrado'}
                                         </h3>
                                         <p className="text-gray-600 text-sm sm:text-base">
-                                            Não há clientes com prioridade {priorityLabel.toLowerCase()} no momento.
+                                            {searchQuery
+                                                ? `Nenhum processo desta lista corresponde a «${searchQuery}».`
+                                                : <>Não há clientes com prioridade {priorityLabel.toLowerCase()} no momento.</>}
                                         </p>
                                     </div>
                                 </div>

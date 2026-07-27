@@ -66,6 +66,69 @@ class ProcessAssignmentService
         'SouthCoordinator',
     ];
 
+    /**
+     * The Super Gestor(a) de Crédito (LF-148). Every credit process belongs to
+     * her unless it is delegated to a Gestor(a) de Crédito, so both creation
+     * flows resolve her here instead of hardcoding a user.
+     *
+     * Resolved by role, and only when the role is held by exactly one user —
+     * with two holders we cannot tell which one owns the process, so callers
+     * get null and leave the assignment empty rather than guess wrong.
+     */
+    public static function superCreditManager(): ?User
+    {
+        try {
+            $managers = User::role('CreditManager')->orderBy('id')->get();
+        } catch (\Spatie\Permission\Exceptions\RoleDoesNotExist $e) {
+            return null;
+        }
+
+        return $managers->count() === 1 ? $managers->first() : null;
+    }
+
+    /**
+     * Users that may hold a process as its Gestor(a) de Crédito: the Super
+     * Gestor(a) herself, plus every Gestor(a) de Crédito.
+     */
+    public static function isValidCreditManagerTarget(User $user): bool
+    {
+        return $user->hasRole('CreditTeamManager') || $user->hasRole('CreditManager');
+    }
+
+    /**
+     * Gestor(a) de Crédito a credit process starts with (LF-148).
+     *
+     * Only someone who *is* a credit manager keeps her own process; everyone
+     * else creates it unassigned, and assigning becomes a deliberate act by the
+     * CEO, the Super Gestor(a) or the DDJ of the structure. NULL therefore means
+     * "waiting for a decision" and is what feeds the "Por atribuir" queue.
+     *
+     * Takes the resolved creator (the agent picked in "Associar Agente" when
+     * there is one, otherwise whoever is logged in) so that creator, responsible
+     * and credit manager stay consistent on the same process.
+     */
+    public static function creditManagerOnCreate(?User $creator): ?int
+    {
+        if (!$creator) {
+            return null;
+        }
+
+        return self::isValidCreditManagerTarget($creator) ? $creator->id : null;
+    }
+
+    /**
+     * Roles that can be picked as the process "Responsável". In credit the
+     * Gestor(a) de Crédito is a legitimate choice — she is the person actually
+     * following the case — so she joins the list there. Insurance keeps its
+     * original set untouched.
+     */
+    private static function eligibleAssigneeRolesFor(?int $businessSectorId): array
+    {
+        return $businessSectorId === self::SECTOR_CREDIT
+            ? array_merge(self::ELIGIBLE_ASSIGNEE_ROLES, ['CreditTeamManager'])
+            : self::ELIGIBLE_ASSIGNEE_ROLES;
+    }
+
     private static function reassignRolesFor(?int $businessSectorId): array
     {
         return $businessSectorId === self::SECTOR_CREDIT
@@ -102,7 +165,7 @@ class ProcessAssignmentService
         }
 
         if (in_array($userRole, self::topRolesFor($businessSectorId))) {
-            $validUserIds = User::role(self::ELIGIBLE_ASSIGNEE_ROLES)
+            $validUserIds = User::role(self::eligibleAssigneeRolesFor($businessSectorId))
                 ->where('id', '!=', $user->id)
                 ->pluck('id')
                 ->toArray();
@@ -130,7 +193,7 @@ class ProcessAssignmentService
 
         $users = [];
         if (in_array($userRole, self::topRolesFor($businessSectorId))) {
-            $users = User::role(self::ELIGIBLE_ASSIGNEE_ROLES)
+            $users = User::role(self::eligibleAssigneeRolesFor($businessSectorId))
                 ->orderBy('name')
                 ->get(['id', 'name', 'email'])
                 ->toArray();

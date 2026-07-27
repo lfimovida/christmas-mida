@@ -83,7 +83,7 @@ function Stage({ count, label }) {
 }
 
 // Issuer Card Component
-function IssuerCard({ id, name }) {
+function IssuerCard({ id, name, isMe = false }) {
     const handleClick = () => {
         router.visit(route('process.issuer', { issuerId: id }));
     };
@@ -96,7 +96,60 @@ function IssuerCard({ id, name }) {
             >
                 <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-accent" />
             </div>
-            <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">{name}</span>
+            <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
+                {name}{isMe && <span className="text-gray-500"> (eu)</span>}
+            </span>
+        </div>
+    );
+}
+
+// Gestor(a) de Crédito Card Component (LF-148) — same shape and colours as
+// IssuerCard, so the grouping sections read as one family.
+function CreditManagerCard({ id, name, count, isSuper = false, isMe = false }) {
+    const handleClick = () => {
+        router.visit(route('process.credit-manager', { gcId: id }));
+    };
+
+    return (
+        <div className="flex flex-col items-center w-full">
+            <div
+                onClick={handleClick}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            >
+                <PersonIcon className={`w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 ${isSuper ? 'text-gray-400' : 'text-accent'}`} />
+                {count > 0 && (
+                    <span className={`mt-2 font-bold text-lg sm:text-xl ${isSuper ? 'text-gray-600' : 'text-accent'}`}>{count}</span>
+                )}
+            </div>
+            <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">
+                {name}{isMe && <span className="text-gray-500"> (eu)</span>}
+            </span>
+            {isSuper && (
+                <span className="mt-1 text-gray-500 text-[11px] sm:text-xs text-center max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">Super Gestor(a) de Crédito</span>
+            )}
+        </div>
+    );
+}
+
+// Processes awaiting a Gestor(a) de Crédito — the triage queue. Neutral grey,
+// so it reads as "pending" rather than as a person.
+function UnassignedCard({ count }) {
+    const handleClick = () => {
+        router.visit(route('process.credit-manager.unassigned'));
+    };
+
+    return (
+        <div className="flex flex-col items-center w-full">
+            <div
+                onClick={handleClick}
+                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
+            >
+                <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-gray-400" />
+                {count > 0 && (
+                    <span className="mt-2 text-gray-600 font-bold text-lg sm:text-xl">{count}</span>
+                )}
+            </div>
+            <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">Processos por atribuir</span>
         </div>
     );
 }
@@ -152,12 +205,13 @@ function CompletedCard({ Icon, label }) {
     );
 }
 
-export default function ProcessManagement({ auth, stages = [], priorities = {}, issuers = [], completed = {}, userRole = null, canCreateProcesso = false }) {
+export default function ProcessManagement({ auth, stages = [], priorities = {}, issuers = [], creditManagers = [], showCreditManagers = false, unassignedCount = 0, completed = {}, userRole = null, canCreateProcesso = false }) {
     const isMockMode = auth?.user?.roles?.includes('Trainee') || false;
     // Use real data from backend, with empty defaults as fallback
     const stagesData = stages.length > 0 ? stages : [];
     const issuersData = issuers;
     const showIssuers = userRole !== 'Consultant';
+    const creditManagersData = creditManagers;
 
     return (
         <AuthenticatedLayout
@@ -280,12 +334,68 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                                 {issuersData.length > 0 ? (
                                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
                                         {issuersData.map((issuer) => (
-                                            <IssuerCard key={issuer.id} id={issuer.id} name={issuer.name} />
+                                            <IssuerCard key={issuer.id} id={issuer.id} name={issuer.name} isMe={issuer.isMe} />
                                         ))}
                                     </div>
                                 ) : (
                                     <div className="text-center text-gray-500 text-sm mt-4">
                                         Nenhum emissor com pendências
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </section>
+                )}
+
+                {/* Processes awaiting a Gestor(a) de Crédito. Kept apart from the
+                    section below: it is a triage queue, not a person. */}
+                {showCreditManagers && (
+                    <section className="mt-10 sm:mt-12 md:mt-16">
+                        <div className="flex flex-col items-center">
+                            <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                                POR ATRIBUIR
+                            </span>
+                            <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
+                                *Processos ainda sem Gestor(a) de Crédito — precisam de uma para avançar
+                            </span>
+
+                            <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
+                                {unassignedCount > 0 ? (
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
+                                        <UnassignedCard count={unassignedCount} />
+                                    </div>
+                                ) : (
+                                    <div className="text-center text-gray-500 text-sm mt-4">
+                                        Todos atribuídos — nenhum processo está à espera de gestora
+                                    </div>
+                                )}
+                            </div>
+                        </div>
+                    </section>
+                )}
+
+                {/* Gestor(a) de Crédito Section (LF-148) — CEO and Super Gestor(a) only */}
+                {showCreditManagers && (
+                    <section className="mt-10 sm:mt-12 md:mt-16">
+                        <div className="flex flex-col items-center">
+                            <span className="text-accent text-base lg:text-2xl font-bold uppercase">
+                                POR GESTOR(A) DE CRÉDITO
+                            </span>
+                            <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
+                                *Apenas com pendências
+                            </span>
+
+                            {/* Credit Manager Cards Grid */}
+                            <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
+                                {creditManagersData.length > 0 ? (
+                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
+                                        {creditManagersData.map((gc) => (
+                                            <CreditManagerCard key={gc.id} id={gc.id} name={gc.name} count={gc.count} isSuper={gc.isSuper} isMe={gc.isMe} />
+                                        ))}
+                                    </div>
+                                ) : (
+                                    <div className="text-center text-gray-500 text-sm mt-4">
+                                        Nenhum processo delegado a uma Gestor(a) de Crédito
                                     </div>
                                 )}
                             </div>

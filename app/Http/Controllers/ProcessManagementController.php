@@ -745,8 +745,8 @@ class ProcessManagementController extends Controller
     /** Name of the GC assigned to this proposal, or null when unassigned. */
     private function gcTeamNameFor($proposal): ?string
     {
-        // A badge "GC: {nome}" só é mostrada à Super Gestora de Crédito
-        // (CreditManager) — mais nenhum papel a vê (nem o CEO).
+        // The "GC: {nome}" badge is shown to the Super Gestor(a) de Crédito
+        // (CreditManager) only — no other role sees it, not even the CEO.
         if (Auth::user()?->getRoleNames()->first() !== 'CreditManager') {
             return null;
         }
@@ -756,6 +756,54 @@ class ProcessManagementController extends Controller
         }
 
         return $this->gcTeamMap()[$proposal->credit_manager_id] ?? null;
+    }
+
+    /**
+     * Whether the current user gets the "Por Gestor(a) de Crédito" grouping
+     * (side menu section, landing-page block and the per-GC listing page).
+     * Management view: CEO and the Super Gestor(a) de Crédito only. The GC
+     * herself already sees exactly her own processes, and the DDJ is out of
+     * scope until LF decides his role.
+     */
+    private function canViewCreditManagerGrouping(): bool
+    {
+        return in_array(
+            Auth::user()?->getRoleNames()->first(),
+            ['CEO', 'CreditManager'],
+            true
+        );
+    }
+
+    /**
+     * The Super Gestor(a) de Crédito, resolved by role so it keeps working if
+     * the person changes. Returns null when the role is unseeded or held by
+     * more than one user — we'd rather show the generic "por defeito" label
+     * than name the wrong person.
+     */
+    private ?User $superCreditManagerCache = null;
+    private bool $superCreditManagerResolved = false;
+
+    private function superCreditManager(): ?User
+    {
+        if (!$this->superCreditManagerResolved) {
+            $this->superCreditManagerResolved = true;
+            $this->superCreditManagerCache = ProcessAssignmentService::superCreditManager();
+        }
+
+        return $this->superCreditManagerCache;
+    }
+
+    /**
+     * Pending credit processes with no Gestor(a) de Crédito yet — the triage
+     * queue. Since LF-148 only a credit manager keeps the process she creates,
+     * so this covers both public-website submissions and everything created
+     * in-app by anyone else. The cards themselves show the origin.
+     */
+    private function unassignedQuery()
+    {
+        return $this->getFilteredProposalsQuery()
+            ->whereNotIn('stage', self::COMPLETED_STAGES)
+            ->whereNull('credit_manager_id');
     }
 
     /**
@@ -863,7 +911,7 @@ class ProcessManagementController extends Controller
                 ->with('creator')
                 ->get()
                 ->groupBy('creator_id')
-                ->map(function ($proposals, $creatorId) {
+                ->map(function ($proposals, $creatorId) use ($user) {
                     $creator = $proposals->first()->creator;
                     if (!$creator) {
                         return null;
@@ -872,6 +920,9 @@ class ProcessManagementController extends Controller
                         'id' => $creator->id,
                         'name' => $creator->name,
                         'count' => $proposals->count(),
+                        // Marks the viewer's own entry: seeing your own name in a list
+                        // of other people otherwise reads as an oddity.
+                        'isMe' => (int) $creator->id === (int) $user->id,
                     ];
                 })
                 ->filter() // Remove null entries (proposals without creators)
@@ -879,6 +930,44 @@ class ProcessManagementController extends Controller
                 ->sortByDesc('count')
                 ->take(10) // Top 10 issuers
                 ->values();
+        }
+
+        // Gestoras de Crédito with assigned pending processes (LF-148). Mirrors the
+        // issuers block, but grouped by the assignment column. Management view: only
+        // the CEO and the Super Gestor(a) get it — the GC herself already sees exactly
+        // her own list, and the DDJ is out of scope for now.
+        $creditManagers = [];
+        $unassignedCount = 0;
+        $superId = $this->superCreditManager()?->id;
+        if ($this->canViewCreditManagerGrouping()) {
+            $creditManagers = (clone $baseQuery)
+                ->whereNotIn('stage', self::COMPLETED_STAGES)
+                ->whereNotNull('credit_manager_id')
+                ->with('creditManager')
+                ->get()
+                ->groupBy('credit_manager_id')
+                ->map(function ($proposals) use ($superId, $user) {
+                    $gc = $proposals->first()->creditManager;
+                    if (!$gc) {
+                        return null;
+                    }
+                    return [
+                        'id' => $gc->id,
+                        'name' => $gc->name,
+                        'count' => $proposals->count(),
+                        // The Super Gestor(a) owns everything that was never delegated —
+                        // rendered apart (grey, last) so her "almost all of them" card
+                        // never reads as just another delegation.
+                        'isSuper' => (int) $gc->id === (int) $superId,
+                        'isMe' => (int) $gc->id === (int) $user->id,
+                    ];
+                })
+                ->filter()
+                ->sortByDesc('count')
+                ->sortBy(fn ($gc) => $gc['isSuper'] ? 1 : 0)
+                ->values();
+
+            $unassignedCount = $this->unassignedQuery()->count();
         }
 
         // Completed status counts
@@ -947,6 +1036,9 @@ class ProcessManagementController extends Controller
             'stages' => $stages,
             'priorities' => $priorities,
             'issuers' => $issuers,
+            'creditManagers' => $creditManagers,
+            'showCreditManagers' => $this->canViewCreditManagerGrouping(),
+            'unassignedCount' => $unassignedCount,
             'completed' => $completed,
             'userRole' => $user_role,
             'canCreateProcesso' => in_array($user_role, ['CreditManager', 'CEO', 'OperationsDirector', 'Coordinator', 'NationalCoordinator', 'JuniorDistrictDirector', 'TeamDirector', 'CreditTeamManager']),
@@ -977,7 +1069,9 @@ class ProcessManagementController extends Controller
             'processId' => $proposal->number ?? (string)$proposal->id,
             'clientName' => $firstHolder ? $firstHolder->name : 'N/A',
             'gcNumber' => $proposal->number ?? 'N/A',
-            'submittedBy' => $proposal->creator ? $proposal->creator->name : 'N/A',
+            // null (not 'N/A') when there is no creator: the process came in through
+            // the public website, and the cards say so explicitly.
+            'submittedBy' => $proposal->creator?->name,
             'submittedById' => $proposal->creator_id,
             'responsibleBy' => $proposal->assignee ? $proposal->assignee->name : null,
             'stage' => $proposal->stage ?? 'Novo',
@@ -987,6 +1081,8 @@ class ProcessManagementController extends Controller
             'createdAt' => $proposal->created_at?->toDateTimeString(),
             // "GC: {nome}" badge on the list/kanban cards (see gcTeamMap()).
             'gcTeam' => $this->gcTeamNameFor($proposal),
+            // Assigned GC id — drives the "back to this GC's list" link from detail.
+            'gcId' => $proposal->credit_manager_id,
         ];
     }
 
@@ -1063,7 +1159,7 @@ class ProcessManagementController extends Controller
                 ->with('creator')
                 ->get()
                 ->groupBy('creator_id')
-                ->map(function ($proposals, $creatorId) {
+                ->map(function ($proposals, $creatorId) use ($user) {
                     $creator = $proposals->first()->creator;
                     if (!$creator) {
                         return null;
@@ -1071,6 +1167,7 @@ class ProcessManagementController extends Controller
                     return [
                         'id' => $creator->id,
                         'name' => $creator->name,
+                        'isMe' => (int) $creator->id === (int) $user->id,
                     ];
                 })
                 ->filter() // Remove null entries (proposals without creators)
@@ -1080,10 +1177,46 @@ class ProcessManagementController extends Controller
                 ->toArray();
         }
 
+        // Gestoras de Crédito with assigned pending processes (LF-148) — same
+        // shape as $issuers, driven by the assignment column instead.
+        $creditManagers = [];
+        $unassignedCount = 0;
+        $superId = $this->superCreditManager()?->id;
+        if ($this->canViewCreditManagerGrouping()) {
+            $creditManagers = (clone $baseQuery)
+                ->whereNotIn('stage', self::COMPLETED_STAGES)
+                ->whereNotNull('credit_manager_id')
+                ->with('creditManager')
+                ->get()
+                ->groupBy('credit_manager_id')
+                ->map(function ($proposals) use ($superId, $user) {
+                    $gc = $proposals->first()->creditManager;
+                    if (!$gc) {
+                        return null;
+                    }
+                    return [
+                        'id' => $gc->id,
+                        'name' => $gc->name,
+                        'isSuper' => (int) $gc->id === (int) $superId,
+                        'isMe' => (int) $gc->id === (int) $user->id,
+                    ];
+                })
+                ->filter()
+                ->sortBy('name')
+                ->sortBy(fn ($gc) => $gc['isSuper'] ? 1 : 0)
+                ->values()
+                ->toArray();
+
+            $unassignedCount = $this->unassignedQuery()->count();
+        }
+
         return [
             'stages' => $stages,
             'issuers' => $issuers,
             'showIssuers' => $user_role !== 'Consultant',
+            'creditManagers' => $creditManagers,
+            'showCreditManagers' => $this->canViewCreditManagerGrouping(),
+            'unassignedCount' => $unassignedCount,
         ];
     }
 
@@ -1182,6 +1315,9 @@ class ProcessManagementController extends Controller
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'creditManagers' => $sideMenuData['creditManagers'] ?? [],
+            'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
+            'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'canUseDragAndDrop' => $this->canUseDragAndDrop(),
         ]);
     }
@@ -1239,6 +1375,9 @@ class ProcessManagementController extends Controller
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'creditManagers' => $sideMenuData['creditManagers'] ?? [],
+            'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
+            'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'canUseDragAndDrop' => $this->canUseDragAndDrop(),
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
         ]);
@@ -1298,6 +1437,88 @@ class ProcessManagementController extends Controller
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'creditManagers' => $sideMenuData['creditManagers'] ?? [],
+            'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
+            'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
+            'canUseDragAndDrop' => $this->canUseDragAndDrop(),
+        ]);
+    }
+
+    /**
+     * Show every pending process assigned to one Gestor(a) de Crédito (LF-148).
+     * Mirrors showByIssuer(), but grouped by the assignment column instead of
+     * the creator — same criterion as the "GC: {nome}" badge and the 0.25%
+     * assignment fee, so the list matches what actually pays her.
+     */
+    public function showByCreditManager($gcId, Request $request): Response
+    {
+        $this->checkAccess();
+
+        // Management view — CEO and Super Gestor(a) de Crédito only.
+        if (!$this->canViewCreditManagerGrouping()) {
+            abort(404);
+        }
+
+        // Look up by ID rather than name (see showByIssuer for the rationale).
+        $gcUser = \App\Models\User::find($gcId);
+
+        if (!$gcUser || !ProcessAssignmentService::isValidCreditManagerTarget($gcUser)) {
+            abort(404, 'Gestor(a) de Crédito not found');
+        }
+
+        $baseQuery = $this->getFilteredProposalsQuery()
+            ->where('credit_manager_id', $gcUser->id)
+            ->whereNotIn('stage', self::COMPLETED_STAGES);
+        $proposals = $this->getProposalsWithSearch($baseQuery, $request);
+
+        $sideMenuData = $this->getSideMenuData();
+
+        return Inertia::render('ProcessManagement/CreditManager', [
+            'creditManager' => [
+                'id' => $gcUser->id,
+                'name' => $gcUser->name,
+            ],
+            'proposals' => $proposals,
+            'stages' => $sideMenuData['stages'],
+            'issuers' => $sideMenuData['issuers'],
+            'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'creditManagers' => $sideMenuData['creditManagers'] ?? [],
+            'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
+            'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
+            'canUseDragAndDrop' => $this->canUseDragAndDrop(),
+        ]);
+    }
+
+    /**
+     * Triage queue: pending processes with no Gestor(a) de Crédito. The Super
+     * Gestor(a) opens each one and decides whether she keeps it or delegates it.
+     * Reuses the per-GC listing page — only the heading and the back-link
+     * sentinel differ.
+     */
+    public function showUnassigned(Request $request): Response
+    {
+        $this->checkAccess();
+
+        if (!$this->canViewCreditManagerGrouping()) {
+            abort(404);
+        }
+
+        $proposals = $this->getProposalsWithSearch($this->unassignedQuery(), $request);
+        $sideMenuData = $this->getSideMenuData();
+
+        return Inertia::render('ProcessManagement/CreditManager', [
+            'creditManager' => [
+                'id' => null,
+                'name' => 'Por atribuir',
+            ],
+            'unassignedMode' => true,
+            'proposals' => $proposals,
+            'stages' => $sideMenuData['stages'],
+            'issuers' => $sideMenuData['issuers'],
+            'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'creditManagers' => $sideMenuData['creditManagers'] ?? [],
+            'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
+            'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'canUseDragAndDrop' => $this->canUseDragAndDrop(),
         ]);
     }
@@ -1339,6 +1560,9 @@ class ProcessManagementController extends Controller
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'creditManagers' => $sideMenuData['creditManagers'] ?? [],
+            'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
+            'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'canUseDragAndDrop' => $canDrag,
         ]);
     }
@@ -1776,8 +2000,17 @@ class ProcessManagementController extends Controller
             'gcManager' => $gcManagerData,
             'credit_manager_id' => $proposal->credit_manager_id,
             // Audit trail of GC (re)assignments, newest first — written by
-            // updateCreditManager() as ProposalStatusHistory entries.
+            // updateCreditManager() as ProposalStatusHistory entries. Management
+            // information: only the CEO and the Super Gestor(a) de Crédito see who
+            // moved a process between GCs. Everyone else (including the assigned
+            // GC herself and the DDJ) gets an empty trail, which hides the whole
+            // block in the card.
             'gcAssignmentHistory' => (function () use ($proposal) {
+                $role = Auth::user()?->getRoleNames()->first();
+                if (!in_array($role, ['CEO', 'CreditManager'], true)) {
+                    return [];
+                }
+
                 return ProposalStatusHistory::where('proposal_id', $proposal->id)
                     ->where('description', 'like', 'Gestor(a) de Crédito alterada de %')
                     ->with('user')
@@ -2148,6 +2381,15 @@ class ProcessManagementController extends Controller
                 ->sortBy('name')
                 ->values()
                 ->all();
+
+            // The Super Gestor(a) heads the list: keeping a process (or taking it
+            // back from a GC) is an assignment like any other, not an "unassign".
+            if ($super = $this->superCreditManager()) {
+                array_unshift($gcOptions, [
+                    'id'   => $super->id,
+                    'name' => $super->name . ' (Super Gestor(a) de Crédito)',
+                ]);
+            }
         }
 
         // Required-document slot counts (submitted only — staging) — drives the
@@ -2162,6 +2404,9 @@ class ProcessManagementController extends Controller
             'stages' => $sideMenuData['stages'],
             'issuers' => $sideMenuData['issuers'],
             'showIssuers' => $sideMenuData['showIssuers'] ?? true,
+            'creditManagers' => $sideMenuData['creditManagers'] ?? [],
+            'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
+            'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'permissions' => $permissions,
             'bankContacts' => \App\Models\BankContact::orderBy('bank_name')->get(['bank_name', 'email']),
             'ccDocuments' => $ccDocuments,
@@ -3643,6 +3888,17 @@ class ProcessManagementController extends Controller
                         ->get(['id', 'name', 'email'])
                         ->toArray();
                 }
+            } elseif ($userRole === 'CreditTeamManager') {
+                // The Gestor(a) de Crédito can only create on behalf of agents who
+                // report directly to her. With none, the frontend hides the whole
+                // "Associar Agente" block instead of showing an empty picker.
+                $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
+                if (!empty($subordinateIds)) {
+                    $users = User::whereIn('id', $subordinateIds)
+                        ->orderBy('name')
+                        ->get(['id', 'name', 'email'])
+                        ->toArray();
+                }
             }
         }
 
@@ -3755,6 +4011,10 @@ class ProcessManagementController extends Controller
                         // TeamDirector can assign to their direct subordinates (Consultant only)
                         $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
                         $isValidCreator = in_array($selectedUser->id, $subordinateIds);
+                    } elseif ($userRole === 'CreditTeamManager') {
+                        // Mirrors create(): agents reporting directly to the GC.
+                        $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
+                        $isValidCreator = in_array($selectedUser->id, $subordinateIds);
                     }
                 }
 
@@ -3767,7 +4027,17 @@ class ProcessManagementController extends Controller
             $proposal = new Proposal();
             $proposal->business_sector_id = 2; // Funding
             $proposal->creator_id = $creatorId;
-            // assigned_id stays NULL until a manager explicitly assigns a responsible person
+            // The responsible follows the process from the start: the agent picked in
+            // "Associar Agente" when there is one, otherwise whoever created it. Still
+            // reassignable afterwards from the detail page (CEO/CreditManager only, see
+            // ProcessAssignmentService::CREDIT_REASSIGN_ROLES).
+            $proposal->assigned_id = $creatorId;
+            // Only someone who is herself a credit manager keeps the process she
+            // creates (LF-148); everyone else creates it unassigned, and assigning
+            // is a deliberate act afterwards. See creditManagerOnCreate().
+            $proposal->credit_manager_id = ProcessAssignmentService::creditManagerOnCreate(
+                User::find($creatorId)
+            );
             $proposal->stage = 'Novo';
             $proposal->priority = $validated['priority'] ?? 'media';
             $proposal->pending_side = 'Cliente';
@@ -4042,24 +4312,26 @@ class ProcessManagementController extends Controller
             abort(403, 'Não tens permissão para atribuir a Gestor(a) de Crédito neste processo.');
         }
 
+        // Assignable targets are the Super Gestor(a) de Crédito and every Gestor(a)
+        // de Crédito — role-driven, so it works for any future holder with zero code
+        // changes. An empty value means "hand it back to the Super Gestor(a)", not
+        // "leave it ownerless": inside the app every process has someone.
         $newGc = null;
         if (!empty($validated['credit_manager_id'])) {
             $newGc = User::find($validated['credit_manager_id']);
-            // Only actual GCs are assignable — the rule is role-driven so it
-            // works for any future Gestor(a) de Crédito with zero code changes.
-            if (!$newGc || !$newGc->hasRole('CreditTeamManager')) {
+            if (!$newGc || !ProcessAssignmentService::isValidCreditManagerTarget($newGc)) {
                 return back()->withErrors([
-                    'credit_manager_id' => 'O utilizador selecionado não é Gestor(a) de Crédito.',
+                    'credit_manager_id' => 'O utilizador selecionado não pode ser Gestor(a) de Crédito deste processo.',
                 ]);
             }
+        } else {
+            $newGc = ProcessAssignmentService::superCreditManager();
         }
 
         $oldGc = $proposal->credit_manager_id ? User::find($proposal->credit_manager_id) : null;
 
         if (($oldGc?->id ?? null) === ($newGc?->id ?? null)) {
-            return back()->with('info', $newGc
-                ? 'O processo já está atribuído a esta Gestor(a) de Crédito.'
-                : 'O processo já não tem Gestor(a) de Crédito atribuída.');
+            return back()->with('info', 'O processo já está atribuído a esta Gestor(a) de Crédito.');
         }
 
         $actor = Auth::user();
@@ -4075,8 +4347,8 @@ class ProcessManagementController extends Controller
                 'proposal_status_id' => $proposal->proposal_status_id,
                 'user_id'            => $actor->id,
                 'description'        => 'Gestor(a) de Crédito alterada de «'
-                    . ($oldGc?->name ?: 'Sem atribuição')
-                    . '» para «' . ($newGc?->name ?: 'Sem atribuição')
+                    . ($oldGc?->name ?: 'Por atribuir')
+                    . '» para «' . ($newGc?->name ?: 'Por atribuir')
                     . '» por ' . $actor->name . '.',
             ]);
         } catch (\Throwable $e) {
@@ -4118,7 +4390,7 @@ class ProcessManagementController extends Controller
 
         return back()->with('success', $newGc
             ? 'Gestor(a) de Crédito atribuída: ' . $newGc->name . '.'
-            : 'Atribuição de Gestor(a) de Crédito removida — processo volta à Super Gestor(a) de Crédito.');
+            : 'Atribuição de Gestor(a) de Crédito removida.');
     }
 
     /**

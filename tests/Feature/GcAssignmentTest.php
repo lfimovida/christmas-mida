@@ -17,13 +17,15 @@ use Tests\TestCase;
  *
  * CEO and CreditManager assign anywhere; a JuniorDistrictDirector only inside
  * his own supervisor-chain structure; everyone else is rejected. Targets must
- * hold the CreditTeamManager role.
+ * be either a Gestor(a) de Crédito or the Super Gestor(a) de Crédito — an empty
+ * value hands the process back to the Super Gestor(a) rather than clearing it.
  */
 class GcAssignmentTest extends TestCase
 {
     use RefreshDatabase;
 
     private User $gc;
+    private User $superGc;
     private Proposal $proposal;
 
     protected function setUp(): void
@@ -44,6 +46,10 @@ class GcAssignmentTest extends TestCase
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
 
         $this->gc = $this->makeUser('CreditTeamManager');
+        // Exactly one CreditManager: ProcessAssignmentService::superCreditManager()
+        // deliberately returns null when the role is vacant or shared, and the
+        // "hand back to the Super Gestor(a)" path depends on it resolving.
+        $this->superGc = $this->makeUser('CreditManager');
     }
 
     private function makeUser(string $role, ?int $supervisorId = null): User
@@ -100,22 +106,35 @@ class GcAssignmentTest extends TestCase
         );
     }
 
-    public function test_credit_manager_can_assign_and_clear(): void
+    public function test_credit_manager_can_assign_and_hand_back(): void
     {
-        $cm = $this->makeUser('CreditManager');
         $consultant = $this->makeUser('Consultant');
         $proposal = $this->makeCreditProposal($consultant);
 
-        $this->actingAs($cm)->post($this->assignUrl($proposal), [
+        $this->actingAs($this->superGc)->post($this->assignUrl($proposal), [
             'credit_manager_id' => $this->gc->id,
         ])->assertSessionHasNoErrors();
         $this->assertSame($this->gc->id, $proposal->fresh()->credit_manager_id);
 
-        // Clearing returns the process to the Super Gestor(a) (NULL).
-        $this->actingAs($cm)->post($this->assignUrl($proposal), [
+        // An empty value hands the process back to the Super Gestor(a) — inside the
+        // app a credit process always has an owner, so this is a reassignment and
+        // never a clear. NULL is reserved for untriaged public-website submissions.
+        $this->actingAs($this->superGc)->post($this->assignUrl($proposal), [
             'credit_manager_id' => null,
         ])->assertSessionHasNoErrors();
-        $this->assertNull($proposal->fresh()->credit_manager_id);
+        $this->assertSame($this->superGc->id, $proposal->fresh()->credit_manager_id);
+    }
+
+    public function test_super_gestora_is_a_valid_target(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $consultant = $this->makeUser('Consultant');
+        $proposal = $this->makeCreditProposal($consultant);
+
+        $this->actingAs($ceo)->post($this->assignUrl($proposal), [
+            'credit_manager_id' => $this->superGc->id,
+        ])->assertSessionHasNoErrors();
+        $this->assertSame($this->superGc->id, $proposal->fresh()->credit_manager_id);
     }
 
     public function test_ddj_can_assign_inside_own_structure(): void
@@ -160,7 +179,7 @@ class GcAssignmentTest extends TestCase
         $this->assertNull($proposal->fresh()->credit_manager_id);
     }
 
-    public function test_target_must_be_a_credit_team_manager(): void
+    public function test_target_must_be_a_gc_or_the_super_gestora(): void
     {
         $ceo = $this->makeUser('CEO');
         $notAGc = $this->makeUser('Consultant');

@@ -362,15 +362,20 @@ function ResponsibleCard({ responsible, isAlsoSubmitter = false, emissionDate })
 // anywhere, DDJ in his structure — permissions.canAssignGc) get a select to
 // (re)assign or clear; everyone else sees the name read-only. The assignment
 // history (who changed what, when) is collapsible under the card.
-function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalId, history = [] }) {
+function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalId, history = [], hasResponsible = true, canReassign = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [historyExpanded, setHistoryExpanded] = useState(false);
     const [selectedId, setSelectedId] = useState(gcManager?.id ? String(gcManager.id) : "");
+    // Offer to make the freshly assigned GC the process responsible too — only
+    // when nobody holds that role yet and the current user may actually set it.
+    const [offerResponsible, setOfferResponsible] = useState(null);
+    const [savingResponsible, setSavingResponsible] = useState(false);
 
     const handleSave = () => {
         if (!proposalId) return;
         setIsSaving(true);
+        const assignedGc = gcOptions.find((gc) => String(gc.id) === String(selectedId)) || null;
         router.post(route('process.update-credit-manager', { id: proposalId }), {
             credit_manager_id: selectedId ? Number(selectedId) : null,
         }, {
@@ -378,6 +383,9 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
             onSuccess: () => {
                 setIsEditing(false);
                 handleToast({ message: 'Gestor(a) de Crédito atualizada', type: 'success' });
+                if (assignedGc && !hasResponsible && canReassign) {
+                    setOfferResponsible(assignedGc);
+                }
             },
             onError: (errors) => {
                 const firstError = Object.values(errors)[0];
@@ -391,8 +399,52 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
         });
     };
 
+    const confirmResponsible = () => {
+        if (!proposalId || !offerResponsible) return;
+        setSavingResponsible(true);
+        router.patch(route('process.update-assignment', { id: proposalId }), {
+            assigned_id: offerResponsible.id,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'Responsável definido', type: 'success' }),
+            onError: () => handleToast({ type: 'error', message: 'Não foi possível definir o responsável' }),
+            onFinish: () => {
+                setSavingResponsible(false);
+                setOfferResponsible(null);
+            },
+        });
+    };
+
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+            {offerResponsible && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl shadow-lg max-w-md w-full p-5 sm:p-6">
+                        <h4 className="text-primary font-extrabold text-base sm:text-lg mb-2">Definir também como responsável?</h4>
+                        <p className="text-gray-700 text-sm sm:text-base">
+                            Este processo ainda não tem responsável atribuído. Queres que <strong>{offerResponsible.name}</strong> fique também como responsável pelo acompanhamento?
+                        </p>
+                        <div className="flex justify-end gap-2 mt-5">
+                            <button
+                                type="button"
+                                onClick={() => setOfferResponsible(null)}
+                                disabled={savingResponsible}
+                                className="px-4 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+                            >
+                                Agora não
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmResponsible}
+                                disabled={savingResponsible}
+                                className="px-4 py-2 rounded-lg text-sm font-bold bg-primary text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                                {savingResponsible ? 'A guardar…' : 'Sim, definir'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
             <div className="flex items-center justify-between gap-2 mb-4">
                 <h3 className="text-primary font-extrabold text-sm sm:text-base">Gestor(a) de Crédito</h3>
                 {canAssign && !isEditing && (
@@ -415,7 +467,10 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                         onChange={(e) => setSelectedId(e.target.value)}
                         className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
                     >
-                        <option value="">Sem atribuição (Super Gestor(a))</option>
+                        {/* No "unassign" option: inside the app a process always has a
+                            Gestor(a) de Crédito — handing it back means picking the
+                            Super Gestor(a), who heads the list. */}
+                        <option value="" disabled>Selecionar…</option>
                         {gcOptions.map((gc) => (
                             <option key={gc.id} value={String(gc.id)}>{gc.name}</option>
                         ))}
@@ -452,7 +507,9 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                                 <p className="text-gray-600 text-xs sm:text-sm">{gcManager.email}</p>
                             </>
                         ) : (
-                            <p className="text-black font-medium text-sm sm:text-base">Super Gestor(a) de Crédito (por defeito)</p>
+                            /* Empty means "not triaged yet" — website submissions, plus
+                               any legacy process created before assignment-on-create. */
+                            <p className="text-black font-medium text-sm sm:text-base">Por atribuir</p>
                         )}
                     </div>
                 </div>
@@ -2948,7 +3005,7 @@ function SendToBanksCard({ proposalId, bankContacts = [] }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
@@ -3555,6 +3612,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             case 'issuer':
                 router.visit(route('process.issuer', { issuerId: decodedFilter }));
                 break;
+            case 'gc':
+                router.visit(decodedFilter === 'por-atribuir'
+                    ? route('process.credit-manager.unassigned')
+                    : route('process.credit-manager', { gcId: decodedFilter }));
+                break;
             default:
                 router.visit(route('processes'));
         }
@@ -3626,10 +3688,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         currentStage={from === 'stage' && filter ? decodeURIComponent(filter) : null}
                         currentCompleted={from === 'completed' && filter ? decodeURIComponent(filter) : null}
                         currentIssuerId={from === 'issuer' && filter ? Number(filter) : null}
+                        currentCreditManagerId={from === 'gc' && filter && filter !== 'por-atribuir' ? Number(filter) : null}
+                        currentUnassigned={from === 'gc' && filter === 'por-atribuir'}
                         onBack={handleBack}
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
                         showIssuers={showIssuers}
+                        creditManagers={creditManagers}
+                        showCreditManagers={showCreditManagers}
+                        unassignedCount={unassignedCount}
                     />
 
                     {/* Main Content */}
@@ -3676,6 +3743,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         <WebsiteSubmissionCard />
                                         <GcManagerCard
                                             gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
                                             canAssign={effectivePermissions.canAssignGc}
                                             gcOptions={gcOptions}
                                             proposalId={proposal?.id}
@@ -3702,6 +3771,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         )}
                                         <GcManagerCard
                                             gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
                                             canAssign={effectivePermissions.canAssignGc}
                                             gcOptions={gcOptions}
                                             proposalId={proposal?.id}
@@ -3739,6 +3810,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         <WebsiteSubmissionCard />
                                         <GcManagerCard
                                             gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
                                             canAssign={effectivePermissions.canAssignGc}
                                             gcOptions={gcOptions}
                                             proposalId={proposal?.id}
@@ -3765,6 +3838,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         )}
                                         <GcManagerCard
                                             gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
                                             canAssign={effectivePermissions.canAssignGc}
                                             gcOptions={gcOptions}
                                             proposalId={proposal?.id}
@@ -3784,7 +3859,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {/* Needs-responsible banner — a process submitted through the
                             public website has no owner. Surfaced at the very top so the
                             Gestora de Crédito / CEO see it immediately, and only shown to
-                            users who can actually assign one. */}
+                            users who can actually assign one.
+                            Deliberately says nothing about a missing Gestor(a) de Crédito:
+                            unassigned is the normal state of a new process (it means "the
+                            Super Gestor(a)"), the GC card already states it, and warning on
+                            every process would just train people to ignore this banner. */}
                         {!isRgpdRejected && isPublicSubmission && !hasResponsible && effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
                             <section className="mb-6 sm:mb-8">
                                 <div className="bg-orange-50 border-l-4 border-orange-500 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3">
