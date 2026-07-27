@@ -131,26 +131,38 @@ function CreditManagerCard({ id, name, count, isSuper = false, isMe = false }) {
     );
 }
 
-// Processes awaiting a Gestor(a) de Crédito — the triage queue. Neutral grey,
-// so it reads as "pending" rather than as a person.
-function UnassignedCard({ count }) {
+// Processes awaiting a Gestor(a) de Crédito — the triage queue. Rendered as a
+// banner at the top of the page rather than as one more card among the issuer
+// and GC grids: nothing in this queue moves until someone is assigned, so it
+// has to outrank every "browse by ..." section. Renders nothing at zero, so a
+// cleared queue leaves no permanent alarm on the page.
+function UnassignedBanner({ count }) {
+    if (!count) return null;
+
     const handleClick = () => {
         router.visit(route('process.credit-manager.unassigned'));
     };
 
     return (
-        <div className="flex flex-col items-center w-full">
-            <div
-                onClick={handleClick}
-                className="bg-white rounded-2xl sm:rounded-3xl shadow-below w-full aspect-square max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px] flex flex-col items-center justify-center cursor-pointer hover:shadow-lg transition-shadow"
-            >
-                <PersonIcon className="w-12 h-12 sm:w-14 sm:h-14 md:w-16 md:h-16 text-gray-400" />
-                {count > 0 && (
-                    <span className="mt-2 text-gray-600 font-bold text-lg sm:text-xl">{count}</span>
-                )}
+        <button
+            type="button"
+            onClick={handleClick}
+            aria-label={`Ver os ${count} processos por atribuir`}
+            className="mt-6 w-full flex items-center gap-4 sm:gap-5 text-left bg-warning/10 border-2 border-warning rounded-2xl px-4 py-4 sm:px-6 sm:py-5 hover:bg-warning/20 transition-colors"
+        >
+            <FaExclamationTriangle className="w-8 h-8 sm:w-10 sm:h-10 text-warning flex-shrink-0" />
+            <div className="flex-1 min-w-0">
+                <p className="text-black font-bold text-base sm:text-xl">
+                    {count} {count === 1 ? 'processo à espera' : 'processos à espera'} de Gestor(a) de Crédito
+                </p>
+                <p className="text-gray-700 text-xs sm:text-sm mt-0.5">
+                    Sem gestora atribuída não avançam.
+                </p>
             </div>
-            <span className="mt-3 sm:mt-4 text-black font-normal text-center text-xs sm:text-sm max-w-[140px] sm:max-w-[160px] md:max-w-[180px] lg:max-w-[192px]">Processos por atribuir</span>
-        </div>
+            <span className="hidden sm:inline-flex items-center gap-2 bg-warning text-white font-bold text-sm px-4 py-2 rounded-lg flex-shrink-0">
+                Ver fila <span aria-hidden="true">▸</span>
+            </span>
+        </button>
     );
 }
 
@@ -256,6 +268,9 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                     )}
                 </section>
 
+                {/* Triage queue — first thing on the page for whoever can act on it. */}
+                {showCreditManagers && <UnassignedBanner count={unassignedCount} />}
+
                 {/* Priority Section */}
                 <section className="mt-6 sm:mt-8 md:mt-10">
                     <div className="flex flex-col items-center">
@@ -340,33 +355,6 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                                 ) : (
                                     <div className="text-center text-gray-500 text-sm mt-4">
                                         Nenhum emissor com pendências
-                                    </div>
-                                )}
-                            </div>
-                        </div>
-                    </section>
-                )}
-
-                {/* Processes awaiting a Gestor(a) de Crédito. Kept apart from the
-                    section below: it is a triage queue, not a person. */}
-                {showCreditManagers && (
-                    <section className="mt-10 sm:mt-12 md:mt-16">
-                        <div className="flex flex-col items-center">
-                            <span className="text-accent text-base lg:text-2xl font-bold uppercase">
-                                POR ATRIBUIR
-                            </span>
-                            <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
-                                *Processos ainda sem Gestor(a) de Crédito — precisam de uma para avançar
-                            </span>
-
-                            <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
-                                {unassignedCount > 0 ? (
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
-                                        <UnassignedCard count={unassignedCount} />
-                                    </div>
-                                ) : (
-                                    <div className="text-center text-gray-500 text-sm mt-4">
-                                        Todos atribuídos — nenhum processo está à espera de gestora
                                     </div>
                                 )}
                             </div>

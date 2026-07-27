@@ -414,7 +414,9 @@ function ProcessManagementSideMenu({
 
                 {/* Processes still awaiting a Gestor(a) de Crédito. Its own section:
                     it is a triage queue, not a person, so it does not belong under
-                    "Por Gestor(a) de Crédito". */}
+                    "Por Gestor(a) de Crédito". Styled as a warning to match the
+                    banner on the index — nothing here moves until it is emptied.
+                    Only the entry is loud; at zero it drops back to a quiet line. */}
                 {showCreditManagers && (
                     <div className="mb-6">
                         <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
@@ -427,18 +429,18 @@ function ProcessManagementSideMenu({
                             {unassignedCount > 0 && (
                             <button
                                 onClick={handleUnassignedClick}
-                                className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
+                                className={`w-full flex items-center gap-3 p-2 rounded-lg border-2 transition-colors ${
                                     currentUnassigned
-                                        ? 'bg-primary/10 border-2 border-primary'
-                                        : 'hover:bg-gray-100'
+                                        ? 'bg-warning/20 border-primary'
+                                        : 'bg-warning/10 border-warning hover:bg-warning/20'
                                 }`}
                             >
-                                <div className="bg-gray-400 rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
-                                    <PersonIcon className="w-5 h-5 text-white" />
+                                <div className="bg-warning rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
+                                    <FaExclamationTriangle className="w-4 h-4 text-white" />
                                 </div>
-                                <span className="text-black text-sm text-left">
+                                <span className="text-black text-sm text-left font-bold">
                                     Processos por atribuir
-                                    <span className="ml-1 text-gray-500">({unassignedCount})</span>
+                                    <span className="ml-1 text-warning">({unassignedCount})</span>
                                 </span>
                             </button>
                             )}
