@@ -390,6 +390,14 @@ Route::middleware('auth')->group(function () {
             ->name('process.delete');
     });
 
+    // Gestão dos Bancos Mutuantes — credit management only (GC / SGC / CEO).
+    Route::group(['prefix' => 'bancos-mutuantes', 'middleware' => ['role:CreditManager|CreditTeamManager|CEO']], function () {
+        Route::get('/', [\App\Http\Controllers\BancoMutuanteController::class, 'index'])->name('bancos-mutuantes.index');
+        Route::post('/', [\App\Http\Controllers\BancoMutuanteController::class, 'store'])->name('bancos-mutuantes.store');
+        Route::patch('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'update'])->name('bancos-mutuantes.update');
+        Route::delete('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'destroy'])->name('bancos-mutuantes.destroy');
+    });
+
     Route::group(['prefix' => 'analise-performance'], function () {
         // Main unified route for all performance analysis - redirects based on user role
         Route::get('/', [PerformanceAnalysisController::class, 'index'])->name('performance.analysis');

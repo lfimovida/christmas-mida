@@ -1,6 +1,6 @@
 import { FaMousePointer, FaEuroSign, FaSearchPlus, FaClipboardList, FaCoins, FaMoneyBillWave, FaDollarSign } from "react-icons/fa";
 import { GiPieChart } from "react-icons/gi";
-import { BsCreditCard2FrontFill, BsSuitcaseLgFill } from "react-icons/bs";
+import { BsCreditCard2FrontFill, BsSuitcaseLgFill, BsBank2 } from "react-icons/bs";
 import { RiOrganizationChart } from "react-icons/ri";
 import { FaUser } from "react-icons/fa";
 import { RiCustomerService2Fill } from "react-icons/ri";
@@ -128,6 +128,10 @@ export function PaymentsIcon({ ...props }) {
 
 export function WalletIcon({ ...props }) {
     return <IoWallet {...props} />;
+}
+
+export function BankIcon({ ...props }) {
+    return <BsBank2 {...props} />;
 }
 
 export function ReceiptIcon({ ...props }) {

@@ -10,6 +10,7 @@ import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import CreditCard from "../ResponsibilityCards/Credit";
 import EquipaCard from "../ResponsibilityCards/Equipa";
+import BancosMutuantesCard from "../ResponsibilityCards/BancosMutuantes";
 
 // Gestor(a) de Crédito (team-scoped). Always credit-focused; the insurance cards
 // (Simular / Ver Simulações / Rever / Emitir) self-hide when the Gestora is flagged
@@ -21,6 +22,7 @@ export default function CreditTeamManagerResponsibilities() {
         <ResponsibilityContainer isOpen>
             {<DashboardCard invertColors />}
             <ProcessManagementCard invertColors />
+            <BancosMutuantesCard invertColors />
             <SimulateCard invertColors />
             <SimulationsCard invertColors />
             <ReviewProposalsCard invertColors />

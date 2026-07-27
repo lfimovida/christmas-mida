@@ -1,0 +1,396 @@
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Head, router, useForm } from "@inertiajs/react";
+import { useState } from "react";
+import { FaPlus, FaTrash, FaArrowLeft, FaChevronDown } from "react-icons/fa";
+
+const DIAS = [
+    "segunda-feira",
+    "terça-feira",
+    "quarta-feira",
+    "quinta-feira",
+    "sexta-feira",
+    "sábado",
+    "domingo",
+];
+
+// Brand styling used to render a wordmark fallback when the logo image is
+// missing (public/img/bancos/{slug}.png). Keyed by the normalised bank name.
+const KNOWN_BRANDS = {
+    "caixa geral de depositos": { short: "CGD", fg: "#0072BC", cardBg: "#ffffff" },
+    "banco bpi": { short: "BPI", fg: "#003DA5", cardBg: "#ffffff" },
+    "bpi": { short: "BPI", fg: "#003DA5", cardBg: "#ffffff" },
+    "santander": { short: "Santander", fg: "#EC0000", cardBg: "#ffffff" },
+    "banco santander": { short: "Santander", fg: "#EC0000", cardBg: "#ffffff" },
+    "uci": { short: "UCI", fg: "#E30613", cardBg: "#ffffff" },
+    "credito agricola": { short: "CA", sub: "Crédito Agrícola", fg: "#009640", cardBg: "#ffffff" },
+    "ca credito agricola": { short: "CA", sub: "Crédito Agrícola", fg: "#009640", cardBg: "#ffffff" },
+    "bankinter": { short: "bankinter", fg: "#FF6200", cardBg: "#ffffff" },
+};
+
+const normalize = (s) =>
+    (s || "")
+        .toLowerCase()
+        .normalize("NFD")
+        .replace(/[̀-ͯ]/g, "")
+        .replace(/\s+/g, " ")
+        .trim();
+
+// Shared field styles (matches the mock: pill-shaped light-grey inputs).
+const PILL = "w-full bg-gray-100 rounded-full px-5 py-3 text-gray-700 placeholder-gray-400 border-0 focus:ring-2 focus:ring-accent focus:bg-white transition-colors";
+const PILL_SM = "w-full bg-gray-100 rounded-full px-4 py-2 text-gray-700 placeholder-gray-400 border-0 focus:ring-2 focus:ring-accent focus:bg-white text-sm";
+const TIME_PILL = "bg-gray-100 rounded-full px-3 py-1.5 text-gray-700 border-0 focus:ring-2 focus:ring-accent text-sm";
+const DAY_SELECT = "appearance-none bg-transparent font-bold text-gray-900 cursor-pointer focus:outline-none focus:ring-0 border-0 p-0 pr-1";
+
+function BankCard({ bank, onClick }) {
+    const brand = KNOWN_BRANDS[normalize(bank.bank_name)];
+    // Show the brand wordmark by default; only swap to the logo image once it
+    // has genuinely loaded. (A missing file at /img/bancos/*.png falls through to
+    // Laravel and returns HTML, not a clean 404 — so onLoad is the reliable signal.)
+    const [imgLoaded, setImgLoaded] = useState(false);
+    const cardBg = imgLoaded ? "#ffffff" : brand?.cardBg || "#ffffff";
+    // Scale the wordmark down for longer names so it never overflows the card.
+    const shortLen = (brand?.short || "").length;
+    const wordSize = shortLen <= 4 ? "text-5xl sm:text-6xl" : shortLen <= 7 ? "text-4xl" : "text-3xl";
+
+    return (
+        <button
+            type="button"
+            onClick={onClick}
+            style={{ backgroundColor: cardBg }}
+            className="rounded-3xl shadow-below w-full max-w-[220px] aspect-square flex flex-col items-center justify-center p-7 cursor-pointer hover:shadow-lg transition-shadow"
+        >
+            {bank.logo && (
+                <img
+                    src={bank.logo}
+                    alt={bank.bank_name}
+                    onLoad={() => setImgLoaded(true)}
+                    onError={() => setImgLoaded(false)}
+                    className={imgLoaded ? "w-full h-full object-contain" : "hidden"}
+                />
+            )}
+            {!imgLoaded && (
+                brand ? (
+                    <div className="flex flex-col items-center leading-tight w-full">
+                        <span style={{ color: brand.fg }} className={`${wordSize} font-black whitespace-nowrap max-w-full`}>
+                            {brand.short}
+                        </span>
+                        {brand.sub && (
+                            <span style={{ color: brand.fg }} className="text-base font-semibold mt-1">
+                                {brand.sub}
+                            </span>
+                        )}
+                    </div>
+                ) : (
+                    <span className="text-center text-lg font-bold text-primary leading-tight">
+                        {bank.bank_name}
+                    </span>
+                )
+            )}
+        </button>
+    );
+}
+
+function SectionTitle({ children }) {
+    return <h3 className="text-[15px] font-bold text-gray-900 mb-3">{children}</h3>;
+}
+
+function BankDetail({ bank, onBack }) {
+    const { data, setData, patch, processing } = useForm({
+        bank_name: bank.bank_name || "",
+        gestor_nome: bank.gestor_nome || "",
+        gestor_contacto: bank.gestor_contacto || "",
+        email: bank.email || "",
+        canal_preferencial: bank.canal_preferencial || "",
+        logo: null,
+        horario: {
+            diaDe: bank.horario?.diaDe || "segunda-feira",
+            horaDe1: bank.horario?.horaDe1 || "09:00:00",
+            horaDe2: bank.horario?.horaDe2 || "18:00:00",
+            diaAte: bank.horario?.diaAte || "sexta-feira",
+            horaAte1: bank.horario?.horaAte1 || "09:00:00",
+            horaAte2: bank.horario?.horaAte2 || "18:00:00",
+        },
+        rates: (bank.rates || []).map((r) => ({
+            tipo: r.tipo || "",
+            anos: r.anos || "",
+            valor: r.valor || "",
+            observacoes: r.observacoes || "",
+        })),
+    });
+    const [logoPreview, setLogoPreview] = useState(null);
+
+    const pickLogo = (file) => {
+        setData("logo", file || null);
+        setLogoPreview(file ? URL.createObjectURL(file) : null);
+    };
+
+    const setHorario = (key, value) => setData("horario", { ...data.horario, [key]: value });
+    const setRate = (i, key, value) =>
+        setData("rates", data.rates.map((r, idx) => (idx === i ? { ...r, [key]: value } : r)));
+    const addRate = () =>
+        setData("rates", [...data.rates, { tipo: "", anos: "", valor: "", observacoes: "" }]);
+    const removeRate = (i) => setData("rates", data.rates.filter((_, idx) => idx !== i));
+
+    const submit = (e) => {
+        e.preventDefault();
+        patch(route("bancos-mutuantes.update", bank.id), { preserveScroll: true });
+    };
+
+    const remove = () => {
+        if (confirm("Remover este banco? Esta ação não pode ser anulada.")) {
+            router.delete(route("bancos-mutuantes.destroy", bank.id));
+        }
+    };
+
+    return (
+        <form onSubmit={submit} className="bg-white rounded-3xl shadow-below p-6 sm:p-10">
+            <div className="flex items-center justify-between mb-6">
+                <button type="button" onClick={onBack} className="flex items-center gap-2 text-primary hover:text-accent font-bold">
+                    <FaArrowLeft /> Voltar
+                </button>
+                <button type="button" onClick={remove} className="flex items-center gap-2 text-red-600 hover:text-red-800 text-sm font-bold">
+                    <FaTrash /> Remover banco
+                </button>
+            </div>
+
+            <div className="flex items-center gap-5 mb-10">
+                <div className="w-24 h-24 rounded-2xl bg-gray-100 border border-gray-200 flex items-center justify-center overflow-hidden shrink-0">
+                    {(logoPreview || bank.logo) ? (
+                        <img src={logoPreview || bank.logo} alt={data.bank_name} className="w-full h-full object-contain p-2" />
+                    ) : (
+                        <span className="text-gray-300 text-xs text-center px-1">Sem foto</span>
+                    )}
+                </div>
+                <div className="flex-1">
+                    <input
+                        type="text"
+                        value={data.bank_name}
+                        onChange={(e) => setData("bank_name", e.target.value)}
+                        className="w-full text-2xl sm:text-3xl font-black text-primary uppercase border-0 border-b-2 border-secondary focus:border-accent focus:ring-0 px-0"
+                    />
+                    <label className="inline-block mt-2 cursor-pointer text-sm text-accent font-bold hover:underline">
+                        {data.logo ? "Trocar foto" : "Alterar foto"}
+                        <input type="file" accept="image/*" className="hidden" onChange={(e) => pickLogo(e.target.files?.[0])} />
+                    </label>
+                </div>
+            </div>
+
+            {/* Gestor Comercial Responsável */}
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-x-8 gap-y-6 mb-8">
+                <div>
+                    <SectionTitle>Nome do Gestor Comercial Responsável</SectionTitle>
+                    <input type="text" value={data.gestor_nome} onChange={(e) => setData("gestor_nome", e.target.value)} placeholder="Nome completo" className={PILL} />
+                </div>
+                <div>
+                    <SectionTitle>Contacto do Gestor Comercial Responsável</SectionTitle>
+                    <input type="text" value={data.gestor_contacto} onChange={(e) => setData("gestor_contacto", e.target.value)} placeholder="Número telefónico do GC" className={PILL} />
+                </div>
+                <div>
+                    <SectionTitle>Email do Gestor Comercial Responsável</SectionTitle>
+                    <input type="email" value={data.email} onChange={(e) => setData("email", e.target.value)} placeholder="Email do GC" className={PILL} />
+                </div>
+            </div>
+
+            {/* Horário de atendimento */}
+            <SectionTitle>Horário de atendimento</SectionTitle>
+            <div className="flex flex-wrap items-center gap-2 mb-8 text-sm text-gray-600">
+                <span>De</span>
+                <select value={data.horario.diaDe} onChange={(e) => setHorario("diaDe", e.target.value)} className={DAY_SELECT}>
+                    {DIAS.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+                <span>das</span>
+                <input type="time" step="1" value={data.horario.horaDe1} onChange={(e) => setHorario("horaDe1", e.target.value)} className={TIME_PILL} />
+                <span>às</span>
+                <input type="time" step="1" value={data.horario.horaDe2} onChange={(e) => setHorario("horaDe2", e.target.value)} className={TIME_PILL} />
+                <span>até</span>
+                <select value={data.horario.diaAte} onChange={(e) => setHorario("diaAte", e.target.value)} className={DAY_SELECT}>
+                    {DIAS.map((d) => <option key={d} value={d}>{d}</option>)}
+                </select>
+                <span>das</span>
+                <input type="time" step="1" value={data.horario.horaAte1} onChange={(e) => setHorario("horaAte1", e.target.value)} className={TIME_PILL} />
+                <span>às</span>
+                <input type="time" step="1" value={data.horario.horaAte2} onChange={(e) => setHorario("horaAte2", e.target.value)} className={TIME_PILL} />
+            </div>
+
+            {/* Canal de Comunicação Preferencial */}
+            <SectionTitle>Canal de Comunicação Preferencial</SectionTitle>
+            <div className="relative w-full md:w-1/2 mb-10">
+                <select
+                    value={data.canal_preferencial}
+                    onChange={(e) => setData("canal_preferencial", e.target.value)}
+                    className={`${PILL} appearance-none pr-12 cursor-pointer`}
+                >
+                    <option value="">Whatsapp; Email;</option>
+                    <option value="Whatsapp">Whatsapp</option>
+                    <option value="Email">Email</option>
+                </select>
+                <FaChevronDown className="pointer-events-none absolute right-5 top-1/2 -translate-y-1/2 text-accent text-sm" />
+            </div>
+
+            {/* Taxas Atuais */}
+            <SectionTitle>Taxas Atuais</SectionTitle>
+            <div className="overflow-x-auto mb-4">
+                <table className="w-full border-separate border-spacing-y-2 text-sm">
+                    <thead>
+                        <tr className="text-left">
+                            <th className="w-40 font-bold text-accent pb-2">Tipo de Taxa</th>
+                            <th className="w-32 font-bold text-accent pb-2 text-center">Anos</th>
+                            <th className="w-40 font-bold text-accent pb-2 text-center">Valor</th>
+                            <th className="font-bold text-accent pb-2 text-center">Observações</th>
+                            <th className="w-8"></th>
+                        </tr>
+                    </thead>
+                    <tbody>
+                        {data.rates.map((r, i) => (
+                            <tr key={i}>
+                                <td className="pr-3">
+                                    <input type="text" value={r.tipo} onChange={(e) => setRate(i, "tipo", e.target.value)} placeholder="Tipo" className="w-full bg-transparent border-0 px-0 py-2 text-gray-800 focus:ring-0 placeholder-gray-300" />
+                                </td>
+                                <td className="pr-3">
+                                    <input type="text" value={r.anos} onChange={(e) => setRate(i, "anos", e.target.value)} className={`${PILL_SM} text-center`} />
+                                </td>
+                                <td className="pr-3">
+                                    <input type="text" value={r.valor} onChange={(e) => setRate(i, "valor", e.target.value)} className={`${PILL_SM} text-center`} />
+                                </td>
+                                <td className="pr-2">
+                                    <input type="text" value={r.observacoes} onChange={(e) => setRate(i, "observacoes", e.target.value)} className={`${PILL_SM} text-center`} />
+                                </td>
+                                <td className="text-center">
+                                    <button type="button" onClick={() => removeRate(i)} className="text-gray-300 hover:text-red-500">
+                                        <FaTrash size={12} />
+                                    </button>
+                                </td>
+                            </tr>
+                        ))}
+                    </tbody>
+                </table>
+            </div>
+            <button type="button" onClick={addRate} className="flex items-center gap-1 text-primary hover:text-accent text-sm font-bold mb-8">
+                <FaPlus size={12} /> Adiciona taxa
+            </button>
+
+            <div className="flex justify-end gap-3 border-t border-gray-100 pt-6">
+                <button type="button" onClick={onBack} className="px-6 py-2.5 rounded-full border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+                    Cancelar
+                </button>
+                <button type="submit" disabled={processing} className="px-8 py-2.5 rounded-full bg-accent text-white font-bold hover:bg-accent/90 disabled:opacity-50">
+                    {processing ? "A guardar…" : "Guardar"}
+                </button>
+            </div>
+        </form>
+    );
+}
+
+export default function BancosMutuantesIndex({ auth, banks = [] }) {
+    const [selectedId, setSelectedId] = useState(null);
+    const [adding, setAdding] = useState(false);
+    const [newName, setNewName] = useState("");
+    const [newLogo, setNewLogo] = useState(null);
+    const [newLogoPreview, setNewLogoPreview] = useState(null);
+
+    const selected = banks.find((b) => b.id === selectedId) || null;
+
+    const closeAdd = () => {
+        setAdding(false);
+        setNewName("");
+        setNewLogo(null);
+        setNewLogoPreview(null);
+    };
+
+    const pickLogo = (file) => {
+        setNewLogo(file || null);
+        setNewLogoPreview(file ? URL.createObjectURL(file) : null);
+    };
+
+    const addBank = (e) => {
+        e.preventDefault();
+        if (!newName.trim()) return;
+        router.post(route("bancos-mutuantes.store"), { bank_name: newName.trim(), logo: newLogo }, {
+            preserveScroll: true,
+            forceFormData: true,
+            onSuccess: () => closeAdd(),
+        });
+    };
+
+    return (
+        <AuthenticatedLayout
+            bgColor="bg-secondary"
+            user={auth.user}
+            header={<h2 className="font-semibold text-xl text-gray-800 leading-tight">Gestão dos Bancos Mutuantes</h2>}
+        >
+            <Head title="Gestão dos Bancos Mutuantes" />
+            <div className="pt-6 sm:pt-8 md:pt-12 px-2 sm:px-6 md:px-12 lg:px-20 xl:px-40 bg-secondary min-h-screen">
+                {selected ? (
+                    <>
+                        <section className="mb-8">
+                            <span className="uppercase font-black text-3xl sm:text-4xl md:text-5xl text-primary">
+                                Gestão dos Bancos Mutuantes
+                            </span>
+                        </section>
+                        <BankDetail bank={selected} onBack={() => setSelectedId(null)} />
+                    </>
+                ) : (
+                    <div className="flex flex-col items-center pt-6 sm:pt-10 md:pt-16">
+                        <h1 className="uppercase font-black text-3xl sm:text-4xl md:text-5xl text-primary text-center mb-10 sm:mb-14">
+                            Gestão dos Bancos Mutuantes
+                        </h1>
+
+                        <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-5 sm:gap-8 justify-items-center mx-auto">
+                            {banks.map((bank) => (
+                                <BankCard key={bank.id} bank={bank} onClick={() => setSelectedId(bank.id)} />
+                            ))}
+
+                            {/* Adiciona um banco */}
+                            <button
+                                type="button"
+                                onClick={() => setAdding(true)}
+                                className="bg-white rounded-3xl shadow-below w-full max-w-[220px] aspect-square flex flex-col items-center justify-center p-7 cursor-pointer hover:shadow-lg transition-shadow"
+                            >
+                                <FaPlus className="w-11 h-11 text-accent mb-2" />
+                                <span className="text-center text-lg font-bold text-accent leading-tight">
+                                    Adiciona<br />um banco
+                                </span>
+                            </button>
+                        </div>
+                    </div>
+                )}
+            </div>
+
+            {/* Add-bank modal */}
+            {adding && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={closeAdd}>
+                    <form onClick={(e) => e.stopPropagation()} onSubmit={addBank} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
+                        <h3 className="text-lg font-black text-primary uppercase mb-4">Adicionar banco</h3>
+
+                        <label className="block text-sm font-semibold text-gray-600 mb-1">Nome do banco</label>
+                        <input autoFocus type="text" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Ex.: Caixa Geral de Depósitos" className="w-full rounded-lg border-gray-300 focus:border-accent focus:ring-accent mb-5" />
+
+                        <label className="block text-sm font-semibold text-gray-600 mb-2">Foto do banco</label>
+                        <div className="flex items-center gap-4 mb-6">
+                            <div className="w-24 h-24 rounded-2xl bg-gray-100 border border-gray-200 flex items-center justify-center overflow-hidden shrink-0">
+                                {newLogoPreview ? (
+                                    <img src={newLogoPreview} alt="Pré-visualização" className="w-full h-full object-contain p-2" />
+                                ) : (
+                                    <span className="text-gray-300 text-xs text-center px-1">Sem foto</span>
+                                )}
+                            </div>
+                            <label className="cursor-pointer px-4 py-2 rounded-lg border border-gray-300 text-gray-700 font-semibold text-sm hover:bg-gray-50">
+                                {newLogo ? "Trocar foto" : "Escolher foto"}
+                                <input type="file" accept="image/*" className="hidden" onChange={(e) => pickLogo(e.target.files?.[0])} />
+                            </label>
+                        </div>
+
+                        <div className="flex justify-end gap-3">
+                            <button type="button" onClick={closeAdd} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+                                Cancelar
+                            </button>
+                            <button type="submit" className="px-5 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90">
+                                Adicionar
+                            </button>
+                        </div>
+                    </form>
+                </div>
+            )}
+        </AuthenticatedLayout>
+    );
+}
