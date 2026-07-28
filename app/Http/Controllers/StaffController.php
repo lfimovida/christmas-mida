@@ -16,6 +16,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
 use App\Models\AcademyTrainee;
+use App\Services\ProcessAssignmentService;
 use App\Services\UserPasswordService;
 use App\Models\RoleHistory;
 use App\Models\WalletThresholdHistory;
@@ -178,6 +179,33 @@ class StaffController extends Controller
             }
         });
         return $members;
+    }
+
+    /**
+     * Valid targets for the default-GC field (registos internos): every
+     * Gestor(a) de Crédito plus the Super Gestor(a). Same target set as
+     * ProcessAssignmentService::isValidCreditManagerTarget().
+     */
+    private function getPossibleCreditManagers()
+    {
+        return $this->getMembersFromRoles(['CreditTeamManager', 'CreditManager']);
+    }
+
+    /**
+     * The chosen default GC must actually be able to hold a process — guards
+     * against stale dropdowns and hand-crafted requests alike.
+     */
+    private function defaultCreditManagerRule(): \Closure
+    {
+        return function (string $attribute, $value, \Closure $fail) {
+            if (!$value) {
+                return;
+            }
+            $target = User::find($value);
+            if (!$target || !ProcessAssignmentService::isValidCreditManagerTarget($target)) {
+                $fail('O utilizador selecionado não pode ser Gestor(a) de Crédito predefinida.');
+            }
+        };
     }
 
     private function getAllowedSupervisors()
@@ -437,7 +465,7 @@ class StaffController extends Controller
      */
     public function create()
     {
-        return Inertia::render("Staff/Create", ['roles' => $this->getAllRegistrableRolesWithDisabled(), 'commissionTypes' => CommissionType::all(), 'possibleSupervisors' => $this->getAllowedSupervisors(), 'possibleResponsiblePersons' => $this->getAllowedResponsiblePersons()]);
+        return Inertia::render("Staff/Create", ['roles' => $this->getAllRegistrableRolesWithDisabled(), 'commissionTypes' => CommissionType::all(), 'possibleSupervisors' => $this->getAllowedSupervisors(), 'possibleResponsiblePersons' => $this->getAllowedResponsiblePersons(), 'possibleCreditManagers' => $this->getPossibleCreditManagers()]);
     }
 
     /**
@@ -451,6 +479,7 @@ class StaffController extends Controller
         $request->merge([
             'supervisor' => $request->supervisor === '' ? null : $request->supervisor,
             'responsible_person' => $request->responsible_person === '' ? null : $request->responsible_person,
+            'default_credit_manager' => $request->default_credit_manager === '' ? null : $request->default_credit_manager,
             'agent_code' => $request->agent_code === '' ? null : $request->agent_code,
             'email' => $request->email ? Str::lower($request->email) : '',
         ]);
@@ -467,6 +496,7 @@ class StaffController extends Controller
             'agent_code' => 'nullable|string|max:50|unique:users,agent_code',
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
+            'default_credit_manager' => ['nullable', 'string', 'exists:users,id', $this->defaultCreditManagerRule()],
             'is_interno' => 'nullable|boolean',
             'can_access_insurance' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
@@ -497,6 +527,7 @@ class StaffController extends Controller
             // Defaults to true so insurance access is unchanged unless the admin
             // explicitly creates a credit-only user (e.g. under a Gestor de Crédito).
             'can_access_insurance' => $request->has('can_access_insurance') ? (bool) $request->can_access_insurance : true,
+            'default_credit_manager_id' => $request->default_credit_manager ?: null,
             'morada' => $request->morada,
             'photo' => $photoPath,
         ];
@@ -667,6 +698,8 @@ class StaffController extends Controller
             'allowedRoleNames' => $this->allowedRoleNamesForCurrentUser(),
             'possibleSupervisors' => $possibleSupervisors,
             'possibleResponsiblePersons' => $possibleResponsiblePersons,
+            'possibleCreditManagers' => $this->getPossibleCreditManagers()
+                ->filter(fn($gc) => (int) $gc->id !== $userId)->values(),
             'roleHistory' => $roleHistory,
             'thresholdHistory' => $thresholdHistory,
             'supervisionHistory' => $supervisionHistory,
@@ -885,6 +918,7 @@ class StaffController extends Controller
             'register_date' => 'required|date',
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
+            'default_credit_manager' => ['nullable', 'string', 'exists:users,id', $this->defaultCreditManagerRule()],
             'is_interno' => 'nullable|boolean',
             'can_access_insurance' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
@@ -919,6 +953,13 @@ class StaffController extends Controller
             'can_access_insurance' => $request->has('can_access_insurance') ? (bool) $request->can_access_insurance : true,
             'morada' => $request->morada,
         ];
+
+        // Creation-time default only — never touches existing processes. Left
+        // out of $data when absent so partial submits (e.g. the role+supervisor
+        // confirmation flow) don't silently wipe it.
+        if ($request->has('default_credit_manager')) {
+            $data['default_credit_manager_id'] = $request->default_credit_manager ?: null;
+        }
 
         // Add photo to data if uploaded
         if ($request->hasFile('photo')) {

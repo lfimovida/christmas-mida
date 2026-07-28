@@ -73,6 +73,7 @@ export default function Create({
     commissionTypes,
     possibleSupervisors,
     possibleResponsiblePersons,
+    possibleCreditManagers = [],
 }) {
     const { data, setData, post, processing, errors, reset } = useForm({
         role: "",
@@ -89,6 +90,7 @@ export default function Create({
         register_date: format(new Date(), 'yyyy-MM-dd'),
         is_interno: false,
         can_access_insurance: true,
+        default_credit_manager: "",
         morada: "",
         photo: null
     });
@@ -308,6 +310,21 @@ export default function Create({
                                     checked={data.can_access_insurance ?? true}
                                     onChange={(e) => setData("can_access_insurance", e.target.checked)}
                                 />
+
+                                <div>
+                                    <PersonSelectorInput
+                                        title="Gestor(a) de Crédito predefinida"
+                                        showRole
+                                        value={data.default_credit_manager}
+                                        onChange={(e) => setData("default_credit_manager", e.target.value)}
+                                        people={possibleCreditManagers}
+                                        optional={true}
+                                        errorMessage={errors.default_credit_manager}
+                                    />
+                                    <p className="text-xs text-gray-500 mt-1">
+                                        Os processos de crédito criados por este agente ficam automaticamente atribuídos a esta Gestor(a) de Crédito. Não altera processos já existentes.
+                                    </p>
+                                </div>
 
                                 <DocumentsUploaderInput
                                     title={"Documentos"}

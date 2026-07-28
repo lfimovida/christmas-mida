@@ -4228,6 +4228,10 @@ class ProcessManagementController extends Controller
                 \Illuminate\Support\Facades\Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
             }
 
+            // Assigned on creation through the creator's default-GC field →
+            // audit it and tell the GC. No-op when unassigned or self-kept.
+            ProcessAssignmentService::recordDefaultGcAssignment($proposal, $validated['client_name'] ?? null);
+
             // Dispatch RGPD consent request to every holder + advance stage.
             // Best-effort: a failure here must never block the creation flow.
             try {
