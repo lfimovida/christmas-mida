@@ -1,0 +1,1 @@
+import{j as o}from"./app-q9x5HgXB.js";import{G as s}from"./GenericResponsibilityLayout-DdO7qx0J.js";function n({auth:e,children:t,news:r=!0}){return o.jsx(s,{auth:e,headerTitle:"Performance",title:"Performance",subtitle:"Indica os teus objetivos para este mês",news:r,children:t})}export{n as A};
