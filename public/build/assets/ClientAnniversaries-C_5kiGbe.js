@@ -1,1 +1,0 @@
-import{j as r,b2 as e}from"./app-ByB5VkXs.js";import{R as t}from"./ResponsibilityCard-DvZB743c.js";function a({...i}){return r.jsx(t,{Icon:e,onClick:route("reminders.anniversaries"),title:i.title?i.title:"Aniversários",...i})}export{a as C};

@@ -63,7 +63,7 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
     );
 };
 
-const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], canEditAgentCode, readOnly, canViewProfessional = true, showInlineSubmit = false, processing = false }) => {
+const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode, readOnly, canViewProfessional = true, showInlineSubmit = false, processing = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -363,7 +363,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
     );
 };
 
-const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false, readOnly = false, showInlineSubmit = false, processing = false }) => {
+const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false, possibleCreditManagers = [], readOnly = false, showInlineSubmit = false, processing = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -922,7 +922,6 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                     setData={setData}
                     errors={errors}
                     possibleSupervisors={possibleSupervisors}
-                    possibleCreditManagers={possibleCreditManagers}
                     possibleResponsiblePersons={possibleResponsiblePersons}
                     canEditAgentCode={canEditAgentCode}
                     readOnly={readOnly}
@@ -940,6 +939,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                         thresholdHistory={thresholdHistory}
                         userId={user.id}
                         canOverrideWallet={canOverrideWallet}
+                        possibleCreditManagers={possibleCreditManagers}
                         readOnly={readOnly}
                         showInlineSubmit={readOnly && hasVisibleWalletFields}
                         processing={processing}
