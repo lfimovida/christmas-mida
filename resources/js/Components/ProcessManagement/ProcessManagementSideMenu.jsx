@@ -308,6 +308,40 @@ function ProcessManagementSideMenu({
                     </h2>
                 )}
 
+                {/* Processes still awaiting a Gestor(a) de Crédito — first in the menu,
+                    above every "browse by ..." section, because it is the only entry
+                    that asks for a decision rather than offering a way to look around.
+                    Mirrors the banner on the index page: present only when there is
+                    something to triage, absent otherwise, so the menu never reorders
+                    itself — either it is at the top, or it is not there at all.
+
+                    The heading names the missing thing rather than saying "por
+                    atribuir": processes also get a Responsável assigned, so an
+                    unqualified "atribuir" is ambiguous about which one is outstanding. */}
+                {showCreditManagers && unassignedCount > 0 && (
+                    <div className="mb-6">
+                        <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
+                            Sem Gestor(a) de Crédito
+                        </h3>
+                        <button
+                            onClick={handleUnassignedClick}
+                            className={`w-full flex items-center gap-3 p-2 rounded-lg border-2 transition-colors ${
+                                currentUnassigned
+                                    ? 'bg-warning/20 border-primary'
+                                    : 'bg-warning/10 border-warning hover:bg-warning/20'
+                            }`}
+                        >
+                            <div className="bg-warning rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
+                                <FaExclamationTriangle className="w-4 h-4 text-white" />
+                            </div>
+                            <span className="text-black text-sm text-left font-bold">
+                                Processos sem gestora
+                                <span className="ml-1 text-warning">({unassignedCount})</span>
+                            </span>
+                        </button>
+                    </div>
+                )}
+
                 {/* Por Prioridade */}
                 <div className="mb-6">
                     <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
@@ -412,41 +446,6 @@ function ProcessManagementSideMenu({
                     </div>
                 )}
 
-                {/* Processes still awaiting a Gestor(a) de Crédito. Its own section:
-                    it is a triage queue, not a person, so it does not belong under
-                    "Por Gestor(a) de Crédito". Styled as a warning to match the
-                    banner on the index — nothing here moves until it is emptied.
-                    Only the entry is loud; at zero it drops back to a quiet line. */}
-                {showCreditManagers && (
-                    <div className="mb-6">
-                        <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
-                            Por Atribuir
-                        </h3>
-                        <div className="space-y-2">
-                            {unassignedCount === 0 && (
-                                <p className="text-gray-400 text-sm px-2 py-1">Todos atribuídos</p>
-                            )}
-                            {unassignedCount > 0 && (
-                            <button
-                                onClick={handleUnassignedClick}
-                                className={`w-full flex items-center gap-3 p-2 rounded-lg border-2 transition-colors ${
-                                    currentUnassigned
-                                        ? 'bg-warning/20 border-primary'
-                                        : 'bg-warning/10 border-warning hover:bg-warning/20'
-                                }`}
-                            >
-                                <div className="bg-warning rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
-                                    <FaExclamationTriangle className="w-4 h-4 text-white" />
-                                </div>
-                                <span className="text-black text-sm text-left font-bold">
-                                    Processos por atribuir
-                                    <span className="ml-1 text-warning">({unassignedCount})</span>
-                                </span>
-                            </button>
-                            )}
-                        </div>
-                    </div>
-                )}
 
                 {/* Por Gestor(a) de Crédito (LF-148) — CEO and Super Gestor(a) only */}
                 {showCreditManagers && (

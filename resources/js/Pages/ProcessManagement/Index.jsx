@@ -133,9 +133,14 @@ function CreditManagerCard({ id, name, count, isSuper = false, isMe = false }) {
 
 // Processes awaiting a Gestor(a) de Crédito — the triage queue. Rendered as a
 // banner at the top of the page rather than as one more card among the issuer
-// and GC grids: nothing in this queue moves until someone is assigned, so it
-// has to outrank every "browse by ..." section. Renders nothing at zero, so a
-// cleared queue leaves no permanent alarm on the page.
+// and GC grids: it is the only list on the page that asks for a decision, so it
+// outranks every "browse by ..." section. Renders nothing at zero, so a cleared
+// queue leaves no permanent alarm on the page.
+//
+// Deliberately no explanatory subtitle: an unassigned process is NOT blocked —
+// it still moves through RGPD and the early stages. What needs a Gestor(a) is
+// the document-handling work further along, so any "não avançam" wording here
+// would be wrong.
 function UnassignedBanner({ count }) {
     if (!count) return null;
 
@@ -155,12 +160,9 @@ function UnassignedBanner({ count }) {
                 <p className="text-black font-bold text-base sm:text-xl">
                     {count} {count === 1 ? 'processo à espera' : 'processos à espera'} de Gestor(a) de Crédito
                 </p>
-                <p className="text-gray-700 text-xs sm:text-sm mt-0.5">
-                    Sem gestora atribuída não avançam.
-                </p>
             </div>
             <span className="hidden sm:inline-flex items-center gap-2 bg-warning text-white font-bold text-sm px-4 py-2 rounded-lg flex-shrink-0">
-                Ver fila <span aria-hidden="true">▸</span>
+                Ver processos <span aria-hidden="true">▸</span>
             </span>
         </button>
     );

@@ -1509,7 +1509,10 @@ class ProcessManagementController extends Controller
         return Inertia::render('ProcessManagement/CreditManager', [
             'creditManager' => [
                 'id' => null,
-                'name' => 'Por atribuir',
+                // Names the missing thing rather than just "por atribuir": processes
+                // also get a Responsável assigned, so an unqualified "atribuir" is
+                // ambiguous about which of the two is outstanding.
+                'name' => 'Sem Gestor(a) de Crédito',
             ],
             'unassignedMode' => true,
             'proposals' => $proposals,

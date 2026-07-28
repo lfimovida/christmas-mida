@@ -584,11 +584,11 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    {unassignedMode ? 'Por atribuir' : `Gestor(a) de Crédito: ${creditManagerName}`}
+                    {unassignedMode ? 'Sem Gestor(a) de Crédito' : `Gestor(a) de Crédito: ${creditManagerName}`}
                 </h2>
             }
         >
-            <Head title={unassignedMode ? 'Processos por atribuir' : `Gestor(a) de Crédito: ${creditManagerName}`} />
+            <Head title={unassignedMode ? 'Processos sem Gestor(a) de Crédito' : `Gestor(a) de Crédito: ${creditManagerName}`} />
             <div className="pt-6 sm:pt-8 md:pt-12 bg-lf-gray min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
@@ -703,7 +703,9 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
                                             {searchQuery
                                                 ? `Nenhum processo desta lista corresponde a «${searchQuery}».`
                                                 : unassignedMode
-                                                    ? 'Não há pedidos do website por atribuir no momento.'
+                                                    /* Not just website submissions: this queue holds every
+                                                       process without a Gestor(a), whatever its origin. */
+                                                    ? 'Todos os processos têm Gestor(a) de Crédito atribuída.'
                                                     : `Não há processos atribuídos a ${creditManagerName} no momento.`}
                                         </p>
                                     </div>
