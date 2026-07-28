@@ -214,6 +214,7 @@ class FundingProposalEmissionController extends Controller
             'requested_capital' => ['required', 'numeric', 'min:0.01', 'max:999999999999.99'],
             'financing_type' => ['nullable', 'string', 'max:255'],
             'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99'],
+            'acquisition_value' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99'],
             'notes' => ['nullable', 'string'],
         ], [
             'requested_capital.required' => 'O capital solicitado é obrigatório.',
@@ -224,6 +225,7 @@ class FundingProposalEmissionController extends Controller
 
         $validated['financing_type'] = !empty($validated['financing_type']) ? $validated['financing_type'] : null;
         $validated['down_payment'] = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : null;
+        $validated['acquisition_value'] = isset($validated['acquisition_value']) && $validated['acquisition_value'] !== '' ? (float) $validated['acquisition_value'] : null;
         $validated['notes'] = !empty(trim($validated['notes'] ?? '')) ? trim($validated['notes']) : null;
 
         $proposal = session()->get('proposal');
@@ -355,6 +357,7 @@ class FundingProposalEmissionController extends Controller
                     'requested_capital' => $firstHolder['requested_capital'] ?? null,
                     'financing_type' => $firstHolder['financing_type'] ?? null,
                     'down_payment' => $firstHolder['down_payment'] ?? null,
+                    'acquisition_value' => $firstHolder['acquisition_value'] ?? null,
                     'notes' => $firstHolder['notes'] ?? null,
                 ];
             }
@@ -362,11 +365,18 @@ class FundingProposalEmissionController extends Controller
             $downPayment = isset($fundingDetails['down_payment']) && $fundingDetails['down_payment'] !== '' && $fundingDetails['down_payment'] !== null
                 ? (float) $fundingDetails['down_payment']
                 : 0;
+            $acquisitionValue = isset($fundingDetails['acquisition_value']) && $fundingDetails['acquisition_value'] !== '' && $fundingDetails['acquisition_value'] !== null
+                ? (float) $fundingDetails['acquisition_value']
+                : null;
 
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $requestedCapital;
             $fundingProposal->financing_type = $fundingDetails['financing_type'] ?? null;
             $fundingProposal->down_payment = $downPayment > 0 ? $downPayment : null;
+            // Valor de Aquisição — guarda tanto o valor atual como o valor submetido
+            // (imutável), tal como na criação de processo.
+            $fundingProposal->acquisition_value = $acquisitionValue;
+            $fundingProposal->acquisition_value_submitted = $acquisitionValue;
             $fundingProposal->notes = $fundingDetails['notes'] ?? null;
             $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
             $proposalDB->proposalDetails()->save($fundingProposal);
@@ -488,6 +498,7 @@ class FundingProposalEmissionController extends Controller
                 'requested_capital' => $firstHolder['requested_capital'] ?? null,
                 'financing_type' => $firstHolder['financing_type'] ?? null,
                 'down_payment' => $firstHolder['down_payment'] ?? null,
+                'acquisition_value' => $firstHolder['acquisition_value'] ?? null,
                 'notes' => $firstHolder['notes'] ?? null,
             ];
         }
@@ -495,6 +506,9 @@ class FundingProposalEmissionController extends Controller
         $downPayment = isset($fundingDetails['down_payment']) && $fundingDetails['down_payment'] !== '' && $fundingDetails['down_payment'] !== null
             ? (float) $fundingDetails['down_payment']
             : 0;
+        $acquisitionValue = isset($fundingDetails['acquisition_value']) && $fundingDetails['acquisition_value'] !== '' && $fundingDetails['acquisition_value'] !== null
+            ? (float) $fundingDetails['acquisition_value']
+            : null;
         $loanCapital = max(0, $requestedCapital - $downPayment);
 
         // Build mock proposal structure
@@ -507,6 +521,8 @@ class FundingProposalEmissionController extends Controller
                 'requested_capital' => $requestedCapital ?: null,
                 'financing_type' => $fundingDetails['financing_type'] ?? null,
                 'down_payment' => $downPayment > 0 ? $downPayment : null,
+                'acquisition_value' => $acquisitionValue,
+                'acquisition_value_submitted' => $acquisitionValue,
                 'loan_capital' => $loanCapital,
                 'notes' => $fundingDetails['notes'] ?? null,
                 'account_holders' => [],
