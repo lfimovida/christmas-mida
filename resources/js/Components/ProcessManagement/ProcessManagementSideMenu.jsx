@@ -323,12 +323,17 @@ function ProcessManagementSideMenu({
                         <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
                             Sem Gestor(a) de Crédito
                         </h3>
+                        {/* In this menu a border means "selected" — every other section
+                            uses border-2 border-primary for the active item and nothing
+                            otherwise. So the resting state here is fill-only: it still
+                            stands out as a warning, without borrowing the vocabulary of
+                            selection and competing with the genuinely active entry. */}
                         <button
                             onClick={handleUnassignedClick}
-                            className={`w-full flex items-center gap-3 p-2 rounded-lg border-2 transition-colors ${
+                            className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
                                 currentUnassigned
-                                    ? 'bg-warning/20 border-primary'
-                                    : 'bg-warning/10 border-warning hover:bg-warning/20'
+                                    ? 'bg-warning/20 border-2 border-primary'
+                                    : 'bg-warning/10 hover:bg-warning/20'
                             }`}
                         >
                             <div className="bg-warning rounded w-8 h-8 flex items-center justify-center flex-shrink-0">

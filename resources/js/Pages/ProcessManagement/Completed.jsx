@@ -366,6 +366,14 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                         GC: {consultant.gcTeam}
                     </span>
                 )}
+                {/* Counterpart of the badge above, in the amber that already means
+                    "needs a gestora" in the banner and side menu. Without it, a card
+                    with no badge reads as missing data rather than pending work. */}
+                {consultant.gcUnassigned && (
+                    <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-warning/15 text-warning mb-3 whitespace-nowrap">
+                        Sem gestora
+                    </span>
+                )}
 
                 <div className="flex items-center gap-3 mb-3">
                     <div className="flex gap-2">
@@ -417,6 +425,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
         clientName: proposal.clientName,
         gcNumber: proposal.gcNumber,
         gcTeam: proposal.gcTeam,
+        gcUnassigned: proposal.gcUnassigned,
         submittedBy: proposal.submittedBy,
         status: statusLabel,
         priority: proposal.priority,
