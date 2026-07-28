@@ -553,12 +553,16 @@ class EmailNotificationTypesSeeder extends Seeder
                 'description' => 'Quando a função de um utilizador é alterada',
                 'category' => 'system',
                 'is_active' => true,
+                // O envio (StaffController) passa o próprio User afetado como
+                // related model. "mixed" + user_related_field='id' faz chegar ao
+                // utilizador afetado E ao OperationsDirector (antes: 'user_related'
+                // + 'user_id' resolvia 0 destinatários — o User não tem user_id).
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'user_related',
+                    'recipient_type' => 'mixed',
                     'recipient_roles' => ['OperationsDirector'],
                     'recipient_emails' => [],
-                    'user_related_field' => 'user_id',
+                    'user_related_field' => 'id',
                 ],
             ],
 
