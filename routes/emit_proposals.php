@@ -20,6 +20,10 @@ Route::middleware(['auth', 'proposal'])->group(function () {
 
         Route::group(['prefix' => 'financiamentos'], function () {
 
+            // Shortcut for the credit roles: seeds the wizard session with the
+            // funding sector and jumps straight to the first holder (LF-148).
+            Route::get('/iniciar', [ProposalEmissionController::class, 'startFunding'])->name('proposal.start-funding');
+
             Route::get('/primeiro-titular', [FundingProposalEmissionController::class, 'firstHolder'])->name('proposal.first-holder');
 
             Route::post('/primeiro-titular-post', [FundingProposalEmissionController::class, 'firstHolderPost'])->name('proposal.first-holder-post');

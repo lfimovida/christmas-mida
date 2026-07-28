@@ -356,6 +356,223 @@ function ResponsibleCard({ responsible, isAlsoSubmitter = false, emissionDate })
     );
 }
 
+// Gestor(a) de Crédito Card (LF-148 — assignment-based model)
+// Shows the GC assigned to this process; unassigned ones render "Por atribuir"
+// and sit in the triage queue. Assigner roles (CEO/CreditManager anywhere, DDJ
+// in his structure — permissions.canAssignGc) get a select to (re)assign;
+// everyone else sees the name read-only. The assignment history (who changed
+// what, when) is collapsible under the card.
+function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalId, history = [], hasResponsible = true, canReassign = false }) {
+    const [isEditing, setIsEditing] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
+    const [historyExpanded, setHistoryExpanded] = useState(false);
+    const [selectedId, setSelectedId] = useState(gcManager?.id ? String(gcManager.id) : "");
+    // Offer to make the freshly assigned GC the process responsible too — only
+    // when nobody holds that role yet and the current user may actually set it.
+    const [offerResponsible, setOfferResponsible] = useState(null);
+    const [savingResponsible, setSavingResponsible] = useState(false);
+
+    const handleSave = () => {
+        // Bail out when nothing is picked: an empty credit_manager_id is read by
+        // the backend as "hand it back to the Super Gestor(a)", so saving the
+        // untouched placeholder would silently reassign the process instead of
+        // leaving it in the "Por atribuir" queue.
+        if (!proposalId || !selectedId) return;
+        setIsSaving(true);
+        const assignedGc = gcOptions.find((gc) => String(gc.id) === String(selectedId)) || null;
+        router.post(route('process.update-credit-manager', { id: proposalId }), {
+            credit_manager_id: selectedId ? Number(selectedId) : null,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setIsEditing(false);
+                handleToast({ message: 'Gestor(a) de Crédito atualizada', type: 'success' });
+                if (assignedGc && !hasResponsible && canReassign) {
+                    setOfferResponsible(assignedGc);
+                }
+            },
+            onError: (errors) => {
+                const firstError = Object.values(errors)[0];
+                handleToast({
+                    type: 'error',
+                    message: 'Não foi possível atribuir',
+                    description: firstError || 'Tente novamente.',
+                });
+            },
+            onFinish: () => setIsSaving(false),
+        });
+    };
+
+    const confirmResponsible = () => {
+        if (!proposalId || !offerResponsible) return;
+        setSavingResponsible(true);
+        router.patch(route('process.update-assignment', { id: proposalId }), {
+            assigned_id: offerResponsible.id,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'Responsável definido', type: 'success' }),
+            onError: () => handleToast({ type: 'error', message: 'Não foi possível definir o responsável' }),
+            onFinish: () => {
+                setSavingResponsible(false);
+                setOfferResponsible(null);
+            },
+        });
+    };
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+            {offerResponsible && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl shadow-lg max-w-md w-full p-5 sm:p-6">
+                        <h4 className="text-primary font-extrabold text-base sm:text-lg mb-2">Definir também como responsável?</h4>
+                        <p className="text-gray-700 text-sm sm:text-base">
+                            Este processo ainda não tem responsável atribuído. Queres que <strong>{offerResponsible.name}</strong> fique também como responsável pelo acompanhamento?
+                        </p>
+                        <div className="flex justify-end gap-2 mt-5">
+                            <button
+                                type="button"
+                                onClick={() => setOfferResponsible(null)}
+                                disabled={savingResponsible}
+                                className="px-4 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+                            >
+                                Agora não
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmResponsible}
+                                disabled={savingResponsible}
+                                className="px-4 py-2 rounded-lg text-sm font-bold bg-primary text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                                {savingResponsible ? 'A guardar…' : 'Sim, definir'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            <div className="flex items-center justify-between gap-2 mb-4">
+                <h3 className="text-primary font-extrabold text-sm sm:text-base">Gestor(a) de Crédito</h3>
+                {canAssign && !isEditing && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setSelectedId(gcManager?.id ? String(gcManager.id) : "");
+                            setIsEditing(true);
+                        }}
+                        className="text-xs font-bold text-accent hover:underline whitespace-nowrap"
+                    >
+                        {gcManager ? 'Alterar' : 'Atribuir'}
+                    </button>
+                )}
+            </div>
+            {isEditing ? (
+                <div className="flex flex-col gap-2">
+                    <select
+                        value={selectedId}
+                        onChange={(e) => setSelectedId(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                    >
+                        {/* No "unassign" option: assigning is a one-way triage step, so
+                            handing a process back means picking the Super Gestor(a)
+                            explicitly — she heads the list. The placeholder is disabled
+                            and gates the save button, because posting an empty value
+                            would reassign to her silently. */}
+                        <option value="" disabled>Selecionar…</option>
+                        {gcOptions.map((gc) => (
+                            <option key={gc.id} value={String(gc.id)}>{gc.name}</option>
+                        ))}
+                    </select>
+                    <div className="flex gap-2">
+                        <button
+                            type="button"
+                            onClick={handleSave}
+                            disabled={isSaving || !selectedId}
+                            className="bg-accent text-black px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {isSaving ? 'A guardar...' : 'Guardar'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setIsEditing(false)}
+                            disabled={isSaving}
+                            className="bg-gray-100 text-gray-700 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-gray-200 transition-colors disabled:opacity-50"
+                        >
+                            Cancelar
+                        </button>
+                    </div>
+                </div>
+            ) : (
+                <div className="flex items-start gap-3">
+                    <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
+                        <PersonIcon className="w-6 h-6 text-black" />
+                    </div>
+                    {/* min-w-0 lets the long email wrap instead of forcing the card wider */}
+                    <div className="flex flex-col gap-1 min-w-0">
+                        {gcManager ? (
+                            <>
+                                <p className="text-black font-medium text-sm sm:text-base break-words">{gcManager.name}</p>
+                                <p className="text-gray-600 text-xs sm:text-sm">{gcManager.phone}</p>
+                                <p className="text-gray-600 text-xs sm:text-sm break-words">{gcManager.email}</p>
+                            </>
+                        ) : (
+                            /* Empty means "not triaged yet" — website submissions, plus
+                               any legacy process created before assignment-on-create. */
+                            <p className="text-black font-medium text-sm sm:text-base">Por atribuir</p>
+                        )}
+                    </div>
+                </div>
+            )}
+            {history.length > 0 && (
+                <div className="mt-4 pt-3 border-t border-gray-100">
+                    <button
+                        type="button"
+                        onClick={() => setHistoryExpanded((v) => !v)}
+                        aria-expanded={historyExpanded}
+                        className="w-full flex items-center justify-between text-left text-xs font-bold text-gray-700 hover:text-gray-900"
+                    >
+                        <span>Histórico de atribuições ({history.length})</span>
+                        <FaChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
+                    </button>
+                    {historyExpanded && (
+                        // Timeline rather than a flat list: the entries are a sequence,
+                        // and the rule keeps them readable once there are several.
+                        //
+                        // The card is shrink-to-fit, so whatever is widest inside it
+                        // sets its width. The "de X → para Y" lines are far longer than
+                        // the contact block, so before this cap opening the history
+                        // stretched the card and re-flowed the whole row. Capping the
+                        // list (not the card) keeps the collapsed card at its natural
+                        // width and wraps the history inside it. max-h scrolls a long
+                        // history instead of growing past the sibling cards.
+                        //
+                        // The cap is lg-only: below that the card is w-full and the
+                        // history should use all of it, not sit in a narrow strip.
+                        <ul className="mt-3 space-y-3 w-full lg:max-w-[240px] max-h-52 overflow-y-auto pr-1">
+                            {history.map((h, i) => (
+                                <li key={i} className="border-l-2 border-gray-200 pl-3">
+                                    <p className="text-[11px] text-gray-400 leading-tight break-words">
+                                        {h.at_formatted}{h.by_name ? ` · ${h.by_name}` : ''}
+                                    </p>
+                                    {/* Origin and destination on their own lines: the
+                                        column is narrow, and an inline arrow ends up
+                                        stranded mid-wrap. The destination carries the
+                                        weight — it is the part being read. */}
+                                    <p className="mt-1 text-xs text-gray-500 leading-snug break-words">
+                                        {h.from || 'Por atribuir'}
+                                    </p>
+                                    <p className="text-xs font-semibold text-gray-900 leading-snug break-words">
+                                        <span className="text-gray-400 mr-1" aria-hidden="true">→</span>
+                                        {h.to || 'Por atribuir'}
+                                    </p>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
 // Pending Side Card Component
 // Automatic by default — the side follows the stage (Proposal::STAGE_TO_PENDING_SIDE
 // on the backend). A manual override is always respected: clicking a side pins it
@@ -2861,7 +3078,7 @@ function SendToBanksCard({ proposalId, bankContacts = [] }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
@@ -2916,6 +3133,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         canUploadDocuments: false,
         canViewDocuments: false,
         canReassign: false,
+        canAssignGc: false,
     };
     const effectivePermissions = { ...defaultPermissions, ...permissions };
 
@@ -3203,11 +3421,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         role: null
     };
 
-    // Gestor(a) de Crédito of this process's structure — rendered as its own
-    // card so she never masquerades as "Superior Hierárquico" (issue 290).
+    // Gestor(a) de Crédito ASSIGNED to this process (LF-148) — rendered as its
+    // own card so she never masquerades as "Superior Hierárquico" (issue 290).
+    // null = nobody assigned yet, rendered as "Por atribuir".
     const gcManagerData = proposal?.gcManager || null;
-    // "GC: {nome}" badge so the Super Gestor(a) instantly spots processes that
-    // belong to a Gestor(a) de Crédito's partner structure (issue 291).
+    const gcAssignmentHistory = proposal?.gcAssignmentHistory || [];
+    // "GC: {nome}" badge so the Super Gestor(a) instantly spots processes
+    // assigned to a Gestor(a) de Crédito (issue 291; assignment-driven since LF-148).
     const gcTeamName = proposal?.gcTeamName || null;
 
     // Check if there is an assigned responsible person
@@ -3467,6 +3687,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             case 'issuer':
                 router.visit(route('process.issuer', { issuerId: decodedFilter }));
                 break;
+            case 'gc':
+                router.visit(decodedFilter === 'por-atribuir'
+                    ? route('process.credit-manager.unassigned')
+                    : route('process.credit-manager', { gcId: decodedFilter }));
+                break;
             default:
                 router.visit(route('processes'));
         }
@@ -3538,10 +3763,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         currentStage={from === 'stage' && filter ? decodeURIComponent(filter) : null}
                         currentCompleted={from === 'completed' && filter ? decodeURIComponent(filter) : null}
                         currentIssuerId={from === 'issuer' && filter ? Number(filter) : null}
+                        currentCreditManagerId={from === 'gc' && filter && filter !== 'por-atribuir' ? Number(filter) : null}
+                        currentUnassigned={from === 'gc' && filter === 'por-atribuir'}
                         onBack={handleBack}
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
                         showIssuers={showIssuers}
+                        creditManagers={creditManagers}
+                        showCreditManagers={showCreditManagers}
+                        unassignedCount={unassignedCount}
                     />
 
                     {/* Main Content */}
@@ -3577,7 +3807,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     </span>
                                     {gcTeamName && (
                                         <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
-                                            Estrutura GC: {gcTeamName}
+                                            GC: {gcTeamName}
                                         </span>
                                     )}
                                 </div>
@@ -3586,6 +3816,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <div className="grid grid-cols-1 gap-4 sm:gap-6">
                                         <ResponsibleCard responsible={proposal?.responsible} />
                                         <WebsiteSubmissionCard />
+                                        <GcManagerCard
+                                            gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
+                                            canAssign={effectivePermissions.canAssignGc}
+                                            gcOptions={gcOptions}
+                                            proposalId={proposal?.id}
+                                            history={gcAssignmentHistory}
+                                        />
                                     </div>
                                 ) : (
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
@@ -3605,14 +3844,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 emissionDate={proposal?.created_at_formatted}
                                             />
                                         )}
-                                        {gcManagerData && (
-                                            <ContactCard
-                                                title="Gestor(a) de Crédito"
-                                                name={gcManagerData.name}
-                                                phone={gcManagerData.phone}
-                                                email={gcManagerData.email}
-                                            />
-                                        )}
+                                        <GcManagerCard
+                                            gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
+                                            canAssign={effectivePermissions.canAssignGc}
+                                            gcOptions={gcOptions}
+                                            proposalId={proposal?.id}
+                                            history={gcAssignmentHistory}
+                                        />
                                         <ContactCard
                                             title="Superior Hierárquico"
                                             name={superiorData.name}
@@ -3634,18 +3874,32 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     </span>
                                     {gcTeamName && (
                                         <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
-                                            Estrutura GC: {gcTeamName}
+                                            GC: {gcTeamName}
                                         </span>
                                     )}
                                 </div>
-                                {/* Contact Cards on Desktop - aligned to end */}
+                                {/* Contact Cards on Desktop - aligned to end.
+                                    min-w-0 rather than flex-shrink-0: the latter pinned this
+                                    row at its 3-card max-content width, so between the lg
+                                    breakpoint and roughly 1300px the last card overflowed
+                                    off-screen and was unreachable. Letting the row shrink is
+                                    what allows its own flex-wrap to move cards to a 2nd line. */}
                                 {isPublicSubmission ? (
-                                    <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
+                                    <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
                                         <ResponsibleCard responsible={proposal?.responsible} />
                                         <WebsiteSubmissionCard />
+                                        <GcManagerCard
+                                            gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
+                                            canAssign={effectivePermissions.canAssignGc}
+                                            gcOptions={gcOptions}
+                                            proposalId={proposal?.id}
+                                            history={gcAssignmentHistory}
+                                        />
                                     </div>
                                 ) : (
-                                    <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
+                                    <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
                                         {hasResponsible && (
                                             <ResponsibleCard
                                                 responsible={proposal?.responsible}
@@ -3662,14 +3916,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 emissionDate={proposal?.created_at_formatted}
                                             />
                                         )}
-                                        {gcManagerData && (
-                                            <ContactCard
-                                                title="Gestor(a) de Crédito"
-                                                name={gcManagerData.name}
-                                                phone={gcManagerData.phone}
-                                                email={gcManagerData.email}
-                                            />
-                                        )}
+                                        <GcManagerCard
+                                            gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
+                                            canAssign={effectivePermissions.canAssignGc}
+                                            gcOptions={gcOptions}
+                                            proposalId={proposal?.id}
+                                            history={gcAssignmentHistory}
+                                        />
                                         <ContactCard
                                             title="Superior Hierárquico"
                                             name={superiorData.name}
@@ -3684,7 +3939,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {/* Needs-responsible banner — a process submitted through the
                             public website has no owner. Surfaced at the very top so the
                             Gestora de Crédito / CEO see it immediately, and only shown to
-                            users who can actually assign one. */}
+                            users who can actually assign one.
+                            Deliberately says nothing about a missing Gestor(a) de Crédito:
+                            unassigned is the normal state of a new process (it means "the
+                            Super Gestor(a)"), the GC card already states it, and warning on
+                            every process would just train people to ignore this banner. */}
                         {!isRgpdRejected && isPublicSubmission && !hasResponsible && effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
                             <section className="mb-6 sm:mb-8">
                                 <div className="bg-orange-50 border-l-4 border-orange-500 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3">

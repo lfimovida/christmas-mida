@@ -1,11 +1,18 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, Link, router } from "@inertiajs/react";
+import { Head, Link, router, usePage } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import { useState, useEffect } from "react";
 import { getAllDrafts, deleteDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
 import { handleToast } from "@/Components/toast";
 
 export default function Drafts({ auth }) {
+    // Credit-only users have no business on the sector chooser (it offers
+    // insurance): send them straight into the funding wizard instead.
+    const currentUser = usePage().props?.auth?.user;
+    const newProposalRoute = currentUser && currentUser.can_access_insurance === false
+        ? 'proposal.start-funding'
+        : 'proposal.business-sector';
+
     const [drafts, setDrafts] = useState([]);
     const [loading, setLoading] = useState(true);
 
@@ -80,7 +87,7 @@ export default function Drafts({ auth }) {
                         <div className="p-6">
                             <div className="flex justify-between items-center mb-6">
                                 <h2 className="text-2xl font-bold text-gray-900">Rascunhos de Propostas</h2>
-                                <Link href={route('proposal.business-sector')}>
+                                <Link href={route(newProposalRoute)}>
                                     <PrimaryButton>
                                         Criar Nova Proposta
                                     </PrimaryButton>
@@ -126,7 +133,7 @@ export default function Drafts({ auth }) {
                             ) : drafts.length === 0 ? (
                                 <div className="text-center py-12">
                                     <p className="text-gray-500 text-lg">Não tem rascunhos guardados.</p>
-                                    <Link href={route('proposal.business-sector')} className="text-primary hover:underline mt-4 inline-block">
+                                    <Link href={route(newProposalRoute)} className="text-primary hover:underline mt-4 inline-block">
                                         Criar uma nova proposta
                                     </Link>
                                 </div>

@@ -43,6 +43,11 @@ return new class extends Migration
         ');
 
         Schema::table('academy_schedule_attendances', function (Blueprint $table) {
+            // On a FRESH install the schedule_id FK is backed by the composite
+            // unique index below (InnoDB reused it at create time), so dropping
+            // that unique fails on MariaDB with errno 1553. Give schedule_id its
+            // own index first — harmless where one already exists historically.
+            $table->index('schedule_id');
             $table->dropUnique(['schedule_id', 'trainee_id']);
             $table->unique(['session_id', 'trainee_id']);
         });

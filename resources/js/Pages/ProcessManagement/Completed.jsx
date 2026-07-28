@@ -363,7 +363,15 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                 </p>
                 {consultant.gcTeam && (
                     <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 mb-3 whitespace-nowrap">
-                        Estrutura GC: {consultant.gcTeam}
+                        GC: {consultant.gcTeam}
+                    </span>
+                )}
+                {/* Counterpart of the badge above, in the amber that already means
+                    "needs a gestora" in the banner and side menu. Without it, a card
+                    with no badge reads as missing data rather than pending work. */}
+                {consultant.gcUnassigned && (
+                    <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-warning/15 text-warning mb-3 whitespace-nowrap">
+                        Sem gestora
                     </span>
                 )}
 
@@ -383,8 +391,8 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                 </div>
 
                 <div className="text-sm text-black">
-                    <span className="font-medium">Submetido por </span>
-                    <span>{consultant.submittedBy}</span>
+                    <span className="font-medium">{consultant.submittedBy ? 'Submetido por ' : 'Submetido '}</span>
+                    <span>{consultant.submittedBy || 'pelo próprio cliente, através do website'}</span>
                 </div>
             </div>
 
@@ -399,7 +407,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     );
 }
 
-export default function Completed({ auth, status = "escriturados", proposals = [], stages = [], issuers = [], showIssuers = true, canUseDragAndDrop = false }) {
+export default function Completed({ auth, status = "escriturados", proposals = [], stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, canUseDragAndDrop = false }) {
     // Status labels mapping
     const statusLabels = {
         "escriturados": "Escriturados",
@@ -417,6 +425,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
         clientName: proposal.clientName,
         gcNumber: proposal.gcNumber,
         gcTeam: proposal.gcTeam,
+        gcUnassigned: proposal.gcUnassigned,
         submittedBy: proposal.submittedBy,
         status: statusLabel,
         priority: proposal.priority,
@@ -643,6 +652,9 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
                         showIssuers={showIssuers}
+                        creditManagers={creditManagers}
+                        showCreditManagers={showCreditManagers}
+                        unassignedCount={unassignedCount}
                     />
 
                     {/* Main Content */}
@@ -753,10 +765,12 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                     <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-below max-w-md w-full text-center">
                                         <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-gray-300 mx-auto mb-4 sm:mb-6" />
                                         <h3 className="text-primary font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
-                                            Nenhum cliente encontrado
+                                            {searchQuery ? 'Sem resultados' : 'Nenhum cliente encontrado'}
                                         </h3>
                                         <p className="text-gray-600 text-sm sm:text-base">
-                                            Não há clientes com status "{statusLabel}" no momento.
+                                            {searchQuery
+                                                ? `Nenhum processo desta lista corresponde a «${searchQuery}».`
+                                                : <>Não há clientes com status "{statusLabel}" no momento.</>}
                                         </p>
                                     </div>
                                 </div>

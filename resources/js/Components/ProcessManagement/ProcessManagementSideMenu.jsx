@@ -74,10 +74,15 @@ function ProcessManagementSideMenu({
     currentStage = null,
     currentCompleted = null,
     currentIssuerId = null,
+    creditManagers = null,
+    currentCreditManagerId = null,
+    unassignedCount = 0,
+    currentUnassigned = false,
     onBack,
     isMobileMenuOpen = false,
     setIsMobileMenuOpen = null,
-    showIssuers = true
+    showIssuers = true,
+    showCreditManagers = false
 }) {
     const [internalMobileMenuOpen, setInternalMobileMenuOpen] = useState(false);
     const menuOpen = setIsMobileMenuOpen ? isMobileMenuOpen : internalMobileMenuOpen;
@@ -85,6 +90,7 @@ function ProcessManagementSideMenu({
     const [showMorePriority, setShowMorePriority] = useState(false);
     const [showMoreStage, setShowMoreStage] = useState(false);
     const [showMoreIssuer, setShowMoreIssuer] = useState(false);
+    const [showMoreCreditManager, setShowMoreCreditManager] = useState(false);
     const [showMoreCompleted, setShowMoreCompleted] = useState(false);
 
     // Refs for selected items to enable auto-scroll
@@ -92,6 +98,7 @@ function ProcessManagementSideMenu({
     const stageRef = useRef(null);
     const completedRef = useRef(null);
     const issuerRef = useRef(null);
+    const creditManagerRef = useRef(null);
     const scrollContainerRef = useRef(null);
 
     // Fallback data — only used if the backend doesn't pass stages. The
@@ -115,6 +122,7 @@ function ProcessManagementSideMenu({
     // Memoize computed values to prevent recalculation on every render
     const stagesData = useMemo(() => stages && stages.length > 0 ? stages : defaultStages, [stages]);
     const issuersData = useMemo(() => issuers && issuers.length > 0 ? issuers : defaultIssuers, [issuers]);
+    const creditManagersData = useMemo(() => creditManagers && creditManagers.length > 0 ? creditManagers : [], [creditManagers]);
 
     const priorities = useMemo(() => [
         { value: "alta", label: "Alta", Icon: PriorityHighIcon },
@@ -174,6 +182,14 @@ function ProcessManagementSideMenu({
                 setShowMoreIssuer(true);
                 shouldExpand = true;
             }
+        } else if (currentCreditManagerId) {
+            selectedRef = creditManagerRef;
+            // Check if selected credit manager is beyond the initial 7 items
+            const selectedIndex = creditManagersData.findIndex(gc => gc.id === currentCreditManagerId);
+            if (selectedIndex >= 7 && !showMoreCreditManager) {
+                setShowMoreCreditManager(true);
+                shouldExpand = true;
+            }
         }
 
         // If we expanded a section, wait a bit longer for DOM to update
@@ -214,7 +230,7 @@ function ProcessManagementSideMenu({
             // Cleanup timeout on unmount or dependency change
             return () => clearTimeout(timeoutId);
         }
-    }, [currentPriority, currentStage, currentCompleted, currentIssuerId, showMorePriority, showMoreStage, showMoreIssuer, showMoreCompleted, priorities, stagesData, completedItems, issuersData, menuOpen]);
+    }, [currentPriority, currentStage, currentCompleted, currentIssuerId, currentCreditManagerId, showMorePriority, showMoreStage, showMoreIssuer, showMoreCreditManager, showMoreCompleted, priorities, stagesData, completedItems, issuersData, creditManagersData, menuOpen]);
 
     const handlePriorityClick = (priority) => {
         // Close menu first to prevent any scroll issues
@@ -254,6 +270,24 @@ function ProcessManagementSideMenu({
         }, 50);
     };
 
+    const handleUnassignedClick = () => {
+        // Close menu first to prevent any scroll issues
+        setMenuOpen(false);
+        // Small delay to ensure menu closes before navigation
+        setTimeout(() => {
+            router.visit(route('process.credit-manager.unassigned'));
+        }, 50);
+    };
+
+    const handleCreditManagerClick = (gcId) => {
+        // Close menu first to prevent any scroll issues
+        setMenuOpen(false);
+        // Small delay to ensure menu closes before navigation
+        setTimeout(() => {
+            router.visit(route('process.credit-manager', { gcId }));
+        }, 50);
+    };
+
     const handleBack = () => {
         if (onBack) {
             onBack();
@@ -272,6 +306,45 @@ function ProcessManagementSideMenu({
                     <h2 className="text-primary font-bold text-lg sm:text-xl mb-6">
                         Processos de Crédito
                     </h2>
+                )}
+
+                {/* Processes still awaiting a Gestor(a) de Crédito — first in the menu,
+                    above every "browse by ..." section, because it is the only entry
+                    that asks for a decision rather than offering a way to look around.
+                    Mirrors the banner on the index page: present only when there is
+                    something to triage, absent otherwise, so the menu never reorders
+                    itself — either it is at the top, or it is not there at all.
+
+                    The heading names the missing thing rather than saying "por
+                    atribuir": processes also get a Responsável assigned, so an
+                    unqualified "atribuir" is ambiguous about which one is outstanding. */}
+                {showCreditManagers && unassignedCount > 0 && (
+                    <div className="mb-6">
+                        <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
+                            Sem Gestor(a) de Crédito
+                        </h3>
+                        {/* In this menu a border means "selected" — every other section
+                            uses border-2 border-primary for the active item and nothing
+                            otherwise. So the resting state here is fill-only: it still
+                            stands out as a warning, without borrowing the vocabulary of
+                            selection and competing with the genuinely active entry. */}
+                        <button
+                            onClick={handleUnassignedClick}
+                            className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
+                                currentUnassigned
+                                    ? 'bg-warning/20 border-2 border-primary'
+                                    : 'bg-warning/10 hover:bg-warning/20'
+                            }`}
+                        >
+                            <div className="bg-warning rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
+                                <FaExclamationTriangle className="w-4 h-4 text-white" />
+                            </div>
+                            <span className="text-black text-sm text-left font-bold">
+                                Processos sem gestora
+                                <span className="ml-1 text-warning">({unassignedCount})</span>
+                            </span>
+                        </button>
+                    </div>
                 )}
 
                 {/* Por Prioridade */}
@@ -361,12 +434,59 @@ function ProcessManagementSideMenu({
                                     <div className="bg-primary rounded w-8 h-8 flex items-center justify-center flex-shrink-0">
                                         <PersonIcon className="w-5 h-5 text-white" />
                                     </div>
-                                    <span className="text-black text-sm text-left">{issuer.name}</span>
+                                    <span className="text-black text-sm text-left">
+                                        {issuer.name}{issuer.isMe && <span className="text-gray-500"> (eu)</span>}
+                                    </span>
                                 </button>
                             ))}
                             {!showMoreIssuer && issuersData.length > 7 && (
                                 <button
                                     onClick={() => setShowMoreIssuer(true)}
+                                    className="text-primary text-sm font-medium hover:underline w-full text-left p-2"
+                                >
+                                    Ver mais
+                                </button>
+                            )}
+                        </div>
+                    </div>
+                )}
+
+
+                {/* Por Gestor(a) de Crédito (LF-148) — CEO and Super Gestor(a) only */}
+                {showCreditManagers && (
+                    <div className="mb-6">
+                        <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
+                            Por Gestor(a) de Crédito
+                        </h3>
+                        <div className="space-y-2">
+                            {creditManagersData.length === 0 && (
+                                <p className="text-gray-400 text-sm px-2 py-1">Nenhum processo delegado</p>
+                            )}
+                            {creditManagersData.slice(0, showMoreCreditManager ? creditManagersData.length : 7).map((gc) => (
+                                <button
+                                    key={gc.id}
+                                    ref={currentCreditManagerId === gc.id ? creditManagerRef : null}
+                                    onClick={() => handleCreditManagerClick(gc.id)}
+                                    className={`w-full flex items-center gap-3 p-2 rounded-lg transition-colors ${
+                                        currentCreditManagerId === gc.id
+                                            ? 'bg-primary/10 border-2 border-primary'
+                                            : 'hover:bg-gray-100'
+                                    }`}
+                                >
+                                    <div className={`rounded w-8 h-8 flex items-center justify-center flex-shrink-0 ${gc.isSuper ? 'bg-gray-400' : 'bg-primary'}`}>
+                                        <PersonIcon className="w-5 h-5 text-white" />
+                                    </div>
+                                    <span className="text-black text-sm text-left">
+                                        {gc.name}{gc.isMe && <span className="text-gray-500"> (eu)</span>}
+                                        {gc.isSuper && (
+                                            <span className="block text-gray-500 text-[11px]">Super Gestor(a) de Crédito</span>
+                                        )}
+                                    </span>
+                                </button>
+                            ))}
+                            {!showMoreCreditManager && creditManagersData.length > 7 && (
+                                <button
+                                    onClick={() => setShowMoreCreditManager(true)}
                                     className="text-primary text-sm font-medium hover:underline w-full text-left p-2"
                                 >
                                     Ver mais
@@ -501,6 +621,10 @@ function arePropsEqual(prevProps, nextProps) {
     if (prevProps.currentStage !== nextProps.currentStage) return false;
     if (prevProps.currentCompleted !== nextProps.currentCompleted) return false;
     if (prevProps.currentIssuerId !== nextProps.currentIssuerId) return false;
+    if (prevProps.currentCreditManagerId !== nextProps.currentCreditManagerId) return false;
+    if (prevProps.showCreditManagers !== nextProps.showCreditManagers) return false;
+    if (prevProps.currentUnassigned !== nextProps.currentUnassigned) return false;
+    if (prevProps.unassignedCount !== nextProps.unassignedCount) return false;
 
     // Check if mobile menu state changed
     if (prevProps.isMobileMenuOpen !== nextProps.isMobileMenuOpen) return false;
@@ -539,6 +663,26 @@ function arePropsEqual(prevProps, nextProps) {
             for (let i = 0; i < prevProps.issuers.length; i++) {
                 if (prevProps.issuers[i]?.id !== nextProps.issuers[i]?.id ||
                     prevProps.issuers[i]?.name !== nextProps.issuers[i]?.name) {
+                    return false;
+                }
+            }
+        }
+    }
+
+    // Check if creditManagers array changed
+    if (prevProps.creditManagers !== nextProps.creditManagers) {
+        // If both are null/undefined, they're equal
+        if (!prevProps.creditManagers && !nextProps.creditManagers) {
+            // Continue checking
+        } else if (!prevProps.creditManagers || !nextProps.creditManagers) {
+            return false; // One is null, other isn't
+        } else if (prevProps.creditManagers.length !== nextProps.creditManagers.length) {
+            return false; // Different lengths
+        } else {
+            // Check if any credit manager changed
+            for (let i = 0; i < prevProps.creditManagers.length; i++) {
+                if (prevProps.creditManagers[i]?.id !== nextProps.creditManagers[i]?.id ||
+                    prevProps.creditManagers[i]?.name !== nextProps.creditManagers[i]?.name) {
                     return false;
                 }
             }

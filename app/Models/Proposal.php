@@ -14,6 +14,7 @@ class Proposal extends Model
         'assigned_at' => 'datetime',
         'creator_id' => 'integer',
         'assigned_id' => 'integer',
+        'credit_manager_id' => 'integer',
         'business_sector_id' => 'integer',
         'proposal_status_id' => 'integer',
         'docs_request_sent_at' => 'datetime',
@@ -109,6 +110,16 @@ class Proposal extends Model
     }
 
     /**
+     * Gestor(a) de Crédito assigned to this credit process (LF-148). NULL means
+     * nobody is assigned yet — NOT that the Super Gestor(a) de Crédito owns it.
+     * Those processes sit in the "Por Atribuir" triage queue until someone
+     * assigns them explicitly.
+     */
+    public function creditManager() {
+        return $this->belongsTo(User::class, 'credit_manager_id');
+    }
+
+    /**
      * Consultor responsável pelo processo: o atribuído (assigned_id) se existir,
      * senão o criador. Usa queries explícitas em vez de acesso lazy porque
      * preventLazyLoading está ativo fora de produção e o BaseNotification faz
@@ -120,12 +131,19 @@ class Proposal extends Model
     }
 
     /**
-     * Gestor(a) de Crédito do processo: sobe a cadeia de supervisores do
-     * consultor responsável até encontrar um CreditTeamManager (role
-     * "team-scoped" — a gestora da estrutura desse consultor). Sem equipa
-     * definida, cai no CreditManager ("Super Gestor(a) de Crédito"), que
-     * acompanha todos os processos. loadMissing/queries explícitas por causa
-     * do preventLazyLoading fora de produção.
+     * LEGACY structure-based lookup, predating LF-148: climbs the responsible
+     * consultant's supervisor chain until it finds a CreditTeamManager (the GC
+     * of that consultant's structure), falling back to the CreditManager
+     * ("Super Gestor(a) de Crédito") when there is no team.
+     *
+     * NOT the same thing as creditManager() / credit_manager_id, which is the
+     * explicit assignment LF-148 introduced and the source of truth everywhere
+     * else. Only the funding-deeded-client email still uses this — it was left
+     * on the old model deliberately, so the two can disagree on a process whose
+     * assignment does not match its structure.
+     *
+     * loadMissing/explicit queries because preventLazyLoading is on outside
+     * production.
      */
     public function responsibleCreditManager(): ?User
     {
@@ -140,6 +158,39 @@ class Proposal extends Model
 
         return User::whereHas('roles', fn ($q) => $q->where('name', 'CreditManager'))
             ->orderBy('id')->first();
+    }
+
+    /**
+     * Id of the Diretor(a) de Distrito Júnior whose structure this process
+     * belongs to, or NULL when there is none (LF-148).
+     *
+     * Exists as an accessor so EmailNotificationService can target him with the
+     * ordinary `user_related` recipient type — that resolver does a plain
+     * property read on the model, so no changes to the notification plumbing
+     * are needed, and the recipient resolves to a User, which means the notice
+     * goes out by email AND in-app like every other one.
+     *
+     * Climbs the same supervisor chain that decides what the DDJ may assign
+     * (User::getTeamMembers on JuniorDistrictDirector), so the notified person
+     * is always the one who can act on it. Website submissions have no creator,
+     * so they climb nothing and resolve to NULL — the send is then skipped.
+     *
+     * Bounded loop + loadMissing for the same reasons as
+     * responsibleCreditManager() above: cycles in supervisor_id must not hang
+     * the request, and preventLazyLoading is on outside production.
+     */
+    public function getStructureDdjIdAttribute(): ?int
+    {
+        $node = $this->responsibleConsultant();
+        for ($i = 0; $node && $i < 10; $i++) {
+            $node->loadMissing('roles');
+            if ($node->hasRole('JuniorDistrictDirector')) {
+                return $node->id;
+            }
+            $node = $node->supervisor()->first();
+        }
+
+        return null;
     }
 
     public function funding()

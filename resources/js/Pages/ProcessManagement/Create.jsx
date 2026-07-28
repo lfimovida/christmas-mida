@@ -88,8 +88,11 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 <p className="mt-1">{errors.error || errors.general}</p>
                             </div>
                         )}
-                        {/* Agent Association Section - Only for users who can create processes */}
-                        {canCreateProcesso && (
+                        {/* Agent Association Section — only for users who can create
+                            processes AND who actually have agents to pick from. An empty
+                            picker ("Não há agentes disponíveis") is noise: the process is
+                            simply created in their own name. */}
+                        {canCreateProcesso && users.length > 0 && (
                             <div>
                                 <h3 className="text-primary font-bold text-lg mb-4">Associar Agente</h3>
                                 <p className="text-sm text-gray-600 mb-4">

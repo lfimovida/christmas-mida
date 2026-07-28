@@ -8,6 +8,8 @@ use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
+use App\Models\User;
+use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -86,7 +88,12 @@ class FundingProposalEmissionController extends Controller
     public function firstHolder(): Response
     {
         $proposal = session()->get('proposal');
-        $proposal['previous_route'] = 'proposal.business-sector';
+        // Entered through the funding shortcut? Then the sector step never
+        // happened and going "back" to it would drop the user on the very
+        // screen the shortcut exists to skip.
+        $proposal['previous_route'] = !empty($proposal['skipped_sector'])
+            ? 'homepage'
+            : 'proposal.business-sector';
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
@@ -320,6 +327,19 @@ class FundingProposalEmissionController extends Controller
             $proposalDB->business_sector_id = $steps['proposal.business-sector']['business_sector'];
             // Use creator_id from session if set (for Coordinator creating on behalf), otherwise use current user
             $proposalDB->creator_id = session()->get('proposal.creator_id', Auth::user()->id);
+            // Credit only (LF-148) — this wizard also emits proposals for other
+            // business sectors, and those keep their previous behaviour untouched.
+            // Same two rules as ProcessManagementController::store(), the other
+            // in-app entry point for creating a credit process:
+            //  - the responsible follows the associated agent;
+            //  - only a credit manager keeps the process she creates; everyone
+            //    else leaves it unassigned for someone to triage.
+            if ((int) $proposalDB->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT) {
+                $proposalDB->assigned_id = $proposalDB->creator_id;
+                $proposalDB->credit_manager_id = ProcessAssignmentService::creditManagerOnCreate(
+                    User::find($proposalDB->creator_id)
+                );
+            }
             $proposalDB->proposal_status_id = ProposalStatus::where('business_sector_id', $proposalDB->business_sector_id)->where('slug', 'funding-pending-validation')->first()->id;
             $proposalDB->save();
             $proposalDB->proposalStatusHistory()->save(ProposalStatusHistory::make([
@@ -387,6 +407,25 @@ class FundingProposalEmissionController extends Controller
                     null,
                     Auth::id()
                 );
+
+                // Nobody was assigned on creation → tell everyone who can assign one:
+                // CEO, Super Gestor(a) and the DDJ of this structure. Recipients that
+                // do not resolve (e.g. no DDJ above it) are simply skipped.
+                if (!$proposalDB->credit_manager_id) {
+                    EmailNotificationService::send(
+                        'gc_process_unassigned',
+                        [
+                            'proposal_id' => $proposalDB->id,
+                            'proposal_number' => $proposalDB->number,
+                            'client_name' => $firstHolderName,
+                            'submitted_by_name' => $proposalDB->creator?->name,
+                            'detail_url' => url("/processos/detalhe/{$proposalDB->id}"),
+                        ],
+                        $proposalDB->fresh(),
+                        null,
+                        Auth::id()
+                    );
+                }
             } catch (\Exception $e) {
                 Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
             }

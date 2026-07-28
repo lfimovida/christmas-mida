@@ -60,6 +60,37 @@ class ProposalEmissionController extends Controller
         ]);
     }
     
+    /**
+     * Start a funding proposal straight away, skipping the business-sector step.
+     *
+     * The credit roles (Gestor(a) de Crédito and Super Gestor(a)) never emit
+     * insurance, so making them pick a sector first is pure friction — and the
+     * insurance "Emitir Propostas" shortcut hides itself from credit-only users,
+     * leaving them without any visible way in. This seeds the same session the
+     * sector step would have produced (see businessSector/businessSectorPost) so
+     * EnsureProposalSessionExists lets the wizard through.
+     */
+    public function startFunding()
+    {
+        $creatorId = session()->get('proposal.creator_id', Auth::id());
+
+        session()->put('proposal', [
+            'steps' => [
+                'proposal.business-sector' => ['business_sector' => 2],
+            ],
+            'current_route'  => 'proposal.business-sector',
+            'previous_route' => null,
+            'creator_id'     => $creatorId,
+            // Marks the wizard as entered through the shortcut, so the first
+            // step sends "Anterior" back to the homepage instead of the sector
+            // chooser the user deliberately skipped.
+            'skipped_sector' => true,
+        ]);
+        session()->put('proposal.creator_id', $creatorId);
+
+        return redirect()->route('proposal.first-holder');
+    }
+
     public function selectCreatorPost(Request $request)
     {
         $validated = $request->validate([
