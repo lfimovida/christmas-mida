@@ -20,6 +20,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
         priority: "media",
         financing_type: "",
         down_payment: "",
+        acquisition_value: "",
         notes: "",
         has_second_holder: false,
         second_holder_name: "",
@@ -310,6 +311,31 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                         className="w-full"
                                     />
                                     <InputError message={errors.down_payment} />
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                        Valor de Aquisição (€)
+                                    </label>
+                                    <TextInput
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={data.acquisition_value}
+                                        onChange={(e) => {
+                                            let value = e.target.value;
+                                            // Limit to 2 decimal places
+                                            if (value.includes('.')) {
+                                                const parts = value.split('.');
+                                                if (parts[1] && parts[1].length > 2) {
+                                                    value = parts[0] + '.' + parts[1].substring(0, 2);
+                                                }
+                                            }
+                                            setData('acquisition_value', value);
+                                        }}
+                                        className="w-full"
+                                    />
+                                    <InputError message={errors.acquisition_value} />
                                 </div>
 
                                 <div>
