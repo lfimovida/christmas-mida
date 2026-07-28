@@ -2,8 +2,11 @@
 
 namespace App\Services;
 
+use App\Models\Proposal;
+use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Log;
 
 class ProcessAssignmentService
 {
@@ -114,7 +117,89 @@ class ProcessAssignmentService
             return null;
         }
 
-        return self::isValidCreditManagerTarget($creator) ? $creator->id : null;
+        if (self::isValidCreditManagerTarget($creator)) {
+            return $creator->id;
+        }
+
+        // Default Gestor(a) de Crédito set on the creator's registos internos:
+        // her processes skip the "Por Atribuir" queue and start assigned. The
+        // target is re-checked at use time — if she lost the GC role since the
+        // default was saved, the process falls back to unassigned rather than
+        // landing on someone who can no longer hold it.
+        if ($creator->default_credit_manager_id) {
+            $default = User::find($creator->default_credit_manager_id);
+            if ($default && self::isValidCreditManagerTarget($default)) {
+                return $default->id;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Audit + notify after a creation where the default-GC field (not the
+     * self-keep rule) decided the assignment. Distinguishable because a
+     * self-kept process has credit_manager_id == creator_id, a defaulted one
+     * never does. Both creation flows call this right after the proposal is
+     * saved; a no-op for unassigned or self-kept processes.
+     *
+     * The history row reuses the exact «de … para …» wording of
+     * updateCreditManager() because the GC card's history
+     * (gcAssignmentHistory) filters on that prefix.
+     */
+    public static function recordDefaultGcAssignment(Proposal $proposal, ?string $clientName = null): void
+    {
+        // creator_id may still be a string here (session-sourced), so compare loosely by value.
+        if (!$proposal->credit_manager_id || (int) $proposal->credit_manager_id === (int) $proposal->creator_id) {
+            return;
+        }
+
+        $gc = User::find($proposal->credit_manager_id);
+        $creator = $proposal->creator_id ? User::find($proposal->creator_id) : null;
+        if (!$gc) {
+            return;
+        }
+
+        try {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $proposal->creator_id,
+                'description'        => 'Gestor(a) de Crédito alterada de «Por atribuir» para «'
+                    . $gc->name . '» por atribuição automática (predefinição de '
+                    . ($creator?->name ?: 'agente') . ').',
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write default-GC assignment history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        // Same emails as a manual assignment, minus the agent copy — the agent
+        // is the creator here, so there is nothing to tell him. Best-effort.
+        try {
+            $emailData = [
+                'proposal_id'      => $proposal->id,
+                'proposal_number'  => $proposal->number,
+                'client_name'      => $clientName,
+                'gc_name'          => $gc->name,
+                'previous_gc_name' => null,
+                'assigned_by_name' => 'Atribuição automática (predefinição de ' . ($creator?->name ?: 'agente') . ')',
+                'detail_url'       => url("/processos/detalhe/{$proposal->id}"),
+            ];
+
+            EmailNotificationService::send(
+                'gc_process_assigned', $emailData, $proposal->fresh(), null, Auth::id()
+            );
+            EmailNotificationService::send(
+                'gc_process_assigned_cm_copy', $emailData, $proposal->fresh(), null, Auth::id()
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send default-GC assignment notification: ' . $e->getMessage(), [
+                'proposal_id' => $proposal->id,
+            ]);
+        }
     }
 
     /**

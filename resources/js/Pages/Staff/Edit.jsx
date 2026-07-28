@@ -63,7 +63,7 @@ const ChooseRoleContainer = ({ data, roles, handleRoleChoice, errors, onPhotoCha
     );
 };
 
-const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, canEditAgentCode, readOnly, canViewProfessional = true, showInlineSubmit = false, processing = false }) => {
+const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], canEditAgentCode, readOnly, canViewProfessional = true, showInlineSubmit = false, processing = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -434,6 +434,22 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 disabled={readOnly}
             />
 
+            <div>
+                <PersonSelectorInput
+                    title="Gestor(a) de Crédito predefinida"
+                    showRole
+                    value={data.default_credit_manager}
+                    onChange={(e) => setData("default_credit_manager", e.target.value)}
+                    people={possibleCreditManagers}
+                    optional={true}
+                    disabled={readOnly}
+                    errorMessage={errors.default_credit_manager}
+                />
+                <p className="text-xs text-gray-500 mt-1">
+                    Os processos de crédito criados por este agente ficam automaticamente atribuídos a esta Gestor(a) de Crédito. Não altera processos já existentes.
+                </p>
+            </div>
+
             {canOverrideWallet && (data.role === String(roles.find(r => r.name === 'Consultant')?.id) || data.role === String(roles.find(r => r.name === 'TeamDirector')?.id) || data.role === String(roles.find(r => r.name === 'JuniorDistrictDirector')?.id)) && (
                 <div className="border-t pt-4">
                     <CheckboxInput
@@ -725,7 +741,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
     );
 };
 
-export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, readOnly = false }) {
+export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, readOnly = false }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -740,6 +756,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
         iban: user.iban || "",
         is_interno: user.is_interno || false,
         can_access_insurance: user.can_access_insurance ?? true,
+        default_credit_manager: user.default_credit_manager_id ? String(user.default_credit_manager_id) : "",
         morada: user.morada || "",
         photo: null,
         remove_photo: false,
@@ -905,6 +922,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                     setData={setData}
                     errors={errors}
                     possibleSupervisors={possibleSupervisors}
+                    possibleCreditManagers={possibleCreditManagers}
                     possibleResponsiblePersons={possibleResponsiblePersons}
                     canEditAgentCode={canEditAgentCode}
                     readOnly={readOnly}

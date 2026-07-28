@@ -440,6 +440,12 @@ class FundingProposalEmissionController extends Controller
                 Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
             }
 
+            // Assigned on creation through the creator's default-GC field →
+            // audit it and tell the GC. No-op when unassigned or self-kept
+            // (and for the non-credit sectors this wizard also serves, where
+            // credit_manager_id is never set).
+            ProcessAssignmentService::recordDefaultGcAssignment($proposalDB, $firstHolderName ?? null);
+
             // RGPD consent request — one per account holder. Each data subject
             // must give their own consent (Art. 6/7 RGPD). Centralised in the
             // model so the public + staff creation flows stay in lockstep.

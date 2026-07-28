@@ -2,6 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\BusinessSector;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\ProposalStatusHistory;
 use App\Models\User;
 use App\Services\ProcessAssignmentService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -91,5 +95,100 @@ class CreditManagerOnCreateTest extends TestCase
     public function test_public_website_submission_has_no_creator_and_no_gestora(): void
     {
         $this->assertNull(ProcessAssignmentService::creditManagerOnCreate(null));
+    }
+
+    // ----- default Gestor(a) de Crédito field (registos internos) -----
+
+    public function test_consultant_with_default_gc_creates_assigned(): void
+    {
+        $gc = $this->makeUser('CreditTeamManager');
+        $consultant = $this->makeUser('Consultant');
+        $consultant->update(['default_credit_manager_id' => $gc->id]);
+
+        $this->assertSame($gc->id, ProcessAssignmentService::creditManagerOnCreate($consultant->fresh()));
+    }
+
+    /**
+     * The default is re-validated at use time: pointing at someone who is not
+     * (or no longer) a credit manager falls back to unassigned, never to a
+     * wrong desk.
+     */
+    public function test_default_pointing_at_non_gc_is_ignored(): void
+    {
+        $notGc = $this->makeUser('Consultant');
+        $consultant = $this->makeUser('Consultant');
+        $consultant->update(['default_credit_manager_id' => $notGc->id]);
+
+        $this->assertNull(ProcessAssignmentService::creditManagerOnCreate($consultant->fresh()));
+    }
+
+    /**
+     * Self-keep wins over the default: a Gestor(a) de Crédito always keeps the
+     * process she creates, even if her own profile points somewhere else.
+     */
+    public function test_gc_creator_keeps_herself_even_with_default_set(): void
+    {
+        $otherGc = $this->makeUser('CreditTeamManager');
+        $gc = $this->makeUser('CreditTeamManager');
+        $gc->update(['default_credit_manager_id' => $otherGc->id]);
+
+        $this->assertSame($gc->id, ProcessAssignmentService::creditManagerOnCreate($gc->fresh()));
+    }
+
+    public function test_default_assignment_writes_parseable_audit_row(): void
+    {
+        $gc = $this->makeUser('CreditTeamManager');
+        $consultant = $this->makeUser('Consultant');
+
+        $proposal = $this->makeCreditProposal($consultant, $gc->id);
+
+        ProcessAssignmentService::recordDefaultGcAssignment($proposal, 'Cliente Teste');
+
+        // Must keep the exact prefix gcAssignmentHistory filters on, and the
+        // «de … para …» shape its regex parses.
+        $row = ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', 'Gestor(a) de Crédito alterada de %')
+            ->first();
+
+        $this->assertNotNull($row, 'Auto-assignment must land in the GC card history');
+        $this->assertMatchesRegularExpression('/de «(.*?)» para «(.*?)»/u', $row->description);
+        $this->assertStringContainsString($gc->name, $row->description);
+    }
+
+    public function test_self_kept_process_writes_no_audit_row(): void
+    {
+        $gc = $this->makeUser('CreditTeamManager');
+
+        $proposal = $this->makeCreditProposal($gc, $gc->id);
+
+        ProcessAssignmentService::recordDefaultGcAssignment($proposal, 'Cliente Teste');
+
+        $this->assertSame(0, ProposalStatusHistory::where('proposal_id', $proposal->id)
+            ->where('description', 'like', 'Gestor(a) de Crédito alterada de %')
+            ->count());
+    }
+
+    private function makeCreditProposal(User $creator, ?int $creditManagerId = null): Proposal
+    {
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (!$status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        return Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id'         => $creator->id,
+            'credit_manager_id'  => $creditManagerId,
+            'stage'              => 'Novo',
+            'priority'           => 'media',
+        ]);
     }
 }
