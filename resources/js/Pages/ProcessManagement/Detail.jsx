@@ -4181,16 +4181,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </section>
                         )}
 
-                        {/* Send documents to banks — after the documents sections */}
-                        {effectivePermissions.canSendToBanks && (
-                            <section className="mb-6 sm:mb-8">
-                                <SendToBanksCard
-                                    proposalId={proposal?.id}
-                                    bankContacts={bankContacts}
-                                />
-                            </section>
-                        )}
-
                         {/* Process Notes Section */}
                         <section className="mb-6 sm:mb-8">
                             <ProcessNotesCard
