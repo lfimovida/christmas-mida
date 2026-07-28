@@ -1698,8 +1698,8 @@ const SIM_DEFAULT_BANKS = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
 //  - 'duration'  → years, unchanged across views, NOT in Despesas Totais
 //  - 'monthly'   → money, ×12 (anual) / ×12×duração (final), counts in Despesas Totais
 const SIM_EXPENSE_ROWS = [
+    { key: "valorAquisicao", label: "Valor de Aquisição", kind: "principal" },
     { key: "valorEmprestimo", label: "Valor do empréstimo", kind: "principal" },
-    { key: "valorCredito", label: "Valor do crédito", kind: "principal" },
     { key: "prestacao", label: "Mensalidade", kind: "monthly" },
     { key: "duracao", label: "Duração", kind: "duration" },
     { key: "seguroVida", label: "Seguro de Vida", kind: "monthly" },
@@ -1780,17 +1780,20 @@ function simBuildView(scenario, viewKey) {
 }
 
 // Map a backend scenario (simulationScenarios prop) into editor state shape.
-function simScenarioFromBackend(sc, capital) {
+function simScenarioFromBackend(sc, capital, acquisition = "") {
     const banks = (sc.banks || []).map(b => b.bank_name);
     const col = (getter) => banks.map((_, i) => getter(sc.banks[i]) || "");
+    const acqFmt = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
     return {
         name: sc.name || "",
         banks,
         expenses: {
+            // "Valor de Aquisição" por banco — pré-preenchido com o valor submetido
+            // no processo, editável pela GC.
+            valorAquisicao: col(b => (b.valor_aquisicao ?? acqFmt)),
             // "Valor do empréstimo" por banco — guardado na coluna loan_amount de
             // cada linha (pode diferir entre bancos: propostas de empréstimo diferentes).
             valorEmprestimo: col(b => (b.loan_amount ?? (sc.loan_amount || capital))),
-            valorCredito: col(b => b.valor_credito),
             prestacao: col(b => b.prestacao),
             duracao: col(b => b.duracao),
             seguroVida: col(b => b.seguro_vida),
@@ -1805,8 +1808,9 @@ function simScenarioFromBackend(sc, capital) {
     };
 }
 
-function simBlankScenario(indexForName, capital, isTransfer = false) {
+function simBlankScenario(indexForName, capital, isTransfer = false, acquisition = "") {
     const cap = capital ? simFmtMoney(simParseNum(capital)) : "";
+    const acq = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
     // Transferência: 1ª coluna "ATUAL" (situação atual do empréstimo do cliente)
     // + os bancos-opção para onde ele pode transferir.
     const banks = isTransfer ? ["ATUAL", ...SIM_DEFAULT_BANKS] : [...SIM_DEFAULT_BANKS];
@@ -1815,8 +1819,8 @@ function simBlankScenario(indexForName, capital, isTransfer = false) {
         name: `Cenário ${indexForName + 1}`,
         banks,
         expenses: {
+            valorAquisicao: Array(n).fill(acq),
             valorEmprestimo: Array(n).fill(cap),
-            valorCredito: Array(n).fill(cap),
             prestacao: Array(n).fill(""),
             duracao: Array(n).fill(""),
             seguroVida: Array(n).fill(""),
@@ -1829,7 +1833,7 @@ function simBlankScenario(indexForName, capital, isTransfer = false) {
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "" }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "" }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -1837,18 +1841,18 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     const [view, setView] = useState("mensal");
     const [activeIdx, setActiveIdx] = useState(0);
 
-    const buildScenarios = (scen, capital) => {
-        if (scen && scen.length > 0) return scen.map(s => simScenarioFromBackend(s, capital));
-        return [simBlankScenario(0, capital, isTransfer)];
+    const buildScenarios = (scen, capital, acquisition) => {
+        if (scen && scen.length > 0) return scen.map(s => simScenarioFromBackend(s, capital, acquisition));
+        return [simBlankScenario(0, capital, isTransfer, acquisition)];
     };
 
-    const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital));
+    const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
 
     // Reload from backend when props change (after save / navigation).
     useEffect(() => {
-        setScenarios(buildScenarios(initialScenarios, defaultLoanCapital));
+        setScenarios(buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
         setActiveIdx(0);
-    }, [initialScenarios, defaultLoanCapital]);
+    }, [initialScenarios, defaultLoanCapital, defaultAcquisition]);
 
     const activeScenario = scenarios[activeIdx] || scenarios[0];
     const banks = activeScenario.banks;
@@ -1887,7 +1891,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
     const handleAddScenario = () => {
         setScenarios(prev => {
-            const next = [...prev, simBlankScenario(prev.length, defaultLoanCapital, isTransfer)];
+            const next = [...prev, simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition)];
             setActiveIdx(next.length - 1);
             return next;
         });
@@ -1911,8 +1915,8 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                     // Valor do empréstimo por banco (guardado na coluna loan_amount).
                     loan_amount: s.expenses.valorEmprestimo[index] || "",
                     expenses: {
+                        valorAquisicao: s.expenses.valorAquisicao[index] || "",
                         valorEmprestimo: s.expenses.valorEmprestimo[index] || "",
-                        valorCredito: s.expenses.valorCredito[index] || "",
                         prestacao: s.expenses.prestacao[index] || "",
                         duracao: s.expenses.duracao[index] || "",
                         seguroVida: s.expenses.seguroVida[index] || "",
@@ -2043,7 +2047,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 <div className="min-w-[600px] sm:min-w-full">
                     {/* Table Header */}
                     <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1" style={gridStyle}>
-                        <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Despesas</div>
+                        <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Bancos</div>
                         {banks.map((bank, index) => (
                             <div key={index} className="flex items-center justify-center">
                                 {canEdit ? (
@@ -2204,7 +2208,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 // Details Card Component
 const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal'];
 
-function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
+function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [resendModalOpen, setResendModalOpen] = useState(false);
@@ -2219,7 +2223,8 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
         financingType: details.financingType || "",
         notes: details.notes || "",
         downPayment: details.downPayment ? details.downPayment.replace('€', '').trim() : "",
-        loanCapital: details.loanCapital ? details.loanCapital.replace('€', '').trim() : ""
+        loanCapital: details.loanCapital ? details.loanCapital.replace('€', '').trim() : "",
+        acquisitionValue: details.acquisitionValue ? details.acquisitionValue.replace('€', '').trim() : ""
     });
 
     // Whether the client had already submitted (or had docs approved) for the
@@ -2283,6 +2288,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
             notes: formData.notes,
             down_payment: formatToTwoDecimals(formData.downPayment),
             loan_capital: formatToTwoDecimals(formData.loanCapital),
+            acquisition_value: formatToTwoDecimals(formData.acquisitionValue),
             log_type_change: false, // a revert/cancel is never logged
         }, {
             preserveScroll: true,
@@ -2323,6 +2329,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
                 notes: formData.notes,
                 down_payment: formatToTwoDecimals(formData.downPayment),
                 loan_capital: formatToTwoDecimals(formData.loanCapital),
+                acquisition_value: formatToTwoDecimals(formData.acquisitionValue),
                 // Log the change now only if it's final (no resend modal will follow,
                 // which would log its own entry).
                 log_type_change: typeChanged && !willPromptResend,
@@ -2428,6 +2435,43 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
                     )}
                 </div>
 
+                <div className="mb-4">
+                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                        Valor de Aquisição
+                    </label>
+                    {isEditing && canEditAcquisition ? (
+                        <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={formData.acquisitionValue}
+                            onChange={(e) => {
+                                let value = e.target.value;
+                                if (value.includes('.')) {
+                                    const parts = value.split('.');
+                                    if (parts[1] && parts[1].length > 2) {
+                                        value = parts[0] + '.' + parts[1].substring(0, 2);
+                                    }
+                                }
+                                setFormData({ ...formData, acquisitionValue: value });
+                            }}
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                        />
+                    ) : (
+                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
+                            {details.acquisitionValue || ' '}
+                        </div>
+                    )}
+                    {isEditing && !canEditAcquisition && (
+                        <p className="text-xs text-gray-400 mt-1">Só editável pela Gestão de Crédito.</p>
+                    )}
+                    {details.acquisitionValueSubmitted && (
+                        <p className="text-xs text-gray-400 mt-1">
+                            Submetido pelo consultor: {details.acquisitionValueSubmitted}
+                        </p>
+                    )}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                         <label className="block text-sm font-bold text-gray-700 mb-2">
@@ -2502,7 +2546,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
                         aria-expanded={historyExpanded}
                         className="w-full flex items-center justify-between text-left text-sm font-bold text-gray-700 hover:text-gray-900"
                     >
-                        <span>Histórico de alterações do tipo ({typeChangeHistory.length})</span>
+                        <span>Histórico de alterações ({typeChangeHistory.length})</span>
                         <FaChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
                     </button>
                     {historyExpanded && (
@@ -2513,6 +2557,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
                                         {h.at_formatted}{h.by_name ? ` · ${h.by_name}` : ''}
                                     </span>
                                     <span className="text-gray-800">
+                                        {h.label && <span className="text-xs font-semibold text-gray-500 mr-1">{h.label}:</span>}
                                         {(h.from || '—')} <span className="text-gray-400">→</span> <strong>{h.to || '—'}</strong>
                                         {h.resent && (
                                             <span className="ml-2 text-xs text-gray-400">(documentos reenviados)</span>
@@ -3175,7 +3220,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         financingType: fundingProposal.financing_type || "",
         notes: fundingProposal.notes || "",
         downPayment: fundingProposal.down_payment ? `${parseFloat(fundingProposal.down_payment).toFixed(2)}€` : "",
-        loanCapital: fundingProposal.loan_capital ? `${parseFloat(fundingProposal.loan_capital).toFixed(2)}€` : ""
+        loanCapital: fundingProposal.loan_capital ? `${parseFloat(fundingProposal.loan_capital).toFixed(2)}€` : "",
+        acquisitionValue: fundingProposal.acquisition_value ? `${parseFloat(fundingProposal.acquisition_value).toFixed(2)}€` : "",
+        acquisitionValueSubmitted: fundingProposal.acquisition_value_submitted ? `${parseFloat(fundingProposal.acquisition_value_submitted).toFixed(2)}€` : "",
     };
 
     // Get account holders (first_holder can be 1/0 or "1"/"0" depending on serialization/env)
@@ -3769,6 +3816,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 onEdit={() => {}}
                                 proposalId={proposal?.id}
                                 canEdit={effectivePermissions.canEditFundingDetails}
+                                canEditAcquisition={effectivePermissions.canEditAcquisition}
                                 docsRequest={docsRequest}
                                 typeChangeHistory={proposal?.typeChangeHistory || []}
                                 currentStage={currentStage}
@@ -4162,6 +4210,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 canEdit={effectivePermissions.canEditSimulationMap}
                                 defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                 financingType={fundingProposal.financing_type || ""}
+                                defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
                             />
                         </section>
 
