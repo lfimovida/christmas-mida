@@ -476,6 +476,32 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'gc_process_unassigned',
+                'name' => 'Processo sem Gestor(a) de Crédito',
+                'description' => 'Avisa quem pode atribuir — CEO, Super Gestor(a) e o Diretor(a) de Distrito Júnior da estrutura — quando entra um processo de crédito sem Gestor(a) de Crédito atribuída.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    // On by default, and addressed to everyone who can act on it. The
+                    // roles cover the CEO and the Super Gestor(a); the user_related
+                    // field resolves the DDJ of that particular structure through the
+                    // Proposal::structure_ddj_id accessor, which climbs the supervisor
+                    // chain. "mixed" merges both, and the service de-duplicates by
+                    // email, so nobody is written to twice.
+                    //
+                    // Note this is a second message for the CEO and the Super Gestor(a),
+                    // who already get new_funding_proposal on every new process — but
+                    // that one fires whether or not a gestora was assigned and says
+                    // nothing about it. This one fires only when there is a decision to
+                    // make, which is the part they act on.
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CEO', 'CreditManager'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'structure_ddj_id',
+                ],
+            ],
+            [
                 'key' => 'gc_process_assigned_agent',
                 'name' => 'Processo Atribuído a GC (Aviso ao Agente)',
                 'description' => 'Avisa o agente associado ao processo (criador) de que o seu processo de crédito já tem Gestor(a) de Crédito, ou de que ela mudou.',

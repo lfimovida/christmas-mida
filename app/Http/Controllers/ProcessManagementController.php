@@ -719,10 +719,15 @@ class ProcessManagementController extends Controller
      * Only CEO/CreditManager or internal users (is_interno) are allowed.
      */
     /**
-     * Map of GC user-id => name for every CreditTeamManager. Computed once per
-     * request. Powers the "GC: {nome}" badge the Super Gestor(a) needs to tell
-     * assigned processes apart (assignment-driven since LF-148 — the old
-     * supervisor-chain inference is gone).
+     * Map of user-id => name for everyone who can hold a process as its
+     * Gestor(a) de Crédito — every CreditTeamManager AND the Super Gestor(a).
+     * Computed once per request. Powers the "GC: {nome}" badge.
+     *
+     * The Super Gestor(a) belongs here because she is a normal assignment
+     * target (see ProcessAssignmentService::isValidCreditManagerTarget), and
+     * after the rollout backfill she holds the bulk of the pipeline. Leaving her
+     * out made her processes the only ones with no badge at all, which read as
+     * "unassigned" rather than "assigned to her".
      */
     private ?array $gcTeamMapCache = null;
 
@@ -734,24 +739,35 @@ class ProcessManagementController extends Controller
         // A missing role (e.g. seeder not yet run on a fresh deploy) must not
         // take down the whole processos module — degrade to "no GCs".
         try {
-            $map = User::role('CreditTeamManager')->pluck('name', 'id')->toArray();
+            $map = User::role(['CreditTeamManager', 'CreditManager'])->pluck('name', 'id')->toArray();
         } catch (\Spatie\Permission\Exceptions\RoleDoesNotExist $e) {
-            Log::warning('CreditTeamManager role missing — run RolesSeeder; GC badges/access disabled until then.');
+            Log::warning('Credit roles missing — run RolesSeeder; GC badges/access disabled until then.');
             return $this->gcTeamMapCache = [];
         }
         return $this->gcTeamMapCache = $map;
     }
 
+    /**
+     * Whether the current user gets GC information on list cards — the
+     * "GC: {nome}" badge and its "Sem gestora" counterpart.
+     *
+     * Same audience as the credit-manager sections, and deliberately delegated
+     * rather than duplicated: whoever distributes processes needs to see, at a
+     * glance, which ones are already handled. If the two ever need to diverge,
+     * this is the single line to change.
+     *
+     * No structure filter needed — each of them only ever receives proposals
+     * they already have access to, via getFilteredProposalsQuery().
+     */
+    private function canSeeGcOnCards(): bool
+    {
+        return $this->canViewCreditManagerGrouping();
+    }
+
     /** Name of the GC assigned to this proposal, or null when unassigned. */
     private function gcTeamNameFor($proposal): ?string
     {
-        // The "GC: {nome}" badge is shown to the Super Gestor(a) de Crédito
-        // (CreditManager) only — no other role sees it, not even the CEO.
-        if (Auth::user()?->getRoleNames()->first() !== 'CreditManager') {
-            return null;
-        }
-
-        if (!$proposal->credit_manager_id) {
+        if (!$this->canSeeGcOnCards() || !$proposal->credit_manager_id) {
             return null;
         }
 
@@ -759,17 +775,40 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Whether the current user gets the "Por Gestor(a) de Crédito" grouping
-     * (side menu section, landing-page block and the per-GC listing page).
-     * Management view: CEO and the Super Gestor(a) de Crédito only. The GC
-     * herself already sees exactly her own processes, and the DDJ is out of
-     * scope until LF decides his role.
+     * Whether to mark this card as awaiting a Gestor(a) de Crédito.
+     *
+     * Distinct from "gcTeam is null", which also covers users who may not see
+     * GC information at all — those must get no badge either way. Once nearly
+     * every process carries a badge (the Super Gestor(a) holds the bulk of the
+     * pipeline after the rollout backfill), a card with none reads as missing
+     * data rather than as pending work, which is what this fixes.
+     */
+    private function gcUnassignedFor($proposal): bool
+    {
+        return $this->canSeeGcOnCards() && !$proposal->credit_manager_id;
+    }
+
+    /**
+     * Whether the current user gets the credit-manager views: the "Sem
+     * Gestor(a) de Crédito" queue and the "Por Gestor(a) de Crédito" grouping
+     * (side menu sections, landing-page blocks and the listing pages).
+     *
+     * Whoever distributes processes gets both — the queue to see what is
+     * waiting, the grouping to see how it ended up distributed. That is the CEO,
+     * the Super Gestor(a) and, since the LF decision of 2026-07-28, the DDJ.
+     *
+     * No role check is needed for scoping: every one of these views is built on
+     * getFilteredProposalsQuery(), which already limits the DDJ to his
+     * supervisor subtree using the same creator/assigned criterion as
+     * canAssignGc(). He therefore sees his own structure grouped by gestora,
+     * never anyone else's, and what he can see always matches what he can
+     * assign. The GC herself is left out: she already sees exactly her own list.
      */
     private function canViewCreditManagerGrouping(): bool
     {
         return in_array(
             Auth::user()?->getRoleNames()->first(),
-            ['CEO', 'CreditManager'],
+            ['CEO', 'CreditManager', 'JuniorDistrictDirector'],
             true
         );
     }
@@ -933,11 +972,10 @@ class ProcessManagementController extends Controller
         }
 
         // Gestoras de Crédito with assigned pending processes (LF-148). Mirrors the
-        // issuers block, but grouped by the assignment column. Management view: only
-        // the CEO and the Super Gestor(a) get it — the GC herself already sees exactly
-        // her own list, and the DDJ is out of scope for now.
+        // issuers block, but grouped by the assignment column. Audience and scoping
+        // are both handled elsewhere — see canViewCreditManagerGrouping() and the
+        // $baseQuery it builds on.
         $creditManagers = [];
-        $unassignedCount = 0;
         $superId = $this->superCreditManager()?->id;
         if ($this->canViewCreditManagerGrouping()) {
             $creditManagers = (clone $baseQuery)
@@ -966,9 +1004,11 @@ class ProcessManagementController extends Controller
                 ->sortByDesc('count')
                 ->sortBy(fn ($gc) => $gc['isSuper'] ? 1 : 0)
                 ->values();
-
-            $unassignedCount = $this->unassignedQuery()->count();
         }
+
+        $unassignedCount = $this->canViewCreditManagerGrouping()
+            ? $this->unassignedQuery()->count()
+            : 0;
 
         // Completed status counts
         $completed = [
@@ -1081,6 +1121,8 @@ class ProcessManagementController extends Controller
             'createdAt' => $proposal->created_at?->toDateTimeString(),
             // "GC: {nome}" badge on the list/kanban cards (see gcTeamMap()).
             'gcTeam' => $this->gcTeamNameFor($proposal),
+            // Its counterpart: mark the ones still waiting for a gestora.
+            'gcUnassigned' => $this->gcUnassignedFor($proposal),
             // Assigned GC id — drives the "back to this GC's list" link from detail.
             'gcId' => $proposal->credit_manager_id,
         ];
@@ -1180,7 +1222,6 @@ class ProcessManagementController extends Controller
         // Gestoras de Crédito with assigned pending processes (LF-148) — same
         // shape as $issuers, driven by the assignment column instead.
         $creditManagers = [];
-        $unassignedCount = 0;
         $superId = $this->superCreditManager()?->id;
         if ($this->canViewCreditManagerGrouping()) {
             $creditManagers = (clone $baseQuery)
@@ -1206,9 +1247,11 @@ class ProcessManagementController extends Controller
                 ->sortBy(fn ($gc) => $gc['isSuper'] ? 1 : 0)
                 ->values()
                 ->toArray();
-
-            $unassignedCount = $this->unassignedQuery()->count();
         }
+
+        $unassignedCount = $this->canViewCreditManagerGrouping()
+            ? $this->unassignedQuery()->count()
+            : 0;
 
         return [
             'stages' => $stages,
@@ -2003,14 +2046,14 @@ class ProcessManagementController extends Controller
             'gcManager' => $gcManagerData,
             'credit_manager_id' => $proposal->credit_manager_id,
             // Audit trail of GC (re)assignments, newest first — written by
-            // updateCreditManager() as ProposalStatusHistory entries. Management
-            // information: only the CEO and the Super Gestor(a) de Crédito see who
-            // moved a process between GCs. Everyone else (including the assigned
-            // GC herself and the DDJ) gets an empty trail, which hides the whole
-            // block in the card.
+            // updateCreditManager() as ProposalStatusHistory entries. Shown to
+            // whoever can assign: CEO, Super Gestor(a) and the DDJ, who needs to
+            // see what happened before he reassigns. He only reaches processes in
+            // his own structure anyway. The assigned GC herself gets an empty
+            // trail, which hides the whole block in the card.
             'gcAssignmentHistory' => (function () use ($proposal) {
                 $role = Auth::user()?->getRoleNames()->first();
-                if (!in_array($role, ['CEO', 'CreditManager'], true)) {
+                if (!in_array($role, ['CEO', 'CreditManager', 'JuniorDistrictDirector'], true)) {
                     return [];
                 }
 
@@ -2379,7 +2422,12 @@ class ProcessManagementController extends Controller
         // loaded for users who can actually assign.
         $gcOptions = [];
         if ($permissions['canAssignGc']) {
+            $super = $this->superCreditManager();
+
             $gcOptions = collect($this->gcTeamMap())
+                // Skip her here — she is prepended below with her role suffix, and
+                // gcTeamMap() now includes her (it backs the badge, which needs her).
+                ->reject(fn ($name, $gcId) => $super && (int) $gcId === (int) $super->id)
                 ->map(fn ($name, $gcId) => ['id' => (int) $gcId, 'name' => $name])
                 ->sortBy('name')
                 ->values()
@@ -2387,7 +2435,7 @@ class ProcessManagementController extends Controller
 
             // The Super Gestor(a) heads the list: keeping a process (or taking it
             // back from a GC) is an assignment like any other, not an "unassign".
-            if ($super = $this->superCreditManager()) {
+            if ($super) {
                 array_unshift($gcOptions, [
                     'id'   => $super->id,
                     'name' => $super->name . ' (Super Gestor(a) de Crédito)',
@@ -4107,6 +4155,19 @@ class ProcessManagementController extends Controller
                     // any other role, e.g. a coordinator creating on someone's behalf).
                     'submitted_by' => $proposal->creator?->name ?? 'N/A',
                 ], $proposal);
+
+                // Nobody was assigned on creation → tell everyone who can assign one:
+                // CEO, Super Gestor(a) and the DDJ of this structure. Recipients that
+                // do not resolve (e.g. no DDJ above it) are simply skipped.
+                if (!$proposal->credit_manager_id) {
+                    \App\Services\EmailNotificationService::send('gc_process_unassigned', [
+                        'proposal_id' => $proposal->id,
+                        'proposal_number' => $proposal->number,
+                        'client_name' => $validated['client_name'],
+                        'submitted_by_name' => $proposal->creator?->name,
+                        'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                    ], $proposal->fresh(), null, Auth::id());
+                }
             } catch (\Exception $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
             }

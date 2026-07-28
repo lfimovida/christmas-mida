@@ -160,6 +160,39 @@ class Proposal extends Model
             ->orderBy('id')->first();
     }
 
+    /**
+     * Id of the Diretor(a) de Distrito Júnior whose structure this process
+     * belongs to, or NULL when there is none (LF-148).
+     *
+     * Exists as an accessor so EmailNotificationService can target him with the
+     * ordinary `user_related` recipient type — that resolver does a plain
+     * property read on the model, so no changes to the notification plumbing
+     * are needed, and the recipient resolves to a User, which means the notice
+     * goes out by email AND in-app like every other one.
+     *
+     * Climbs the same supervisor chain that decides what the DDJ may assign
+     * (User::getTeamMembers on JuniorDistrictDirector), so the notified person
+     * is always the one who can act on it. Website submissions have no creator,
+     * so they climb nothing and resolve to NULL — the send is then skipped.
+     *
+     * Bounded loop + loadMissing for the same reasons as
+     * responsibleCreditManager() above: cycles in supervisor_id must not hang
+     * the request, and preventLazyLoading is on outside production.
+     */
+    public function getStructureDdjIdAttribute(): ?int
+    {
+        $node = $this->responsibleConsultant();
+        for ($i = 0; $node && $i < 10; $i++) {
+            $node->loadMissing('roles');
+            if ($node->hasRole('JuniorDistrictDirector')) {
+                return $node->id;
+            }
+            $node = $node->supervisor()->first();
+        }
+
+        return null;
+    }
+
     public function funding()
     {
         return $this->hasOne(Funding::class);

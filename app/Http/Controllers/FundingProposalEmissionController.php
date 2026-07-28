@@ -407,6 +407,25 @@ class FundingProposalEmissionController extends Controller
                     null,
                     Auth::id()
                 );
+
+                // Nobody was assigned on creation → tell everyone who can assign one:
+                // CEO, Super Gestor(a) and the DDJ of this structure. Recipients that
+                // do not resolve (e.g. no DDJ above it) are simply skipped.
+                if (!$proposalDB->credit_manager_id) {
+                    EmailNotificationService::send(
+                        'gc_process_unassigned',
+                        [
+                            'proposal_id' => $proposalDB->id,
+                            'proposal_number' => $proposalDB->number,
+                            'client_name' => $firstHolderName,
+                            'submitted_by_name' => $proposalDB->creator?->name,
+                            'detail_url' => url("/processos/detalhe/{$proposalDB->id}"),
+                        ],
+                        $proposalDB->fresh(),
+                        null,
+                        Auth::id()
+                    );
+                }
             } catch (\Exception $e) {
                 Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
             }
