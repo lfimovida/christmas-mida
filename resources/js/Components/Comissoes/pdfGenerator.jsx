@@ -818,13 +818,13 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           {/* FINANCIAMENTOS PESSOAIS */}
           {personalFundings.length > 0 && (
             <View style={{ marginTop: 30 }}>
-              <Text style={styles.carteiraTitulo}>{teamFundings.length > 0 ? 'FINANCIAMENTOS PESSOAIS' : 'FINANCIAMENTOS'}</Text>
+              <Text style={styles.carteiraTitulo}>{teamFundings.length > 0 ? 'PLANO DE ROYALS PESSOAIS' : 'PLANO DE ROYALS'}</Text>
               <View style={styles.tableHeader}>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Nº Processo</Text>
-                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Data Escritura</Text>
-                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Valor Escritura</Text>
-                <Text style={[styles.tableHeaderText, { width: '15%' }]}>Taxa</Text>
-                <Text style={[styles.tableHeaderText, { width: '25%' }]}>Comissão</Text>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Mês</Text>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Produção</Text>
+                <Text style={[styles.tableHeaderText, { width: '15%' }]}>Percentagem</Text>
+                <Text style={[styles.tableHeaderText, { width: '25%' }]}>Total de Royals</Text>
               </View>
               {personalFundings.map((f, index) => (
                 <View key={index} style={styles.tableRow}>
@@ -843,7 +843,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 </View>
               )}
               <View style={styles.summaryRow}>
-                <Text style={[styles.tableRowText, { width: '60%' }]}>Subtotal Financ. Pessoais</Text>
+                <Text style={[styles.tableRowText, { width: '60%' }]}>Total dos Royals</Text>
                 <Text style={[styles.tableRowText, { width: '15%' }]}></Text>
                 <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(personalFundingCommission + personalRoyal)}</Text>
               </View>
@@ -853,13 +853,13 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           {/* FINANCIAMENTOS DE EQUIPA */}
           {teamFundings.length > 0 && (
             <View style={{ marginTop: 30 }}>
-              <Text style={styles.carteiraTitulo}>{personalFundings.length > 0 ? 'FINANCIAMENTOS DE EQUIPA' : 'FINANCIAMENTOS'}</Text>
+              <Text style={styles.carteiraTitulo}>{personalFundings.length > 0 ? 'PLANO DE ROYALS DE EQUIPA' : 'PLANO DE ROYALS'}</Text>
               <View style={styles.tableHeader}>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Nº Processo</Text>
-                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Data Escritura</Text>
-                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Valor Escritura</Text>
-                <Text style={[styles.tableHeaderText, { width: '15%' }]}>Taxa</Text>
-                <Text style={[styles.tableHeaderText, { width: '25%' }]}>Comissão</Text>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Mês</Text>
+                <Text style={[styles.tableHeaderText, { width: '20%' }]}>Produção</Text>
+                <Text style={[styles.tableHeaderText, { width: '15%' }]}>Percentagem</Text>
+                <Text style={[styles.tableHeaderText, { width: '25%' }]}>Total de Royals</Text>
               </View>
               {teamFundings.map((f, index) => (
                 <View key={index} style={styles.tableRow}>
@@ -878,7 +878,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 </View>
               )}
               <View style={styles.summaryRow}>
-                <Text style={[styles.tableRowText, { width: '60%' }]}>Subtotal Financ. Equipa</Text>
+                <Text style={[styles.tableRowText, { width: '60%' }]}>Total dos Royals de Equipa</Text>
                 <Text style={[styles.tableRowText, { width: '15%' }]}></Text>
                 <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(teamFundingCommission + teamRoyal)}</Text>
               </View>
@@ -989,10 +989,10 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             </>
             )}
 
-            {/* Subtotal Financiamentos */}
+            {/* Subtotal Plano de Royals */}
             {totalFundingCommission > 0 && (
               <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
-                <Text style={[styles.tableRowText, { width: '40%' }]}>Financiamentos</Text>
+                <Text style={[styles.tableRowText, { width: '40%' }]}>Plano de Royals</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(totalFundingCommission)}</Text>

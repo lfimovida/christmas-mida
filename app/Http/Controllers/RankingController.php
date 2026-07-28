@@ -70,18 +70,35 @@ class RankingController extends Controller
 
         $national = $this->nationalRankings($sector, $dateFrom, $dateTo, $childrenByParent, $rankingUsers);
 
+        // Each viewer only sees the ranking tabs of their OWN role level and below
+        // — a DE has no business seeing the DDJ ranking, a Consultant sees only
+        // Consultores. Roles above DDJ (CEO, direção, etc.) see everything.
+        $viewerRole = $request->user()?->getRoleNames()->first();
+        $roleLevel = match ($viewerRole) {
+            'Consultant' => 0,
+            'TeamDirector' => 1,
+            'JuniorDistrictDirector' => 2,
+            default => 3,
+        };
+        $tabLevel = ['consultores' => 0, 'de' => 1, 'ddj' => 2];
+        $allowedTabs = array_values(array_filter(
+            ['ddj', 'de', 'consultores'],
+            fn ($k) => $tabLevel[$k] <= $roleLevel
+        ));
+        $allowKey = array_flip($allowedTabs);
+
         // GENERAL — national Top 3 per role.
-        $general = [
+        $general = array_intersect_key([
             'ddj'         => $this->present(array_slice($national['ddj'], 0, 3), $hideValues),
             'de'          => $this->present(array_slice($national['de'], 0, 3), $hideValues),
             'consultores' => $this->present(array_slice($national['consultores'], 0, 3), $hideValues),
-        ];
+        ], $allowKey);
 
         // TEAM — national ranking filtered to the viewer's chain (subtree below +
         // superiors above, each at their own national position), self included.
         $visibleIds = $this->visibleIdsFor($request->user(), $childrenByParent, $parentById);
         $team = [];
-        foreach (['ddj', 'de', 'consultores'] as $key) {
+        foreach ($allowedTabs as $key) {
             $filtered = array_values(array_filter(
                 $national[$key],
                 fn ($row) => isset($visibleIds[$row['id']])
@@ -94,13 +111,24 @@ class RankingController extends Controller
         $history = $request->boolean('history')
             ? $this->buildHistory($sector, $year, $month, $rankingUsers, $hideValues)
             : null;
+        if ($history) {
+            // Keep only the role tabs the viewer is allowed to see.
+            $history = array_map(function ($m) use ($allowedTabs) {
+                $keep = ['year' => $m['year'], 'month' => $m['month'], 'label' => $m['label']];
+                foreach ($allowedTabs as $k) {
+                    $keep[$k] = $m[$k] ?? [];
+                }
+                return $keep;
+            }, $history);
+        }
 
         $years = range($currentYear, $currentYear - 4);
 
         return Inertia::render('Ranking/Index', [
-            'general' => $general,
-            'team'    => $team,
-            'history' => $history,
+            'general'     => $general,
+            'team'        => $team,
+            'history'     => $history,
+            'allowedTabs' => $allowedTabs,
             'filters' => [
                 'sector'     => $sector,
                 'year'       => $year,

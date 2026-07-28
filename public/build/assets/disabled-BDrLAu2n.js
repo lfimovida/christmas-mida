@@ -1,1 +1,0 @@
-import{b as n}from"./transition-CPOC8urf.js";import{r as t}from"./app-q9x5HgXB.js";function c(e){return n.isServer?null:e instanceof Node?e.ownerDocument:e!=null&&e.hasOwnProperty("current")&&e.current instanceof Node?e.current.ownerDocument:document}let o=t.createContext(void 0);function s(){return t.useContext(o)}export{s as a,c as u};

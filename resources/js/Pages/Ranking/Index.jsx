@@ -50,9 +50,14 @@ const RANK_BADGE = {
     3: "bg-orange-300 text-white",
 };
 
-export default function RankingIndex({ general = {}, team = {}, history = null, filters = {}, years = [] }) {
+export default function RankingIndex({ general = {}, team = {}, history = null, allowedTabs = ["ddj", "de", "consultores"], filters = {}, years = [] }) {
     const { auth } = usePage().props;
-    const [activeTab, setActiveTab] = useState("consultores");
+    // Cada viewer só vê os tabs do seu nível de cargo e abaixo (ex.: um DE não vê
+    // o tab DDJ). O backend já só envia os dados dos tabs permitidos.
+    const visibleTabs = TABS.filter((t) => allowedTabs.includes(t.value));
+    const [activeTab, setActiveTab] = useState(
+        allowedTabs.includes("consultores") ? "consultores" : (visibleTabs[0]?.value ?? "consultores")
+    );
     const [scope, setScope] = useState("geral");
     const [loading, setLoading] = useState(false);
     const [historyOpen, setHistoryOpen] = useState(false);
@@ -189,15 +194,15 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
 
                 {/* Tabs */}
                 <Tabs value={activeTab} onValueChange={setActiveTab}>
-                    <TabsList className="w-full sm:w-auto grid grid-cols-3 sm:inline-flex">
-                        {TABS.map((t) => (
+                    <TabsList className="w-full sm:w-auto flex flex-wrap sm:inline-flex">
+                        {visibleTabs.map((t) => (
                             <TabsTrigger key={t.value} value={t.value} title={t.hint}>
                                 {t.label}
                             </TabsTrigger>
                         ))}
                     </TabsList>
 
-                    {TABS.map((t) => (
+                    {visibleTabs.map((t) => (
                         <TabsContent key={t.value} value={t.value} className="mt-4">
                             <div className={loading ? "opacity-50 transition-opacity pointer-events-none" : "transition-opacity"}>
                                 <RankingList
