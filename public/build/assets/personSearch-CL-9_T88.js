@@ -1,0 +1,1 @@
+function e(t){return String(t??"").normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase()}function c(t,i){const a=e(i).split(/\s+/).filter(Boolean);if(a.length===0)return!0;const r=`${e(t==null?void 0:t.name)} ${e(t==null?void 0:t.email)}`;return a.every(u=>r.includes(u))}export{c as m};
