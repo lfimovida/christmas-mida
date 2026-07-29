@@ -2069,11 +2069,24 @@ class ProcessManagementController extends Controller
                             $from = $m[1];
                             $to = $m[2];
                         }
+                        // Assignments written by the creator's default-GC field
+                        // (recordDefaultGcAssignment) rather than by someone
+                        // picking a GC. Surfacing the distinction stops the row
+                        // from reading as a deliberate act by whoever appears on
+                        // it, and recovers the agent whose default triggered it.
+                        $automatic = false;
+                        $sourceName = null;
+                        if (preg_match('/por atribuição automática \(predefinição de (.*?)\)\.?$/u', $h->description, $am)) {
+                            $automatic = true;
+                            $sourceName = $am[1];
+                        }
                         return [
                             'at_formatted' => $h->created_at?->format('d-m-Y H:i'),
                             'by_name'      => $h->user?->name,
                             'from'         => $from,
                             'to'           => $to,
+                            'automatic'    => $automatic,
+                            'source_name'  => $sourceName,
                         ];
                     })->values()->all();
             })(),

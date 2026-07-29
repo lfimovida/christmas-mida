@@ -164,7 +164,13 @@ class ProcessAssignmentService
             ProposalStatusHistory::create([
                 'proposal_id'        => $proposal->id,
                 'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => $proposal->creator_id,
+                // Whoever actually submitted the process, not the agent it was
+                // filed under — a coordinator creating via "Associar Agente" is
+                // the actor, and the GC card renders this as the author of the
+                // row. The agent only supplies the default, which the
+                // description below records separately. Falls back to the
+                // creator for flows with no authenticated user.
+                'user_id'            => Auth::id() ?: $proposal->creator_id,
                 'description'        => 'Gestor(a) de Crédito alterada de «Por atribuir» para «'
                     . $gc->name . '» por atribuição automática (predefinição de '
                     . ($creator?->name ?: 'agente') . ').',
