@@ -1,1 +1,0 @@
-import{j as o}from"./app-2EWEJpLM.js";import{v as t}from"./AuthenticatedLayout-D-o2Ax-3.js";import{R as e}from"./ResponsibilityCard-DZIV2ArB.js";function m({...i}){return o.jsx(e,{Icon:t,title:"Comissões",onClick:i.specificRoute?route(i.specificRoute):route("comissoes"),...i})}export{m as C};
