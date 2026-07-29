@@ -6,6 +6,7 @@ import TextInput from "@/Components/TextInput";
 import DateInput from "@/Components/DateInput";
 import InputError from "@/Components/InputError";
 import { useState, useMemo } from "react";
+import { matchesPersonQuery } from "@/lib/personSearch";
 
 export default function Create({ auth, users = [], canCreateProcesso = false }) {
     const [searchQuery, setSearchQuery] = useState("");
@@ -37,11 +38,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
         if (!searchQuery.trim()) {
             return users;
         }
-        const query = searchQuery.toLowerCase();
-        return users.filter(user => 
-            user.name.toLowerCase().includes(query) || 
-            (user.email && user.email.toLowerCase().includes(query))
-        );
+        return users.filter(user => matchesPersonQuery(user, searchQuery));
     }, [users, searchQuery]);
 
     const submit = (e) => {

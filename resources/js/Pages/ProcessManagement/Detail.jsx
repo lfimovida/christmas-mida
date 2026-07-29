@@ -549,9 +549,22 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                         <ul className="mt-3 space-y-3 w-full lg:max-w-[240px] max-h-52 overflow-y-auto pr-1">
                             {history.map((h, i) => (
                                 <li key={i} className="border-l-2 border-gray-200 pl-3">
+                                    {/* An automatic row is labelled as such instead of
+                                        showing a name in the actor slot: nobody chose
+                                        this GC, the creator's default did. The agent who
+                                        supplied that default — and the person who
+                                        actually submitted, when they differ — go on the
+                                        line below, so neither is mistaken for the other. */}
                                     <p className="text-[11px] text-gray-400 leading-tight break-words">
-                                        {h.at_formatted}{h.by_name ? ` · ${h.by_name}` : ''}
+                                        {h.at_formatted}
+                                        {h.automatic ? ' · Automático' : (h.by_name ? ` · ${h.by_name}` : '')}
                                     </p>
+                                    {h.automatic && (
+                                        <p className="text-[11px] text-gray-400 leading-tight break-words italic">
+                                            predefinição de {h.source_name || 'agente'}
+                                            {h.by_name && h.by_name !== h.source_name ? ` · submetido por ${h.by_name}` : ''}
+                                        </p>
+                                    )}
                                     {/* Origin and destination on their own lines: the
                                         column is narrow, and an inline arrow ends up
                                         stranded mid-wrap. The destination carries the

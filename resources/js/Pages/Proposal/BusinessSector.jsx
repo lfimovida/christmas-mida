@@ -8,6 +8,7 @@ import TitleSection from "@/Components/TitleSection";
 import CheckboxInput from "@/Components/CheckboxInput";
 import ProposalsLayout from "@/Layouts/ProposalsLayout";
 import { FaSearch } from "react-icons/fa";
+import { matchesPersonQuery } from "@/lib/personSearch";
 
 export default function BusinessSector({ auth, sectors, isCoordinator, users, selectedCreatorId }) {
     const [searchQuery, setSearchQuery] = useState("");
@@ -26,11 +27,7 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
         if (!searchQuery.trim()) {
             return users;
         }
-        const query = searchQuery.toLowerCase();
-        return users.filter(user => 
-            user.name.toLowerCase().includes(query) || 
-            (user.email && user.email.toLowerCase().includes(query))
-        );
+        return users.filter(user => matchesPersonQuery(user, searchQuery));
     }, [users, searchQuery, isCoordinator]);
 
     const handleCreatorChange = (e) => {
