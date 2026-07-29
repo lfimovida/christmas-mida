@@ -551,18 +551,19 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                                 <li key={i} className="border-l-2 border-gray-200 pl-3">
                                     {/* An automatic row is labelled as such instead of
                                         showing a name in the actor slot: nobody chose
-                                        this GC, the creator's default did. The agent who
-                                        supplied that default — and the person who
-                                        actually submitted, when they differ — go on the
-                                        line below, so neither is mistaken for the other. */}
+                                        this GC — an agent's default did, or it arrived
+                                        through the website form. The reason goes on the
+                                        line below, along with whoever submitted when
+                                        that is someone the reason does not already
+                                        name, so neither is mistaken for the other. */}
                                     <p className="text-[11px] text-gray-400 leading-tight break-words">
                                         {h.at_formatted}
                                         {h.automatic ? ' · Automático' : (h.by_name ? ` · ${h.by_name}` : '')}
                                     </p>
                                     {h.automatic && (
                                         <p className="text-[11px] text-gray-400 leading-tight break-words italic">
-                                            predefinição de {h.source_name || 'agente'}
-                                            {h.by_name && h.by_name !== h.source_name ? ` · submetido por ${h.by_name}` : ''}
+                                            {h.reason || 'atribuição automática'}
+                                            {h.by_name && !(h.reason || '').includes(h.by_name) ? ` · submetido por ${h.by_name}` : ''}
                                         </p>
                                     )}
                                     {/* Origin and destination on their own lines: the

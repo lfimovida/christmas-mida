@@ -92,9 +92,42 @@ class CreditManagerOnCreateTest extends TestCase
         $this->assertSame($gc->id, ProcessAssignmentService::creditManagerOnCreate($gc));
     }
 
-    public function test_public_website_submission_has_no_creator_and_no_gestora(): void
+    /**
+     * creditManagerOnCreate() is creator-driven, and a website submission has no
+     * creator — so this path yields nothing. What the process actually starts
+     * with comes from creditManagerForWebsiteSubmission(), below.
+     */
+    public function test_creator_less_submission_resolves_no_gestora_from_the_creator(): void
     {
         $this->assertNull(ProcessAssignmentService::creditManagerOnCreate(null));
+    }
+
+    // ----- public website form (client rule, 2026-07-29) -----
+
+    /**
+     * Every lead arriving through the public form belongs to the Super
+     * Gestor(a); she reassigns by hand when a process needs a different GC.
+     */
+    public function test_website_submission_goes_to_the_super_gestora(): void
+    {
+        $superGc = $this->makeUser('CreditManager');
+
+        $this->assertSame($superGc->id, ProcessAssignmentService::creditManagerForWebsiteSubmission());
+    }
+
+    /**
+     * With the role unseeded or held by more than one user the Super Gestor(a)
+     * cannot be told apart, so the process stays unassigned and the caller
+     * sends gc_process_unassigned instead of guessing a desk.
+     */
+    public function test_website_submission_stays_unassigned_when_super_gestora_is_ambiguous(): void
+    {
+        $this->assertNull(ProcessAssignmentService::creditManagerForWebsiteSubmission());
+
+        $this->makeUser('CreditManager');
+        $this->makeUser('CreditManager');
+
+        $this->assertNull(ProcessAssignmentService::creditManagerForWebsiteSubmission());
     }
 
     // ----- default Gestor(a) de Crédito field (registos internos) -----

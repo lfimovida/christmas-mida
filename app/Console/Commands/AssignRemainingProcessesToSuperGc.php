@@ -19,8 +19,14 @@ use Illuminate\Console\Command;
  * That pre-existing backlog would swamp the queue, so this hands it to the
  * Super Gestor(a) in one go instead of forcing her to triage it row by row. It
  * assigns every remaining unassigned credit process to her, EXCEPT the ones
- * that came in through the public form (creator_id IS NULL) — those are genuine
- * incoming leads awaiting her triage decision and must stay in the queue.
+ * that came in through the public form (creator_id IS NULL).
+ *
+ * NOTE (2026-07-29): website submissions now belong to the Super Gestor(a) too
+ * — the client reversed the original rule, and they are assigned on arrival by
+ * FinanciamentoController. This command still skips them by default because it
+ * is a spent rollout artifact kept for reference; use the dedicated
+ * `gc:assign-website-to-super`, which writes an audit-history row per process,
+ * rather than the --include-website flag below, which does not.
  *
  * ORDER MATTERS: run gc:backfill-assignments for each GC FIRST, otherwise the
  * Super Gestor(a) absorbs processes that should have been delegated. Idempotent
@@ -30,7 +36,7 @@ class AssignRemainingProcessesToSuperGc extends Command
 {
     protected $signature = 'gc:assign-remaining-to-super
                             {--dry-run : Only report what would be assigned}
-                            {--include-website : Also assign public-form submissions (NOT recommended — they are the triage queue)}';
+                            {--include-website : Also assign public-form submissions (prefer gc:assign-website-to-super, which writes audit history)}';
 
     protected $description = 'Assign every still-unassigned credit process to the Super Gestor(a) de Crédito (run after gc:backfill-assignments)';
 
@@ -65,7 +71,7 @@ class AssignRemainingProcessesToSuperGc extends Command
         $this->info("Unassigned processes to backfill: {$matching}");
 
         if (!$includeWebsite) {
-            $this->line("Left in the triage queue (from the public website): {$websitePending}");
+            $this->line("Skipped (from the public website): {$websitePending} — assign with gc:assign-website-to-super");
         }
 
         if ($matching === 0) {

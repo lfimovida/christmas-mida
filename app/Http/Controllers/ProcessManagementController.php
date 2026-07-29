@@ -2069,16 +2069,16 @@ class ProcessManagementController extends Controller
                             $from = $m[1];
                             $to = $m[2];
                         }
-                        // Assignments written by the creator's default-GC field
-                        // (recordDefaultGcAssignment) rather than by someone
-                        // picking a GC. Surfacing the distinction stops the row
-                        // from reading as a deliberate act by whoever appears on
-                        // it, and recovers the agent whose default triggered it.
+                        // Assignments nobody picked by hand — the creator's
+                        // default-GC field, or a website submission landing on
+                        // the Super Gestor(a). Surfacing the distinction stops
+                        // the row from reading as a deliberate act by whoever
+                        // appears on it; the captured reason says what did it.
                         $automatic = false;
-                        $sourceName = null;
-                        if (preg_match('/por atribuição automática \(predefinição de (.*?)\)\.?$/u', $h->description, $am)) {
+                        $reason = null;
+                        if (preg_match('/por atribuição automática(?: \((.*?)\))?\.?$/u', $h->description, $am)) {
                             $automatic = true;
-                            $sourceName = $am[1];
+                            $reason = $am[1] ?? null;
                         }
                         return [
                             'at_formatted' => $h->created_at?->format('d-m-Y H:i'),
@@ -2086,7 +2086,7 @@ class ProcessManagementController extends Controller
                             'from'         => $from,
                             'to'           => $to,
                             'automatic'    => $automatic,
-                            'source_name'  => $sourceName,
+                            'reason'       => $reason,
                         ];
                     })->values()->all();
             })(),

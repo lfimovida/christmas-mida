@@ -10,6 +10,7 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Services\EmailNotificationService;
+use App\Services\ProcessAssignmentService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -59,6 +60,11 @@ class FinanciamentoController extends Controller
             $proposal = new Proposal();
             $proposal->business_sector_id = 2; // Funding
             $proposal->creator_id = null; // Public form, no creator
+            // Every website lead starts with the Super Gestor(a) de Crédito
+            // (client rule, 2026-07-29); she reassigns by hand when a specific
+            // process needs a different GC. Null when she cannot be resolved —
+            // handled after the commit, where the triage alert goes out instead.
+            $proposal->credit_manager_id = ProcessAssignmentService::creditManagerForWebsiteSubmission();
             $proposal->proposal_status_id = $proposalStatus->id;
             $proposal->stage = 'Novo';
             $proposal->priority = 'media'; // Default priority for public submissions
@@ -103,6 +109,29 @@ class FinanciamentoController extends Controller
                 ], $proposal);
             } catch (\Exception $e) {
                 Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
+            }
+
+            // Assigned on arrival → audit it. Unassigned means the Super
+            // Gestor(a) could not be resolved, which is exactly the case that
+            // must not stay silent: a website lead has no consultant and no DDJ
+            // to pick it up, so without this it sits invisible until somebody
+            // opens the triage queue by hand. Same guard as the staff flows.
+            try {
+                if ($proposal->credit_manager_id) {
+                    ProcessAssignmentService::recordWebsiteGcAssignment($proposal);
+                } else {
+                    EmailNotificationService::send('gc_process_unassigned', [
+                        'proposal_id' => $proposal->id,
+                        'proposal_number' => $proposal->number,
+                        'client_name' => $validated['client_name'],
+                        'submitted_by_name' => null,
+                        'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                    ], $proposal->fresh());
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Failed to record/announce GC assignment on public funding submission: ' . $e->getMessage(), [
+                    'proposal_id' => $proposal->id,
+                ]);
             }
 
             // Dispatch RGPD consent to every holder + advance stage, keeping the

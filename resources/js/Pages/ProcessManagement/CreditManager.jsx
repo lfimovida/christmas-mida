@@ -713,8 +713,9 @@ export default function CreditManager({ auth, creditManager = null, unassignedMo
                                             {searchQuery
                                                 ? `Nenhum processo desta lista corresponde a «${searchQuery}».`
                                                 : unassignedMode
-                                                    /* Not just website submissions: this queue holds every
-                                                       process without a Gestor(a), whatever its origin. */
+                                                    /* Since 2026-07-29 website submissions land on the Super
+                                                       Gestor(a) on arrival, so this queue is staff-created
+                                                       processes awaiting a triage decision. */
                                                     ? 'Todos os processos têm Gestor(a) de Crédito atribuída.'
                                                     : `Não há processos atribuídos a ${creditManagerName} no momento.`}
                                         </p>

@@ -118,7 +118,8 @@ class GcAssignmentTest extends TestCase
 
         // An empty value hands the process back to the Super Gestor(a) — inside the
         // app a credit process always has an owner, so this is a reassignment and
-        // never a clear. NULL is reserved for untriaged public-website submissions.
+        // never a clear. NULL is reserved for staff-created processes awaiting a
+        // triage decision; since 2026-07-29 website submissions start assigned.
         $this->actingAs($this->superGc)->post($this->assignUrl($proposal), [
             'credit_manager_id' => null,
         ])->assertSessionHasNoErrors();

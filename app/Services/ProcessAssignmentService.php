@@ -160,27 +160,17 @@ class ProcessAssignmentService
             return;
         }
 
-        try {
-            ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                // Whoever actually submitted the process, not the agent it was
-                // filed under — a coordinator creating via "Associar Agente" is
-                // the actor, and the GC card renders this as the author of the
-                // row. The agent only supplies the default, which the
-                // description below records separately. Falls back to the
-                // creator for flows with no authenticated user.
-                'user_id'            => Auth::id() ?: $proposal->creator_id,
-                'description'        => 'Gestor(a) de Crédito alterada de «Por atribuir» para «'
-                    . $gc->name . '» por atribuição automática (predefinição de '
-                    . ($creator?->name ?: 'agente') . ').',
-            ]);
-        } catch (\Throwable $e) {
-            Log::warning('Failed to write default-GC assignment history', [
-                'proposal_id' => $proposal->id,
-                'error'       => $e->getMessage(),
-            ]);
-        }
+        // Whoever actually submitted the process, not the agent it was filed
+        // under — a coordinator creating via "Associar Agente" is the actor,
+        // and the GC card renders this as the author of the row. The agent
+        // only supplies the default, which the reason records separately.
+        // Falls back to the creator for flows with no authenticated user.
+        self::writeAutomaticGcHistory(
+            $proposal,
+            $gc,
+            'predefinição de ' . ($creator?->name ?: 'agente'),
+            Auth::id() ?: $proposal->creator_id
+        );
 
         // Same emails as a manual assignment, minus the agent copy — the agent
         // is the creator here, so there is nothing to tell him. Best-effort.
@@ -204,6 +194,80 @@ class ProcessAssignmentService
         } catch (\Throwable $e) {
             Log::warning('Failed to send default-GC assignment notification: ' . $e->getMessage(), [
                 'proposal_id' => $proposal->id,
+            ]);
+        }
+    }
+
+    /**
+     * Gestor(a) de Crédito a public-website submission starts with.
+     *
+     * The client's rule (2026-07-29): every lead arriving through the public
+     * form belongs to the Super Gestor(a), who reassigns by hand when a
+     * specific process needs a different GC. This reverses the original LF-148
+     * decision, where website leads stayed in the "Por Atribuir" queue awaiting
+     * her triage — see the migration comment on credit_manager_id.
+     *
+     * Returns null when the Super Gestor(a) cannot be resolved (the
+     * CreditManager role unseeded, or held by more than one user — see
+     * superCreditManager()). The caller then leaves the process unassigned and
+     * sends gc_process_unassigned, so a lead is never lost to a role
+     * misconfiguration and never lands on a guessed desk.
+     */
+    public static function creditManagerForWebsiteSubmission(): ?int
+    {
+        return self::superCreditManager()?->id;
+    }
+
+    /**
+     * Audit row for a website submission that started assigned to the Super
+     * Gestor(a). No emails: she already receives new_funding_proposal for every
+     * website lead, and since the assignment is unconditional a second notice
+     * would repeat it without adding anything. A no-op when unassigned.
+     */
+    public static function recordWebsiteGcAssignment(Proposal $proposal): void
+    {
+        if (!$proposal->credit_manager_id) {
+            return;
+        }
+
+        $gc = User::find($proposal->credit_manager_id);
+        if (!$gc) {
+            return;
+        }
+
+        // No actor: the public form has no authenticated user, so the row is
+        // authored by nobody and the card renders it as "Automático" alone.
+        self::writeAutomaticGcHistory($proposal, $gc, 'submissão do formulário público do website', null);
+    }
+
+    /**
+     * Shared audit row for assignments nobody chose by hand.
+     *
+     * The «Gestor(a) de Crédito alterada de «…» para «…»» prefix is load-bearing:
+     * gcAssignmentHistory() (ProcessManagementController) selects these rows with
+     * a LIKE on it and parses the from/to pair back out. The trailing
+     * "por atribuição automática (…)" clause is what marks the row automatic and
+     * carries the reason; keep both in step with that parser.
+     */
+    private static function writeAutomaticGcHistory(
+        Proposal $proposal,
+        User $gc,
+        string $reason,
+        ?int $actorId
+    ): void {
+        try {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $actorId,
+                'description'        => 'Gestor(a) de Crédito alterada de «Por atribuir» para «'
+                    . $gc->name . '» por atribuição automática (' . $reason . ').',
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write automatic GC assignment history', [
+                'proposal_id' => $proposal->id,
+                'reason'      => $reason,
+                'error'       => $e->getMessage(),
             ]);
         }
     }
