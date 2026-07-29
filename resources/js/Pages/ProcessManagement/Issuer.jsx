@@ -591,11 +591,11 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Emissor: {issuerName}
+                    Consultor: {issuerName}
                 </h2>
             }
         >
-            <Head title={`Emissor: ${issuerName}`} />
+            <Head title={`Consultor: ${issuerName}`} />
             <div className="pt-6 sm:pt-8 md:pt-12 bg-lf-gray min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
@@ -638,7 +638,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
                                     {/* Issuer Title */}
                                     <div className="flex flex-col">
                                         <span className="uppercase font-black text-2xl sm:text-3xl text-primary">
-                                            EMISSOR
+                                            CONSULTOR
                                         </span>
                                         <span className="uppercase font-black text-xl sm:text-2xl text-accent mt-1">
                                             {(issuerName).toUpperCase()}
@@ -655,7 +655,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
                                 <div className="hidden lg:flex flex-row justify-between items-start gap-4">
                                     <div className="flex flex-col">
                                         <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
-                                            EMISSOR
+                                            CONSULTOR
                                         </span>
                                         <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
                                             {(issuerName).toUpperCase()}
@@ -707,7 +707,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
                                         <p className="text-gray-600 text-sm sm:text-base">
                                             {searchQuery
                                                 ? `Nenhum processo desta lista corresponde a «${searchQuery}».`
-                                                : <>Não há clientes do emissor "{issuerName}" no momento.</>}
+                                                : <>Não há processos de {issuerName} no momento.</>}
                                         </p>
                                     </div>
                                 </div>

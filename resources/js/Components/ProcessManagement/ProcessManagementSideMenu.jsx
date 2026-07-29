@@ -413,11 +413,13 @@ function ProcessManagementSideMenu({
                     </div>
                 </div>
 
-                {/* Por Emissor - Hidden for Consultants */}
+                {/* Por Consultor — quem tem o processo em mãos (o Responsável,
+                    ou quem o submeteu quando ainda não há responsável definido).
+                    Escondido para Consultores, que só veem os seus. */}
                 {showIssuers && (
                     <div className="mb-6">
                         <h3 className="text-accent font-bold text-sm sm:text-base mb-3 uppercase">
-                            Por Emissor
+                            Por Consultor
                         </h3>
                         <div className="space-y-2">
                             {issuersData.slice(0, showMoreIssuer ? issuersData.length : 7).map((issuer) => (

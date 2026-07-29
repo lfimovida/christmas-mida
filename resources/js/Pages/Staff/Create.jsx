@@ -266,6 +266,7 @@ export default function Create({
                                 <PersonSelectorInput
                                     title="Supervisor"
                                     showRole
+                                    emptyLabel="Sem Supervisor(a) atribuído(a)"
                                     onChange={(e) =>
                                         setData("supervisor", e.target.value)
                                     }
@@ -276,6 +277,7 @@ export default function Create({
                                 <PersonSelectorInput
                                     title="Responsável pela entrada"
                                     showRole
+                                    emptyLabel="Sem Responsável pela Entrada atribuído(a)"
                                     onChange={(e) =>
                                         setData(
                                             "responsible_person",
@@ -315,6 +317,7 @@ export default function Create({
                                     <PersonSelectorInput
                                         title="Gestor(a) de Crédito predefinida"
                                         showRole
+                                        emptyLabel="Sem Gestor(a) de Crédito atribuído(a)"
                                         value={data.default_credit_manager}
                                         onChange={(e) => setData("default_credit_manager", e.target.value)}
                                         people={possibleCreditManagers}

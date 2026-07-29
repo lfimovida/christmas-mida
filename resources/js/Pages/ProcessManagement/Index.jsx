@@ -335,12 +335,14 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                     </div>
                 </section>
 
-                {/* Issuer Section - Hidden for Consultants */}
+                {/* Quem tem o processo em mãos — o Responsável, ou quem o
+                    submeteu enquanto não houver responsável definido.
+                    Escondido para Consultores, que só veem os seus. */}
                 {showIssuers && (
                     <section className="mt-10 sm:mt-12 md:mt-16">
                         <div className="flex flex-col items-center">
                             <span className="text-accent text-base lg:text-2xl font-bold uppercase">
-                                POR EMISSOR
+                                POR CONSULTOR
                             </span>
                             <span className="mt-1 text-xs sm:text-sm text-gray-600 font-normal">
                                 *Apenas com pendências

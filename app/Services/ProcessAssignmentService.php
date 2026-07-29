@@ -339,19 +339,28 @@ class ProcessAssignmentService
 
     /**
      * Users the financeira may pick as producer for this process, on top of the
-     * resolved default. Deliberately narrow: only people already attached to the
-     * process, so a correction stays a correction and cannot become an arbitrary
-     * attribution. Returned as id => name for the confirmation dialog.
+     * resolved default. Deliberately narrow: only the two people who could have
+     * produced it — whoever it is Responsável for, and whoever submitted it — so
+     * a correction stays a correction and cannot become an arbitrary attribution.
+     *
+     * The Gestor(a) de Crédito is NOT offered here just for managing the case.
+     * fundingProducerId() already refuses to hand her production through the
+     * Responsável route, and listing her would reopen that door by hand: naming
+     * her on a process would let the production be moved off the consultant who
+     * sourced it, on top of the per-process fee she already earns. When she is
+     * the one who actually originated the process she shows up anyway, through
+     * the creator below.
+     *
+     * Returned as id => name for the confirmation dialog.
      */
     public static function eligibleProducerChoices(Proposal $proposal): array
     {
-        $candidates = collect([
+        return collect([
             $proposal->assignee()->first(),
             $proposal->creator()->first(),
-            $proposal->creditManager()->first(),
-        ])->filter()->unique('id');
-
-        return $candidates
+        ])
+            ->filter()
+            ->unique('id')
             ->filter(fn (User $u) => self::earnsProductionCommission($u))
             ->mapWithKeys(fn (User $u) => [$u->id => $u->name])
             ->all();

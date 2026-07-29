@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
@@ -86,37 +87,53 @@ class Proposal extends Model
                 }
             }
 
-            // A process gets its number the moment it starts moving, whatever
-            // moves it. This used to live only in updateStage(), which meant no
-            // process ever got one: both creation flows leave "Novo" through
-            // ProposalRgpdConsent::dispatchForProposal(), which sets the stage
-            // and saves directly. 48 of 133 credit processes were running
-            // through the whole funnel unnumbered — emails, cards and the
-            // financeira's list all showing N/A — until the deed-time fallback
-            // in FinancialEscrituradosController finally assigned one.
-            if ($proposal->isDirty('stage')
-                && $proposal->stage !== 'Novo'
-                && !$proposal->number
+            // A credit process is numbered from the moment it exists, not when
+            // it starts moving. Client request 2026-07-29: the number is what
+            // the client is told to quote when following up, so it has to be
+            // there before the deed — before anything, in fact.
+            //
+            // This lives on saving() rather than creating() on purpose: it also
+            // catches any legacy row saved without a number, so nothing can
+            // travel the funnel as "N/A" again. Once every credit proposal is
+            // numbered the extra query only ever runs on creation.
+            //
+            // Credit only. Insurance proposals (sector 1) have never carried an
+            // LFS number and none of the 91 in the database has one; numbering
+            // them now would be a change nobody asked for.
+            if (!$proposal->number
+                && (int) $proposal->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
             ) {
-                $proposal->number = self::generateNumber();
+                $proposal->number = self::generateNumber($proposal->created_at);
             }
         });
     }
 
     /**
-     * Next sequential process number for the current month: LFS.{mm}.{nnn}.
+     * Next sequential process number for a given month: LFS.{mm}.{nnn}.
      *
      * Was duplicated verbatim as a private method in ProcessManagementController
      * and FinancialEscrituradosController; both now call this.
      *
-     * Note the column carries no unique index, so two processes numbered in the
-     * same instant could collide. Pre-existing, and not something this method
-     * can fix on its own — it needs either a unique constraint or a counter
-     * table to be airtight.
+     * $reference is the month the number belongs to and defaults to now, which
+     * is what a brand-new process gets (created_at is not stamped yet when the
+     * saving hook runs). An older row still lacking a number is numbered under
+     * the month it was created in, so the number keeps telling the truth about
+     * when the process started. Under the old rule it did not: LFS.07.001 and
+     * LFS.07.002 are both May processes that only got numbered in July.
+     *
+     * The sequence is per calendar month and does not reset each year, so
+     * January 2027 continues after LFS.01.036 instead of colliding with it.
+     * That is the existing scheme and is left alone.
+     *
+     * Known limit: the read and the insert are not atomic, so two processes
+     * created in the same instant can compute the same number. The column has
+     * no unique index to catch it. Never observed, and numbering has been
+     * running for seven months, but the window is wider now that a number is
+     * handed out per creation instead of per deed.
      */
-    public static function generateNumber(): string
+    public static function generateNumber(?Carbon $reference = null): string
     {
-        $prefix = 'LFS.' . Carbon::now()->format('m') . '.';
+        $prefix = 'LFS.' . ($reference ?? Carbon::now())->format('m') . '.';
 
         $last = self::where('number', 'like', $prefix . '%')
             ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")

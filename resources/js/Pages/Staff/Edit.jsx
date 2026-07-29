@@ -170,6 +170,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                     <PersonSelectorInput
                         title="Supervisor"
                         showRole
+                        emptyLabel="Sem Supervisor(a) atribuído(a)"
                         value={data.supervisor}
                         onChange={(e) =>
                             setData("supervisor", e.target.value)
@@ -182,6 +183,7 @@ const PersonalInformationForm = ({ data, setData, errors, possibleSupervisors, p
                     <PersonSelectorInput
                         title="Responsável pela Entrada"
                         showRole
+                        emptyLabel="Sem Responsável pela Entrada atribuído(a)"
                         value={data.responsible_person}
                         onChange={(e) =>
                             setData("responsible_person", e.target.value)
@@ -438,6 +440,7 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 <PersonSelectorInput
                     title="Gestor(a) de Crédito predefinida"
                     showRole
+                    emptyLabel="Sem Gestor(a) de Crédito atribuído(a)"
                     value={data.default_credit_manager}
                     onChange={(e) => setData("default_credit_manager", e.target.value)}
                     people={possibleCreditManagers}
@@ -1025,7 +1028,10 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                                     onChange={(e) => setPendingSupervisor(e.target.value)}
                                     className="border-none focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black"
                                 >
-                                    <option value="">— Sem supervisor —</option>
+                                    {/* Same wording as the Supervisor selector above,
+                                        so the confirmation modal and the form do not
+                                        name the same state two different ways. */}
+                                    <option value="">Sem Supervisor(a) atribuído(a)</option>
                                     {possibleSupervisors.map((person, i) => (
                                         <option key={i} value={person.id}>
                                             {person.name}{person.role ? ` - ${person.role}` : ''}

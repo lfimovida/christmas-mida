@@ -313,7 +313,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                     <tr>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"></th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Número</th>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Consultor</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produção para</th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado Atual</th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Capital Solicitado</th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Capital Empréstimo</th>
@@ -339,8 +339,12 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                 <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
                                                                     {proposal.number || 'N/A'}
                                                                 </td>
+                                                                {/* Who gets the production — the same person the
+                                                                    confirmation dialog proposes. Showing the creator
+                                                                    here meant a reassigned process listed one name in
+                                                                    the table and another in the dialog. */}
                                                                 <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                                                                    {proposal.creator?.name || 'N/A'}
+                                                                    {proposal.producer_name || <span className="text-amber-700">Ninguém</span>}
                                                                 </td>
                                                                 <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
                                                                     {proposal.status?.name || 'N/A'}
@@ -455,7 +459,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                             <thead className="bg-gray-50">
                                                                 <tr>
                                                                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Número</th>
-                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Consultor</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produção para</th>
                                                                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Escritura</th>
                                                                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Montante</th>
                                                                 </tr>

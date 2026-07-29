@@ -948,36 +948,13 @@ class ProcessManagementController extends Controller
             'baixa' => (clone $baseQuery)->whereNotIn('stage', self::COMPLETED_STAGES)->where('priority', 'baixa')->count(),
         ];
 
-        // Issuers (creators) with pending processes (not completed)
-        // Hide for Consultants since they only see their own processos
+        // Consultants with pending processes, by Responsável (falling back to
+        // whoever submitted). Hidden for Consultants: they only see their own.
         $issuers = [];
         if ($user_role !== 'Consultant') {
-            $issuersQuery = (clone $baseQuery)
-                ->whereNotIn('stage', self::COMPLETED_STAGES)
-                ->whereNotNull('creator_id'); // Only include proposals with creators
-
-            $issuers = $issuersQuery
-                ->with('creator')
-                ->get()
-                ->groupBy('creator_id')
-                ->map(function ($proposals, $creatorId) use ($user) {
-                    $creator = $proposals->first()->creator;
-                    if (!$creator) {
-                        return null;
-                    }
-                    return [
-                        'id' => $creator->id,
-                        'name' => $creator->name,
-                        'count' => $proposals->count(),
-                        // Marks the viewer's own entry: seeing your own name in a list
-                        // of other people otherwise reads as an oddity.
-                        'isMe' => (int) $creator->id === (int) $user->id,
-                    ];
-                })
-                ->filter() // Remove null entries (proposals without creators)
-                ->values()
+            $issuers = collect($this->consultantGrouping($baseQuery, true, $user))
                 ->sortByDesc('count')
-                ->take(10) // Top 10 issuers
+                ->take(10)
                 ->values();
         }
 
@@ -1139,6 +1116,55 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * The "Por Consultor" side-menu grouping: a process is filed under its
+     * Responsável, or under whoever submitted it when no Responsável is set.
+     *
+     * Was grouped by creator alone, which meant reassigning a process left it
+     * listed under the person who submitted it and gave no way to see what
+     * somebody currently has in hand. It also matches how production commission
+     * is now attributed (Responsável first, submitter as fallback), so the menu
+     * and the money point at the same person.
+     *
+     * The fallback is load-bearing: most processes have no Responsável set, and
+     * without it the menu would list almost nobody.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder  $baseQuery  already scoped to the viewer
+     * @return array<int, array{id:int,name:string,count?:int,isMe:bool}>
+     */
+    private function consultantGrouping($baseQuery, bool $withCount = false, ?User $viewer = null): array
+    {
+        $viewer = $viewer ?: Auth::user();
+
+        return (clone $baseQuery)
+            ->whereNotIn('stage', self::COMPLETED_STAGES)
+            // Website submissions with nobody on them have no one to file under;
+            // they surface through the "Por Atribuir" queue instead.
+            ->where(fn ($q) => $q->whereNotNull('assigned_id')->orWhereNotNull('creator_id'))
+            ->with(['assignee', 'creator'])
+            ->get()
+            ->groupBy(fn ($proposal) => $proposal->assigned_id ?? $proposal->creator_id)
+            ->map(function ($proposals) use ($viewer, $withCount) {
+                $first = $proposals->first();
+                $person = $first->assignee ?? $first->creator;
+                if (!$person) {
+                    return null;
+                }
+
+                return array_filter([
+                    'id'    => $person->id,
+                    'name'  => $person->name,
+                    'count' => $withCount ? $proposals->count() : null,
+                    // Marks the viewer's own entry: seeing your own name in a list
+                    // of other people otherwise reads as an oddity.
+                    'isMe'  => (int) $person->id === (int) $viewer->id,
+                ], fn ($v) => $v !== null);
+            })
+            ->filter()
+            ->values()
+            ->toArray();
+    }
+
+    /**
      * Get stages and issuers data for side menu
      */
     private function getSideMenuData()
@@ -1200,30 +1226,11 @@ class ProcessManagementController extends Controller
             });
         }
 
-        // Hide issuers for Consultants since they only see their own processos
+        // Hide the consultant grouping for Consultants: they only ever see their
+        // own processos, so a list of one name is noise.
         $issuers = [];
         if ($user_role !== 'Consultant') {
-            $issuersQuery = (clone $baseQuery)
-                ->whereNotIn('stage', self::COMPLETED_STAGES)
-                ->whereNotNull('creator_id'); // Only include proposals with creators
-
-            $issuers = $issuersQuery
-                ->with('creator')
-                ->get()
-                ->groupBy('creator_id')
-                ->map(function ($proposals, $creatorId) use ($user) {
-                    $creator = $proposals->first()->creator;
-                    if (!$creator) {
-                        return null;
-                    }
-                    return [
-                        'id' => $creator->id,
-                        'name' => $creator->name,
-                        'isMe' => (int) $creator->id === (int) $user->id,
-                    ];
-                })
-                ->filter() // Remove null entries (proposals without creators)
-                ->values()
+            $issuers = collect($this->consultantGrouping($baseQuery, false, $user))
                 ->sortBy('name')
                 ->values()
                 ->toArray();
@@ -1474,8 +1481,15 @@ class ProcessManagementController extends Controller
             }
         }
 
+        // Same rule the side-menu grouping uses (consultantGrouping): the
+        // processes this person is Responsável for, plus the ones they
+        // submitted that nobody was made responsible for. Keep the two in step
+        // — a name in the menu that opens an empty list is worse than no name.
         $baseQuery = $this->getFilteredProposalsQuery()
-            ->where('creator_id', $issuerUser->id)
+            ->where(function ($q) use ($issuerUser) {
+                $q->where('assigned_id', $issuerUser->id)
+                  ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->where('creator_id', $issuerUser->id));
+            })
             ->whereNotIn('stage', self::COMPLETED_STAGES);
         $proposals = $this->getProposalsWithSearch($baseQuery, $request);
 
@@ -2076,8 +2090,17 @@ class ProcessManagementController extends Controller
                         $from = null;
                         $to = null;
                         if (preg_match('/de «(.*?)» para «(.*?)»/u', $h->description, $m)) {
-                            $from = $m[1];
-                            $to = $m[2];
+                            // "Por atribuir" is written into the description as the
+                            // placeholder for "no GC yet", and it is also the phrase the
+                            // card prints for the process's *current* state. Seeing it
+                            // inside a history entry read as a status rather than as
+                            // where the process came from — client feedback 2026-07-29.
+                            // Normalised to null here so the frontend's single fallback
+                            // decides the wording, and rows already stored are covered
+                            // too. The description itself is left alone: it is the audit
+                            // trail, and rewriting history to fix a label would be wrong.
+                            $from = $m[1] === 'Por atribuir' ? null : $m[1];
+                            $to = $m[2] === 'Por atribuir' ? null : $m[2];
                         }
                         // Assignments nobody picked by hand — the creator's
                         // default-GC field, or a website submission landing on

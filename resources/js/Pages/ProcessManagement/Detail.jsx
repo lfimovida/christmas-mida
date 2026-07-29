@@ -559,18 +559,42 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                                         full sentence stays on the status-history record. */}
                                     <p className="text-[11px] text-gray-400 leading-tight break-words">
                                         {h.at_formatted}
-                                        {h.automatic ? ' · Automático' : (h.by_name ? ` · ${h.by_name}` : '')}
+                                        {!h.automatic && h.by_name ? ` · ${h.by_name}` : ''}
                                     </p>
+                                    {/* "Automático" was a grey suffix on the timestamp,
+                                        the same weight as the "de" line right below it.
+                                        Stacked, the eye read the origin as the label of
+                                        the entry and the badge went unnoticed — client
+                                        feedback 2026-07-29: "aparece Por atribuir, mas
+                                        devia aparecer Automático". A badge makes it a
+                                        property of the entry rather than more grey text.
+                                        Same green pill the pending-side card uses, so
+                                        "Automático" looks the same wherever it appears. */}
+                                    {h.automatic && (
+                                        <span className="inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-800">
+                                            Automático
+                                        </span>
+                                    )}
                                     {/* Origin and destination on their own lines: the
                                         column is narrow, and an inline arrow ends up
-                                        stranded mid-wrap. The destination carries the
-                                        weight — it is the part being read. */}
+                                        stranded mid-wrap. Both are now labelled — the
+                                        bare arrow left the first line looking like a
+                                        state rather than where the process came from.
+                                        The destination carries the weight, it is the
+                                        part being read.
+
+                                        An empty origin says "Sem gestor(a) atribuído(a)"
+                                        and no longer "Por atribuir": that phrase is what
+                                        the card prints for the *current* state, and
+                                        seeing it inside the history is what made the
+                                        entry ambiguous in the first place. */}
                                     <p className="mt-1 text-xs text-gray-500 leading-snug break-words">
-                                        {h.from || 'Por atribuir'}
+                                        <span className="text-gray-400">De: </span>
+                                        {h.from || 'Sem gestor(a) atribuído(a)'}
                                     </p>
                                     <p className="text-xs font-semibold text-gray-900 leading-snug break-words">
-                                        <span className="text-gray-400 mr-1" aria-hidden="true">→</span>
-                                        {h.to || 'Por atribuir'}
+                                        <span className="font-normal text-gray-400">Para: </span>
+                                        {h.to || 'Sem gestor(a) atribuído(a)'}
                                     </p>
                                 </li>
                             ))}
@@ -3439,6 +3463,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // assigned to a Gestor(a) de Crédito (issue 291; assignment-driven since LF-148).
     const gcTeamName = proposal?.gcTeamName || null;
 
+    // The header used to print the `processId` prop, which is whatever the URL
+    // carried — and every link into this page is built from the id, so a
+    // perfectly numbered process still announced itself as "N° GC 262". The
+    // proposal payload already resolves number-then-id; use that. The id stays
+    // as the last resort for the insurance side, which carries no LFS number.
+    const displayNumber = proposal?.number || proposal?.processId || processId;
+
     // Check if there is an assigned responsible person
     const hasResponsible = !!proposal?.responsible;
     // Check if the responsible person is the same as the submitter
@@ -3737,7 +3768,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             bgColor="bg-secondary"
             user={auth.user}
         >
-            <Head title={`Processo N° GC ${processId}`} />
+            <Head title={`Processo N° GC ${displayNumber}`} />
 
             <DeleteConfirmationDialog
                 isOpen={isDeleteDialogOpen}
@@ -3812,7 +3843,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         PROCESSO
                                     </span>
                                     <span className="font-black text-xl sm:text-2xl text-accent mt-1">
-                                        N° GC {processId}
+                                        N° GC {displayNumber}
                                     </span>
                                     {gcTeamName && (
                                         <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
@@ -3879,7 +3910,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         PROCESSO
                                     </span>
                                     <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
-                                        N° GC {processId}
+                                        N° GC {displayNumber}
                                     </span>
                                     {gcTeamName && (
                                         <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">

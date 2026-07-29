@@ -455,9 +455,21 @@ export default function Completed({ auth, status = "escriturados", proposals = [
         });
     };
 
+    const [searchQuery, setSearchQuery] = useState("");
+    const [sortBy, setSortBy] = useState("");
+    const [draggedOverZone, setDraggedOverZone] = useState(null);
+    const [draggedCard, setDraggedCard] = useState(null);
+    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    const [showAllCards, setShowAllCards] = useState(false);
+
     const monthFolders = useMemo(() => {
         const map = new Map();
-        consultants.forEach((c) => {
+        // Agrupa a partir da lista JA ORDENADA: as pastas mantem-se do mes mais
+        // recente para o mais antigo (sao um arquivo, nao um criterio de ordem),
+        // e a ordenacao escolhida aplica-se aos cartoes dentro de cada pasta.
+        // Antes agrupava a partir de `consultants` em bruto, por isso a
+        // dropdown "Ordenar por..." nao tinha qualquer efeito neste ecra.
+        sortConsultants(consultants, sortBy).forEach((c) => {
             let key = 'sem-data';
             if (c.escrituradoDate) {
                 const d = new Date(c.escrituradoDate);
@@ -483,13 +495,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
             }
             return { key, label, items: map.get(key) };
         });
-    }, [consultants]);
-    const [searchQuery, setSearchQuery] = useState("");
-    const [sortBy, setSortBy] = useState("");
-    const [draggedOverZone, setDraggedOverZone] = useState(null);
-    const [draggedCard, setDraggedCard] = useState(null);
-    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-    const [showAllCards, setShowAllCards] = useState(false);
+    }, [consultants, sortBy]);
 
     // Get stage counts and issuers from backend
     const stagesData = stages.map(s => ({ number: s.count, label: s.label }));

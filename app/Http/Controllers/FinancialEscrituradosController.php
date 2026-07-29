@@ -69,7 +69,13 @@ class FinancialEscrituradosController extends Controller
                     // be picked instead. Shown in the confirmation dialog so the
                     // decision is visible before the funding is written — after
                     // that there is no way to change it.
-                    'producer_id' => ProcessAssignmentService::fundingProducerId($proposal),
+                    //
+                    // producer_name also drives the listing column: it used to
+                    // show the creator, so a reassigned process listed the person
+                    // who submitted it while the dialog showed the one actually
+                    // being paid. Two different names for the same row.
+                    'producer_id' => $producerId = ProcessAssignmentService::fundingProducerId($proposal),
+                    'producer_name' => $producerId ? (User::find($producerId)?->name) : null,
                     'producer_choices' => ProcessAssignmentService::eligibleProducerChoices($proposal),
                 ];
             });
