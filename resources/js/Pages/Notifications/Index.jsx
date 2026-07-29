@@ -230,10 +230,49 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const by = data.assigned_by_name ? ` por ${data.assigned_by_name}` : '';
                 return `Proposta de seguro ${ref} atribuída${to}${by}`;
             }
+            case 'gc_process_assigned': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const who = data.client_name ? ` — ${data.client_name}` : '';
+                const by = data.assigned_by_name ? ` por ${data.assigned_by_name}` : '';
+                return `Foi-te atribuído o processo ${ref}${who}${by}`;
+            }
+            case 'gc_process_assigned_cm_copy':
+            case 'gc_process_assigned_agent': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const who = data.client_name ? ` — ${data.client_name}` : '';
+                const gc = data.gc_name || 'Gestor(a) de Crédito';
+                if (data.previous_gc_name) {
+                    return `Processo ${ref} passou de ${data.previous_gc_name} para ${gc}${who}`;
+                }
+                return `Processo ${ref} atribuído a ${gc}${who}`;
+            }
+            case 'gc_process_unassigned': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const who = data.client_name ? ` — ${data.client_name}` : '';
+                const by = data.submitted_by_name ? ` (submetido por ${data.submitted_by_name})` : '';
+                return `Processo ${ref} está à espera de Gestor(a) de Crédito${who}${by}`;
+            }
             case 'policy_status_changed': {
                 const ref = data.policy_number ? ` ${data.policy_number}` : '';
                 const from = data.old_status ? ` de "${data.old_status}"` : '';
                 return `Apólice${ref} mudou${from} para "${data.new_status || 'N/A'}"`;
+            }
+            case 'proposal_approved':
+            case 'proposal_rejected': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const verb = type === 'proposal_approved' ? 'aprovada' : 'recusada';
+                const notes = data.notes ? `. Notas: ${data.notes}` : '';
+                return `Proposta ${ref} ${verb}${data.status ? ` (${data.status})` : ''}${notes}`;
+            }
+            case 'commission_status_changed': {
+                const period = data.month && data.year ? ` de ${data.month}/${data.year}` : '';
+                const from = data.old_status ? ` de "${data.old_status}"` : '';
+                return `Comissão${period} mudou${from} para "${data.new_status || 'N/A'}"`;
+            }
+            case 'user_role_changed': {
+                const who = data.user_name ? `${data.user_name}` : 'Utilizador';
+                const from = data.old_role ? ` de "${data.old_role}"` : '';
+                return `${who} mudou${from} para o cargo "${data.new_role || 'N/A'}"`;
             }
             case 'quiz_available':
                 return `Novo teste de avaliação disponível${data.quiz_title ? `: ${data.quiz_title}` : ''}`;
@@ -308,7 +347,9 @@ export default function NotificationsIndex({ auth, notifications }) {
 
             case 'new_insurance_proposal':
             case 'proposal_status_changed':
-            case 'proposal_assigned': {
+            case 'proposal_assigned':
+            case 'proposal_approved':
+            case 'proposal_rejected': {
                 const proposalId = data.proposal_id || notification.data?.related_model_id;
                 if (proposalId) {
                     router.visit(route('proposal.review-insurance-specific', { id: proposalId }));
@@ -332,7 +373,11 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'funding_documents_approved':
             case 'funding_documents_rejected':
             case 'funding_documents_rejected_consultant':
-            case 'funding_documents_expired_consultant': {
+            case 'funding_documents_expired_consultant':
+            case 'gc_process_assigned':
+            case 'gc_process_assigned_agent':
+            case 'gc_process_assigned_cm_copy':
+            case 'gc_process_unassigned': {
                 // Navigate to the specific process if we have the ID
                 const processId = data.proposal_id || notification.data?.related_model_id;
                 if (processId) {
@@ -354,9 +399,20 @@ export default function NotificationsIndex({ auth, notifications }) {
             }
 
             case 'commission_generated':
+            case 'commission_status_changed':
                 // Go to commissions financial page
                 router.visit(route('commissions.financial'));
                 break;
+
+            case 'user_role_changed': {
+                const userId = data.user_id || notification.data?.related_model_id;
+                if (userId) {
+                    router.visit(route('staff.edit', userId));
+                } else {
+                    router.visit(route('homepage'));
+                }
+                break;
+            }
 
             case 'client_birthday_upcoming':
                 // Pre-fill the anniversaries search with the client's NIF so the
