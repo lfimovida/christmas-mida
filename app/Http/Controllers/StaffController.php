@@ -208,6 +208,43 @@ class StaffController extends Controller
         };
     }
 
+    /**
+     * Close the open supervision period and open a new one — but only when the
+     * supervisor actually changes.
+     *
+     * The staff form always posts the current supervisor, so an unrelated save
+     * (toggling "Acesso a seguros", fixing an IBAN) used to end the open period
+     * and immediately open an identical one. That left the supervision history
+     * full of same-day "Anterior" rows that record no real change and explain
+     * nothing to whoever reads them afterwards.
+     */
+    private function recordSupervisionChange(User $user, $supervisorId): void
+    {
+        if (!$supervisorId) {
+            return;
+        }
+
+        $existingSupervision = Supervision::where('user_id', $user->id)
+            ->whereNull('end_date')
+            ->first();
+
+        // Same supervisor as the open period → nothing changed, leave it alone.
+        if ($existingSupervision && (int) $existingSupervision->supervisor_id === (int) $supervisorId) {
+            return;
+        }
+
+        if ($existingSupervision) {
+            $existingSupervision->update(['end_date' => Carbon::now()]);
+        }
+
+        Supervision::create([
+            'user_id' => $user->id,
+            'supervisor_id' => $supervisorId,
+            'start_date' => Carbon::now(),
+            'end_date' => null,
+        ]);
+    }
+
     private function getAllowedSupervisors()
     {
         $team_directors = $this->getMembersFromRoles(['TeamDirector']);
@@ -847,22 +884,7 @@ class StaffController extends Controller
             }
 
             // Record the supervision change when a supervisor is set.
-            if ($request->supervisor) {
-                $existingSupervision = Supervision::where('user_id', $user->id)
-                    ->whereNull('end_date')
-                    ->first();
-
-                if ($existingSupervision) {
-                    $existingSupervision->update(['end_date' => Carbon::now()]);
-                }
-
-                Supervision::create([
-                    'user_id' => $user->id,
-                    'supervisor_id' => $request->supervisor,
-                    'start_date' => Carbon::now(),
-                    'end_date' => null,
-                ]);
-            }
+            $this->recordSupervisionChange($user, $request->supervisor);
 
             $user->supervisor_id = $request->supervisor;
             $user->save();
@@ -1017,22 +1039,7 @@ class StaffController extends Controller
         $user->update($data);
 
         // Update supervision if supervisor changed
-        if ($request->supervisor) {
-            $existingSupervision = Supervision::where('user_id', $user->id)
-                ->whereNull('end_date')
-                ->first();
-
-            if ($existingSupervision) {
-                $existingSupervision->update(['end_date' => Carbon::now()]);
-            }
-
-            Supervision::create([
-                'user_id' => $user->id,
-                'supervisor_id' => $request->supervisor,
-                'start_date' => Carbon::now(),
-                'end_date' => null,
-            ]);
-        }
+        $this->recordSupervisionChange($user, $request->supervisor);
 
         // Update role if changed
         $oldRole = $user->getRoleNames()->first();
