@@ -549,23 +549,18 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
                         <ul className="mt-3 space-y-3 w-full lg:max-w-[240px] max-h-52 overflow-y-auto pr-1">
                             {history.map((h, i) => (
                                 <li key={i} className="border-l-2 border-gray-200 pl-3">
-                                    {/* An automatic row is labelled as such instead of
-                                        showing a name in the actor slot: nobody chose
-                                        this GC — an agent's default did, or it arrived
-                                        through the website form. The reason goes on the
-                                        line below, along with whoever submitted when
-                                        that is someone the reason does not already
-                                        name, so neither is mistaken for the other. */}
+                                    {/* An automatic row is labelled "Automático" rather
+                                        than carrying a name: nobody chose this GC, so
+                                        putting a person there would read as a decision
+                                        they never made. The reason it fired is not
+                                        repeated here — an agent's default names the
+                                        creator, and a website submission names the
+                                        origin, both already on the adjacent cards. The
+                                        full sentence stays on the status-history record. */}
                                     <p className="text-[11px] text-gray-400 leading-tight break-words">
                                         {h.at_formatted}
                                         {h.automatic ? ' · Automático' : (h.by_name ? ` · ${h.by_name}` : '')}
                                     </p>
-                                    {h.automatic && (
-                                        <p className="text-[11px] text-gray-400 leading-tight break-words italic">
-                                            {h.reason || 'atribuição automática'}
-                                            {h.by_name && !(h.reason || '').includes(h.by_name) ? ` · submetido por ${h.by_name}` : ''}
-                                        </p>
-                                    )}
                                     {/* Origin and destination on their own lines: the
                                         column is narrow, and an inline arrow ends up
                                         stranded mid-wrap. The destination carries the

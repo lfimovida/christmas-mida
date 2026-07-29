@@ -2081,22 +2081,24 @@ class ProcessManagementController extends Controller
                         }
                         // Assignments nobody picked by hand — the creator's
                         // default-GC field, or a website submission landing on
-                        // the Super Gestor(a). Surfacing the distinction stops
-                        // the row from reading as a deliberate act by whoever
-                        // appears on it; the captured reason says what did it.
-                        $automatic = false;
-                        $reason = null;
-                        if (preg_match('/por atribuição automática(?: \((.*?)\))?\.?$/u', $h->description, $am)) {
-                            $automatic = true;
-                            $reason = $am[1] ?? null;
-                        }
+                        // the Super Gestor(a). The card shows the distinction so
+                        // the row never reads as a deliberate act by whoever
+                        // appears on it. The reason itself is not sent: it names
+                        // either the creator or the origin, both already visible
+                        // on the adjacent cards, and repeating it made the entry
+                        // wrap to five lines in a 240px column. It stays on the
+                        // stored description if it is ever needed again.
+                        $automatic = (bool) preg_match(
+                            '/por atribuição automática(?: \(.*?\))?\.?$/u',
+                            $h->description
+                        );
+
                         return [
                             'at_formatted' => $h->created_at?->format('d-m-Y H:i'),
                             'by_name'      => $h->user?->name,
                             'from'         => $from,
                             'to'           => $to,
                             'automatic'    => $automatic,
-                            'reason'       => $reason,
                         ];
                     })->values()->all();
             })(),
