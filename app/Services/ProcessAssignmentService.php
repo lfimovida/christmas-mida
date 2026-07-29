@@ -5,6 +5,7 @@ namespace App\Services;
 use App\Models\Proposal;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
+use App\Services\Commissions\GenericCommissionMethods;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 
@@ -273,6 +274,90 @@ class ProcessAssignmentService
     }
 
     /**
+     * Who earns the production commission on a credit process, resolved at deed
+     * time and frozen into fundings.user_id.
+     *
+     *     Responsável   — if eligible AND not the Gestor(a) de Crédito
+     *     else Criador  — if eligible (the Gestor(a) de Crédito DOES count here)
+     *     else null     — nobody earns; the caller must surface this, never swallow it
+     *
+     * Until now this was a blind copy of creator_id, which loses the commission
+     * entirely on website submissions (creator_id is NULL forever, and naming a
+     * Responsável does not change it) and on processes registered in their own
+     * name by roles the commission engine never runs for.
+     *
+     * The fallback to the Criador is deliberate: without it, moving a process to
+     * the Super Gestor(a) would erase a commission the consultant had earned.
+     *
+     * The Gestor(a) de Crédito is excluded from the Responsável branch only. She
+     * is a legitimate Responsável in credit — she is the one following the case —
+     * but naming her must not move production off the consultant who sourced it,
+     * which would also hand her the per-process fee and the production of the
+     * same deed. Creating a process herself still pays her both, which is the
+     * documented model (L&F confirmed 2026-07-29).
+     */
+    public static function fundingProducerId(Proposal $proposal): ?int
+    {
+        // Explicit queries, not lazy access: preventLazyLoading is on outside
+        // production and this runs inside the financeira's bulk loop.
+        $responsible = $proposal->assignee()->first();
+        if ($responsible
+            && !$responsible->hasRole('CreditTeamManager')
+            && self::earnsProductionCommission($responsible)
+        ) {
+            return $responsible->id;
+        }
+
+        $creator = $proposal->creator()->first();
+        if (self::earnsProductionCommission($creator)) {
+            return $creator->id;
+        }
+
+        return null;
+    }
+
+    /**
+     * Whether the commission engine runs at all for this user's role.
+     *
+     * Keyed off getCommissionClasses() rather than a list of its own: that map
+     * is what CommissionGenerator actually iterates, so a role added there
+     * starts earning here without a second edit — and a role missing from it
+     * can never be paid, however it got onto the process.
+     */
+    public static function earnsProductionCommission(?User $user): bool
+    {
+        if (!$user) {
+            return false;
+        }
+
+        $user->loadMissing('roles');
+        $role = $user->getRoleNames()->first();
+
+        return $role !== null
+            && array_key_exists($role, GenericCommissionMethods::getCommissionClasses());
+    }
+
+    /**
+     * Users the financeira may pick as producer for this process, on top of the
+     * resolved default. Deliberately narrow: only people already attached to the
+     * process, so a correction stays a correction and cannot become an arbitrary
+     * attribution. Returned as id => name for the confirmation dialog.
+     */
+    public static function eligibleProducerChoices(Proposal $proposal): array
+    {
+        $candidates = collect([
+            $proposal->assignee()->first(),
+            $proposal->creator()->first(),
+            $proposal->creditManager()->first(),
+        ])->filter()->unique('id');
+
+        return $candidates
+            ->filter(fn (User $u) => self::earnsProductionCommission($u))
+            ->mapWithKeys(fn (User $u) => [$u->id => $u->name])
+            ->all();
+    }
+
+    /**
      * Roles that can be picked as the process "Responsável". In credit the
      * Gestor(a) de Crédito is a legitimate choice — she is the person actually
      * following the case — so she joins the list there. Insurance keeps its
@@ -337,7 +422,12 @@ class ProcessAssignmentService
     }
 
     /**
-     * Get list of assignable users for the dropdown
+     * Get list of assignable users for the dropdown.
+     *
+     * Carries the role label as well as the name: two people can share a name
+     * (there are two "Liliana Maio Meireles" and two "Mara de Sousa Fernandes"
+     * in the base), and picking the wrong one silently hands the process — and
+     * eventually the production commission — to somebody else.
      */
     public static function getAssignableUsers(User $user, ?int $businessSectorId = null): array
     {
@@ -347,31 +437,32 @@ class ProcessAssignmentService
             return [];
         }
 
-        $users = [];
+        $query = null;
         if (in_array($userRole, self::topRolesFor($businessSectorId))) {
-            $users = User::role(self::eligibleAssigneeRolesFor($businessSectorId))
-                ->orderBy('name')
-                ->get(['id', 'name', 'email'])
-                ->toArray();
+            $query = User::role(self::eligibleAssigneeRolesFor($businessSectorId));
         } elseif ($userRole === 'JuniorDistrictDirector') {
             $subordinateIds = $user->getAllSubordinates()->pluck('id')->toArray();
-            if (!empty($subordinateIds)) {
-                $users = User::whereIn('id', $subordinateIds)
-                    ->orderBy('name')
-                    ->get(['id', 'name', 'email'])
-                    ->toArray();
-            }
+            $query = !empty($subordinateIds) ? User::whereIn('id', $subordinateIds) : null;
         } elseif ($userRole === 'TeamDirector') {
             $subordinateIds = $user->getDirectSubordinates()->pluck('id')->toArray();
-            if (!empty($subordinateIds)) {
-                $users = User::whereIn('id', $subordinateIds)
-                    ->orderBy('name')
-                    ->get(['id', 'name', 'email'])
-                    ->toArray();
-            }
+            $query = !empty($subordinateIds) ? User::whereIn('id', $subordinateIds) : null;
         }
 
-        return $users;
+        if (!$query) {
+            return [];
+        }
+
+        return $query
+            ->with('roles:id,name,display_name')
+            ->orderBy('name')
+            ->get(['id', 'name', 'email'])
+            ->map(fn (User $u) => [
+                'id'    => $u->id,
+                'name'  => $u->name,
+                'email' => $u->email,
+                'role'  => $u->roles->first()?->display_name ?? $u->roles->first()?->name,
+            ])
+            ->all();
     }
 
     /**

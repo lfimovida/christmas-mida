@@ -6,7 +6,9 @@ use App\Models\Funding;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
+use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -63,6 +65,12 @@ class FinancialEscrituradosController extends Controller
                         'loan_capital' => $proposal->proposalDetails->loan_capital,
                         'requested_capital' => $proposal->proposalDetails->requested_capital,
                     ] : null,
+                    // Who the production will be attributed to, and who else may
+                    // be picked instead. Shown in the confirmation dialog so the
+                    // decision is visible before the funding is written — after
+                    // that there is no way to change it.
+                    'producer_id' => ProcessAssignmentService::fundingProducerId($proposal),
+                    'producer_choices' => ProcessAssignmentService::eligibleProducerChoices($proposal),
                 ];
             });
 
@@ -119,6 +127,9 @@ class FinancialEscrituradosController extends Controller
             'proposals.*.deed_date' => 'nullable|date',
             'proposals.*.commission_month' => 'nullable|integer|between:1,12',
             'proposals.*.commission_year' => 'nullable|integer|between:2020,2100',
+            // Producer override from the confirmation dialog. Re-validated per
+            // proposal below — the posted id is never trusted on its own.
+            'proposals.*.producer_id' => 'nullable|integer|exists:users,id',
         ]);
 
         $proposalEntries = $validated['proposals'];
@@ -209,16 +220,49 @@ class FinancialEscrituradosController extends Controller
                         'description' => 'Marcado como escriturado pela financeira',
                     ]);
 
+                    // Producer: the rule (Responsável → Criador, both gated on
+                    // being able to earn), unless the financeira picked someone
+                    // else in the dialog. An override is only honoured for
+                    // people already attached to THIS process — a posted id that
+                    // is not among them is discarded, not obeyed.
+                    $resolvedProducerId = ProcessAssignmentService::fundingProducerId($proposal);
+                    $producerId = $resolvedProducerId;
+
+                    if (array_key_exists('producer_id', $entry)) {
+                        $chosen = $entry['producer_id'] !== null ? (int) $entry['producer_id'] : null;
+                        $allowed = ProcessAssignmentService::eligibleProducerChoices($proposal);
+
+                        if ($chosen === null || array_key_exists($chosen, $allowed)) {
+                            $producerId = $chosen;
+                        } else {
+                            $errors[] = "Proposta #{$proposal->number}: produtor indicado não pertence ao processo — usado o produtor por defeito";
+                        }
+                    }
+
                     // Create Funding record
                     $funding = Funding::create([
                         'number' => $proposal->number,
-                        'user_id' => $proposal->creator_id,
+                        'user_id' => $producerId,
                         'deed_date' => $deedDate,
                         'deed_amount' => $deedAmount,
                         'commission_month' => $commissionMonth,
                         'commission_year' => $commissionYear,
                         'proposal_id' => $proposal->id,
                     ]);
+
+                    // Overriding the rule moves money, so it leaves a trace like
+                    // every other consequential decision here. Only when it
+                    // actually differs — confirming the default is not an event.
+                    if ($producerId !== $resolvedProducerId) {
+                        $nameFor = fn (?int $id) => $id ? (User::find($id)?->name ?? "#{$id}") : 'ninguém';
+                        ProposalStatusHistory::create([
+                            'proposal_id' => $proposal->id,
+                            'proposal_status_id' => $proposal->proposal_status_id,
+                            'user_id' => $user->id,
+                            'description' => 'Produtor da comissão alterado de «' . $nameFor($resolvedProducerId)
+                                . '» para «' . $nameFor($producerId) . '» por ' . $user->name . '.',
+                        ]);
+                    }
 
                     // Send funding created notification
                     try {
@@ -284,22 +328,14 @@ class FinancialEscrituradosController extends Controller
     /**
      * Generate proposal number in format LFS.{month}.{number}
      */
+    /**
+     * Fallback for legacy processes that reached the deed unnumbered. Since the
+     * model assigns the number when the stage first leaves "Novo", new processes
+     * arrive here already numbered and this never fires.
+     */
     private function generateProposalNumber(): string
     {
-        $month = Carbon::now()->format('m');
-        $prefix = "LFS." . $month . ".";
-        $lastProposal = Proposal::where('number', 'like', $prefix . '%')
-            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
-            ->first();
-
-        $nextNumber = 1;
-        if ($lastProposal) {
-            $lastNumber = (int) Str::afterLast($lastProposal->number, '.');
-            $nextNumber = $lastNumber + 1;
-        }
-
-        $nextNumberFormat = str_pad($nextNumber, 3, '0', STR_PAD_LEFT);
-        return $prefix . $nextNumberFormat;
+        return Proposal::generateNumber();
     }
 }
 

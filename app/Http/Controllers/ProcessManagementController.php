@@ -699,10 +699,20 @@ class ProcessManagementController extends Controller
     /**
      * Check if user can change stage to final states
      */
+    /**
+     * Who may close a credit process — Escriturado, Cancelado, Descontinuado.
+     *
+     * The Gestor(a) de Crédito was missing here purely because this list
+     * predates her: it was last edited on 2026-04-30 and the CreditTeamManager
+     * role was created on 2026-06-18. She manages her assigned processes
+     * end-to-end (see canEditProposal), could drive one all the way to
+     * "Escrituras Agendada" and then had to ask someone else to close it — the
+     * very step that triggers her own per-process fee.
+     */
     private function canSetFinalStage(): bool
     {
         $user_role = Auth::user()->getRoleNames()->first();
-        return in_array($user_role, ['CreditManager', 'CEO']);
+        return in_array($user_role, ['CreditManager', 'CEO', 'CreditTeamManager']);
     }
 
     /**
@@ -2509,22 +2519,10 @@ class ProcessManagementController extends Controller
     /**
      * Generate proposal number in format LFS.{month}.{number}
      */
+    /** @deprecated Numbering lives on the model now — Proposal::generateNumber(). */
     private function generateProposalNumber(): string
     {
-        $month = Carbon::now()->format('m');
-        $prefix = "LFS." . $month . ".";
-        $lastProposal = Proposal::where('number', 'like', $prefix . '%')
-            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
-            ->first();
-
-        $nextNumber = 1;
-        if ($lastProposal) {
-            $lastNumber = (int) Str::afterLast($lastProposal->number, '.');
-            $nextNumber = $lastNumber + 1;
-        }
-
-        $nextNumberFormat = str_pad($nextNumber, 3, '0', STR_PAD_LEFT);
-        return $prefix . $nextNumberFormat;
+        return Proposal::generateNumber();
     }
 
     /**
@@ -2615,7 +2613,7 @@ class ProcessManagementController extends Controller
         // Check if trying to set final stage (only CreditManager/CEO can)
         $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
         if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
-            abort(403, 'Only Credit Manager, CEO and Operations Director can set final stages');
+            abort(403, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem fechar um processo.');
         }
 
         $this->rejectIfAutoManagedTarget($proposal, $newStage);
@@ -2767,7 +2765,7 @@ class ProcessManagementController extends Controller
         // Check if trying to set final stage (only CreditManager/CEO can)
         $finalStages = ['Escriturado', 'Cancelado', 'Descontinuado'];
         if (in_array($newStage, $finalStages) && !$this->canSetFinalStage()) {
-            abort(403, 'Only Credit Manager, CEO and Operations Director can set final stages');
+            abort(403, 'Apenas o CEO, a Super Gestor(a) de Crédito e a Gestor(a) de Crédito podem fechar um processo.');
         }
 
         $this->rejectIfAutoManagedTarget($proposal, $newStage);

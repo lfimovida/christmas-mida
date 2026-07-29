@@ -1468,7 +1468,11 @@ class ProposalsController extends Controller
         if ($newStatus->slug == 'funding-deeded') {
             $funding = Funding::create([
                 'number' => $validatedData['number'],
-                'user_id' => $proposal->creator_id,
+                // Responsável → Criador, both gated on being able to earn. No
+                // confirmation dialog on this path (it is a single status change,
+                // not the financeira's bulk screen), so an unattributable process
+                // lands here silently and is picked up by fundings:audit-producers.
+                'user_id' => \App\Services\ProcessAssignmentService::fundingProducerId($proposal),
                 'deed_date' => Carbon::parse($validatedData['deed_date']),
                 'deed_amount' => $validatedData['deed_amount'],
                 'proposal_id'  => $proposal->id,

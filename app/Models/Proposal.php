@@ -2,8 +2,10 @@
 
 namespace App\Models;
 
+use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
 
 class Proposal extends Model
 {
@@ -83,7 +85,46 @@ class Proposal extends Model
                     $proposal->pending_side = $side;
                 }
             }
+
+            // A process gets its number the moment it starts moving, whatever
+            // moves it. This used to live only in updateStage(), which meant no
+            // process ever got one: both creation flows leave "Novo" through
+            // ProposalRgpdConsent::dispatchForProposal(), which sets the stage
+            // and saves directly. 48 of 133 credit processes were running
+            // through the whole funnel unnumbered — emails, cards and the
+            // financeira's list all showing N/A — until the deed-time fallback
+            // in FinancialEscrituradosController finally assigned one.
+            if ($proposal->isDirty('stage')
+                && $proposal->stage !== 'Novo'
+                && !$proposal->number
+            ) {
+                $proposal->number = self::generateNumber();
+            }
         });
+    }
+
+    /**
+     * Next sequential process number for the current month: LFS.{mm}.{nnn}.
+     *
+     * Was duplicated verbatim as a private method in ProcessManagementController
+     * and FinancialEscrituradosController; both now call this.
+     *
+     * Note the column carries no unique index, so two processes numbered in the
+     * same instant could collide. Pre-existing, and not something this method
+     * can fix on its own — it needs either a unique constraint or a counter
+     * table to be airtight.
+     */
+    public static function generateNumber(): string
+    {
+        $prefix = 'LFS.' . Carbon::now()->format('m') . '.';
+
+        $last = self::where('number', 'like', $prefix . '%')
+            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
+            ->first();
+
+        $next = $last ? ((int) Str::afterLast($last->number, '.')) + 1 : 1;
+
+        return $prefix . str_pad((string) $next, 3, '0', STR_PAD_LEFT);
     }
 
     public function businessSector()
