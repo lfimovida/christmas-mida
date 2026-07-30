@@ -380,9 +380,11 @@ export default function ProcessManagement({ auth, stages = [], priorities = {}, 
                             {/* Credit Manager Cards Grid */}
                             <div className="mt-6 sm:mt-8 md:mt-10 w-full max-w-6xl mx-auto px-2 sm:px-4 md:px-6">
                                 {creditManagersData.length > 0 ? (
-                                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-3 sm:gap-4 md:gap-6 lg:gap-8 justify-items-center">
+                                    <div className="flex flex-wrap justify-center gap-3 sm:gap-4 md:gap-6 lg:gap-8">
                                         {creditManagersData.map((gc) => (
-                                            <CreditManagerCard key={gc.id} id={gc.id} name={gc.name} count={gc.count} isSuper={gc.isSuper} isMe={gc.isMe} />
+                                            <div key={gc.id} className="w-[140px] sm:w-[160px] md:w-[180px] lg:w-[192px]">
+                                                <CreditManagerCard id={gc.id} name={gc.name} count={gc.count} isSuper={gc.isSuper} isMe={gc.isMe} />
+                                            </div>
                                         ))}
                                     </div>
                                 ) : (
