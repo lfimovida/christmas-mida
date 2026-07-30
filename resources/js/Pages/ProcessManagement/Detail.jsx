@@ -1957,8 +1957,8 @@ const SIM_EXPENSE_ROWS = [
     { key: "duracao", label: "Duração", kind: "duration" },
     { key: "seguroVida", label: "Seguro de Vida", kind: "monthly" },
     { key: "multirriscos", label: "Multirriscos", kind: "monthly" },
-    { key: "outrasObrigacoes", label: "Outras Obrigações", kind: "onetime" },
-    { key: "custosOperacao", label: "Custos da operação", kind: "onetime" },
+    { key: "outrasObrigacoes", label: "Custos Contratuais", kind: "onetime" },
+    { key: "custosOperacao", label: "DPA (Documento particular autenticado)", kind: "onetime" },
 ];
 const SIM_EXPENSE_KEYS = SIM_EXPENSE_ROWS.map(r => r.key);
 // Despesas mensais recorrentes (mensalidade + seguros) e custos únicos da escritura.
@@ -2266,10 +2266,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     };
 
     // Use the PDF generator hook — one PDF per scenario, with the 3 views.
+    // No PDF a ordem é diferente do ecrã: Mensal primeiro, depois 1º Mês, Anual e Período.
+    const SIM_PDF_VIEW_ORDER = ["mensal", "primeiroMes", "anual", "final"];
     const { handleDownloadPdf, isGenerating } = useSimulationMapPdfGenerator({
         processId,
         scenarioName: activeScenario.name,
-        views: SIM_VIEWS.map(v => simBuildView(activeScenario, v.key)),
+        views: SIM_PDF_VIEW_ORDER.map(key => simBuildView(activeScenario, key)),
     });
 
     const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
