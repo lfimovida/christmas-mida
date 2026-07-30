@@ -166,7 +166,7 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
 
               {/* Cabeçalho da tabela */}
               <View style={styles.tableHeader}>
-                <Text style={[styles.tableHeaderText, styles.colLabel]}>Despesas</Text>
+                <Text style={[styles.tableHeaderText, styles.colLabel]}>Bancos</Text>
                 {view.banks.map((bank, index) => (
                   <Text key={index} style={[styles.tableHeaderText, colBank]}>
                     {bank}
@@ -217,6 +217,7 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
 
           {/* Rodapé */}
           <Text style={styles.footer} fixed>
+            Este Mapa de Simulações apresenta valores meramente ilustrativos e não substitui a informação oficial constante nas FINE emitidas pelos bancos.{'\n'}
             Documento gerado em {formatarData()} - GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA
           </Text>
         </View>
