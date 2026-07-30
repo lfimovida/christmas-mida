@@ -186,15 +186,20 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
                 </View>
               ))}
 
-              {/* Linha de Total */}
-              <View style={styles.tableTotalRow}>
-                <Text style={[styles.tableTotalLabel, styles.colLabel]}>Despesas Totais</Text>
-                {view.totalRow.map((val, bankIndex) => (
-                  <Text key={bankIndex} style={[styles.tableTotalText, colBank]}>
-                    {val || '-'}
+              {/* Linha(s) de Total. No período completo vêm 3 linhas
+                  (recorrentes + escritura = custo total da operação, esta em destaque). */}
+              {(view.totalRows || [{ label: 'Despesas Totais', values: view.totalRow, highlight: true }]).map((trow, tIndex) => (
+                <View key={`total-${tIndex}`} style={trow.highlight ? styles.tableTotalRow : styles.tableRow}>
+                  <Text style={[trow.highlight ? styles.tableTotalLabel : styles.tableRowLabel, styles.colLabel]}>
+                    {trow.label}
                   </Text>
-                ))}
-              </View>
+                  {trow.values.map((val, bankIndex) => (
+                    <Text key={bankIndex} style={[trow.highlight ? styles.tableTotalText : styles.tableRowText, colBank]}>
+                      {val || '-'}
+                    </Text>
+                  ))}
+                </View>
+              ))}
 
               {/* Taxas (Spread / TAN) */}
               {view.rateRows.map((row, rowIndex) => (
