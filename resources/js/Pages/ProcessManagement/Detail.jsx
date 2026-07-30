@@ -1946,7 +1946,10 @@ const SIM_DEFAULT_BANKS = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
 // Expense rows. kind:
 //  - 'principal' → money, unchanged across views, NOT in Despesas Totais (Valor do crédito)
 //  - 'duration'  → years, unchanged across views, NOT in Despesas Totais
-//  - 'monthly'   → money, ×12 (anual) / ×12×duração (final), counts in Despesas Totais
+//  - 'monthly'   → recurring money, ×12 (anual) / ×12×duração (final), counts in Despesas Totais
+//  - 'onetime'   → one-off escritura cost (Outras Obrigações / Custos da operação):
+//                  unchanged across views and counted UMA SÓ VEZ na Despesas Totais
+//                  (nunca ×12/duração — só acontece na escritura).
 const SIM_EXPENSE_ROWS = [
     { key: "valorAquisicao", label: "Valor de Aquisição", kind: "principal" },
     { key: "valorEmprestimo", label: "Valor do empréstimo", kind: "principal" },
@@ -1954,11 +1957,12 @@ const SIM_EXPENSE_ROWS = [
     { key: "duracao", label: "Duração", kind: "duration" },
     { key: "seguroVida", label: "Seguro de Vida", kind: "monthly" },
     { key: "multirriscos", label: "Multirriscos", kind: "monthly" },
-    { key: "outrasObrigacoes", label: "Outras Obrigações", kind: "monthly" },
-    { key: "custosOperacao", label: "Custos da operação", kind: "monthly" },
+    { key: "outrasObrigacoes", label: "Outras Obrigações", kind: "onetime" },
+    { key: "custosOperacao", label: "Custos da operação", kind: "onetime" },
 ];
 const SIM_EXPENSE_KEYS = SIM_EXPENSE_ROWS.map(r => r.key);
-// Rows summed into "Despesas Totais" (monthly expenses only — per the Excel).
+// Rows summed into "Despesas Totais" — apenas as despesas recorrentes ('monthly').
+// Os custos únicos da escritura ('onetime') nunca entram no total.
 const SIM_TOTAL_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "monthly").map(r => r.key);
 const SIM_RATE_ROWS = [
     { key: "spread", label: "Spread" },
@@ -1998,17 +2002,21 @@ function simFmtPct(v) {
 // Computed value of an expense cell for a given view (monthly/annual/final).
 function simCellValue(scenario, key, kind, bankIdx, view) {
     const base = simParseNum(scenario.expenses[key][bankIdx]);
-    if (kind === "principal" || kind === "duration") return base;
+    // Principal, duração e custos únicos da escritura não escalam com a vista.
+    if (kind === "principal" || kind === "duration" || kind === "onetime") return base;
     if (view === "anual") return base * 12;
     if (view === "final") return base * 12 * simParseNum(scenario.expenses.duracao[bankIdx]);
     return base;
 }
 
 function simTotalValue(scenario, bankIdx, view) {
-    const sum = SIM_TOTAL_KEYS.reduce((acc, k) => acc + simParseNum(scenario.expenses[k][bankIdx]), 0);
-    if (view === "anual") return sum * 12;
-    if (view === "final") return sum * 12 * simParseNum(scenario.expenses.duracao[bankIdx]);
-    return sum;
+    // Só as despesas recorrentes entram na "Despesas Totais". Os custos únicos da
+    // escritura (Outras Obrigações / Custos da operação) NUNCA são somados em
+    // nenhuma vista — mensal, anual ou período completo.
+    const recurring = SIM_TOTAL_KEYS.reduce((acc, k) => acc + simParseNum(scenario.expenses[k][bankIdx]), 0);
+    if (view === "anual") return recurring * 12;
+    if (view === "final") return recurring * 12 * simParseNum(scenario.expenses.duracao[bankIdx]);
+    return recurring;
 }
 
 // Build a fully-computed, string-formatted table for one view (used by the PDF).
