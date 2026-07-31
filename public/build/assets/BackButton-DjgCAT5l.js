@@ -1,1 +1,0 @@
-import{j as r,a as o}from"./app-BOx7-mb3.js";import{S as e}from"./SecondaryButton-DUrebB-z.js";function s({previousRoute:t}){return r.jsx(o,{href:route(t),children:r.jsx(e,{children:"Anterior"})})}export{s as B};
