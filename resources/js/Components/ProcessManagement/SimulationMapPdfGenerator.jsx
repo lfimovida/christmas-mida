@@ -225,12 +225,15 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
             </View>
           ))}
 
-          {/* Rodapé — bloco compacto; o JSX multi-linha injetava espaços e uma
-              quebra extra que tornavam o rodapé bem mais alto do que aparentava. */}
-          <View style={styles.footer} fixed>
-            <Text>Este Mapa de Simulações apresenta valores meramente ilustrativos e não substitui a informação oficial constante nas FINE emitidas pelos bancos.</Text>
-            <Text>{`Documento gerado em ${formatarData()} - GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA`}</Text>
-          </View>
+        </View>
+
+        {/* Rodapé — TEM de ser filho direto de <Page>: position absolute no
+            react-pdf é relativo ao contentor pai, e dentro do wrapper de
+            conteúdo o "bottom" media a partir do fim do conteúdo — era isso
+            que o desenhava em cima das últimas linhas da tabela. */}
+        <View style={styles.footer} fixed>
+          <Text>Este Mapa de Simulações apresenta valores meramente ilustrativos e não substitui a informação oficial constante nas FINE emitidas pelos bancos.</Text>
+          <Text>{`Documento gerado em ${formatarData()} - GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA`}</Text>
         </View>
       </Page>
     </Document>
