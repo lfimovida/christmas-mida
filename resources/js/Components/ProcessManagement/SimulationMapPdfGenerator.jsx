@@ -9,6 +9,10 @@ import { FaSpinner } from 'react-icons/fa';
 const styles = StyleSheet.create({
   page: {
     padding: 0,
+    // Reserve the bottom band for the fixed disclaimer footer (two lines at
+    // bottom:30) — without this, a table ending near the page bottom is drawn
+    // under the footer instead of wrapping to the next page.
+    paddingBottom: 70,
     backgroundColor: '#2A2A2A',
     color: 'white',
     fontFamily: 'Helvetica',
