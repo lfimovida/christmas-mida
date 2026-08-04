@@ -1813,11 +1813,31 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
+    // Atribuição da nota + canais de entrega do alerta.
+    const [assign, setAssign] = useState({ consultor: false, cliente: false });
+    const [assignOpen, setAssignOpen] = useState(true);
+    const [channels, setChannels] = useState({ email: false, whatsapp: false, site: false });
+    const [channelsOpen, setChannelsOpen] = useState(true);
 
     // Update notes when initialNotes changes (after reload)
     useEffect(() => {
         setNotes(initialNotes || []);
     }, [initialNotes]);
+
+    const resetForm = () => {
+        setNewNote("");
+        setAssign({ consultor: false, cliente: false });
+        setChannels({ email: false, whatsapp: false, site: false });
+    };
+
+    const assignedTo = () => {
+        if (assign.consultor && assign.cliente) return "ambos";
+        if (assign.consultor) return "consultor";
+        if (assign.cliente) return "cliente";
+        return null;
+    };
+    const selectedChannels = () => Object.entries(channels).filter(([, v]) => v).map(([k]) => k);
 
     const handleAddNote = async () => {
         if (!proposalId || !newNote.trim()) return;
@@ -1825,12 +1845,14 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
         setIsSaving(true);
         try {
             await router.post(route('process.add-note', { id: proposalId }), {
-                note: newNote
+                note: newNote,
+                assigned_to: assignedTo(),
+                delivery_channels: selectedChannels(),
             }, {
                 preserveScroll: true,
                 preserveState: false, // Reload the page data
                 onSuccess: () => {
-                    setNewNote("");
+                    resetForm();
                     handleToast({ message: 'Nota adicionada', type: 'success' });
                 },
                 onError: (errors) => {
@@ -1854,87 +1876,124 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
         }
     };
 
-    const formatDate = (dateString) => {
+    const formatDatePt = (dateString) => {
         const date = new Date(dateString);
         const day = String(date.getDate()).padStart(2, '0');
         const month = String(date.getMonth() + 1).padStart(2, '0');
         const year = date.getFullYear();
         const hours = String(date.getHours()).padStart(2, '0');
         const minutes = String(date.getMinutes()).padStart(2, '0');
-        return `${day}-${month}-${year} ${hours}:${minutes}`;
+        return `${day}/${month}/${year} às ${hours}h${minutes}`;
     };
+
+    const CHANNEL_LABELS = { email: "Email", whatsapp: "Whatsapp", site: "Site" };
+    const channelsSummary = (list) => (list && list.length ? list.map((c) => CHANNEL_LABELS[c] || c).join(", ") : null);
+    const assignedLabel = (a) => (a === "ambos" ? "Consultor e Cliente" : a === "consultor" ? "Consultor" : a === "cliente" ? "Cliente" : null);
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            {/* Header: Title */}
-            <div className="mb-6">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">
-                    Notas sobre o processo
-                </h3>
-            </div>
-
-            {/* Comment List */}
-            <div className="space-y-4 mb-6 max-h-[400px] overflow-y-auto">
-                {notes.length === 0 ? (
-                    <p className="text-gray-500 text-sm text-center py-8">
-                        Ainda não há notas. Adiciona a primeira nota abaixo.
-                    </p>
-                ) : (
-                    notes.map((note) => (
-                        <div key={note.id} className="border-l-4 border-accent pl-4 py-2">
-                            <div className="flex justify-between items-start mb-2">
-                                <div className="flex items-center gap-2">
-                                    <div className="bg-accent text-black text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center">
-                                        {note.user.name.charAt(0).toUpperCase()}
-                                    </div>
-                                    <span className="text-sm font-semibold text-gray-800">
-                                        {note.user.name}
-                                    </span>
-                                </div>
-                                <span className="text-xs text-gray-500">
-                                    {formatDate(note.created_at)}
-                                </span>
-                            </div>
-                            <p className="text-sm text-gray-700 whitespace-pre-wrap">
-                                {note.note}
-                            </p>
-                        </div>
-                    ))
-                )}
-            </div>
-
-            {/* Add New Note */}
-            {canAdd && (
-                <div className="border-t pt-4">
-                    <div className="mb-3">
-                        <textarea
-                            value={newNote}
-                            onChange={(e) => setNewNote(e.target.value)}
-                            placeholder="Adiciona uma nova nota..."
-                            className="w-full px-4 py-3 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white min-h-[100px] resize-none focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
-                            rows={4}
-                        />
-                    </div>
-                    <div className="flex justify-end">
-                        <button
-                            onClick={handleAddNote}
-                            disabled={!newNote.trim() || isSaving}
-                            className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                        >
-                            {isSaving ? (
-                                <>
-                                    <FaSpinner className="animate-spin" />
-                                    <span>A guardar...</span>
-                                </>
-                            ) : (
-                                <>
-                                    <FaPlus />
-                                    <span>Adicionar Nota</span>
-                                </>
-                            )}
-                        </button>
-                    </div>
+            {/* Header */}
+            <div className="flex items-center justify-between mb-6">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">Notas sobre o processo</h3>
+                <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                        <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                    </button>
                 </div>
+            </div>
+
+            {!collapsed && (
+                <>
+                    {/* Lista de notas */}
+                    <div className="space-y-4 max-h-[400px] overflow-y-auto">
+                        {notes.length === 0 ? (
+                            <p className="text-gray-500 text-sm py-4">Ainda não há notas. Adiciona a primeira abaixo.</p>
+                        ) : (
+                            notes.map((note) => (
+                                <div key={note.id}>
+                                    <span className="block text-sm font-bold text-gray-900 mb-1">{note.user.role_label || note.user.name}</span>
+                                    <div className="flex items-center gap-3">
+                                        <div className="bg-accent text-black text-xs font-black w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0">
+                                            {note.user.role_code || (note.user.name?.[0] || "?").toUpperCase()}
+                                        </div>
+                                        <div className="flex-1 bg-gray-100 rounded-full px-4 py-2.5 text-sm text-gray-700 min-w-0">
+                                            <span className="whitespace-pre-wrap break-words">{note.note}</span>
+                                        </div>
+                                        <span className="text-xs text-gray-500 whitespace-nowrap">{formatDatePt(note.created_at)}</span>
+                                    </div>
+                                    {(note.assigned_to || (note.delivery_channels && note.delivery_channels.length > 0)) && (
+                                        <div className="ml-14 mt-1 text-[11px] text-gray-400">
+                                            {assignedLabel(note.assigned_to) && <span>Para: {assignedLabel(note.assigned_to)}</span>}
+                                            {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
+                                        </div>
+                                    )}
+                                </div>
+                            ))
+                        )}
+                    </div>
+
+                    {/* Nova nota */}
+                    {canAdd && (
+                        <div className="border-t border-gray-100 pt-5 mt-5 space-y-4">
+                            <textarea
+                                value={newNote}
+                                onChange={(e) => setNewNote(e.target.value)}
+                                rows={4}
+                                placeholder="Insere aqui as tuas observações…"
+                                className="w-full px-4 py-3 bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 min-h-[110px] resize-none border-0 focus:outline-none focus:ring-2 focus:ring-accent"
+                            />
+
+                            {/* Atribuição */}
+                            <div>
+                                <button type="button" onClick={() => setAssignOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600">
+                                    <span>A quem queres atribuir esta nota?</span>
+                                    <FaChevronDown className={`text-accent transition-transform ${assignOpen ? "rotate-180" : ""}`} />
+                                </button>
+                                {assignOpen && (
+                                    <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Consultor
+                                        </label>
+                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Cliente
+                                        </label>
+                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" checked={assign.consultor && assign.cliente} onChange={(e) => setAssign({ consultor: e.target.checked, cliente: e.target.checked })} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Ambos
+                                        </label>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Canais de entrega */}
+                            <div>
+                                <button type="button" onClick={() => setChannelsOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600 text-left gap-2">
+                                    <span>Por que via queres que seja entregue um alerta desta nota?</span>
+                                    <FaChevronDown className={`text-accent transition-transform flex-shrink-0 ${channelsOpen ? "rotate-180" : ""}`} />
+                                </button>
+                                {channelsOpen && (
+                                    <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                                        {[["email", "Email"], ["whatsapp", "Whatsapp"], ["site", "Site"]].map(([k, lbl]) => (
+                                            <label key={k} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                                <input type="checkbox" checked={channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> {lbl}
+                                            </label>
+                                        ))}
+                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" checked={channels.email && channels.whatsapp && channels.site} onChange={(e) => setChannels({ email: e.target.checked, whatsapp: e.target.checked, site: e.target.checked })} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Todos
+                                        </label>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Ações */}
+                            <div className="flex justify-end gap-3">
+                                <button type="button" onClick={resetForm} disabled={isSaving} className="bg-accent/80 text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent disabled:opacity-50">Anular</button>
+                                <button type="button" onClick={handleAddNote} disabled={!newNote.trim() || isSaving} className="bg-accent text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-50 inline-flex items-center gap-2">
+                                    {isSaving ? (<><FaSpinner className="animate-spin" /> A guardar...</>) : "Adicionar Nota"}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </>
             )}
         </div>
     );

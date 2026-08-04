@@ -14,6 +14,12 @@ class ProcessNote extends Model
         'proposal_id',
         'user_id',
         'note',
+        'assigned_to',
+        'delivery_channels',
+    ];
+
+    protected $casts = [
+        'delivery_channels' => 'array',
     ];
 
     /**
