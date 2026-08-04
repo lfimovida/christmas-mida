@@ -1,7 +1,7 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
-import { useCallback, useState, useEffect, useRef } from "react";
+import { useCallback, useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye, FaGlobe, FaChevronDown } from "react-icons/fa";
 import { Trash2 } from "lucide-react";
@@ -13,6 +13,7 @@ import { maybeCompressImage } from "@/lib/compressImage";
 import { processZipFile, processFolderFiles } from "@/lib/zipProcessor";
 import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
+import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import axios from "axios";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -1203,7 +1204,7 @@ function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposa
 }
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false, hideRequiredDocuments = false, hideOtherDocuments = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
@@ -1670,8 +1671,10 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             </div>
 
             {/* Documentos pedidos — checklist após submissão; antes disso, uma
-                mensagem contextual a explicar o estado (a aguardar / devolvido). */}
-            {canViewDocuments && docsSubmitted ? (
+                mensagem contextual a explicar o estado (a aguardar / devolvido).
+                Suprimida quando o painel unificado "Documentos Submetidos pelo
+                Cliente" já mostra estas categorias (hideRequiredDocuments). */}
+            {hideRequiredDocuments ? null : canViewDocuments && docsSubmitted ? (
                 <RequiredDocsChecklist
                     title="Documentos pedidos"
                     documents={requiredDocuments}
@@ -1703,8 +1706,9 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 </div>
             ) : null}
 
-            {/* Outros documentos — anexos livres (não pertencem a um documento pedido). */}
-            {canViewDocuments && (
+            {/* Outros documentos — anexos livres (não pertencem a um documento pedido).
+                Suprimido quando o card unificado "Outros Documentos" já trata disto. */}
+            {canViewDocuments && !hideOtherDocuments && (
             <div>
                 <div className="flex items-center justify-between mb-4">
                     <h4 className="text-primary font-extrabold text-base sm:text-lg">Outros documentos</h4>
@@ -3623,6 +3627,70 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         ? (holder1Data.required_documents || [])
         : [...(holder1Data.required_documents || []), ...sharedRequiredDocuments];
 
+    // Lista unificada para o painel "Documentos Submetidos pelo Cliente":
+    // funde as categorias pedidas de ambos os titulares + comuns por título,
+    // juntando os ficheiros e recalculando o estado agregado da categoria.
+    const submittedCategories = useMemo(() => {
+        const source = [
+            ...(holder1Data.required_documents || []),
+            ...(holder2Data.required_documents || []),
+            ...sharedRequiredDocuments,
+        ];
+        const byTitle = new Map();
+        for (const r of source) {
+            if (!byTitle.has(r.title)) {
+                byTitle.set(r.title, { title: r.title, subtitle: r.subtitle, is_required: !!r.is_required, order: r.order ?? 999, files: [] });
+            }
+            byTitle.get(r.title).files.push(...(r.files || []));
+        }
+        return [...byTitle.values()]
+            .map((c) => {
+                const active = c.files.filter((f) => !f.purged);
+                let status = 'nao_submetido';
+                if (active.length) {
+                    const st = active.map((f) => f.review_status || 'pending');
+                    if (st.includes('rejected')) status = 'rejected';
+                    else if (!st.includes('pending')) status = 'approved';
+                    else status = 'pending';
+                }
+                return { ...c, category_status: status };
+            })
+            .sort((a, b) => a.order - b.order);
+    }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments]);
+
+    // Opções para o "Outros Documentos": categorias (slot) únicas por id + titulares.
+    const docCategoryOptions = useMemo(() => {
+        const src = [
+            ...(holder1Data.required_documents || []),
+            ...(holder2Data.required_documents || []),
+            ...sharedRequiredDocuments,
+        ];
+        const byId = new Map();
+        for (const r of src) {
+            if (r.required_document_id && !byId.has(r.required_document_id)) {
+                byId.set(r.required_document_id, { id: r.required_document_id, title: r.title });
+            }
+        }
+        return [...byId.values()];
+    }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments]);
+
+    const docHolderOptions = useMemo(() => {
+        const opts = [];
+        if (holder1Data.id) opts.push({ id: holder1Data.id, label: '1º Titular' });
+        if (holder2Data.id) opts.push({ id: holder2Data.id, label: '2º Titular' });
+        return opts;
+    }, [holder1Data.id, holder2Data.id]);
+
+    // Anexos livres já carregados (document_type='other', sem slot) — listados
+    // no card "Outros Documentos" para não desaparecerem após submissão.
+    const otherDocuments = useMemo(() => {
+        const tag = (docs, label) => (docs || []).filter((d) => !d.purged).map((d) => ({ ...d, holderLabel: label }));
+        return [
+            ...tag(holder1Data.documents, hasSecondHolder ? '1º Titular' : null),
+            ...(holder2Data.id ? tag(holder2Data.documents, '2º Titular') : []),
+        ];
+    }, [holder1Data.documents, holder2Data.documents, holder2Data.id, hasSecondHolder]);
+
     // Process notes
     const [processNotes, setProcessNotes] = useState(
         typeof proposal?.process_notes === 'string' ? proposal.process_notes : ""
@@ -4259,6 +4327,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             canUpload={effectivePermissions.canUploadDocuments}
                                             canViewDocuments={effectivePermissions.canViewDocuments}
                                             includeSharedInDownload={!hasSecondHolder}
+                                            hideRequiredDocuments={docsSubmitted}
+                                            hideOtherDocuments={docsSubmitted}
                                         />
                                         {holder1Data.id && (
                                             <RgpdHolderStatusPill
@@ -4292,6 +4362,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                                 canUpload={effectivePermissions.canUploadDocuments}
                                                 canViewDocuments={effectivePermissions.canViewDocuments}
+                                                hideRequiredDocuments={docsSubmitted}
+                                                hideOtherDocuments={docsSubmitted}
                                             />
                                             <RgpdHolderStatusPill
                                                 consent={getRgpdConsentForHolder(holder2Data.id)}
@@ -4305,25 +4377,35 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </section>
                         )}
 
-                        {/* Documentos do processo — documentos pedidos partilhados
-                            (não pertencem a um titular, ex.: escritura do imóvel).
-                            Agrupado logo a seguir aos titulares; só após submissão.
-                            Só faz sentido com dois titulares — com um só, estes
-                            documentos são fundidos na checklist do único titular. */}
-                        {hasSecondHolder && effectivePermissions.canViewDocuments && docsSubmitted && sharedRequiredDocuments.length > 0 && (
+                        {/* Painel unificado "Documentos Submetidos pelo Cliente" —
+                            substitui as antigas checklists por titular + comuns:
+                            uma só tabela agrupada por categoria, com estado por
+                            documento, seleção múltipla e ações em massa. Só após
+                            submissão do cliente. */}
+                        {!isCoordinator && effectivePermissions.canViewDocuments && docsSubmitted && (
                             <section className="mb-6 sm:mb-8">
-                                <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-                                    <RequiredDocsChecklist
-                                        title="Documentos comuns"
-                                        subtitle="Não pertencem a um titular específico — são comuns a todo o processo."
-                                        documents={sharedRequiredDocuments}
-                                        proposalId={proposal?.id}
-                                        holderId={null}
-                                        canUpload={effectivePermissions.canUploadDocuments && !docsApproved}
-                                        canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
-                                        downloadUrl={sharedRequiredDocuments.some((d) => (d.files?.length || 0) > 0) ? route('process.download-all', { proposalId: proposal?.id, shared: 1 }) : null}
-                                    />
-                                </div>
+                                <ClientSubmittedDocsCard
+                                    categories={submittedCategories}
+                                    proposalId={proposal?.id}
+                                    canManage={!!docsRequest.can_validate && !docsApproved}
+                                    canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
+                                    lastSubmission={docsRequest.submitted_at_formatted || null}
+                                />
+                            </section>
+                        )}
+
+                        {/* "Outros Documentos" — upload livre (categoria + titular +
+                            drag-drop). Substitui o "Outros documentos" por titular. */}
+                        {!isCoordinator && effectivePermissions.canViewDocuments && docsSubmitted && (
+                            <section className="mb-6 sm:mb-8">
+                                <OtherDocumentsCard
+                                    proposalId={proposal?.id}
+                                    categoryOptions={docCategoryOptions}
+                                    holderOptions={docHolderOptions}
+                                    existingDocuments={otherDocuments}
+                                    canUpload={effectivePermissions.canUploadDocuments && !docsApproved}
+                                    canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
+                                />
                             </section>
                         )}
 

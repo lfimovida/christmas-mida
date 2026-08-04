@@ -697,6 +697,119 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Aprovar documentos selecionados (novo painel "Documentos Submetidos pelo
+     * Cliente"). Estado POR documento — não altera o estado global do processo.
+     */
+    public function approveSelectedDocs(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
+        }
+        $data = $request->validate([
+            'document_ids' => 'required|array|min:1',
+            'document_ids.*' => 'integer',
+        ]);
+
+        Document::where('proposal_id', $proposal->id)
+            ->whereIn('id', $data['document_ids'])
+            ->update([
+                'review_status' => 'approved',
+                'reviewed_at' => now(),
+                'reviewed_by' => Auth::id(),
+                'review_note' => null,
+            ]);
+
+        return back()->with('success', 'Documentos aprovados.');
+    }
+
+    /**
+     * Rejeitar documentos selecionados (estado por documento).
+     */
+    public function rejectSelectedDocs(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
+        }
+        $data = $request->validate([
+            'document_ids' => 'required|array|min:1',
+            'document_ids.*' => 'integer',
+            'note' => 'nullable|string|max:1000',
+        ]);
+
+        Document::where('proposal_id', $proposal->id)
+            ->whereIn('id', $data['document_ids'])
+            ->update([
+                'review_status' => 'rejected',
+                'reviewed_at' => now(),
+                'reviewed_by' => Auth::id(),
+                'review_note' => $data['note'] ?? null,
+            ]);
+
+        return back()->with('success', 'Documentos marcados como rejeitados.');
+    }
+
+    /**
+     * Descarregar (ZIP) os documentos selecionados.
+     */
+    public function downloadSelectedDocs(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::findOrFail($proposalId);
+
+        $ids = array_filter(array_map('intval', explode(',', (string) $request->query('ids', ''))));
+        if (empty($ids)) {
+            abort(400, 'Nenhum documento selecionado.');
+        }
+
+        $documents = Document::where('proposal_id', $proposal->id)->whereIn('id', $ids)->get();
+        if ($documents->isEmpty()) {
+            abort(404, 'Documentos não encontrados.');
+        }
+
+        $zipTempPath = tempnam(sys_get_temp_dir(), 'lf_seldocs_');
+        $zip = new \ZipArchive();
+        if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            @unlink($zipTempPath);
+            abort(500, 'Não foi possível criar o ZIP.');
+        }
+
+        $addedNames = [];
+        foreach ($documents as $document) {
+            $name = $document->presentationFilename();
+            $i = 2;
+            while (in_array($name, $addedNames, true)) {
+                $ext = pathinfo($name, PATHINFO_EXTENSION);
+                $base = pathinfo($name, PATHINFO_FILENAME);
+                $name = $base . ' (' . $i++ . ')' . ($ext ? '.' . $ext : '');
+            }
+            if ($document->path && Storage::disk('private')->exists($document->path)) {
+                try {
+                    $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
+                    $addedNames[] = $name;
+                } catch (\Throwable $e) {
+                    // ignora o ficheiro ilegível
+                }
+            }
+        }
+        $zip->close();
+
+        // Nenhum ficheiro legível — o ZIP fica vazio e o ZipArchive não escreve
+        // o ficheiro no disco (em Windows), pelo que o download rebentaria com
+        // 500. Devolve antes uma mensagem clara.
+        if (empty($addedNames) || !is_file($zipTempPath)) {
+            @unlink($zipTempPath);
+            abort(404, 'Os documentos selecionados não estão disponíveis para download.');
+        }
+
+        $downloadName = 'documentos_' . ($proposal->number ?: $proposal->id) . '.zip';
+        return response()->download($zipTempPath, $downloadName)->deleteFileAfterSend(true);
+    }
+
+    /**
      * Check if user can change stage to final states
      */
     /**
@@ -1816,6 +1929,8 @@ class ProcessManagementController extends Controller
                             'name'   => $idDoc->name,
                             'label'  => $idDoc->identityLabel(),
                             'purged' => $idDoc->purged_at !== null,
+                            'review_status' => $idDoc->review_status ?: 'pending',
+                            'review_note'   => $idDoc->review_note,
                         ];
                     }
                 }
@@ -1827,10 +1942,26 @@ class ProcessManagementController extends Controller
                     $base = $d->fieldLabel() ?: $d->name;
                     $files[] = [
                         'id'     => $d->id,
-                        'name'   => $d->name,
+                        'name'   => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base,
                         'label'  => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base,
                         'purged' => $d->purged_at !== null,
+                        'review_status' => $d->review_status ?: 'pending',
+                        'review_note'   => $d->review_note,
                     ];
+                }
+
+                // Estado agregado da categoria.
+                $active = array_values(array_filter($files, fn ($f) => empty($f['purged'])));
+                $catStatus = 'nao_submetido';
+                if (!empty($active)) {
+                    $statuses = array_column($active, 'review_status');
+                    if (in_array('rejected', $statuses, true)) {
+                        $catStatus = 'rejected';
+                    } elseif (!in_array('pending', $statuses, true)) {
+                        $catStatus = 'approved';
+                    } else {
+                        $catStatus = 'pending';
+                    }
                 }
 
                 return [
@@ -1841,7 +1972,8 @@ class ProcessManagementController extends Controller
                     'is_per_holder' => (bool) $req->is_per_holder,
                     'is_required'  => (bool) $req->is_required,
                     'files'        => $files,
-                    'satisfied'    => !empty($files),
+                    'satisfied'    => !empty($active),
+                    'category_status' => $catStatus,
                 ];
             };
 

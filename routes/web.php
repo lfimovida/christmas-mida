@@ -360,6 +360,13 @@ Route::middleware('auth')->group(function () {
             ->name('process.docs.approve');
         Route::post('/{proposalId}/docs/reject', [\App\Http\Controllers\ProcessManagementController::class, 'rejectDocs'])
             ->name('process.docs.reject');
+        // Painel "Documentos Submetidos pelo Cliente" — ações por seleção (estado por documento).
+        Route::post('/{proposalId}/docs/approve-selected', [\App\Http\Controllers\ProcessManagementController::class, 'approveSelectedDocs'])
+            ->name('process.docs.approve-selected');
+        Route::post('/{proposalId}/docs/reject-selected', [\App\Http\Controllers\ProcessManagementController::class, 'rejectSelectedDocs'])
+            ->name('process.docs.reject-selected');
+        Route::get('/{proposalId}/docs/download-selected', [\App\Http\Controllers\ProcessManagementController::class, 'downloadSelectedDocs'])
+            ->name('process.docs.download-selected');
 
         // CC Document routes for existing proposals
         Route::post('/{proposalId}/cc-documents', [\App\Http\Controllers\CCDocumentController::class, 'uploadForExistingProposal'])->name('proposals.cc-documents.upload');
