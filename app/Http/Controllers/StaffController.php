@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CommissionSetting;
 use App\Models\CommissionType;
 use App\Models\Supervision;
 use App\Models\User;
@@ -189,6 +190,52 @@ class StaffController extends Controller
     private function getPossibleCreditManagers()
     {
         return $this->getMembersFromRoles(['CreditTeamManager', 'CreditManager']);
+    }
+
+    /**
+     * Decimal fraction (0.0025) to the percentage string the form shows ("0,25").
+     * Up to 3 decimals so rates like 0,225% survive the round trip.
+     */
+    private function rateToPercentString(float $rate): string
+    {
+        return str_replace('.', ',', rtrim(rtrim(number_format($rate * 100, 3, '.', ''), '0'), '.'));
+    }
+
+    /**
+     * Save the Gestor(a) de Crédito per-process fee exception submitted from her
+     * staff profile. Empty clears the exception (she falls back to the general
+     * rate); absent leaves it untouched, so partial submits never wipe it.
+     *
+     * update() returns early on several role branches, so this is called from
+     * each branch that is allowed to manage it.
+     */
+    private function applyCreditGcProcessFeeException(User $user, Request $request): void
+    {
+        if (!$request->has('credit_gc_process_fee')) {
+            return;
+        }
+
+        if (!Auth::user()->hasAnyRole(['CEO', 'SuperAdmin', 'FinancialDirector']) || !$user->hasRole('CreditTeamManager')) {
+            return;
+        }
+
+        $raw = trim((string) $request->input('credit_gc_process_fee'));
+        if ($raw === '') {
+            CommissionSetting::setCreditGcProcessFeeException($user, null, Auth::id(), 'Alterado na ficha do utilizador');
+            return;
+        }
+
+        $percent = (float) str_replace(',', '.', $raw);
+        if ($percent < 0 || $percent > 100) {
+            return;
+        }
+
+        CommissionSetting::setCreditGcProcessFeeException(
+            $user,
+            rtrim(rtrim(number_format($percent / 100, 6, '.', ''), '0'), '.'),
+            Auth::id(),
+            'Alterado na ficha do utilizador'
+        );
     }
 
     /**
@@ -687,6 +734,19 @@ class StaffController extends Controller
 
         $authUser = Auth::user();
         $canOverrideWallet = $authUser->hasAnyRole(['CEO', 'FinancialDirector']);
+
+        // Per-process fee exception for a Gestor(a) de Crédito. The general rate
+        // stays in Definições de Comissões; this is only the exception for her.
+        $canOverrideCreditGcFee = $authUser->hasAnyRole(['CEO', 'SuperAdmin', 'FinancialDirector']);
+        $creditGcProcessFee = null;
+        if ($user->hasRole('CreditTeamManager')) {
+            $exception = CommissionSetting::getCreditGcProcessFeeException($user);
+            $creditGcProcessFee = [
+                'default' => $this->rateToPercentString(CommissionSetting::getCreditGcProcessFeeRate()),
+                'exception' => $exception !== null ? $this->rateToPercentString($exception) : '',
+            ];
+        }
+
         $canEditAgentCode = $authUser->hasAnyRole([
             'AdministrativeCoordinator',
             'NationalCoordinator',
@@ -741,6 +801,8 @@ class StaffController extends Controller
             'thresholdHistory' => $thresholdHistory,
             'supervisionHistory' => $supervisionHistory,
             'canOverrideWallet' => $canOverrideWallet,
+            'canOverrideCreditGcFee' => $canOverrideCreditGcFee,
+            'creditGcProcessFee' => $creditGcProcessFee,
             'canEditAgentCode' => $canEditAgentCode,
             'canViewProfessional' => $canViewProfessional,
             'canEditRole' => $canEditRole,
@@ -860,8 +922,10 @@ class StaffController extends Controller
                 }
             }
 
+            $this->applyCreditGcProcessFeeException($user, $request);
+
             $user->save();
-            return redirect()->route('staff.edit', $user->id)->with('success', 'Carteira atualizada!');
+            return redirect()->route('staff.edit', $user->id)->with('success', 'Alterações guardadas!');
         }
 
         // Lightweight save from the supervisor-confirmation popup (CEO/SuperAdmin only).
@@ -1016,6 +1080,8 @@ class StaffController extends Controller
                 ]);
             }
         }
+
+        $this->applyCreditGcProcessFeeException($user, $request);
 
         // Handle wallet force unlock override (only for CEO and FinancialDirector)
         if (Auth::user()->hasAnyRole(['CEO', 'FinancialDirector']) && $request->has('wallet_force_unlocked')) {

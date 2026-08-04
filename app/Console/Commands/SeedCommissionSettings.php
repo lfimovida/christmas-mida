@@ -14,6 +14,7 @@ class SeedCommissionSettings extends Command
     public function handle()
     {
         if ($this->option('force')) {
+            // Wipes everything, per-user exception rows included.
             CommissionSetting::truncate();
             $this->info('Cleared existing commission settings.');
         }
@@ -104,8 +105,11 @@ class SeedCommissionSettings extends Command
 
     private function createSetting(?string $category, ?string $role, ?string $slug, string $key, $value, string $type, int &$skipped): int
     {
+        // whereNull('user_id') so a per-user exception row never makes the
+        // general setting look like it already exists.
         $exists = CommissionSetting::where('category', $category ?? '')
             ->where('setting_key', $key)
+            ->whereNull('user_id')
             ->when($role, fn($q) => $q->where('role', $role), fn($q) => $q->whereNull('role'))
             ->when($slug, fn($q) => $q->where('insurance_type_slug', $slug), fn($q) => $q->whereNull('insurance_type_slug'))
             ->exists();

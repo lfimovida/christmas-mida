@@ -365,7 +365,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
     );
 };
 
-const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false, possibleCreditManagers = [], readOnly = false, showInlineSubmit = false, processing = false }) => {
+const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHistory = [], userId, canOverrideWallet = false, creditGcProcessFee = null, canOverrideCreditGcFee = false, possibleCreditManagers = [], readOnly = false, showInlineSubmit = false, processing = false }) => {
     return (
         <div className="bg-white rounded-2xl p-10 flex flex-col gap-y-5">
             <div className="flex flex-col">
@@ -405,6 +405,26 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
                 <p className="text-xs text-gray-500 -mt-3">
                     Padrão: €{data.role === String(roles.find(r => r.name === 'Consultant')?.id) ? '20.000' : '55.000'}
                 </p>
+            )}
+
+            {/* Exceção à comissão por processo atribuído (só Gestoras de Crédito).
+                Vazio = sem exceção, aplica-se a taxa geral das Definições de Comissões. */}
+            {canOverrideCreditGcFee && creditGcProcessFee && (
+                <div>
+                    <TextInput
+                        id="credit_gc_process_fee"
+                        name="credit_gc_process_fee"
+                        title="Comissão por Processo Atribuído (%)"
+                        value={data.credit_gc_process_fee}
+                        className="mt-1 block w-full"
+                        onChange={(e) => setData("credit_gc_process_fee", e.target.value)}
+                        errorMessage={errors.credit_gc_process_fee}
+                        optional={true}
+                    />
+                    <p className="text-xs text-gray-500 mt-1">
+                        Padrão: {creditGcProcessFee.default}%. Deixar vazio para usar o valor padrão.
+                    </p>
+                </div>
             )}
 
             <TextInput
@@ -471,7 +491,9 @@ const ProfessionalInformationForm = ({ data, setData, errors, roles, thresholdHi
             {showInlineSubmit && (
                 <div className="flex justify-end">
                     <PrimaryButton disabled={processing}>
-                        {processing ? 'A atualizar...' : 'Guardar Alterações de Carteira'}
+                        {/* Not "de Carteira" anymore: this same button also saves the
+                            Gestora de Crédito per-process fee exception. */}
+                        {processing ? 'A atualizar...' : 'Guardar Alterações'}
                     </PrimaryButton>
                 </div>
             )}
@@ -744,7 +766,7 @@ const RoleHistorySection = ({ roleHistory = [], userId, readOnly = false, allowe
     );
 };
 
-export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, readOnly = false }) {
+export default function Edit({ auth, user, roles, allowedRoleNames = null, possibleSupervisors, possibleResponsiblePersons, possibleCreditManagers = [], roleHistory = [], thresholdHistory = [], supervisionHistory = [], canOverrideWallet = false, canOverrideCreditGcFee = false, creditGcProcessFee = null, canEditAgentCode = false, canViewProfessional = true, canEditRole = false, readOnly = false }) {
     const { data, setData, patch, post, errors, processing } = useForm({
         name: user.name || "",
         email: user.email || "",
@@ -765,6 +787,9 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
         remove_photo: false,
         wallet_personal_unlock_threshold: user.wallet_personal_unlock_threshold || "",
         wallet_force_unlocked: user.wallet_force_unlocked || false,
+        // Exceção à comissão por processo da Gestora de Crédito. Vazio = sem
+        // exceção, usa a taxa geral. Só é enviado quando o campo é visível.
+        credit_gc_process_fee: creditGcProcessFee?.exception ?? "",
     });
 
     // Sync role when it changes from server (e.g. after role history CRUD)
@@ -883,6 +908,10 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
 
     const targetRoleName = roles.find(r => String(r.id) === String(data.role))?.name;
     const hasVisibleWalletFields = canOverrideWallet && ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'].includes(targetRoleName);
+    // The GC commission field is the only editable field a FinancialDirector sees
+    // on a Gestora de Crédito, so it has to bring its own submit button along.
+    const hasVisibleCreditGcField = canOverrideCreditGcFee && !!creditGcProcessFee;
+    const hasVisibleOverrideFields = hasVisibleWalletFields || hasVisibleCreditGcField;
 
     const handleArchive = () => {
         if (confirm('Tem a certeza que deseja arquivar este utilizador? Esta ação não pode ser desfeita.')) {
@@ -929,7 +958,7 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                     canEditAgentCode={canEditAgentCode}
                     readOnly={readOnly}
                     canViewProfessional={canViewProfessional}
-                    showInlineSubmit={readOnly && canEditAgentCode && !hasVisibleWalletFields}
+                    showInlineSubmit={readOnly && canEditAgentCode && !hasVisibleOverrideFields}
                     processing={processing}
                 />
 
@@ -942,9 +971,11 @@ export default function Edit({ auth, user, roles, allowedRoleNames = null, possi
                         thresholdHistory={thresholdHistory}
                         userId={user.id}
                         canOverrideWallet={canOverrideWallet}
+                        canOverrideCreditGcFee={canOverrideCreditGcFee}
+                        creditGcProcessFee={creditGcProcessFee}
                         possibleCreditManagers={possibleCreditManagers}
                         readOnly={readOnly}
-                        showInlineSubmit={readOnly && hasVisibleWalletFields}
+                        showInlineSubmit={readOnly && hasVisibleOverrideFields}
                         processing={processing}
                     />
                 )}
