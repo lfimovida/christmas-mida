@@ -50,7 +50,9 @@ const RANK_BADGE = {
     3: "bg-orange-300 text-white",
 };
 
-export default function RankingIndex({ general = {}, team = {}, history = null, allowedTabs = ["ddj", "de", "consultores"], canViewTeamScope = true, filters = {}, years = [] }) {
+export default function RankingIndex({ general = {}, team = {}, history = null, allowedTabs = ["ddj", "de", "consultores"], teamSize = 0, filters = {}, years = [] }) {
+    // The team scope only makes sense for someone with people below them.
+    const canViewTeamScope = teamSize > 0;
     const { auth } = usePage().props;
     // Cada viewer só vê os tabs do seu nível de cargo e abaixo (ex.: um DE não vê
     // o tab DDJ). O backend já só envia os dados dos tabs permitidos.
@@ -169,25 +171,36 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
                     </div>
                 </div>
 
-                {/* Scope toggle (Geral / Equipa) + history. The toggle is hidden
-                    for Consultants: they have nobody below them, so "Equipa"
-                    would always return a one-person list — themselves. */}
-                <div className={`flex items-center gap-3 mb-5 ${canViewTeamScope ? "justify-between" : "justify-end"}`}>
+                {/* Scope toggle (Geral / Equipa) + history. The toggle only shows
+                    for someone with people below them — see teamSize. Picking
+                    "Equipa" adds a one-liner saying why it is on offer and what
+                    it covers. */}
+                <div className={`flex items-start gap-3 mb-5 ${canViewTeamScope ? "justify-between" : "justify-end"}`}>
                     {canViewTeamScope && (
-                    <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
-                        {SCOPES.map((s) => (
-                            <button
-                                key={s.value}
-                                onClick={() => setScope(s.value)}
-                                className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                                    scope === s.value
-                                        ? "bg-white text-primary shadow-sm"
-                                        : "text-gray-600 hover:text-primary"
-                                }`}
-                            >
-                                {s.label}
-                            </button>
-                        ))}
+                    <div className="flex flex-col gap-1.5">
+                        <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
+                            {SCOPES.map((s) => (
+                                <button
+                                    key={s.value}
+                                    onClick={() => setScope(s.value)}
+                                    className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                                        scope === s.value
+                                            ? "bg-white text-primary shadow-sm"
+                                            : "text-gray-600 hover:text-primary"
+                                    }`}
+                                >
+                                    {s.label}
+                                </button>
+                            ))}
+                        </div>
+                        {scope === "equipa" && (
+                            <p className="text-xs text-gray-500 max-w-md">
+                                Vês <strong>Equipa</strong> porque tens{" "}
+                                <strong>{teamSize} {teamSize === 1 ? "pessoa" : "pessoas"}</strong> na tua
+                                estrutura. Mostra-te a ti e a quem está abaixo de ti, cada um na posição
+                                que ocupa no ranking nacional.
+                            </p>
+                        )}
                     </div>
                     )}
 

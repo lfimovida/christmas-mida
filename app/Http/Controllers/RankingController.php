@@ -129,9 +129,16 @@ class RankingController extends Controller
             'team'        => $team,
             'history'     => $history,
             'allowedTabs' => $allowedTabs,
-            // A Consultant has nobody below them, so the TEAM scope can only
-            // ever return themselves — the toggle is hidden for them.
-            'canViewTeamScope' => $roleLevel > 0,
+            // The TEAM scope is only worth offering to someone who actually has
+            // people under them. With an empty subtree it degenerates to the
+            // viewer alone (a Consultant) or to nothing at all (Financial
+            // Director, Credit Manager and other roles outside the sales
+            // hierarchy), so the toggle is hidden rather than showing an empty
+            // list. Driven by the org chart, not by role.
+            //
+            // teamSize feeds the one-line explanation next to the toggle, so it
+            // is clear WHY the scope is on offer and what it covers.
+            'teamSize' => count($this->collectSubtreeIds($request->user()->id, $childrenByParent)),
             'filters' => [
                 'sector'     => $sector,
                 'year'       => $year,
