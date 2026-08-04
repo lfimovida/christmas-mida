@@ -233,19 +233,33 @@ export const useSimulationMapPdfGenerator = ({ processId, scenarioName, loanAmou
     return `mapa_simulacoes${processStr}${scenarioStr}_${dateStr}.pdf`;
   };
 
+  // Gera o PDF como Blob (usado no download e ao anexar ao email do cliente).
+  const buildBlob = async () =>
+    await pdf(
+      <SimulationMapDocument
+        views={views}
+        scenarioName={scenarioName}
+        loanAmount={loanAmount}
+        processId={processId}
+        logoUrl="/img/logo.png"
+      />
+    ).toBlob();
+
+  // Devolve o PDF (Blob) sem descarregar — para anexar ao relatório do cliente.
+  const getPdfBlob = async () => {
+    try {
+      return await buildBlob();
+    } catch (error) {
+      console.error('Erro ao gerar o PDF do mapa:', error);
+      return null;
+    }
+  };
+
   // Função para baixar o PDF (regenerado a cada clique — os dados mudam com a edição/cenário)
   const handleDownloadPdf = async () => {
     setIsGenerating(true);
     try {
-      const blob = await pdf(
-        <SimulationMapDocument
-          views={views}
-          scenarioName={scenarioName}
-          loanAmount={loanAmount}
-          processId={processId}
-          logoUrl="/img/logo.png"
-        />
-      ).toBlob();
+      const blob = await buildBlob();
 
       saveAs(blob, getFilename());
 
@@ -266,7 +280,7 @@ export const useSimulationMapPdfGenerator = ({ processId, scenarioName, loanAmou
     }
   };
 
-  return { handleDownloadPdf, isGenerating };
+  return { handleDownloadPdf, getPdfBlob, getFilename, isGenerating };
 };
 
 export default useSimulationMapPdfGenerator;

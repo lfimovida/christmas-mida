@@ -3304,6 +3304,10 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
         }
 
+        $request->validate([
+            'map_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:20480'],
+        ]);
+
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
         $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
@@ -3314,18 +3318,48 @@ class ProcessManagementController extends Controller
 
         $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
 
+        // Anexos: PDF do mapa de simulações (gerado no browser, enviado no pedido)
+        // + todas as FINES submetidas neste processo.
+        $attachments = [];
+        $tempMapPath = null;
+        if ($request->hasFile('map_pdf')) {
+            $tempMapPath = $request->file('map_pdf')->store('temp');
+            $attachments[] = [
+                'path' => Storage::disk('local')->path($tempMapPath),
+                'name' => 'Mapa de Simulacoes.pdf',
+                'mime' => 'application/pdf',
+            ];
+        }
+        foreach (\App\Models\BankFine::where('proposal_id', $proposal->id)->get() as $fine) {
+            if ($fine->path && Storage::disk('public')->exists($fine->path)) {
+                $attachments[] = [
+                    'path' => Storage::disk('public')->path($fine->path),
+                    'name' => $fine->original_name ?: ('FINE-' . $fine->id . '.pdf'),
+                    'mime' => 'application/pdf',
+                ];
+            }
+        }
+
         try {
             \Illuminate\Support\Facades\Mail::to($firstHolder->email)->send(new \App\Mail\ClientReportMail(
                 bodyText: $report->body,
                 processNumber: $processNumber,
                 clientName: $firstHolder->name,
+                attachmentFiles: $attachments,
             ));
         } catch (\Throwable $e) {
+            if ($tempMapPath) {
+                Storage::disk('local')->delete($tempMapPath);
+            }
             Log::error('Falha ao enviar relatório ao cliente', [
                 'proposal_id' => $proposal->id,
                 'error' => $e->getMessage(),
             ]);
             return redirect()->back()->withErrors(['body' => 'Falha no envio do relatório. Tente novamente.']);
+        }
+
+        if ($tempMapPath) {
+            Storage::disk('local')->delete($tempMapPath);
         }
 
         $report->status = 'sent';

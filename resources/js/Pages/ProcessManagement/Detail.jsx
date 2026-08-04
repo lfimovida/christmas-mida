@@ -1829,7 +1829,7 @@ function simBlankScenario(indexForName, capital, isTransfer = false) {
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "" }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", onRegisterPdf = null }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -1957,10 +1957,17 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     };
 
     // Use the PDF generator hook — one PDF per scenario, with the 3 views.
-    const { handleDownloadPdf, isGenerating } = useSimulationMapPdfGenerator({
+    const { handleDownloadPdf, getPdfBlob, isGenerating } = useSimulationMapPdfGenerator({
         processId,
         scenarioName: activeScenario.name,
         views: SIM_VIEWS.map(v => simBuildView(activeScenario, v.key)),
+    });
+
+    // Expõe ao componente-pai a função que gera o PDF do mapa (Blob), para o
+    // relatório ao cliente o poder anexar. Reregista a cada render para usar
+    // sempre o estado atual (cenário/edições).
+    useEffect(() => {
+        if (onRegisterPdf) onRegisterPdf(getPdfBlob);
     });
 
     const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
@@ -2877,7 +2884,7 @@ function GestorCell({ bank, field, placeholder, type = "text", canManage }) {
     );
 }
 
-function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, canManage = false }) {
+function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, canManage = false, getMapPdfBlob = null }) {
     const [showReport, setShowReport] = useState(false);
     const [body, setBody] = useState(clientReport?.body || "");
     const [busy, setBusy] = useState(false);
@@ -2909,9 +2916,19 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         });
     };
 
-    const saveReport = (action) => {
+    const saveReport = async (action) => {
         setBusy(true);
-        router.post(route('process.client-report.save', { id: proposalId }), { body, action }, {
+        const payload = { body, action };
+        // Ao ENVIAR, anexa o PDF do mapa de simulações (gerado no browser). As FINES
+        // são anexadas pelo backend (já estão no servidor).
+        if (action === 'send' && getMapPdfBlob) {
+            try {
+                const blob = await getMapPdfBlob();
+                if (blob) payload.map_pdf = new File([blob], 'mapa_simulacoes.pdf', { type: 'application/pdf' });
+            } catch (e) { /* segue sem o mapa se falhar a geração */ }
+        }
+        router.post(route('process.client-report.save', { id: proposalId }), payload, {
+            forceFormData: action === 'send',
             preserveScroll: true,
             onSuccess: () => {
                 handleToast({ message: action === 'send' ? 'Relatório enviado ao cliente.' : 'Rascunho guardado.', type: 'success' });
@@ -3381,6 +3398,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const responsibleIsSubmitter = hasResponsible && !!(proposal?.responsible?.id && proposal?.creator?.id && proposal.responsible.id === proposal.creator.id);
 
     const fundingProposal = proposal?.fundingProposal || {};
+    // Guarda a função que gera o PDF do mapa (registada pelo SimulationMapCard),
+    // para o relatório ao cliente o poder anexar.
+    const mapPdfBlobRef = useRef(null);
     const detailsData = {
         financingType: fundingProposal.financing_type || "",
         notes: fundingProposal.notes || "",
@@ -4364,6 +4384,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     canEdit={effectivePermissions.canEditSimulationMap}
                                     defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                     financingType={fundingProposal.financing_type || ""}
+                                    onRegisterPdf={(fn) => { mapPdfBlobRef.current = fn; }}
                                 />
                                 {effectivePermissions.canSendToBanks && (
                                     <BanksProcessCard
@@ -4371,6 +4392,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         banks={bankContacts}
                                         fines={bankFines}
                                         clientReport={clientReport}
+                                        getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
                                         canManage={effectivePermissions.canSendToBanks}
                                     />
                                 )}
