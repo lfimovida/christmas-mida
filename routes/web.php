@@ -402,6 +402,7 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'bancos-mutuantes', 'middleware' => ['role:CreditManager|CreditTeamManager|CEO']], function () {
         Route::get('/', [\App\Http\Controllers\BancoMutuanteController::class, 'index'])->name('bancos-mutuantes.index');
         Route::post('/', [\App\Http\Controllers\BancoMutuanteController::class, 'store'])->name('bancos-mutuantes.store');
+        Route::patch('/{banco}/gestor', [\App\Http\Controllers\BancoMutuanteController::class, 'updateGestor'])->name('bancos-mutuantes.update-gestor');
         Route::patch('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'update'])->name('bancos-mutuantes.update');
         Route::delete('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'destroy'])->name('bancos-mutuantes.destroy');
     });

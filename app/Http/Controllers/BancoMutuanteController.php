@@ -138,6 +138,24 @@ class BancoMutuanteController extends Controller
             ->with('success', 'Banco atualizado.');
     }
 
+    /**
+     * Lightweight update of just the responsible-manager contact fields of a
+     * bank. Used from the process detail ("Dados do Gestor Responsável"), where
+     * the GC can fill/edit them inline. Only the fields sent are changed.
+     */
+    public function updateGestor(Request $request, BankContact $banco)
+    {
+        $data = $request->validate([
+            'gestor_nome' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'gestor_contacto' => ['sometimes', 'nullable', 'string', 'max:255'],
+        ]);
+
+        $banco->fill($data)->save();
+
+        return redirect()->back()->with('success', 'Gestor atualizado.');
+    }
+
     public function destroy(BankContact $banco)
     {
         $banco->delete();

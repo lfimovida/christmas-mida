@@ -1966,7 +1966,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="p-4 sm:p-6">
             {/* Title */}
             <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
                 Mapa de simulações
@@ -2842,6 +2842,41 @@ function GestorPill({ value, placeholder }) {
     );
 }
 
+// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava no
+// registo GLOBAL do banco (bank_contacts) ao sair do campo (blur). Só editável
+// pela gestão de crédito; caso contrário mostra o valor em leitura.
+function GestorCell({ bank, field, placeholder, type = "text", canManage }) {
+    const [val, setVal] = useState(bank[field] || "");
+    const [saving, setSaving] = useState(false);
+    useEffect(() => { setVal(bank[field] || ""); }, [bank[field]]);
+
+    if (!canManage) return <GestorPill value={bank[field]} placeholder={placeholder} />;
+
+    const save = () => {
+        if ((bank[field] || "") === (val || "")) return; // sem alteração
+        setSaving(true);
+        router.patch(route('bancos-mutuantes.update-gestor', { banco: bank.id }), { [field]: val }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: 'Gestor atualizado.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <input
+            type={type}
+            value={val}
+            onChange={(e) => setVal(e.target.value)}
+            onBlur={save}
+            placeholder={placeholder}
+            disabled={saving}
+            className="w-full rounded-lg px-3 py-2 text-center text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60"
+        />
+    );
+}
+
 function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, canManage = false }) {
     const [showReport, setShowReport] = useState(false);
     const [body, setBody] = useState(clientReport?.body || "");
@@ -2888,7 +2923,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="p-4 sm:p-6 border-t border-gray-100">
             {/* Dados do Gestor Responsável — matriz por banco (colunas = Mapa de Simulações) */}
             <div className="overflow-x-auto">
                 <table className="w-full border-collapse">
@@ -2903,15 +2938,15 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                     <tbody>
                         <tr>
                             <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Nome</td>
-                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorPill value={b.gestor_nome} placeholder="Nome Apelido" /></td>))}
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell bank={b} field="gestor_nome" placeholder="Nome Apelido" canManage={canManage} /></td>))}
                         </tr>
                         <tr>
                             <td className="text-sm text-gray-700 py-2 pr-4">Email</td>
-                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorPill value={b.email} placeholder="Email" /></td>))}
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell bank={b} field="email" type="email" placeholder="Email" canManage={canManage} /></td>))}
                         </tr>
                         <tr>
                             <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Contacto Telefónico</td>
-                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorPill value={b.gestor_contacto} placeholder="Contacto" /></td>))}
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell bank={b} field="gestor_contacto" placeholder="Contacto" canManage={canManage} /></td>))}
                         </tr>
                     </tbody>
                 </table>
@@ -4318,31 +4353,29 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             />
                         </section>
 
-                        {/* Simulation Map Section */}
+                        {/* Mapa de Simulações + Bancos Mutuantes (Gestor Responsável, FINES,
+                            relatório) — no MESMO card, separados por uma linha. */}
                         <section className="mb-6 sm:mb-8">
-                            <SimulationMapCard
-                                processId={processId}
-                                proposalId={proposal?.id}
-                                initialScenarios={proposal?.simulationScenarios || []}
-                                canEdit={effectivePermissions.canEditSimulationMap}
-                                defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
-                                financingType={fundingProposal.financing_type || ""}
-                            />
-                        </section>
-
-                        {/* Bancos Mutuantes — gestor responsável, FINES e relatório ao cliente
-                            (abaixo do Mapa de Simulações; substitui o antigo "Enviar aos bancos") */}
-                        {effectivePermissions.canSendToBanks && (
-                            <section className="mb-6 sm:mb-8">
-                                <BanksProcessCard
+                            <div className="bg-white rounded-2xl shadow-below overflow-hidden">
+                                <SimulationMapCard
+                                    processId={processId}
                                     proposalId={proposal?.id}
-                                    banks={bankContacts}
-                                    fines={bankFines}
-                                    clientReport={clientReport}
-                                    canManage={effectivePermissions.canSendToBanks}
+                                    initialScenarios={proposal?.simulationScenarios || []}
+                                    canEdit={effectivePermissions.canEditSimulationMap}
+                                    defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
+                                    financingType={fundingProposal.financing_type || ""}
                                 />
-                            </section>
-                        )}
+                                {effectivePermissions.canSendToBanks && (
+                                    <BanksProcessCard
+                                        proposalId={proposal?.id}
+                                        banks={bankContacts}
+                                        fines={bankFines}
+                                        clientReport={clientReport}
+                                        canManage={effectivePermissions.canSendToBanks}
+                                    />
+                                )}
+                            </div>
+                        </section>
 
                         {/* Sent Emails Registry */}
                         {!proposal?.is_mock && (
