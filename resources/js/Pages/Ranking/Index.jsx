@@ -50,13 +50,16 @@ const RANK_BADGE = {
     3: "bg-orange-300 text-white",
 };
 
-export default function RankingIndex({ general = {}, team = {}, history = null, allowedTabs = ["ddj", "de", "consultores"], filters = {}, years = [] }) {
+export default function RankingIndex({ general = {}, team = {}, history = null, allowedTabs = ["ddj", "de", "consultores"], canViewTeamScope = true, filters = {}, years = [] }) {
     const { auth } = usePage().props;
     // Cada viewer só vê os tabs do seu nível de cargo e abaixo (ex.: um DE não vê
     // o tab DDJ). O backend já só envia os dados dos tabs permitidos.
     const visibleTabs = TABS.filter((t) => allowedTabs.includes(t.value));
+    // filters.tab is set when arriving from the dashboard Top 3, so the ranking
+    // opens on the same role tab the viewer was just looking at.
     const [activeTab, setActiveTab] = useState(
-        allowedTabs.includes("consultores") ? "consultores" : (visibleTabs[0]?.value ?? "consultores")
+        filters.tab
+            ?? (allowedTabs.includes("consultores") ? "consultores" : (visibleTabs[0]?.value ?? "consultores"))
     );
     const [scope, setScope] = useState("geral");
     const [loading, setLoading] = useState(false);
@@ -166,8 +169,11 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
                     </div>
                 </div>
 
-                {/* Scope toggle (Geral / Equipa) + history */}
-                <div className="flex items-center justify-between gap-3 mb-5">
+                {/* Scope toggle (Geral / Equipa) + history. The toggle is hidden
+                    for Consultants: they have nobody below them, so "Equipa"
+                    would always return a one-person list — themselves. */}
+                <div className={`flex items-center gap-3 mb-5 ${canViewTeamScope ? "justify-between" : "justify-end"}`}>
+                    {canViewTeamScope && (
                     <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
                         {SCOPES.map((s) => (
                             <button
@@ -183,6 +189,7 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
                             </button>
                         ))}
                     </div>
+                    )}
 
                     <button
                         onClick={openHistory}
@@ -267,7 +274,7 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
                                                                 <div className={`flex-shrink-0 flex items-center justify-center w-7 h-7 rounded-full text-xs font-bold ${RANK_BADGE[item.rank] || "bg-primary text-white"}`}>
                                                                     {item.rank}
                                                                 </div>
-                                                                <UserAvatar photo={item.avatar} name={item.name} size="w-8 h-8" />
+                                                                <UserAvatar photo={item.avatar} name={item.name} size="w-10 h-10" textClass="text-[11px]" />
                                                                 <div className="flex-1 min-w-0">
                                                                     <div className="text-primary text-xs font-bold truncate">{item.name}</div>
                                                                     {item.email && (

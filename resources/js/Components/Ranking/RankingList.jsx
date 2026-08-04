@@ -168,7 +168,8 @@ export default function RankingList({ items = [], unit = "€", hideValues = fal
                                                             <UserAvatar
                                                                 photo={member.avatar}
                                                                 name={member.name}
-                                                                size="w-7 h-7 sm:w-8 sm:h-8"
+                                                                size="w-9 h-9 sm:w-10 sm:h-10"
+                                                                textClass="text-[11px]"
                                                             />
                                                         </div>
                                                         <div className="flex-1 min-w-0 flex flex-col">

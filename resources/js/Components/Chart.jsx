@@ -8,7 +8,6 @@ import {
     LinearScale,
     Tooltip,
 } from "chart.js";
-import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 
 // Register the required chart components
 ChartJS.register(
@@ -19,16 +18,19 @@ ChartJS.register(
     Tooltip
 );
 
-export default function Chart({ title, dataLabels, inputData = [] }) {
+// Renders only the line itself — the surrounding card (background, title and
+// period selector) belongs to the parent, so the chart is never boxed twice.
+export default function Chart({ dataLabels, inputData = [], unit = "API" }) {
+    // Values are plotted in thousands to keep the y-axis readable; the tooltip
+    // scales them back up.
     const processedData = inputData.map((value) => value / 1000);
 
-    // Data points as shown in the image
     const data = {
         labels: dataLabels,
         datasets: [
             {
-                data: processedData, // Sample data points
-                borderColor: "#EAB849", // Line color (accent)
+                data: processedData,
+                borderColor: "#EAB849", // accent
                 backgroundColor: "transparent",
                 pointBackgroundColor: "#EAB849",
                 pointBorderColor: "#fff",
@@ -38,21 +40,22 @@ export default function Chart({ title, dataLabels, inputData = [] }) {
             },
         ],
     };
-    // Chart options for styling
+
     const options = {
         responsive: true,
         maintainAspectRatio: false,
         plugins: {
             tooltip: {
                 backgroundColor: "rgba(255, 255, 255, 0.9)", // Tooltip background
-                bodyColor: "#00ADEF", // Tooltip text color
+                bodyColor: "#333333", // primary
                 borderColor: "#ccc",
                 borderWidth: 1,
                 padding: 8,
                 displayColors: false, // No color box next to the label
                 callbacks: {
                     label: function (tooltipItem) {
-                        return `${tooltipItem.raw * 1000} API`; // Custom tooltip label (e.g., "10 000 API")
+                        const value = tooltipItem.raw * 1000;
+                        return `${value.toLocaleString("de-DE")} ${unit}`;
                     },
                     title: function () {
                         // Return an empty string to remove the x-axis label (e.g., month)
@@ -65,10 +68,10 @@ export default function Chart({ title, dataLabels, inputData = [] }) {
         scales: {
             x: {
                 ticks: {
-                    color: "#00ADEF", // Custom label color for the x-axis
+                    color: "#333333", // primary
                     font: {
-                        size: 14, // Font size for y-axis labels
-                        weight: "bold", // Font weight for y-axis labels
+                        size: 14,
+                        weight: "bold",
                     },
                     maxRotation: 0, // Prevent rotation of labels
                     minRotation: 0, // Ensure no rotation
@@ -81,11 +84,11 @@ export default function Chart({ title, dataLabels, inputData = [] }) {
             },
             y: {
                 ticks: {
-                    color: "#00ADEF",
-                    stepSize: 10, // Step size for y-axis values
+                    color: "#333333", // primary
+                    stepSize: 10,
                     font: {
-                        size: 14, // Font size for y-axis labels
-                        weight: "bold", // Font weight for y-axis labels
+                        size: 14,
+                        weight: "bold",
                     },
                 },
                 border: {
@@ -93,23 +96,15 @@ export default function Chart({ title, dataLabels, inputData = [] }) {
                 },
                 beginAtZero: true,
                 grid: {
-                    color: "#00ADEF", // Custom grid color for y-axis
+                    color: "#D4D4D4", // neutral-200
                 },
             },
         },
     };
 
     return (
-        <div className="bg-primary-light rounded-3xl p-3 sm:p-4 h-64">
-            <div className="flex flex-col gap-3 sm:gap-5 h-40">
-                <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
-                    <div className="text-base sm:text-lg md:text-xl font-black text-accent">
-                        {title}
-                    </div>
-                    <DateRangePicker />
-                </div>
-                <Line data={data} options={options} />
-            </div>
+        <div className="h-full w-full">
+            <Line data={data} options={options} />
         </div>
     );
 }

@@ -7,6 +7,7 @@ export default function MonthlyProductionChart({
     inputData = [],
     selectedMonth,
     selectedYear,
+    unit = "API",
 }) {
     const currentDate = new Date();
     const [month, setMonth] = useState(selectedMonth || currentDate.getMonth() + 1);
@@ -31,12 +32,12 @@ export default function MonthlyProductionChart({
     };
 
     return (
-        <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-4">
+        <div className="bg-secondary rounded-3xl p-3 sm:p-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-3 sm:mb-5">
-                <div className="text-base sm:text-lg md:text-xl font-black text-accent">
+                <div className="text-base sm:text-lg md:text-xl font-black text-primary">
                     Produção Pessoal Mensal
                 </div>
-                <MonthYearSelector 
+                <MonthYearSelector
                     onMonthYearSelect={handleMonthYearChange}
                     initialMonth={month}
                     initialYear={year}
@@ -44,9 +45,9 @@ export default function MonthlyProductionChart({
             </div>
             <div className="h-64">
                 <Chart
-                    title=""
                     dataLabels={labels}
                     inputData={inputData}
+                    unit={unit}
                 />
             </div>
         </div>

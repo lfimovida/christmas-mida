@@ -222,6 +222,22 @@ class CommissionSetting extends Model
     }
 
     // -------------------------------------------------------
+    // Annual funding target (deed_amount) for the personal dashboard bar
+    // -------------------------------------------------------
+    public static function getFundingAnnualTarget(string $role, ?Carbon $date = null): float
+    {
+        $value = self::getRate('funding_target', $role, null, 'annual_amount', $date);
+        if ($value !== null) {
+            return (float) $value;
+        }
+
+        return (float) config(
+            "commissions.fundings.annual_target.{$role}",
+            config('commissions.fundings.annual_target.default', 375000)
+        );
+    }
+
+    // -------------------------------------------------------
     // Retention fund percentage
     // -------------------------------------------------------
     public static function getRetentionPercentage(?Carbon $date = null): float

@@ -5,7 +5,13 @@ import "react-date-range/dist/styles.css"; // Main style file
 import "react-date-range/dist/theme/default.css"; // Theme css
 import { IoMdArrowDropdown } from "react-icons/io";
 
-const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate }) => {
+/**
+ * @param {string} overrideLabel - Optional. Replaces the date range on the chip
+ *   while the block has no range of its own and the page scope is not a month
+ *   (e.g. "Desde sempre"). Keeps the chip from announcing a period that is not
+ *   the one being applied.
+ */
+const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate, overrideLabel }) => {
     // Initialize with provided dates or last month
     const getInitialDate = (dateString) => {
         if (dateString) {
@@ -168,12 +174,14 @@ const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate }) =>
                 onClick={() => setShowCalendar(!showCalendar)}
             >
                 <div className="text-xs sm:text-sm truncate">
-                    {`${format(state[0].startDate, "dd/MM/yyyy")} - ${format(
-                        state[0].endDate,
-                        "dd/MM/yyyy"
-                    )}`}
+                    {overrideLabel && !initialStartDate && !initialEndDate
+                        ? overrideLabel
+                        : `${format(state[0].startDate, "dd/MM/yyyy")} - ${format(
+                              state[0].endDate,
+                              "dd/MM/yyyy"
+                          )}`}
                 </div>
-                <IoMdArrowDropdown color="#00A4DF" className="ml-1 flex-shrink-0"></IoMdArrowDropdown>
+                <IoMdArrowDropdown color="#333333" className="ml-1 flex-shrink-0"></IoMdArrowDropdown>
             </div>
 
             {/* Calendar Dropdown */}

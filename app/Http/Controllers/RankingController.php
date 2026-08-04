@@ -129,11 +129,19 @@ class RankingController extends Controller
             'team'        => $team,
             'history'     => $history,
             'allowedTabs' => $allowedTabs,
+            // A Consultant has nobody below them, so the TEAM scope can only
+            // ever return themselves — the toggle is hidden for them.
+            'canViewTeamScope' => $roleLevel > 0,
             'filters' => [
                 'sector'     => $sector,
                 'year'       => $year,
                 'month'      => $month,
                 'hideValues' => $hideValues,
+                // Optional deep link from the dashboard Top 3, so the ranking
+                // opens on the same role tab the viewer was just looking at.
+                'tab'        => in_array($request->input('tab'), $allowedTabs, true)
+                    ? $request->input('tab')
+                    : null,
             ],
             'years' => array_values($years),
         ]);

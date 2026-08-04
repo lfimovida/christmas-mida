@@ -22,6 +22,49 @@ use Carbon\Carbon;
 
 class DashboardController extends Controller
 {
+    /**
+     * Credit proposals keep their real lifecycle in `proposals.stage`.
+     * `proposal_status_id` stopped being maintained somewhere in the workflow —
+     * 120 of the 136 credit proposals sit on "funding-pending-validation"
+     * regardless of where they actually are — so counting by status reported
+     * discontinued processes as pending. The FINANCIAMENTOS counters read
+     * `stage` instead.
+     *
+     * DROPPED groups every "did not go through" outcome. Cancellations and RGPD
+     * refusals are counted as discontinued so that DEEDED + DROPPED + the rest
+     * cover 100% of the proposals and none disappears from the dashboard.
+     */
+    private const FUNDING_STAGES_DEEDED = ['Escriturado'];
+    private const FUNDING_STAGES_DROPPED = ['Descontinuado', 'Cancelado', 'Recusado RGPD'];
+    private const FUNDING_STAGES_SCHEDULED = ['Escrituras Agendada'];
+
+    /**
+     * Apply the [start, end] filter written by a dashboard DateRangePicker,
+     * which puts "{prefix}_start_date" / "{prefix}_end_date" in the query
+     * string.
+     *
+     * With no parameters the CURRENT MONTH is applied, matching what the picker
+     * displays when untouched. Leaving the query unfiltered here would make the
+     * counter show an all-time total right next to a chip announcing this
+     * month — the number and its label have to agree.
+     */
+    private function applyDateRange($query, string $column, string $prefix)
+    {
+        $start = request()->get("{$prefix}_start_date");
+        $end   = request()->get("{$prefix}_end_date");
+
+        // A block with its own range always wins. Otherwise the page-level
+        // scope decides: "period=all" removes the bounds, anything else keeps
+        // the current-month default.
+        if (!$start && !$end && request()->get('period') === 'all') {
+            return $query;
+        }
+
+        return $query
+            ->whereDate($column, '>=', $start ?: now()->startOfMonth()->toDateString())
+            ->whereDate($column, '<=', $end ?: now()->endOfMonth()->toDateString());
+    }
+
     public function index()
     {
         $user = Auth::user();
@@ -51,24 +94,33 @@ class DashboardController extends Controller
 
         // For TeamDirector, personal wallet unlock uses Consultant threshold (20 000), not TeamDirector threshold (55 000)
         $personalWalletThresholdRole = $user_role === 'TeamDirector' ? 'Consultant' : $user_role;
-        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($personalWalletThresholdRole);
+        // $user is passed so a per-user threshold (users.wallet_personal_unlock_threshold)
+        // is honoured here too — the wallet unlock services already honour it, and
+        // the bar must show the same target the unlock is actually measured against.
+        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($personalWalletThresholdRole, null, $user);
 
         // Get Funding values
         $currentValueFunding = $user->fundings()->sum('deed_amount');
-        $maxValueFunding = 375000; // Fixed target value
+        $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
 
         // Get Policy Statuses
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
         $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
 
-        // Get user's policies counts
-        $aprovadasCount = $user->policies()
-            ->where('policy_status_id', $activeStatus->id ?? 0)
-            ->count();
+        // Get user's policies counts (filtered by the "Apólices" date picker)
+        $aprovadasCount = $this->applyDateRange(
+            $user->policies()->where('policy_status_id', $activeStatus->id ?? 0),
+            'start_date',
+            'policies'
+        )->count();
 
-        $canceladasCount = $user->policies()
-            ->where('policy_status_id', $cancelledStatus->id ?? 0)
-            ->count();
+        // Cancelled policies are filtered by when they were cancelled, not by
+        // when they started — that is the number that matters for a period.
+        $canceladasCount = $this->applyDateRange(
+            $user->policies()->where('policy_status_id', $cancelledStatus->id ?? 0),
+            'cancel_date',
+            'policies'
+        )->count();
 
         // Get Proposal Statuses
         $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
@@ -79,58 +131,104 @@ class DashboardController extends Controller
             ->where('slug', 'like', 'insurance-pending%')
             ->pluck('id');
 
-        // Get user's insurance proposals counts
-        $negadasCount = $user->proposals()
-            ->where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('proposal_status_id', $refusedStatus->id ?? 0)
-            ->count();
+        // Get user's insurance proposals counts (filtered by the "Propostas"
+        // date picker of the SEGUROS column; proposals have no business date of
+        // their own, so submission date is used)
+        $negadasCount = $this->applyDateRange(
+            $user->proposals()
+                ->where('business_sector_id', $insuranceSector->id ?? 0)
+                ->where('proposal_status_id', $refusedStatus->id ?? 0),
+            'created_at',
+            'insurance_proposals'
+        )->count();
 
-        $pendentesInsuranceCount = $user->proposals()
-            ->where('business_sector_id', $insuranceSector->id ?? 0)
-            ->whereIn('proposal_status_id', $pendingStatuses)
-            ->count();
+        $pendentesInsuranceCount = $this->applyDateRange(
+            $user->proposals()
+                ->where('business_sector_id', $insuranceSector->id ?? 0)
+                ->whereIn('proposal_status_id', $pendingStatuses),
+            'created_at',
+            'insurance_proposals'
+        )->count();
 
-        // Get Funding Proposal Statuses
-        $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
-        $pendingDeedStatus = ProposalStatus::where('slug', 'funding-pending-deed')->first();
-        $discontinuedStatus = ProposalStatus::where('slug', 'funding-discontinued')->first();
-        $fundingPendingStatuses = ProposalStatus::where('business_sector_id', $fundingSector->id ?? 0)
-            ->where('slug', 'like', 'funding-pending%')
-            ->pluck('id');
+        // Get user's funding counts (filtered by the "Escrituras" date picker)
+        $efetuadasCount = $this->applyDateRange(
+            $user->fundings(),
+            'deed_date',
+            'fundings'
+        )->count();
 
-        // Get user's funding counts
-        $efetuadasCount = $user->fundings()->count(); // Escrituras efetuadas = all fundings
+        // Scheduled deeds are still proposals, so they have no deed_date yet —
+        // filter them by submission date.
+        $agendadasCount = $this->applyDateRange(
+            $user->proposals()
+                ->where('business_sector_id', $fundingSector->id ?? 0)
+                ->whereIn('stage', self::FUNDING_STAGES_SCHEDULED),
+            'created_at',
+            'fundings'
+        )->count();
 
-        $agendadasCount = $user->proposals()
-            ->where('business_sector_id', $fundingSector->id ?? 0)
-            ->where('proposal_status_id', $pendingDeedStatus->id ?? 0)
-            ->count();
+        // "Intermediação" block, filtered by its own date picker. Together the
+        // three counters cover every credit proposal — see FUNDING_STAGES_*.
+        $escrituradosCount = $this->applyDateRange(
+            $user->proposals()
+                ->where('business_sector_id', $fundingSector->id ?? 0)
+                ->whereIn('stage', self::FUNDING_STAGES_DEEDED),
+            'created_at',
+            'funding_proposals'
+        )->count();
 
-        $escrituradosCount = $user->proposals()
-            ->where('business_sector_id', $fundingSector->id ?? 0)
-            ->where('proposal_status_id', $deededStatus->id ?? 0)
-            ->count();
+        $descontinuadosCount = $this->applyDateRange(
+            $user->proposals()
+                ->where('business_sector_id', $fundingSector->id ?? 0)
+                ->whereIn('stage', self::FUNDING_STAGES_DROPPED),
+            'created_at',
+            'funding_proposals'
+        )->count();
 
-        $descontinuadosCount = $user->proposals()
-            ->where('business_sector_id', $fundingSector->id ?? 0)
-            ->where('proposal_status_id', $discontinuedStatus->id ?? 0)
-            ->count();
-
-        $pendentesFundingCount = $user->proposals()
-            ->where('business_sector_id', $fundingSector->id ?? 0)
-            ->whereIn('proposal_status_id', $fundingPendingStatuses)
-            ->count();
+        // Anything not closed is still in flight — including stages added later
+        // and rows with no stage yet, so nothing can silently disappear.
+        $closedStages = array_merge(self::FUNDING_STAGES_DEEDED, self::FUNDING_STAGES_DROPPED);
+        $pendentesFundingCount = $this->applyDateRange(
+            $user->proposals()
+                ->where('business_sector_id', $fundingSector->id ?? 0)
+                ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage')),
+            'created_at',
+            'funding_proposals'
+        )->count();
 
         // [Ponto 118] Os rankings (Top 3) da dashboard são relativos ao MÊS ANTERIOR.
         $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth();
         $prevMonthEnd   = now()->subMonthNoOverflow()->endOfMonth();
 
+        // The Top 3 compares the viewer against their OWN role level, the way
+        // RankingController already does. Back-office (credit managers,
+        // administrative coordinators, direction) never appears: they are
+        // attached to policies/fundings because they PROCESS them, not because
+        // they sold them.
+        [$topRoles, $topScopeLabel, $topRankingTab] = match ($user_role) {
+            'Consultant'             => [['Consultant'], 'Consultores', 'consultores'],
+            'TeamDirector'           => [['TeamDirector'], 'Diretores de Equipa', 'de'],
+            'JuniorDistrictDirector' => [['JuniorDistrictDirector'], 'Diretores de Distrito Júnior', 'ddj'],
+            default                  => [
+                ['JuniorDistrictDirector', 'TeamDirector', 'Consultant'],
+                'Toda a rede comercial',
+                'consultores',
+            ],
+        };
+
+        $salesOnly = fn ($query) => $query->whereHas(
+            'roles',
+            fn ($q) => $q->whereIn('name', $topRoles)
+        );
+
         // Get top workers for Seguros (Insurance) - by API value (mês anterior)
-        $topWorkersSeguros = User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
-            ->join('policies', 'users.id', '=', 'policies.user_id')
-            ->where('policies.policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('policies.cancel_date')
-            ->whereBetween('policies.start_date', [$prevMonthStart, $prevMonthEnd])
+        $topWorkersSeguros = $salesOnly(
+            User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
+                ->join('policies', 'users.id', '=', 'policies.user_id')
+                ->where('policies.policy_status_id', $activeStatus->id ?? 0)
+                ->whereNull('policies.cancel_date')
+                ->whereBetween('policies.start_date', [$prevMonthStart, $prevMonthEnd])
+        )
             ->groupBy('users.id', 'users.name', 'users.photo')
             ->orderByDesc('total_api')
             ->limit(3)
@@ -140,9 +238,11 @@ class DashboardController extends Controller
             ->toArray();
 
         // Get top workers for Financiamentos (Funding) - by deed_amount (mês anterior)
-        $topWorkersFinanciamentos = User::select('users.name', 'users.photo', DB::raw('SUM(fundings.deed_amount) as total_amount'))
-            ->join('fundings', 'users.id', '=', 'fundings.user_id')
-            ->whereBetween('fundings.deed_date', [$prevMonthStart, $prevMonthEnd])
+        $topWorkersFinanciamentos = $salesOnly(
+            User::select('users.name', 'users.photo', DB::raw('SUM(fundings.deed_amount) as total_amount'))
+                ->join('fundings', 'users.id', '=', 'fundings.user_id')
+                ->whereBetween('fundings.deed_date', [$prevMonthStart, $prevMonthEnd])
+        )
             ->groupBy('users.id', 'users.name', 'users.photo')
             ->orderByDesc('total_amount')
             ->limit(3)
@@ -255,7 +355,11 @@ class DashboardController extends Controller
             ],
             'topWorkers' => [
                 'seguros' => $topWorkersSeguros,
-                'financiamentos' => $topWorkersFinanciamentos
+                'financiamentos' => $topWorkersFinanciamentos,
+                // Who the viewer is being compared against, and which ranking
+                // tab "Ver mais rankings" should open.
+                'scope_label' => $topScopeLabel,
+                'ranking_tab' => $topRankingTab,
             ],
             'production' => [
                 'insurance' => [
@@ -387,88 +491,151 @@ class DashboardController extends Controller
 
         return Inertia::render('Dashboard/Index', $props);
     }
+    /**
+     * Which creators' proposals the viewer may see on the Leads tab.
+     *
+     * A consultant only ever sees what they produced themselves; a DE/DDJ sees
+     * their own plus their whole structure; top-level roles keep the
+     * company-wide view. Returning null means "no scoping".
+     */
+    private function leadsScopeIds(User $user, string $role): ?array
+    {
+        $companyWideRoles = [
+            'CEO',
+            'AdministrativeCoordinator',
+            'Coordinator',
+            'NationalCoordinator',
+            'OperationsDirector',
+            'FinancialDirector',
+            'MarketingDirector',
+        ];
+
+        if (in_array($role, $companyWideRoles, true)) {
+            return null;
+        }
+
+        if ($role === 'Consultant') {
+            return [$user->id];
+        }
+
+        return $user->getAllSubordinates()
+            ->pluck('id')
+            ->push($user->id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Funnel stage definitions per sector, in display order.
+     *
+     * Each stage counts proposals sitting in the listed statuses, so the stages
+     * are NOT mutually exclusive and do not add up to the first one.
+     *
+     * TODO (layout review): two pairs of stages are, by design of the original
+     * mapping, the same query — "Aprovados para Apresentação" and
+     * "Inscreveram-se na L&F" are both the approved/deeded status, and
+     * "Participaram na Apresentação" is a subset of "Receberam 2º Contacto".
+     * They will always show identical/nested numbers. Kept as-is on purpose
+     * until the real stages are confirmed with the client.
+     *
+     * Open question for the client: these labels describe recruiting consultants
+     * ("Inscreveram-se na L&F"), not selling to customers. If the tab is meant
+     * for commercial leads the stages have to be redefined before these queries
+     * are worth refining.
+     */
+    private const LEAD_FUNNEL = [
+        'insurances' => [
+            ['title' => 'Preenchimento de Formulário', 'statuses' => null],
+            ['title' => 'Aprovados para Apresentação',  'statuses' => ['insurance-approved']],
+            ['title' => 'Atenderam a 1º Contacto',      'statuses' => 'insurance-pending%'],
+            ['title' => 'Receberam 2º Contacto',        'statuses' => ['insurance-pending-acceptance', 'insurance-pending-validation']],
+            ['title' => 'Participaram na Apresentação', 'statuses' => ['insurance-pending-acceptance']],
+            ['title' => 'Inscreveram-se na L&F',        'statuses' => ['insurance-approved']],
+        ],
+        'fundings' => [
+            ['title' => 'Preenchimento de Formulário', 'statuses' => null],
+            ['title' => 'Aprovados para Apresentação',  'statuses' => ['funding-deeded']],
+            ['title' => 'Atenderam a 1º Contacto',      'statuses' => 'funding-pending%'],
+            ['title' => 'Receberam 2º Contacto',        'statuses' => ['funding-pending-acceptance', 'funding-pending-validation']],
+            ['title' => 'Participaram na Apresentação', 'statuses' => ['funding-pending-deed']],
+            ['title' => 'Inscreveram-se na L&F',        'statuses' => ['funding-deeded']],
+        ],
+    ];
+
     public function leads()
     {
-        $user_role = Auth::user()->getRoleNames()->first();
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
-        // Get business sectors
-        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
-        $fundingSector = BusinessSector::where('slug', 'fundings')->first();
+        // Leads are scoped to what the viewer is responsible for — see
+        // leadsScopeIds(). Every count below goes through $leads() so the scope
+        // can never be forgotten on one of them.
+        $scopeIds = $this->leadsScopeIds($user, $user_role);
 
-        // Get proposal statuses for insurance proposals
-        $preenchimentoFormulario = Proposal::where('business_sector_id', $insuranceSector->id)->count();
-        $aprovadosApresentacao = Proposal::where('business_sector_id', $insuranceSector->id)
-            ->whereHas('status', function($query) {
-                $query->where('slug', 'insurance-approved');
-            })->count();
+        // Product/service filter — one funnel at a time instead of a column per
+        // sector. Business sectors are the only product granularity in the DB.
+        $sector = request()->get('sector', 'insurances');
+        if (!array_key_exists($sector, self::LEAD_FUNNEL)) {
+            $sector = 'insurances';
+        }
+        $sectorId = BusinessSector::where('slug', $sector)->value('id');
 
-        // For leads tracking, we'll use different statuses to represent the funnel
-        $atenderam1Contacto = Proposal::where('business_sector_id', $insuranceSector->id)
-            ->whereHas('status', function($query) {
-                $query->where('slug', 'like', 'insurance-pending%');
-            })->count();
+        // Period filter. An empty month means the whole year.
+        $currentYear = now()->year;
+        $year = (int) request()->get('year', $currentYear);
+        if ($year > $currentYear || $year < $currentYear - 4) {
+            $year = $currentYear;
+        }
 
-        $receberam2Contacto = Proposal::where('business_sector_id', $insuranceSector->id)
-            ->whereHas('status', function($query) {
-                $query->whereIn('slug', ['insurance-pending-acceptance', 'insurance-pending-validation']);
-            })->count();
+        $monthInput = request()->get('month', now()->month);
+        $month = (is_numeric($monthInput) && $monthInput >= 1 && $monthInput <= 12)
+            ? (int) $monthInput
+            : null;
 
-        $participaramApresentacao = Proposal::where('business_sector_id', $insuranceSector->id)
-            ->whereHas('status', function($query) {
-                $query->where('slug', 'insurance-pending-acceptance');
-            })->count();
+        $from = $month
+            ? Carbon::create($year, $month, 1)->startOfDay()
+            : Carbon::create($year, 1, 1)->startOfDay();
+        $to = $month
+            ? $from->copy()->endOfMonth()->endOfDay()
+            : Carbon::create($year, 12, 31)->endOfDay();
 
-        $inscreveramLf = Proposal::where('business_sector_id', $insuranceSector->id)
-            ->whereHas('status', function($query) {
-                $query->where('slug', 'insurance-approved');
-            })->count();
+        // Proposals carry no business date of their own, so the funnel is built
+        // on submission date.
+        $leads = fn () => Proposal::query()
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn('creator_id', $scopeIds))
+            ->where('business_sector_id', $sectorId)
+            ->whereBetween('created_at', [$from, $to]);
 
-        // Get proposal statuses for funding proposals
-        $preenchimentoFormularioFunding = Proposal::where('business_sector_id', $fundingSector->id)->count();
-        $aprovadosApresentacaoFunding = Proposal::where('business_sector_id', $fundingSector->id)
-            ->whereHas('status', function($query) {
-                $query->where('slug', 'funding-deeded');
-            })->count();
+        $funnel = array_map(function ($stage) use ($leads) {
+            $query = $leads();
 
-        $atenderam1ContactoFunding = Proposal::where('business_sector_id', $fundingSector->id)
-            ->whereHas('status', function($query) {
-                $query->where('slug', 'like', 'funding-pending%');
-            })->count();
+            if (is_string($stage['statuses'])) {
+                $query->whereHas('status', fn ($q) => $q->where('slug', 'like', $stage['statuses']));
+            } elseif (is_array($stage['statuses'])) {
+                $query->whereHas('status', fn ($q) => $q->whereIn('slug', $stage['statuses']));
+            }
 
-        $receberam2ContactoFunding = Proposal::where('business_sector_id', $fundingSector->id)
-            ->whereHas('status', function($query) {
-                $query->whereIn('slug', ['funding-pending-acceptance', 'funding-pending-validation']);
-            })->count();
+            return ['title' => $stage['title'], 'value' => (string) $query->count()];
+        }, self::LEAD_FUNNEL[$sector]);
 
-        $participaramApresentacaoFunding = Proposal::where('business_sector_id', $fundingSector->id)
-            ->whereHas('status', function($query) {
-                $query->where('slug', 'funding-pending-deed');
-            })->count();
-
-        $inscreveramLfFunding = Proposal::where('business_sector_id', $fundingSector->id)
-            ->whereHas('status', function($query) {
-                $query->where('slug', 'funding-deeded');
-            })->count();
+        $scopeLabel = match (true) {
+            $scopeIds === null       => 'Toda a L&F',
+            count($scopeIds) === 1   => 'Apenas os teus processos',
+            default                  => 'Tu e a tua equipa (' . count($scopeIds) . ' pessoas)',
+        };
 
         $resultados = [
-            'recrutamento' => [
-                ['title' => 'Preenchimento de Formulário', 'value' => (string)$preenchimentoFormulario],
-                ['title' => 'Aprovados para Apresentação', 'value' => (string)$aprovadosApresentacao],
-                ['title' => 'Atenderam a 1º Contacto', 'value' => (string)$atenderam1Contacto],
-                ['title' => 'Receberam 2º Contacto', 'value' => (string)$receberam2Contacto],
-                ['title' => 'Participaram na Apresentação', 'value' => (string)$participaramApresentacao],
-                ['title' => 'Inscreveram-se na L&F', 'value' => (string)$inscreveramLf]
+            'funnel' => $funnel,
+            'filters' => [
+                'sector' => $sector,
+                'month'  => $month,
+                'year'   => $year,
             ],
-            'produto' => [
-                ['title' => 'Preenchimento de Formulário', 'value' => (string)$preenchimentoFormularioFunding],
-                ['title' => 'Aprovados para Apresentação', 'value' => (string)$aprovadosApresentacaoFunding],
-                ['title' => 'Atenderam a 1º Contacto', 'value' => (string)$atenderam1ContactoFunding],
-                ['title' => 'Receberam 2º Contacto', 'value' => (string)$receberam2ContactoFunding],
-                ['title' => 'Participaram na Apresentação', 'value' => (string)$participaramApresentacaoFunding],
-                ['title' => 'Inscreveram-se na L&F', 'value' => (string)$inscreveramLfFunding]
-            ]
+            'years' => array_values(range($currentYear, $currentYear - 4)),
+            'scope_label' => $scopeLabel,
         ];
 
         $props = [
@@ -618,7 +785,7 @@ class DashboardController extends Controller
 
         // Get Funding values for team
         $currentValueFunding = DB::table('fundings')->sum('deed_amount');
-        $maxValueFunding = 375000; // Fixed target value
+        $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
 
         // Get Policy Statuses for team counts
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
@@ -784,7 +951,7 @@ class DashboardController extends Controller
 
         $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
         $currentValueFunding = DB::table('fundings')->sum('deed_amount');
-        $maxValueFunding = 375000;
+        $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
 
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
         $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
@@ -930,7 +1097,7 @@ class DashboardController extends Controller
 
         $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
         $currentValueFunding = DB::table('fundings')->sum('deed_amount');
-        $maxValueFunding = 375000;
+        $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
 
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
         $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
@@ -1077,7 +1244,7 @@ class DashboardController extends Controller
 
         $maxValueAPI = 32000;
         $currentValueFunding = DB::table('fundings')->sum('deed_amount');
-        $maxValueFunding = 375000;
+        $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
 
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
         $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
@@ -2098,7 +2265,8 @@ class DashboardController extends Controller
                 // Get required API based on user role
                 $userRole = $user->roles->first()?->name ?? '';
                 $walletSupported = \App\Services\WalletUnlock\WalletUnlockVerifier::supportsRole($userRole);
-                $requiredAPI = $walletSupported ? CommissionSetting::getWalletUnlockThreshold($userRole) : 0;
+                // Same as the personal bar: honour a per-user threshold override.
+                $requiredAPI = $walletSupported ? CommissionSetting::getWalletUnlockThreshold($userRole, null, $user) : 0;
 
                 $registerDate = $user->register_date ? Carbon::parse($user->register_date)->format('Y-m-d') : null;
 

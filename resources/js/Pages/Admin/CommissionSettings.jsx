@@ -499,6 +499,32 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                             </div>
                         </Section>
 
+                        {/* 6b. Funding annual target */}
+                        <Section title="Meta Anual de Financiamentos">
+                            <p className="text-xs text-gray-500 mb-4">
+                                Objetivo mostrado na barra de progresso "Financiamentos" da dashboard pessoal.
+                            </p>
+                            <div className="space-y-4">
+                                {commissionRoles
+                                    .filter((role) => allSettings.some((s) => s.category === "funding_target" && s.role === role))
+                                    .map((role) => {
+                                        const setting = getSettingValue("funding_target", role, null, "annual_amount");
+                                        return setting ? (
+                                            <div key={role} className="flex items-center gap-4">
+                                                <span className="font-medium text-sm w-48">{ROLE_LABELS[role] || role}</span>
+                                                <RateInput
+                                                    label="Meta anual"
+                                                    value={setting.value}
+                                                    onChange={(v) => onChangeRate(setting.id, v)}
+                                                    suffix="€"
+                                                    step="5000"
+                                                />
+                                            </div>
+                                        ) : null;
+                                    })}
+                            </div>
+                        </Section>
+
                         {/* 7. Funding Global */}
                         <Section title="Comissões Globais de Financiamento">
                             <div className="space-y-4">

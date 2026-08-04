@@ -214,6 +214,13 @@ return [
             'JuniorDistrictDirector' => 0.0004
         ],
 
+        // Annual deed_amount target shown on the personal dashboard progress bar.
+        // Overridable per role in commission_settings (category funding_target,
+        // setting_key annual_amount).
+        'annual_target' => [
+            'default' => 375000,
+        ],
+
         // DEPRECATED (LF-148): the structure-based override was superseded by
         // the per-process fee below. Kept only so historical regenerations of
         // pre-LF-148 months keep resolving the old setting row.

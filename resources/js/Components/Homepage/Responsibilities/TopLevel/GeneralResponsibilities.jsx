@@ -5,6 +5,7 @@ import CalendarCard from "../../ResponsibilityCards/Calendar";
 import DocumentsManagementCard from "../../ResponsibilityCards/DocumentsManagement";
 import VouchersManagementCard from "../../ResponsibilityCards/VouchersManagement";
 import { hasDocumentsManagementAccess } from "@/Utils/permissions";
+import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 
 export default function GeneralResponsibilities({ isOpen, user }) {
     return (
@@ -12,6 +13,7 @@ export default function GeneralResponsibilities({ isOpen, user }) {
             <DocumentsCard />
             {<SettingsCard />}
             {<CalendarCard />}
+            <NationalRankingCard />
             {hasDocumentsManagementAccess(user) && <DocumentsManagementCard />}
             {hasDocumentsManagementAccess(user) && <VouchersManagementCard />}
         </ResponsibilityContainer>
