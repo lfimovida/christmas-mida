@@ -1205,12 +1205,29 @@ function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposa
 }
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false, hideRequiredDocuments = false, hideOtherDocuments = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false, hideRequiredDocuments = false, hideOtherDocuments = false, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false }) {
     const [isEditing, setIsEditing] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
+    const [resendingDocs, setResendingDocs] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
     const [isSaving, setIsSaving] = useState(false);
+
+    // Resumo do estado dos documentos pedidos (para a barra no card).
+    const docsMissing = (requiredDocuments || []).filter((d) => !d.satisfied).length;
+    const docsTotal = (requiredDocuments || []).length;
+
+    const handleResendDocsRequest = () => {
+        if (!proposalId) return;
+        setResendingDocs(true);
+        router.post(route('process.docs-request.resend', { proposalId }), {}, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'Pedido de documentos reenviado ao cliente', type: 'success' }),
+            onError: () => handleToast({ message: 'Não foi possível reenviar o pedido', type: 'error' }),
+            onFinish: () => setResendingDocs(false),
+        });
+    };
     const [holderDocuments, setHolderDocuments] = useState(documents);
     const [isUploading, setIsUploading] = useState(false);
     const [zipProcessingState, setZipProcessingState] = useState(null);
@@ -1567,28 +1584,34 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            {/* Header: Title and Edit Button */}
+            {/* Header: Title, Edit Button and collapse chevron */}
             <div className="flex justify-between items-center mb-6">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">
                     Nome do {holderNumber}° Titular
                 </h3>
-                {canEdit && (
-                    <button
-                        onClick={() => {
-                            if (isEditing) {
-                                handleSave();
-                            } else {
-                                setIsEditing(true);
-                            }
-                        }}
-                        disabled={isSaving}
-                        className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
-                    >
-                        {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                <div className="flex items-center gap-2">
+                    {canEdit && (
+                        <button
+                            onClick={() => {
+                                if (isEditing) {
+                                    handleSave();
+                                } else {
+                                    setIsEditing(true);
+                                }
+                            }}
+                            disabled={isSaving}
+                            className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover transition-colors disabled:opacity-50"
+                        >
+                            {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                        </button>
+                    )}
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                        <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
-                )}
+                </div>
             </div>
 
+            {collapsed ? null : (<>
             {/* Contact Information */}
             <div className="mb-6 space-y-4">
                 {/* Name Field */}
@@ -1670,6 +1693,51 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                     </div>
                 </div>
             </div>
+
+            {/* RGPD — estado do consentimento (dentro do card). */}
+            {rgpdConsent && (
+                <div className="mb-6">
+                    <label className="block text-sm font-bold text-gray-700 mb-2">RGPD</label>
+                    <RgpdHolderStatusPill
+                        consent={rgpdConsent}
+                        onResend={onRgpdResend}
+                        resending={rgpdResending}
+                        onShowProof={onShowRgpdProof}
+                    />
+                </div>
+            )}
+
+            {/* Documentos — barra de estado + reenviar pedido ao cliente. A
+                validação dos documentos é feita no painel "Documentos Submetidos
+                pelo Cliente" (em baixo). */}
+            {canViewDocuments && docsRequestHasToken && (
+                <div className="mb-2">
+                    <label className="block text-sm font-bold text-gray-700 mb-2">Documentos</label>
+                    {docsMissing > 0 ? (
+                        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-lg bg-amber-50 text-amber-800 text-sm">
+                            <span className="flex items-center gap-2">
+                                <span>⚠️</span>
+                                <span>Ainda {docsMissing === 1 ? 'falta' : 'faltam'} <strong>{String(docsMissing).padStart(2, '0')}</strong> documento{docsMissing === 1 ? '' : 's'}. Valida os restantes em baixo.</span>
+                            </span>
+                            {onRgpdResend !== undefined && (
+                                <button
+                                    type="button"
+                                    onClick={handleResendDocsRequest}
+                                    disabled={resendingDocs}
+                                    className="px-4 py-1.5 rounded-full bg-accent text-white text-sm font-bold hover:bg-accent-hover disabled:opacity-50 whitespace-nowrap"
+                                >
+                                    {resendingDocs ? 'A reenviar…' : 'Reenviar Pedido'}
+                                </button>
+                            )}
+                        </div>
+                    ) : (
+                        <div className="flex items-center gap-2 px-4 py-3 rounded-lg bg-green-50 text-green-700 text-sm">
+                            <span>✅</span>
+                            <span>Todos os documentos foram submetidos{docsTotal ? ` (${docsTotal})` : ''}.</span>
+                        </div>
+                    )}
+                </div>
+            )}
 
             {/* Documentos pedidos — checklist após submissão; antes disso, uma
                 mensagem contextual a explicar o estado (a aguardar / devolvido).
@@ -1803,6 +1871,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 </div>
             </div>
             )}
+            </>)}
 
             <ZipProcessingModal
                 isOpen={isProcessingZip}
@@ -4351,15 +4420,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             includeSharedInDownload={!hasSecondHolder}
                                             hideRequiredDocuments={docsSubmitted}
                                             hideOtherDocuments={docsSubmitted}
+                                            docsRequestHasToken={docsRequest.has_token}
+                                            rgpdConsent={holder1Data.id ? getRgpdConsentForHolder(holder1Data.id) : null}
+                                            onRgpdResend={holder1Data.id ? (() => handleRgpdResend(holder1Data.id)) : null}
+                                            rgpdResending={!!rgpdResending[holder1Data.id]}
+                                            onShowRgpdProof={holder1Data.id ? (() => setRgpdProofConsent(getRgpdConsentForHolder(holder1Data.id))) : null}
                                         />
-                                        {holder1Data.id && (
-                                            <RgpdHolderStatusPill
-                                                consent={getRgpdConsentForHolder(holder1Data.id)}
-                                                onResend={() => handleRgpdResend(holder1Data.id)}
-                                                resending={!!rgpdResending[holder1Data.id]}
-                                                onShowProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder1Data.id))}
-                                            />
-                                        )}
                                     </div>
                                     {holder2Data.id && (
                                         <div className="flex flex-col gap-2" id={`holder-${holder2Data.id}`}>
@@ -4386,12 +4452,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 canViewDocuments={effectivePermissions.canViewDocuments}
                                                 hideRequiredDocuments={docsSubmitted}
                                                 hideOtherDocuments={docsSubmitted}
-                                            />
-                                            <RgpdHolderStatusPill
-                                                consent={getRgpdConsentForHolder(holder2Data.id)}
-                                                onResend={() => handleRgpdResend(holder2Data.id)}
-                                                resending={!!rgpdResending[holder2Data.id]}
-                                                onShowProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder2Data.id))}
+                                                docsRequestHasToken={docsRequest.has_token}
+                                                rgpdConsent={getRgpdConsentForHolder(holder2Data.id)}
+                                                onRgpdResend={() => handleRgpdResend(holder2Data.id)}
+                                                rgpdResending={!!rgpdResending[holder2Data.id]}
+                                                onShowRgpdProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder2Data.id))}
                                             />
                                         </div>
                                     )}
