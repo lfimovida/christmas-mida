@@ -348,7 +348,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            hint="Propostas de seguro da equipa em qualquer fase pendente: validação, aceitação, elementos, informação médica ou pagamento. Período pela data de submissão."
+                            hint="Propostas de seguro da equipa em qualquer fase pendente: validação, aceitação, elementos, informação médica ou pagamento. Não depende do período: são as que estão pendentes neste momento."
                             numberOfPolicies={resultados?.proposals_insurance?.pendentes ?? 0}
                             plusHyperLinkRoute={proposalsLink()}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
@@ -440,7 +440,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            hint="Processos da equipa em curso — os que ainda não foram escriturados, descontinuados, cancelados nem recusados por RGPD. Abrange as fases de RGPD, documentos, simulações, crédito aprovado e escritura agendada."
+                            hint="Processos da equipa em curso — os que ainda não foram escriturados, descontinuados, cancelados nem recusados por RGPD. Abrange as fases de RGPD, documentos, simulações, crédito aprovado e escritura agendada. Não depende do período: são os que estão em curso neste momento."
                             numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
                             plusHyperLinkRoute={route("processes")}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}

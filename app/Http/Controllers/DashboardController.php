@@ -149,16 +149,26 @@ class DashboardController extends Controller
             ->whereNull('cancel_date')
             ->sum(DB::raw('base_api + complementary_api'));
 
-        // One rule, no exceptions: every role reads its own line from the settings
-        // screen, so the number the CEO types there is the number that role sees.
-        // The bar measures the person's own policies against it — the target lives
-        // on the Pessoal tab and is about them, not about their team.
+        // Always the Consultant line, whatever the viewer's role.
         //
-        // A TeamDirector therefore now sees 55 000 here, where before this bar was
-        // pinned to the Consultant line. Display only: nothing in the commission
-        // engine reads this, and the wallet flags are still written by the unlock
-        // services (see WalletUnlock/). A per-user override still wins, below.
-        $personalWalletThresholdRole = $user_role;
+        // "Desbloqueio de Carteira" holds two different mechanisms in one list.
+        // The Consultant row is the PERSONAL threshold: ConsultantWalletUnlock
+        // measures the person's own policies against it and writes
+        // wallet_unlocked — the very flag this bar announces. Every row above it
+        // is the TEAM threshold: TeamDirectorWalletUnlock measures the
+        // SUBORDINATES' policies against the TeamDirector row and writes
+        // team_wallet_unlocked, a different field with no bar of its own yet.
+        //
+        // Pointing this bar at the viewer's own role line put a personal figure
+        // against a team target: a Diretor de Equipa read "Carteira Desbloqueada"
+        // over a bar at 35 396 / 55 000, and a DDJ over 883 / 75 000. The rows
+        // above Consultant are read by no unlock service at all —
+        // WalletUnlockVerifier::supportsRole() knows only these two.
+        //
+        // A per-user override (users.wallet_personal_unlock_threshold) still wins,
+        // which is why $user is passed: the bar must show the same target the
+        // unlock is actually measured against.
+        $personalWalletThresholdRole = 'Consultant';
         // $user is passed so a per-user threshold (users.wallet_personal_unlock_threshold)
         // is honoured here too — the wallet unlock services already honour it, and
         // the bar must show the same target the unlock is actually measured against.
@@ -214,13 +224,15 @@ class DashboardController extends Controller
             'insurance_proposals'
         )->count();
 
-        $pendentesInsuranceCount = $this->applyDateRange(
-            $user->proposals()
-                ->where('business_sector_id', $insuranceSector->id ?? 0)
-                ->whereIn('proposal_status_id', $pendingStatuses),
-            'created_at',
-            'insurance_proposals'
-        )->count();
+        // NOT date-filtered, unlike every other counter here. "Pendente" is a
+        // state, not something that happened in a month: a proposal submitted in
+        // June and still open is still open today, and filtering by submission
+        // month produced "opened this month and still open", a quantity nobody
+        // asks for. Its ⓘ says the period does not apply.
+        $pendentesInsuranceCount = $user->proposals()
+            ->where('business_sector_id', $insuranceSector->id ?? 0)
+            ->whereIn('proposal_status_id', $pendingStatuses)
+            ->count();
 
         // Get user's funding counts (filtered by the "Escrituras" date picker)
         $efetuadasCount = $this->applyDateRange(
@@ -274,12 +286,12 @@ class DashboardController extends Controller
         // Anything not closed is still in flight — including stages added later
         // and rows with no stage yet, so nothing can silently disappear.
         $closedStages = array_merge(self::FUNDING_STAGES_DEEDED, self::FUNDING_STAGES_DROPPED);
-        $pendentesFundingCount = $this->applyDateRange(
-            $this->creditProposalsFor([$user->id], $fundingSector->id ?? null)
-                ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage')),
-            'created_at',
-            'funding_proposals'
-        )->count();
+        // A state, not an event — see the insurance "Pendentes" above. The four
+        // counters beside it ARE events (deeded, discontinued, cancelled,
+        // refused happened on a date), so they keep the block's period.
+        $pendentesFundingCount = $this->creditProposalsFor([$user->id], $fundingSector->id ?? null)
+            ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage'))
+            ->count();
 
         // [Ponto 118] Os rankings (Top 3) da dashboard são relativos ao MÊS ANTERIOR.
         $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth();
@@ -1067,11 +1079,11 @@ class DashboardController extends Controller
             'team_insurance_proposals'
         )->count();
 
-        $pendentesInsuranceCount = $this->applyDateRange(
-            $teamProposals()->whereIn('proposal_status_id', $pendingStatuses),
-            'created_at',
-            'team_insurance_proposals'
-        )->count();
+        // A state, not an event — same rule as the Pessoal tab, so the two tabs
+        // cannot drift apart in what they count.
+        $pendentesInsuranceCount = $teamProposals()
+            ->whereIn('proposal_status_id', $pendingStatuses)
+            ->count();
 
         // FINANCIAMENTOS — same stages and date columns as the Pessoal tab, so
         // the two tabs cannot drift apart in what they count. See the
@@ -1119,12 +1131,12 @@ class DashboardController extends Controller
         // Anything not closed is still in flight — including stages added later
         // and rows with no stage yet, so nothing can silently disappear.
         $closedStages = array_merge(self::FUNDING_STAGES_DEEDED, self::FUNDING_STAGES_DROPPED);
-        $pendentesFundingCount = $this->applyDateRange(
-            $teamFundingProposals()
-                ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage')),
-            'created_at',
-            'team_funding_proposals'
-        )->count();
+        // A state, not an event — see the Pessoal tab. This is also what makes it
+        // agree with the "processos em curso" line under the funding podium,
+        // which was never date-filtered: they now count the same thing.
+        $pendentesFundingCount = $teamFundingProposals()
+            ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage'))
+            ->count();
 
         // The podium lists the people in the carousel, so in "com a equipa" it
         // ranks them by what their structures produced — a director's place is
@@ -1152,7 +1164,11 @@ class DashboardController extends Controller
         // "in flight" is a state the team is in right now, not something that
         // belongs to the podium's previous-month window. Counted over the same
         // people as the podium, so the line does not change when someone is
-        // picked in the carousel and never contradicts the counters above.
+        // picked in the carousel.
+        //
+        // This used to read "0 pendentes" above and "17 em curso" here, because
+        // the counter applied the block's month and this did not. The counter is
+        // no longer date-filtered either, so the two now say the same number.
         $fundingInProgress = $this->creditProposalsFor($podiumIds, $fundingSector->id ?? null)
             ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage'))
             ->count();
@@ -1325,9 +1341,15 @@ class DashboardController extends Controller
                 // a screenful above it. It says which one it is on, so the change
                 // in the figures is never unexplained.
                 'scope' => $teamScope ? 'team' : 'personal',
-                // "Ver mais rankings" stays on the viewer's own team instead of
-                // sending them to the national ranking.
-                'ranking_scope' => 'equipa',
+                // ...but only names it when the switch is actually on screen. A
+                // Diretor de Equipa's carousel is consultants, nobody has a team
+                // under them, so the switch is not offered — and a podium saying
+                // "Individual" there names a mode the viewer can never change.
+                'scope_available' => $scopeAvailable,
+                // No ranking_tab on purpose: this podium ranks the carousel among
+                // themselves, which the ranking page cannot show, so TopWorkers
+                // leaves out "Ver mais rankings" here. The ranking stays reachable
+                // from the Pessoal tab and the homepage card.
                 // Softens an empty funding podium: deeds are rare, so the top is
                 // usually empty even for teams with credit work under way.
                 'funding_in_progress' => $fundingInProgress,
@@ -1396,33 +1418,72 @@ class DashboardController extends Controller
         ]);
     }
 
+    /**
+     * Roles whose dashboard actually renders each team tab.
+     *
+     * Taken from the NavButtons the role's dashboard component draws: the
+     * Equipa tab exists on TeamDirectorDashboard, JuniorDistrictDirectorDashboard,
+     * CEODashboard and AdministrativeCoordinator; the C's / DE's / DDJ's tabs on
+     * CoordinatorDashboard, NationalCoordinatorDashboard and CEODashboard.
+     */
+    private const TEAM_TAB_ROLES = [
+        'team' => ['CEO', 'TeamDirector', 'JuniorDistrictDirector', 'AdministrativeCoordinator'],
+        'ddjs' => ['CEO', 'Coordinator', 'NationalCoordinator'],
+        'des'  => ['CEO', 'Coordinator', 'NationalCoordinator'],
+        'cs'   => ['CEO', 'Coordinator', 'NationalCoordinator'],
+    ];
+
+    /**
+     * Send back anyone whose dashboard has no such tab.
+     *
+     * These routes had no role check: a Consultant typing /painel/equipa got a
+     * blank screen — the tabs with none selected and no content — because their
+     * dashboard component has no Equipa tab to render. The payload was still
+     * built and shipped, so a Consultant who (through the supervisor_id mess)
+     * has people under them would have had team data delivered to the browser.
+     */
+    private function guardTeamTab(string $reference)
+    {
+        $role = Auth::user()?->getRoleNames()->first();
+
+        if (in_array($role, self::TEAM_TAB_ROLES[$reference] ?? [], true)) {
+            return null;
+        }
+
+        return redirect()->route('dashboard');
+    }
+
     public function team()
     {
-        return $this->renderTeamDashboard($this->teamMembers(Auth::user()), 'team');
+        return $this->guardTeamTab('team')
+            ?? $this->renderTeamDashboard($this->teamMembers(Auth::user()), 'team');
     }
 
     public function ddjs()
     {
-        return $this->renderTeamDashboard(
-            $this->subtreeMembers(Auth::user(), 'JuniorDistrictDirector'),
-            'ddjs'
-        );
+        return $this->guardTeamTab('ddjs')
+            ?? $this->renderTeamDashboard(
+                $this->subtreeMembers(Auth::user(), 'JuniorDistrictDirector'),
+                'ddjs'
+            );
     }
 
     public function des()
     {
-        return $this->renderTeamDashboard(
-            $this->subtreeMembers(Auth::user(), 'TeamDirector'),
-            'des'
-        );
+        return $this->guardTeamTab('des')
+            ?? $this->renderTeamDashboard(
+                $this->subtreeMembers(Auth::user(), 'TeamDirector'),
+                'des'
+            );
     }
 
     public function cs()
     {
-        return $this->renderTeamDashboard(
-            $this->subtreeMembers(Auth::user(), 'Consultant'),
-            'cs'
-        );
+        return $this->guardTeamTab('cs')
+            ?? $this->renderTeamDashboard(
+                $this->subtreeMembers(Auth::user(), 'Consultant'),
+                'cs'
+            );
     }
 
     public function payments()
