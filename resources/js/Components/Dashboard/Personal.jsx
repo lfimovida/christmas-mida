@@ -9,6 +9,7 @@ import TopWorkers from "@/Components/Dashboard/TopWorkers";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PoliciesStatusCounter from "@/Components/Dashboard/PoliciesStatusCounter";
 import PolicyStatusCounter from "./PolicyStatusCounter";
+import SegmentedToggle, { PERIOD_OPTIONS } from "@/Components/Dashboard/SegmentedToggle";
 import { IoIosCheckmarkCircle } from "react-icons/io";
 import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
@@ -109,7 +110,10 @@ export default function PersonalDashboard({ resultados }) {
         const end = urlParams.get(`${prefix}_end_date`);
 
         if (start && end) return { start_date: start, end_date: end };
-        if (allTime) return { start_date: '2000-01-01', end_date: format(new Date(), 'yyyy-MM-dd') };
+        // "Desde sempre" drops the bounds on the counter entirely, so the link
+        // must not cap at today: a policy can start next month, and closing the
+        // range on the current date made a counter of 6 open a list of 4.
+        if (allTime) return { start_date: '2000-01-01', end_date: '2100-12-31' };
 
         // The default is the current month and the counters DO apply it, so the
         // link has to say so out loud. Sending nothing worked by luck on the
@@ -178,12 +182,28 @@ export default function PersonalDashboard({ resultados }) {
                         style={{ width: `${percentageAPI}%` }}
                     >
                         <div className="w-full h-full bg-accent rounded-full" />
-                        <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
-                            <span className="truncate">
+                        {/* Whoever is starting out has a sliver of a bar, and the
+                            figure printed inside it came out as "8…". Below a
+                            quarter it moves outside, in dark text. */}
+                        {percentageAPI >= 25 && (
+                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
+                                <span className="truncate">
+                                    {currentValueAPI.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} API
+                                </span>
+                            </div>
+                        )}
+                    </div>
+
+                    {percentageAPI < 25 && (
+                        <div
+                            className="absolute inset-y-0 flex items-center pointer-events-none"
+                            style={{ left: `calc(${percentageAPI}% + 0.75rem)` }}
+                        >
+                            <span className="text-primary font-bold text-sm sm:text-lg md:text-xl whitespace-nowrap">
                                 {currentValueAPI.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} API
                             </span>
                         </div>
-                    </div>
+                    )}
 
                     {/* Text inside the progress bar */}
                     <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
@@ -202,12 +222,26 @@ export default function PersonalDashboard({ resultados }) {
                         style={{ width: `${percentageFunding}%` }}
                     >
                         <div className="w-full h-full bg-accent rounded-full" />
-                        <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
-                            <span className="truncate">
+                        {/* Same reason as the wallet bar above. */}
+                        {percentageFunding >= 25 && (
+                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
+                                <span className="truncate">
+                                    {currentValueFunding.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                                </span>
+                            </div>
+                        )}
+                    </div>
+
+                    {percentageFunding < 25 && (
+                        <div
+                            className="absolute inset-y-0 flex items-center pointer-events-none"
+                            style={{ left: `calc(${percentageFunding}% + 0.75rem)` }}
+                        >
+                            <span className="text-primary font-bold text-sm sm:text-lg md:text-xl whitespace-nowrap">
                                 {currentValueFunding.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
                             </span>
                         </div>
-                    </div>
+                    )}
 
                     {/* Text inside the progress bar */}
                     <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
@@ -220,29 +254,12 @@ export default function PersonalDashboard({ resultados }) {
             {/* Page-level period scope for every counter below. Same segmented
                 control as the ranking page, so it reads as a known pattern. */}
             <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2">
-                <span className="text-xs text-gray-500 sm:mr-1">Estatísticas de</span>
-                <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
-                    <button
-                        type="button"
-                        onClick={() => setScope('month')}
-                        aria-pressed={!allTime}
-                        className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                            !allTime ? "bg-white text-primary shadow-sm" : "text-gray-600 hover:text-primary"
-                        }`}
-                    >
-                        Mês atual
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setScope('all')}
-                        aria-pressed={allTime}
-                        className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                            allTime ? "bg-white text-primary shadow-sm" : "text-gray-600 hover:text-primary"
-                        }`}
-                    >
-                        Desde sempre
-                    </button>
-                </div>
+                <SegmentedToggle
+                    label="Estatísticas de"
+                    value={allTime ? 'all' : 'month'}
+                    onChange={setScope}
+                    options={PERIOD_OPTIONS}
+                />
             </div>
 
             {/* From lg up the two columns are SUBGRIDS of one five-row grid —
@@ -331,8 +348,12 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     {/* Row 5 is the 1fr row, so both charts sit on the same line
                         whatever the podium above them takes. */}
                     <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
-                        <ProductionChart 
-                            inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []} 
+                        {/* The two columns end in a chart each, one in API and the
+                            other in €. Without the qualifier both read "Produção
+                            Pessoal" and nothing on screen tells them apart. */}
+                        <ProductionChart
+                            title="Produção Pessoal · Seguros"
+                            inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
                     </div>
@@ -453,7 +474,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            hint="Processos ainda em curso — tudo o que não está escriturado nem encerrado (RGPD, documentos, simulações, crédito aprovado, escritura agendada)."
+                            hint="Processos ainda em curso — tudo o que não está escriturado, descontinuado, cancelado nem recusado por RGPD (RGPD, documentos, simulações, crédito aprovado, escritura agendada)."
                             numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
                             plusHyperLinkRoute={route("processes")}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
@@ -465,6 +486,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
 
                     <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
                         <ProductionChart
+                            title="Produção Pessoal · Financiamentos"
                             inputData={resultados?.production?.funding?.yearly || []}
                             yearParam="production_funding_yearly_year"
                             selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}

@@ -9,6 +9,17 @@ import { Link } from "@inertiajs/react";
 import { format } from "date-fns";
 import { IoGrid, IoList } from "react-icons/io5";
 
+/** "A, B e C" — and a tail count once the list would run long. */
+function formatNameList(names, max = 6) {
+    const shown = names.slice(0, max);
+    const rest = names.length - shown.length;
+    const joined = shown.length > 1
+        ? `${shown.slice(0, -1).join(", ")} e ${shown[shown.length - 1]}`
+        : shown[0];
+
+    return rest > 0 ? `${shown.join(", ")} e mais ${rest}` : joined;
+}
+
 // Tab System Component for Propostas and Apólices
 function ViewModeTabs({ currentMode, onModeChange }) {
     return (
@@ -47,6 +58,9 @@ export default function ReviewProposals({
     policyStatuses = [],
     selectedStatusId,
     selectedUserId,
+    selectedUserIds = null,
+    selectedTeamRoots = null,
+    teamFilter = null,
     selectedPolicyStatusId,
     startDate,
     endDate,
@@ -107,7 +121,11 @@ export default function ReviewProposals({
     };
 
     const buildFilterParams = (newFilters) => {
-        const params = { ...newFilters };
+        // A team narrowing arrives from a dashboard counter and has to survive
+        // every filter change here — otherwise touching the status dropdown would
+        // silently widen the list back to the whole structure. Picking a single
+        // consultant replaces it: that call passes user_ids: null on purpose.
+        const params = { user_ids: selectedUserIds, team_roots: selectedTeamRoots, ...newFilters };
         
         // Remove empty/null values
         Object.keys(params).forEach((key) => {
@@ -172,8 +190,15 @@ export default function ReviewProposals({
     };
 
     const handleUserFilter = (userId) => {
+        // Picking the team entry is picking what is already applied.
+        if (userId === TEAM_OPTION) return;
+
         const params = buildFilterParams({
             status_id: selectedStatusId,
+            // Choosing a person replaces the team narrowing rather than stacking
+            // with it, so the dropdown always says what the list shows.
+            user_ids: null,
+            team_roots: null,
             user_id: userId && userId !== 0 ? userId : null,
             policy_status_id: selectedPolicyStatusId,
             ...currentDateParams,
@@ -272,8 +297,14 @@ export default function ReviewProposals({
     ];
 
     const activeUsers = viewMode === 'policies' ? policyUsers : users;
+    // A narrowing to several people at once (arriving from a team counter) is
+    // shown AS the dropdown's selection. Putting it in a chip beside a control
+    // still reading "Todos os Consultores" made the page contradict itself.
+    const TEAM_OPTION = "__team__";
+
     const userOptions = [
         { id: 0, name: "Todos os Consultores" },
+        ...(teamFilter ? [{ id: TEAM_OPTION, name: teamFilter.label }] : []),
         ...activeUsers.map((user) => ({
             id: user.id,
             name: user.name,
@@ -469,7 +500,7 @@ export default function ReviewProposals({
                                     text="Consultor"
                                     options={userOptions}
                                     optionSelectCallback={handleUserFilter}
-                                    selectedValue={selectedUserId || 0}
+                                    selectedValue={teamFilter ? TEAM_OPTION : (selectedUserId || 0)}
                                     searchable
                                     searchPlaceholder="Pesquisar consultor..."
                                     emptyMessage="Nenhum consultor encontrado"
@@ -512,6 +543,31 @@ export default function ReviewProposals({
                         </div>
                     </div>
                 </section>
+
+                {/* Arriving from a team counter narrows this list to several people
+                    at once. The dropdown above names them as a group so the control
+                    row cannot contradict itself; this says who they are and offers
+                    the way out, in the same idiom as the banners below. */}
+                {teamFilter && (
+                    <div className="mt-4 bg-gray-50 border border-gray-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p className="text-sm text-gray-700">
+                            A mostrar apenas <span className="font-semibold">{teamFilter.label}</span>
+                            {teamFilter.names.length > 0 && <> — {formatNameList(teamFilter.names)}</>}.
+                            {teamFilter.note && <span className="text-gray-500"> {teamFilter.note}</span>}
+                        </p>
+                        {/* "Mostrar todos" read as "mostrar todos os diretores de
+                            equipa" — que já estão todos aqui. O botão diz o que faz;
+                            o que aparece a seguir depende do que o cargo pode ver.
+                            Também evita ficar ao lado do "Mostrar todas" das datas. */}
+                        <button
+                            onClick={() => handleUserFilter(0)}
+                            title="Deixa de limitar a lista a estas pessoas"
+                            className="px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap self-start sm:self-auto"
+                        >
+                            Remover filtro
+                        </button>
+                    </div>
+                )}
 
                 {/* Old pending proposals banner — only shown on default date range, only on proposals tab */}
                 {viewMode === "proposals" && oldPendingProposalsGroups.length > 0 && (

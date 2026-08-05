@@ -1,6 +1,6 @@
 import NavButton from "@/Components/Dashboard/NavButton";
+import PersonalDashboard from "@/Components/Dashboard/Personal";
 import TeamDashboard from "@/Components/Dashboard/Team";
-import AllDashboard from "./AllDashboard";
 import LeadsDashboard from "@/Components/Dashboard/Leads";
 
 export default function JuniorDistrictDirectorDashboard({ role, reference, resultados }) {
@@ -10,12 +10,12 @@ export default function JuniorDistrictDirectorDashboard({ role, reference, resul
             <div className="flex flex-col sm:flex-row justify-start sm:justify-end gap-2 sm:gap-0 overflow-x-auto pb-2 sm:pb-0">
                 <div className="flex gap-2 sm:gap-0 min-w-max sm:min-w-0">
                     <NavButton label="Equipa" path="dashboard.team" active={reference === 'team'} />
-                    <NavButton label="Todos" path="dashboard" active={reference === 'people'} />
+                    <NavButton label="Pessoal" path="dashboard" active={reference === 'people'} />
                     <NavButton label="Leads" path="dashboard.leads" active={reference === 'leads'} />
                 </div>
             </div>
 
-            {reference === "people" && <AllDashboard resultados={resultados} />}
+            {reference === "people" && <PersonalDashboard resultados={resultados} />}
             {reference === "team" && <TeamDashboard resultados={resultados} />}
             {reference === "leads" && <LeadsDashboard resultados={resultados} />}
         </>

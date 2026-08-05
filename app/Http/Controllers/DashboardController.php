@@ -149,8 +149,16 @@ class DashboardController extends Controller
             ->whereNull('cancel_date')
             ->sum(DB::raw('base_api + complementary_api'));
 
-        // For TeamDirector, personal wallet unlock uses Consultant threshold (20 000), not TeamDirector threshold (55 000)
-        $personalWalletThresholdRole = $user_role === 'TeamDirector' ? 'Consultant' : $user_role;
+        // One rule, no exceptions: every role reads its own line from the settings
+        // screen, so the number the CEO types there is the number that role sees.
+        // The bar measures the person's own policies against it — the target lives
+        // on the Pessoal tab and is about them, not about their team.
+        //
+        // A TeamDirector therefore now sees 55 000 here, where before this bar was
+        // pinned to the Consultant line. Display only: nothing in the commission
+        // engine reads this, and the wallet flags are still written by the unlock
+        // services (see WalletUnlock/). A per-user override still wins, below.
+        $personalWalletThresholdRole = $user_role;
         // $user is passed so a per-user threshold (users.wallet_personal_unlock_threshold)
         // is honoured here too — the wallet unlock services already honour it, and
         // the bar must show the same target the unlock is actually measured against.
@@ -895,6 +903,58 @@ class DashboardController extends Controller
     }
 
     /**
+     * Each of these people plus everyone under them, kept apart by branch:
+     * [rootId => [rootId, …descendants]].
+     *
+     * Feeds the "Com a equipa" scope on the Equipa tab, where a Diretor de
+     * Distrito Júnior wants his three directors to stand for their teams rather
+     * than for their own sales.
+     *
+     * One query per level instead of User::getAllSubordinates(), which recurses
+     * with a query per node. The depth cap and the "already seen" filter are
+     * there because supervisor_id can hold cycles — the same guard the bounded
+     * loops in Proposal::responsibleCreditManager() use — and a cycle must not
+     * hang the request.
+     */
+    private function subtreeByRoot(array $rootIds): array
+    {
+        $branches = [];
+        $owner = [];
+
+        foreach ($rootIds as $id) {
+            $branches[$id] = [$id];
+            $owner[$id] = $id;
+        }
+
+        $frontier = $rootIds;
+
+        for ($depth = 0; $depth < 10 && !empty($frontier); $depth++) {
+            $children = User::whereIn('supervisor_id', $frontier)
+                ->whereNotIn('id', array_keys($owner))
+                ->get(['id', 'supervisor_id']);
+
+            if ($children->isEmpty()) {
+                break;
+            }
+
+            $frontier = [];
+
+            foreach ($children as $child) {
+                $root = $owner[$child->supervisor_id] ?? null;
+                if ($root === null) {
+                    continue;
+                }
+
+                $owner[$child->id] = $root;
+                $branches[$root][] = $child->id;
+                $frontier[] = $child->id;
+            }
+        }
+
+        return $branches;
+    }
+
+    /**
      * Everyone below the viewer in the org chart, at any depth, optionally
      * narrowed to one role.
      *
@@ -931,9 +991,35 @@ class DashboardController extends Controller
         $selectedMember = (int) request()->get('team_member');
         $selectedMember = in_array($selectedMember, $memberIds, true) ? $selectedMember : null;
 
+        // "Com a equipa" makes each person in the carousel stand for their own
+        // structure. Counting the direct subordinates alone answers the question
+        // a Diretor de Equipa asks (those consultants are what he manages), but
+        // not the one a Diretor de Distrito Júnior asks: his three directors sold
+        // 6 policies this month while the district sold 22, and the district was
+        // nowhere on screen. Default stays "pessoal", so nothing moves unasked.
+        $teamScope = request()->get('team_scope') === 'team';
+
+        $roots = $selectedMember ? [$selectedMember] : $memberIds;
+
+        // [rootId => ids counted for that root]. In personal scope a root is just
+        // itself, which is exactly the previous behaviour.
+        $branches = $teamScope
+            ? $this->subtreeByRoot($roots)
+            : array_combine($roots, array_map(fn ($id) => [$id], $roots));
+
         // Every query below is scoped to these ids. An empty team produces an
         // empty IN (), which is what we want: zeros, not the company total.
-        $scopeIds = $selectedMember ? [$selectedMember] : $memberIds;
+        $scopeIds = $branches
+            ? array_values(array_unique(array_merge(...array_values($branches))))
+            : [];
+
+        // Whether the choice is worth offering: only when someone in the carousel
+        // has people under them, otherwise both modes return the same number and
+        // the control looks broken. Asked of the data, not of the job title — the
+        // org chart has consultants supervising twenty people and directors
+        // supervising none.
+        $scopeAvailable = !empty($memberIds)
+            && User::whereIn('supervisor_id', $memberIds)->exists();
 
         // Get Policy Statuses for team counts
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
@@ -1040,13 +1126,34 @@ class DashboardController extends Controller
             'team_funding_proposals'
         )->count();
 
+        // The podium lists the people in the carousel, so in "com a equipa" it
+        // ranks them by what their structures produced — a director's place is
+        // his team's place. Totals come back per person and are then summed per
+        // branch, which keeps it to one query per sector.
+        //
+        // With someone selected the podiums are hidden (Team.jsx), so the tree
+        // walk is skipped: each member stands for themselves.
+        $podiumBranches = $selectedMember === null
+            ? $branches
+            : ($memberIds ? array_combine($memberIds, array_map(fn ($id) => [$id], $memberIds)) : []);
+
+        $podiumIds = $podiumBranches
+            ? array_values(array_unique(array_merge(...array_values($podiumBranches))))
+            : [];
+
+        // Every card shows its own team size, including the ones not selected —
+        // which is the same map as the podium's unless someone IS selected, and
+        // then the rail still needs everybody's.
+        $cardBranches = !$teamScope
+            ? []
+            : ($selectedMember === null ? $branches : $this->subtreeByRoot($memberIds));
+
         // Context for an empty funding podium. Deliberately unfiltered by date:
         // "in flight" is a state the team is in right now, not something that
-        // belongs to the podium's previous-month window. Counted over the whole
-        // team so the line does not change when someone is picked in the
-        // carousel — it is there to explain the empty podium, which is also
-        // team-wide.
-        $fundingInProgress = $this->creditProposalsFor($memberIds, $fundingSector->id ?? null)
+        // belongs to the podium's previous-month window. Counted over the same
+        // people as the podium, so the line does not change when someone is
+        // picked in the carousel and never contradicts the counters above.
+        $fundingInProgress = $this->creditProposalsFor($podiumIds, $fundingSector->id ?? null)
             ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage'))
             ->count();
 
@@ -1058,24 +1165,30 @@ class DashboardController extends Controller
         $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth();
         $prevMonthEnd   = now()->subMonthNoOverflow()->endOfMonth();
 
-        $topSeguros = Policy::whereIn('user_id', $memberIds)
+        $policyTotals = Policy::whereIn('user_id', $podiumIds)
             ->where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereBetween('start_date', [$prevMonthStart, $prevMonthEnd])
             ->selectRaw('user_id, SUM(base_api + complementary_api) as total')
             ->groupBy('user_id')
-            ->orderByDesc('total')
-            ->limit(3)
             ->pluck('total', 'user_id');
 
-        $topFinanciamentos = DB::table('fundings')
-            ->whereIn('user_id', $memberIds)
+        $fundingTotals = DB::table('fundings')
+            ->whereIn('user_id', $podiumIds)
             ->whereBetween('deed_date', [$prevMonthStart, $prevMonthEnd])
             ->selectRaw('user_id, SUM(deed_amount) as total')
             ->groupBy('user_id')
-            ->orderByDesc('total')
-            ->limit(3)
             ->pluck('total', 'user_id');
+
+        // Only people with production make a podium — a zero row is not a "top".
+        $rankBranches = fn ($totals) => collect($podiumBranches)
+            ->map(fn ($ids) => collect($ids)->sum(fn ($id) => (float) ($totals[$id] ?? 0)))
+            ->filter(fn ($total) => $total > 0)
+            ->sortDesc()
+            ->take(3);
+
+        $topSeguros = $rankBranches($policyTotals);
+        $topFinanciamentos = $rankBranches($fundingTotals);
 
         // Only people with production appear on a podium — a zero row is not a
         // "top". Ordering is preserved from the queries above.
@@ -1221,8 +1334,33 @@ class DashboardController extends Controller
                     'name' => $member->name,
                     'photo' => $member->photo,
                     'role' => self::ROLE_LABELS[$member->roles->first()?->name] ?? '',
+                    // How many people this card is carrying in "Com equipa", so
+                    // the rail shows what the switch above it does instead of
+                    // asking to be taken on faith.
+                    'team_size' => $teamScope
+                        ? max(0, count($cardBranches[$member->id] ?? [$member->id]) - 1)
+                        : null,
                 ])->values()->toArray(),
                 'selected' => $selectedMember,
+                'scope' => $teamScope ? 'team' : 'personal',
+                'scope_available' => $scopeAvailable,
+                // What to call these people in a sentence ("os diretores de
+                // equipa"). Plurals in Portuguese are not a suffix rule —
+                // "diretor distrital júnior" pluralises in two words — so the
+                // table lives in one place and the tab reads it.
+                'members_noun' => \App\Services\TeamFilterLabel::noun(
+                    $members->pluck('roles')->flatten()->pluck('name')->unique()->count() === 1
+                        ? $members->first()?->roles->first()?->name
+                        : null
+                ) ?? 'membros da equipa',
+                // The ids the counters were actually built from, so a "Mais >>"
+                // opens a list of exactly what was counted — in either scope, and
+                // whether or not someone is picked.
+                'scope_ids' => $scopeIds,
+                // Who those ids grew from. Used only to word the narrowing on the
+                // destination page ("3 diretores de equipa", and whether their
+                // teams came along); never to filter.
+                'roots' => array_values($roots),
             ],
             'production' => [
                 'insurance' => [

@@ -61,13 +61,23 @@ const normalizeRate = (raw) => {
     return fracPart === "" ? intPart : `${intPart}.${fracPart}`;
 };
 
-const RateInput = ({ label, value, onChange, suffix = "%" }) => {
-    const [draft, setDraft] = useState(() => (value ?? "").toString().replace(".", ","));
+// blankWhenZero: a setting nobody has decided yet is stored as "0" (the column is
+// not nullable and the save endpoint requires a value). Showing a literal 0 would
+// read as a real target, so the field stays empty with a placeholder, and an empty
+// field saves back as "0" — still "por definir".
+const RateInput = ({ label, value, onChange, suffix = "%", placeholder = "", blankWhenZero = false }) => {
+    const toDraft = (v) => {
+        const text = (v ?? "").toString();
+        if (blankWhenZero && (text === "" || parseFloat(text.replace(",", ".")) === 0)) return "";
+        return text.replace(".", ",");
+    };
+
+    const [draft, setDraft] = useState(() => toDraft(value));
     const focusedRef = useRef(false);
 
     useEffect(() => {
         if (!focusedRef.current) {
-            setDraft((value ?? "").toString().replace(".", ","));
+            setDraft(toDraft(value));
         }
     }, [value]);
 
@@ -79,6 +89,7 @@ const RateInput = ({ label, value, onChange, suffix = "%" }) => {
                     type="text"
                     inputMode="decimal"
                     value={draft}
+                    placeholder={placeholder}
                     onChange={(e) => {
                         const v = e.target.value;
                         if (v !== "" && !/^[0-9.,]+$/.test(v)) return;
@@ -87,8 +98,11 @@ const RateInput = ({ label, value, onChange, suffix = "%" }) => {
                     onFocus={() => { focusedRef.current = true; }}
                     onBlur={() => {
                         focusedRef.current = false;
-                        const canonical = normalizeRate(draft);
-                        setDraft(canonical.replace(".", ","));
+                        let canonical = normalizeRate(draft);
+                        if (blankWhenZero && canonical === "") {
+                            canonical = "0";
+                        }
+                        setDraft(toDraft(canonical));
                         if (canonical !== (value ?? "").toString()) {
                             onChange(canonical);
                         }
@@ -478,6 +492,10 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
 
                         {/* 6. Wallet Unlock */}
                         <Section title="Desbloqueio de Carteira">
+                            <p className="text-xs text-gray-500 mb-4">
+                                API que é preciso atingir para a carteira desbloquear. Um campo em branco
+                                significa que o cargo ainda não tem limiar definido.
+                            </p>
                             <div className="space-y-4">
                                 {commissionRoles
                                     .filter((role) => allSettings.some((s) => s.category === "wallet_unlock" && s.role === role))
@@ -492,6 +510,8 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                                     onChange={(v) => onChangeRate(setting.id, v)}
                                                     suffix="€ API"
                                                     step="1000"
+                                                    placeholder="Por definir"
+                                                    blankWhenZero
                                                 />
                                             </div>
                                         ) : null;

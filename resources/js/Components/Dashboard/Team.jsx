@@ -6,6 +6,7 @@ import PolicyStatusCounter from "@/Components/Dashboard/PolicyStatusCounter";
 import TopWorkers from "@/Components/Dashboard/TopWorkers";
 import TeamMemberCarousel from "@/Components/Dashboard/TeamMemberCarousel";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
+import SegmentedToggle, { PERIOD_OPTIONS } from "@/Components/Dashboard/SegmentedToggle";
 import { IoIosCheckmarkCircle } from "react-icons/io";
 import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
@@ -48,8 +49,12 @@ export default function TeamDashboard({ resultados }) {
     // The charts belong to whoever the carousel is pointing at, so they say so —
     // "Produção Pessoal" was left over from the personal tab and was wrong here
     // in both readings.
+    // In "com a equipa" the line is that person's structure, not that person, and
+    // the title has to say which — the two differ by a lot at district level.
     const selectedName = members.find((member) => member.id === selectedMember)?.name;
-    const productionSubject = selectedName ? `de ${selectedName}` : "da Equipa";
+    const productionSubject = selectedName
+        ? (resultados?.team?.scope === 'team' ? `de ${selectedName} e equipa` : `de ${selectedName}`)
+        : "da Equipa";
 
     // The podiums are team-wide by nature — a top 3 of one person is not a top.
     // With someone picked, every other block narrows to them, so a team-scoped
@@ -134,6 +139,27 @@ export default function TeamDashboard({ resultados }) {
         reload(params);
     };
 
+    // Whether each person in the carousel stands for themselves or for their
+    // structure. Only offered when it changes something — see team.scope_available.
+    //
+    // Unlike setScope above this does NOT clear the per-block ranges: changing
+    // WHO is counted does not change WHEN, so a block left on its own period
+    // keeps it.
+    const teamScope = resultados?.team?.scope === 'team';
+    const scopeAvailable = resultados?.team?.scope_available ?? false;
+
+    const setTeamScope = (scope) => {
+        const params = new URLSearchParams(window.location.search);
+
+        if (scope === 'team') {
+            params.set('team_scope', 'team');
+        } else {
+            params.delete('team_scope');
+        }
+
+        reload(params);
+    };
+
     // Every destination list keeps its own date filter, defaulting to the
     // current month, so the tab's period has to travel with the link — otherwise
     // a counter of 80 opens a list showing none of them. The wide lower bound
@@ -143,7 +169,10 @@ export default function TeamDashboard({ resultados }) {
         const end = urlParams.get(`${prefix}_end_date`);
 
         if (start && end) return { start_date: start, end_date: end };
-        if (allTime) return { start_date: '2000-01-01', end_date: format(new Date(), 'yyyy-MM-dd') };
+        // "Desde sempre" drops the bounds on the counter entirely, so the link
+        // must not cap at today: a policy can start next month, and closing the
+        // range on the current date made a counter of 6 open a list of 4.
+        if (allTime) return { start_date: '2000-01-01', end_date: '2100-12-31' };
 
         // The default is the current month and the counters DO apply it, so the
         // link has to say so out loud. Sending nothing worked by luck on the
@@ -156,10 +185,27 @@ export default function TeamDashboard({ resultados }) {
         };
     };
 
-    // With someone picked in the carousel the list can be narrowed to them too.
-    // On "Todos" it cannot: the list takes a single user_id and would otherwise
-    // show the director's own production alongside the team's.
-    const memberParam = selectedMember ? { user_id: selectedMember } : {};
+    // With someone picked in the carousel the list is narrowed to them; on
+    // "Todos" it carries the whole team instead.
+    //
+    // A single user_id could not express "these three people", so "Todos" used to
+    // send nothing and the list fell back to its own scope — the entire structure
+    // below the viewer, plus the viewer. For a DDJ that turned a counter of 6 into
+    // a list of 22. The ids are the exact ones the counter was built from, and the
+    // backend only ever intersects them with what the role may see.
+    // Exactly the ids the counters were built from — including, in "com a
+    // equipa", the people below each member. Taking them from the payload
+    // instead of rebuilding them here is what guarantees a counter of 6 opens a
+    // list of 6 in every combination of scope and selection.
+    const scopeIds = resultados?.team?.scope_ids ?? members.map((member) => member.id);
+    const rootIds = resultados?.team?.roots ?? [];
+
+    // A single id keeps the old parameter, so the list can name the person; more
+    // than one needs the plural form. team_roots only ever words the narrowing.
+    const rootsParam = rootIds.length ? { team_roots: rootIds.join(",") } : {};
+    const memberParam = scopeIds.length === 1
+        ? { user_id: scopeIds[0], ...rootsParam }
+        : (scopeIds.length ? { user_ids: scopeIds.join(","), ...rootsParam } : {});
 
     const policiesLink = (policyStatusId = null) => route('proposal.review', {
         view: 'policies',
@@ -176,9 +222,8 @@ export default function TeamDashboard({ resultados }) {
         ...periodParams('team_insurance_proposals'),
     });
 
-    // Same narrowing as the counters, so a count of 6 opens a list of 6. On
-    // "Todos" the person is left off: the list takes a single consultant and the
-    // team has several.
+    // Same narrowing as the counters, so a count of 6 opens a list of 6 — one
+    // consultant when someone is picked, the whole team on "Todos".
     //
     // Every destination is a state the process area already has, and each end
     // state now has its own counter, so a count and its list always agree.
@@ -186,7 +231,10 @@ export default function TeamDashboard({ resultados }) {
     // shows that, so it opens the process index.
     const creditLink = (routeName, params, prefix) => route(routeName, {
         ...params,
-        ...(selectedMember ? { consultant_id: selectedMember } : {}),
+        ...(scopeIds.length === 1
+            ? { consultant_id: scopeIds[0] }
+            : (scopeIds.length ? { consultant_ids: scopeIds.join(",") } : {})),
+        ...rootsParam,
         ...periodParams(prefix),
     });
 
@@ -226,34 +274,20 @@ export default function TeamDashboard({ resultados }) {
                 label={copy.label}
                 hint={copy.hint}
                 searchPlaceholder={copy.searchPlaceholder}
+                scope={teamScope ? 'team' : 'personal'}
+                scopeAvailable={scopeAvailable}
+                onScopeChange={setTeamScope}
             />
 
             {/* Page-level period scope for every counter below. Same segmented
                 control as the Pessoal tab, so it reads as a known pattern. */}
             <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2">
-                <span className="text-xs text-gray-500 sm:mr-1">Estatísticas de</span>
-                <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
-                    <button
-                        type="button"
-                        onClick={() => setScope('month')}
-                        aria-pressed={!allTime}
-                        className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                            !allTime ? "bg-white text-primary shadow-sm" : "text-gray-600 hover:text-primary"
-                        }`}
-                    >
-                        Mês atual
-                    </button>
-                    <button
-                        type="button"
-                        onClick={() => setScope('all')}
-                        aria-pressed={allTime}
-                        className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                            allTime ? "bg-white text-primary shadow-sm" : "text-gray-600 hover:text-primary"
-                        }`}
-                    >
-                        Desde sempre
-                    </button>
-                </div>
+                <SegmentedToggle
+                    label="Estatísticas de"
+                    value={allTime ? 'all' : 'month'}
+                    onChange={setScope}
+                    options={PERIOD_OPTIONS}
+                />
             </div>
 
             {/* Same two-column split as the Pessoal tab: each sector owns its
@@ -317,8 +351,11 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     {/* Row 5 is the 1fr row, so both charts sit on the same line
                         whatever the podium above them takes. */}
                     <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
+                        {/* The two columns end in a chart each, one in API and the
+                            other in €. Without the qualifier both carry the same
+                            title and nothing on screen tells them apart. */}
                         <ProductionChart
-                            title={`Produção ${productionSubject}`}
+                            title={`Produção ${productionSubject} · Seguros`}
                             inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
@@ -392,7 +429,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            hint="Processos da equipa ainda em curso — tudo o que não está escriturado nem encerrado (RGPD, documentos, simulações, crédito aprovado, escritura agendada)."
+                            hint="Processos da equipa ainda em curso — tudo o que não está escriturado, descontinuado, cancelado nem recusado por RGPD (RGPD, documentos, simulações, crédito aprovado, escritura agendada)."
                             numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
                             plusHyperLinkRoute={route("processes")}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
@@ -404,7 +441,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
 
                     <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
                         <ProductionChart
-                            title={`Produção ${productionSubject}`}
+                            title={`Produção ${productionSubject} · Financiamentos`}
                             inputData={resultados?.production?.funding?.yearly || []}
                             yearParam="production_funding_yearly_year"
                             selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}

@@ -1,7 +1,9 @@
 import { useMemo, useRef, useState } from "react";
 import { IoIosArrowBack, IoIosArrowForward } from "react-icons/io";
+import { IoPerson, IoPeople } from "react-icons/io5";
 import { FiSearch } from "react-icons/fi";
 import UserAvatar from "@/Components/UserAvatar";
+import SegmentedToggle from "@/Components/Dashboard/SegmentedToggle";
 
 /**
  * The team picker that opens the Equipa tab.
@@ -23,6 +25,9 @@ export default function TeamMemberCarousel({
     hint = "Seleciona o membro da equipa que queres analisar",
     searchPlaceholder = "Procura aqui um membro da equipa...",
     emptyMessage = "Ainda não há ninguém para analisar aqui.",
+    scope = "personal",
+    scopeAvailable = false,
+    onScopeChange,
 }) {
     const [search, setSearch] = useState("");
     const trackRef = useRef(null);
@@ -65,6 +70,45 @@ export default function TeamMemberCarousel({
                     <p className="text-xs sm:text-sm text-neutral-500">{hint}</p>
                 </div>
 
+                <div className="flex flex-col sm:flex-row sm:items-center gap-3">
+                    {/* Whether each card stands for the person or for the person
+                        AND everyone under them. It lives here, on the rail it
+                        changes, and the cards below answer it back: in "Com
+                        equipa" each one shows how many people it is carrying. */}
+                    {scopeAvailable && (
+                        <SegmentedToggle
+                            value={scope === "team" ? "team" : "personal"}
+                            onChange={onScopeChange}
+                            hintLabel="O que muda entre Individual e Com equipa"
+                            options={[
+                                {
+                                    value: "personal",
+                                    label: "Individual",
+                                    Icon: IoPerson,
+                                    title: "Cada cartão conta só o que essa pessoa produziu",
+                                },
+                                {
+                                    value: "team",
+                                    label: "Com equipa",
+                                    Icon: IoPeople,
+                                    title: "Cada cartão conta essa pessoa e toda a equipa dela",
+                                },
+                            ]}
+                            hint={
+                                <>
+                                    <strong>Individual</strong> — os números são só do que cada
+                                    pessoa desta lista produziu.
+                                    <br />
+                                    <strong>Com equipa</strong> — juntam-se os de quem está abaixo
+                                    dela: cada cartão mostra quantas pessoas acrescenta.
+                                    <br />
+                                    Vale para tudo o que está nesta página, incluindo as listas que
+                                    os "Mais &gt;&gt;" abrem.
+                                </>
+                            }
+                        />
+                    )}
+
                 {/* Searching a handful of names is pointless; the box only earns
                     its place once the rail needs scrolling. */}
                 {members.length > 4 && (
@@ -83,6 +127,7 @@ export default function TeamMemberCarousel({
                         />
                     </div>
                 )}
+                </div>
             </div>
 
             <div className="mt-5 flex items-center gap-2">
@@ -111,6 +156,7 @@ export default function TeamMemberCarousel({
                             name={member.name}
                             role={member.role}
                             photo={member.photo}
+                            teamSize={scope === "team" ? member.team_size : null}
                             active={selected === member.id}
                             onClick={() => onSelect(member.id)}
                         />
@@ -136,7 +182,7 @@ export default function TeamMemberCarousel({
     );
 }
 
-function TeamMemberCard({ name, role, photo, active, onClick }) {
+function TeamMemberCard({ name, role, photo, teamSize = null, active, onClick }) {
     // The "Todos" card carries no person, so it centres its label instead of
     // reserving space for an avatar that will never arrive.
     const isEveryone = role === undefined && photo === undefined;
@@ -162,12 +208,24 @@ function TeamMemberCard({ name, role, photo, active, onClick }) {
                         {name}
                     </span>
                     {role && <span className="text-accent text-[11px] leading-none">{role}</span>}
+
                     <UserAvatar
                         photo={photo}
                         name={name}
                         size="w-16 h-16"
                         textClass="text-base"
                     />
+
+                    {/* In "Com equipa" the card says how many people it is
+                        carrying, so the switch above it does not have to be taken
+                        on faith. A drawn "stack" of rings behind the avatar was
+                        tried first and read as a rendering fault. */}
+                    {teamSize > 0 && (
+                        <span className="inline-flex items-center gap-1 rounded-full bg-accent-light/60 px-2 py-0.5 text-[10px] font-bold text-primary">
+                            <IoPeople size={10} className="text-accent" />
+                            +{teamSize} na equipa
+                        </span>
+                    )}
                 </div>
             )}
         </button>

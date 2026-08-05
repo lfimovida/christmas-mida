@@ -34,6 +34,39 @@ use App\Services\MockModeService;
 
 class ProposalsController extends Controller
 {
+    /**
+     * The ids a dashboard team counter was built from, or null when the
+     * parameter is absent.
+     *
+     * The Equipa tab counts the viewer's direct subordinates, while this page's
+     * role scope is the whole structure below them — so "Todos" used to promise
+     * 6 and deliver 22. Sending the ids keeps the two in step. Every caller
+     * applies it as a narrowing on top of the role scope (and the team branches
+     * intersect it with the team), so it can never widen visibility.
+     *
+     * An empty list is a real answer, not a missing one: a director with no
+     * subordinates should see an empty list, not everybody's.
+     */
+    private function requestedUserIds(Request $request): ?array
+    {
+        return self::idList($request->input('user_ids'));
+    }
+
+    /** Comma-separated ids from a query string, or null when absent. */
+    private static function idList($raw): ?array
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+
+        $ids = array_filter(
+            array_map('intval', explode(',', (string) $raw)),
+            fn ($id) => $id > 0
+        );
+
+        return array_values(array_unique($ids));
+    }
+
     public function reviewProposals(Request $request): Response
     {
         $user = Auth::user();
@@ -127,15 +160,32 @@ class ProposalsController extends Controller
                 ])
                 ->byBusinessSectorSlug($businessSector->slug);
 
+            // The Equipa tab reports on the viewer's DIRECT subordinates, while
+            // this page's own scope is the whole structure below them. On "Todos"
+            // the counter therefore promised 6 and the list opened with 22. The
+            // dashboard now sends the exact ids it counted; narrowing only, so it
+            // can never widen what a role is allowed to see.
+            $requestedUserIds = $this->requestedUserIds($request);
+
             // Apply user filter
             if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
                 // CEO, Coordinator and FinancialDirector can filter by everyone
                 if ($request->has('user_id') && $request->user_id) {
                     $proposalsQuery->where('creator_id', $request->user_id);
+                } elseif ($requestedUserIds !== null) {
+                    $proposalsQuery->where(function ($q) use ($requestedUserIds) {
+                        $q->whereIn('creator_id', $requestedUserIds)
+                          ->orWhereIn('assigned_id', $requestedUserIds);
+                    });
                 }
             } else if ($user_role == 'AdministrativeCoordinator') {
                 if ($request->has('user_id') && $request->user_id) {
                     $proposalsQuery->where('creator_id', $request->user_id);
+                } elseif ($requestedUserIds !== null) {
+                    $proposalsQuery->where(function ($q) use ($requestedUserIds) {
+                        $q->whereIn('creator_id', $requestedUserIds)
+                          ->orWhereIn('assigned_id', $requestedUserIds);
+                    });
                 }
             } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's proposals
@@ -157,6 +207,14 @@ class ProposalsController extends Controller
                               ->orWhereIn('assigned_id', $teamMemberIds);
                         });
                     }
+                } elseif ($requestedUserIds !== null) {
+                    // Intersected with the team, so the parameter can only ever
+                    // narrow. An id from outside simply drops out.
+                    $scoped = array_values(array_intersect($requestedUserIds, $teamMemberIds));
+                    $proposalsQuery->where(function ($q) use ($scoped) {
+                        $q->whereIn('creator_id', $scoped)
+                          ->orWhereIn('assigned_id', $scoped);
+                    });
                 } else {
                     // Show all team members' proposals by default
                     $proposalsQuery->where(function ($q) use ($teamMemberIds) {
@@ -227,15 +285,20 @@ class ProposalsController extends Controller
                     $q->where('business_sector_id', $businessSector->id);
                 });
 
-            // Apply user filter for policies
+            // Apply user filter for policies. See the note on $requestedUserIds
+            // above: same narrowing, so a team counter and this list agree.
             if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
                 // CEO, Coordinator and FinancialDirector can filter by everyone
                 if ($request->has('user_id') && $request->user_id) {
                     $policiesQuery->where('user_id', $request->user_id);
+                } elseif ($requestedUserIds !== null) {
+                    $policiesQuery->whereIn('user_id', $requestedUserIds);
                 }
             } else if ($user_role == 'AdministrativeCoordinator') {
                 if ($request->has('user_id') && $request->user_id) {
                     $policiesQuery->where('user_id', $request->user_id);
+                } elseif ($requestedUserIds !== null) {
+                    $policiesQuery->whereIn('user_id', $requestedUserIds);
                 }
             } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's policies
@@ -261,6 +324,11 @@ class ProposalsController extends Controller
                               });
                         });
                     }
+                } elseif ($requestedUserIds !== null) {
+                    // Intersected with the team, so the parameter can only ever
+                    // narrow. An id from outside simply drops out.
+                    $scoped = array_values(array_intersect($requestedUserIds, $teamMemberIds));
+                    $policiesQuery->whereIn('user_id', $scoped);
                 } else {
                     // Show all team members' policies by default
                     $policiesQuery->where(function ($q) use ($teamMemberIds) {
@@ -451,6 +519,15 @@ class ProposalsController extends Controller
             'policyStatuses' => PolicyStatus::all(),
             'selectedStatusId' => $request->status_id,
             'selectedUserId' => $request->user_id,
+            // Sent back parsed, not raw, so what the page announces is what the
+            // query actually matched — a hand-typed URL cannot make the two differ.
+            'selectedUserIds' => $requestedUserIds ? implode(',', $requestedUserIds) : null,
+            // Named by what those people are ("3 diretores de equipa"), because the
+            // consultant dropdown shows this as its own selection: one control,
+            // one truth. The roots also decide whether the note says their teams
+            // came along.
+            'teamFilter' => \App\Services\TeamFilterLabel::for($requestedUserIds, self::idList($request->input('team_roots'))),
+            'selectedTeamRoots' => $request->filled('team_roots') ? implode(',', self::idList($request->input('team_roots')) ?? []) : null,
             'selectedPolicyStatusId' => $request->policy_status_id,
             'search' => $search,
             'startDate' => $startDate,

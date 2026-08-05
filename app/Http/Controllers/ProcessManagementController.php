@@ -1312,12 +1312,24 @@ class ProcessManagementController extends Controller
         // processes this person is Responsável for, plus the ones they submitted
         // that nobody was made responsible for. The dashboard counters use it
         // too, so a count and this list cannot disagree about whose process it is.
-        if ($request->filled('consultant_id')) {
-            $consultantId = $request->consultant_id;
+        // consultant_ids is the same narrowing for a whole team: the Equipa tab
+        // counts the viewer's direct subordinates, which no single consultant_id
+        // can express, so "Todos" opened a list wider than the counter.
+        $consultantIds = null;
 
-            $query->where(function ($q) use ($consultantId) {
-                $q->where('assigned_id', $consultantId)
-                  ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->where('creator_id', $consultantId));
+        if ($request->filled('consultant_ids')) {
+            $consultantIds = array_values(array_unique(array_filter(
+                array_map('intval', explode(',', (string) $request->input('consultant_ids'))),
+                fn ($id) => $id > 0
+            )));
+        } elseif ($request->filled('consultant_id')) {
+            $consultantIds = [(int) $request->consultant_id];
+        }
+
+        if ($consultantIds !== null) {
+            $query->where(function ($q) use ($consultantIds) {
+                $q->whereIn('assigned_id', $consultantIds)
+                  ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->whereIn('creator_id', $consultantIds));
             });
         }
 
@@ -1679,8 +1691,24 @@ class ProcessManagementController extends Controller
             ? User::select('id', 'name')->find($request->consultant_id)
             : null;
 
+        // A narrowing to several people has no single name to show. Saying "a
+        // equipa" would be ambiguous — to a DDJ that means three Diretores de
+        // Equipa — so the chip says what those people are: "3 diretores de equipa".
+        // Built from the ids the query actually used, never from the raw string.
+        $idList = fn ($raw) => $raw
+            ? array_values(array_unique(array_filter(
+                array_map('intval', explode(',', (string) $raw)),
+                fn ($id) => $id > 0
+            )))
+            : [];
+
+        $teamIds = $idList($request->input('consultant_ids'));
+
         return [
             'consultant' => $consultant ? ['id' => $consultant->id, 'name' => $consultant->name] : null,
+            // The roots decide the wording: which people the set grew from, and
+            // whether their teams came along.
+            'team' => \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
             'start_date' => $request->input('start_date'),
             'end_date' => $request->input('end_date'),
         ];

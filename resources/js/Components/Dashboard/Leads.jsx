@@ -1,10 +1,12 @@
 import React from "react";
 import { router } from "@inertiajs/react";
 import CardSingle from "@/Components/Dashboard/CardSingle";
+import SegmentedToggle from "@/Components/Dashboard/SegmentedToggle";
+import { IoShieldCheckmark, IoCard } from "react-icons/io5";
 
 const SECTORS = [
-    { value: "insurances", label: "Seguros" },
-    { value: "fundings", label: "Crédito" },
+    { value: "insurances", label: "Seguros", Icon: IoShieldCheckmark },
+    { value: "fundings", label: "Crédito", Icon: IoCard },
 ];
 
 const MONTHS = [
@@ -63,22 +65,14 @@ export default function LeadsDashboard({ resultados }) {
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    {/* Product / service filter */}
-                    <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
-                        {SECTORS.map((s) => (
-                            <button
-                                key={s.value}
-                                onClick={() => reload({ sector: s.value })}
-                                className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                                    sector === s.value
-                                        ? "bg-white text-primary shadow-sm"
-                                        : "text-gray-600 hover:text-primary"
-                                }`}
-                            >
-                                {s.label}
-                            </button>
-                        ))}
-                    </div>
+                    {/* Product / service filter — same switch as the period one on
+                        the other tabs, so the dashboards have one shape for
+                        "choose one of two". */}
+                    <SegmentedToggle
+                        value={sector}
+                        onChange={(value) => reload({ sector: value })}
+                        options={SECTORS.map((s) => ({ value: s.value, label: s.label, Icon: s.Icon }))}
+                    />
 
                     <div className="flex items-center gap-2">
                         <select
