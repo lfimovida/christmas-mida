@@ -49,12 +49,17 @@ export default function TeamDashboard({ resultados }) {
     // The charts belong to whoever the carousel is pointing at, so they say so —
     // "Produção Pessoal" was left over from the personal tab and was wrong here
     // in both readings.
+    // Who the charts are about. It goes on a line of its own under the title
+    // rather than inside it: "Produção de Patrícia Lemos e equipa · Financiamentos"
+    // wrapped to two lines and left the two charts at different baselines, with
+    // the "·" dangling at the end of the first.
+    //
     // In "com a equipa" the line is that person's structure, not that person, and
-    // the title has to say which — the two differ by a lot at district level.
+    // it has to say which — the two differ by a lot at district level.
     const selectedName = members.find((member) => member.id === selectedMember)?.name;
     const productionSubject = selectedName
-        ? (resultados?.team?.scope === 'team' ? `de ${selectedName} e equipa` : `de ${selectedName}`)
-        : "da Equipa";
+        ? (resultados?.team?.scope === 'team' ? `${selectedName} e equipa` : selectedName)
+        : (resultados?.team?.scope === 'team' ? "Toda a estrutura" : "A equipa");
 
     // The podiums are team-wide by nature — a top 3 of one person is not a top.
     // With someone picked, every other block narrows to them, so a team-scoped
@@ -355,7 +360,8 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             other in €. Without the qualifier both carry the same
                             title and nothing on screen tells them apart. */}
                         <ProductionChart
-                            title={`Produção ${productionSubject} · Seguros`}
+                            title="Produção · Seguros"
+                            subtitle={productionSubject}
                             inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
@@ -441,7 +447,8 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
 
                     <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
                         <ProductionChart
-                            title={`Produção ${productionSubject} · Financiamentos`}
+                            title="Produção · Financiamentos"
+                            subtitle={productionSubject}
                             inputData={resultados?.production?.funding?.yearly || []}
                             yearParam="production_funding_yearly_year"
                             selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}

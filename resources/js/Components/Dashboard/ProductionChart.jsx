@@ -8,6 +8,11 @@ export default function ProductionChart({
     selectedYear,
     unit = "API",
     title = "Produção Pessoal",
+    // Who the line is about, when that is not obvious from the title. Kept on a
+    // line of its own so a long name cannot push the plot down: the two charts
+    // sit side by side and any difference in header height leaves them at
+    // different baselines.
+    subtitle = null,
     // Which query parameter this chart owns. Two charts on the same page must
     // NOT share one: they sat side by side writing to `production_yearly_year`,
     // so changing the year on one silently re-fetched the other's data while
@@ -58,8 +63,18 @@ export default function ProductionChart({
     return (
         <div className="bg-secondary rounded-3xl p-3 sm:p-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-3 sm:mb-5">
-                <div className="text-base sm:text-lg md:text-xl font-black text-primary">
-                    {title}
+                <div className="min-w-0">
+                    {/* Truncation only kicks in from sm up, where the two charts
+                        sit side by side and a wrapped header would drop one plot
+                        below the other. Stacked on a phone, wrapping is fine. */}
+                    <div className="text-base sm:text-lg md:text-xl font-black text-primary sm:truncate" title={title}>
+                        {title}
+                    </div>
+                    {subtitle && (
+                        <div className="text-xs text-neutral-500 sm:truncate" title={subtitle}>
+                            {subtitle}
+                        </div>
+                    )}
                 </div>
                 <YearSelector
                     onYearSelect={handleYearChange}

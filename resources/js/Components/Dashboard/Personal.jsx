@@ -350,9 +350,13 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
                         {/* The two columns end in a chart each, one in API and the
                             other in €. Without the qualifier both read "Produção
-                            Pessoal" and nothing on screen tells them apart. */}
+                            Pessoal" and nothing on screen tells them apart. The
+                            sector stays in the title and the subject moves below
+                            it, so the two headers are always the same height and
+                            the plots stay on the same baseline. */}
                         <ProductionChart
-                            title="Produção Pessoal · Seguros"
+                            title="Produção · Seguros"
+                            subtitle="Pessoal"
                             inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
@@ -486,7 +490,8 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
 
                     <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
                         <ProductionChart
-                            title="Produção Pessoal · Financiamentos"
+                            title="Produção · Financiamentos"
+                            subtitle="Pessoal"
                             inputData={resultados?.production?.funding?.yearly || []}
                             yearParam="production_funding_yearly_year"
                             selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}
