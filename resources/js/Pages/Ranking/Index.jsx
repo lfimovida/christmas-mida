@@ -4,10 +4,13 @@ import { useState } from "react";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/Components/ui/tabs";
 import RankingList from "@/Components/Ranking/RankingList";
 import UserAvatar from "@/Components/UserAvatar";
+import SegmentedToggle from "@/Components/Dashboard/SegmentedToggle";
+import { IoShieldCheckmark, IoCard, IoGlobe, IoPeople, IoGitNetwork, IoPerson } from "react-icons/io5";
 
+// Same icons the Leads tab uses for the same two sectors.
 const SECTORS = [
-    { value: "insurances", label: "Seguros", unit: "API" },
-    { value: "fundings", label: "Crédito", unit: "€" },
+    { value: "insurances", label: "Seguros", unit: "API", Icon: IoShieldCheckmark },
+    { value: "fundings", label: "Crédito", unit: "€", Icon: IoCard },
 ];
 
 const MONTHS = [
@@ -22,15 +25,15 @@ const TABS = [
 ];
 
 const SCOPES = [
-    { value: "geral", label: "Geral" },
-    { value: "equipa", label: "Equipa" },
+    { value: "geral", label: "Geral", Icon: IoGlobe, title: "Todos, a nível nacional" },
+    { value: "equipa", label: "Equipa", Icon: IoPeople, title: "Só a tua estrutura, cada um na posição nacional" },
 ];
 
 // Which production a director is ranked on. Consultores are never rolled up, so
 // for them the two are the same list and the control is not offered.
 const BASES = [
-    { value: "estrutura", label: "Estrutura", hint: "O diretor conta com a produção de toda a sua estrutura" },
-    { value: "individual", label: "Individual", hint: "O diretor conta só com o que vendeu ele próprio" },
+    { value: "estrutura", label: "Estrutura", Icon: IoGitNetwork, title: "O diretor conta com a produção de toda a sua estrutura" },
+    { value: "individual", label: "Individual", Icon: IoPerson, title: "O diretor conta só com o que vendeu ele próprio" },
 ];
 
 const formatValue = (value, unit) => {
@@ -82,6 +85,9 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
     // viewer on their own sales. Only offered when a director tab is visible.
     const basis = filters.basis === "individual" ? "individual" : "estrutura";
     const canChooseBasis = !!filters.basisAvailable;
+    // ...and hidden on the Consultores tab: consultants are never rolled up, so
+    // there the control would sit next to a list it cannot reorder.
+    const showBasis = canChooseBasis && activeTab !== "consultores";
     const [loading, setLoading] = useState(false);
     const [historyOpen, setHistoryOpen] = useState(false);
     const [historyLoading, setHistoryLoading] = useState(false);
@@ -147,21 +153,12 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
                 {/* Filters: sector + period */}
                 <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
                     {/* Sector toggle */}
-                    <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
-                        {SECTORS.map((s) => (
-                            <button
-                                key={s.value}
-                                onClick={() => reload({ sector: s.value })}
-                                className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                                    sector === s.value
-                                        ? "bg-white text-primary shadow-sm"
-                                        : "text-gray-600 hover:text-primary"
-                                }`}
-                            >
-                                {s.label}
-                            </button>
-                        ))}
-                    </div>
+                    <SegmentedToggle
+                        options={SECTORS}
+                        value={sector}
+                        onChange={(v) => reload({ sector: v })}
+                        keepLabels
+                    />
 
                     {/* Period selectors */}
                     <div className="flex items-center gap-2">
@@ -189,92 +186,77 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
                     </div>
                 </div>
 
-                {/* Scope toggle (Geral / Equipa) + history. The toggle only shows
-                    for someone with people below them — see teamSize. Picking
-                    "Equipa" adds a one-liner saying why it is on offer and what
-                    it covers. */}
-                <div className={`flex items-start gap-3 mb-5 ${canViewTeamScope || canChooseBasis ? "justify-between" : "justify-end"}`}>
-                    {(canViewTeamScope || canChooseBasis) && (
-                    <div className="flex flex-col gap-1.5">
-                        {canViewTeamScope && (
-                        <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
-                            {SCOPES.map((s) => (
-                                <button
-                                    key={s.value}
-                                    onClick={() => setScope(s.value)}
-                                    className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                                        scope === s.value
-                                            ? "bg-white text-primary shadow-sm"
-                                            : "text-gray-600 hover:text-primary"
-                                    }`}
-                                >
-                                    {s.label}
-                                </button>
+                {/* The role tabs ARE the page's navigation, so they come first and
+                    look like tabs. The two refinements below them are filters, and
+                    say so with a label each. */}
+                <Tabs value={activeTab} onValueChange={setActiveTab}>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                        <TabsList className="w-full sm:w-auto flex flex-wrap sm:inline-flex">
+                            {visibleTabs.map((t) => (
+                                <TabsTrigger key={t.value} value={t.value} title={t.hint}>
+                                    {t.label}
+                                </TabsTrigger>
                             ))}
-                        </div>
-                        )}
+                        </TabsList>
 
-                        {/* Which production the director tabs are ranked on. A
-                            director has two legitimate figures — what they sold
-                            and what their structure sold — and the two orders
-                            differ. Naming the basis is what lets the dashboard's
-                            Pessoal Top 3 (individual) and this page be the same
-                            list instead of two that quietly disagree. */}
-                        {canChooseBasis && (
-                        <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
-                            {BASES.map((b) => (
-                                <button
-                                    key={b.value}
-                                    onClick={() => reload({ basis: b.value })}
-                                    title={b.hint}
-                                    className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
-                                        basis === b.value
-                                            ? "bg-white text-primary shadow-sm"
-                                            : "text-gray-600 hover:text-primary"
-                                    }`}
-                                >
-                                    {b.label}
-                                </button>
-                            ))}
-                        </div>
-                        )}
-
-                        {canChooseBasis && (
-                            <p className="text-xs text-gray-500 max-w-md">
-                                {basis === "individual"
-                                    ? "Os diretores estão ordenados pelo que venderam eles próprios — a mesma base do Top 3 da tua dashboard."
-                                    : "Os diretores estão ordenados pela produção de toda a sua estrutura. Os consultores contam sempre só a própria."}
-                            </p>
-                        )}
-
-                        {scope === "equipa" && (
-                            <p className="text-xs text-gray-500 max-w-md">
-                                Vês <strong>Equipa</strong> porque tens{" "}
-                                <strong>{teamSize} {teamSize === 1 ? "pessoa" : "pessoas"}</strong> na tua
-                                estrutura. Mostra-te a ti e a quem está abaixo de ti, cada um na posição
-                                que ocupa no ranking nacional.
-                            </p>
-                        )}
+                        <button
+                            onClick={openHistory}
+                            className="text-sm font-medium text-accent hover:underline whitespace-nowrap"
+                        >
+                            Ver mais rankings »
+                        </button>
                     </div>
+
+                    {/* Refinements, side by side and labelled. Each only appears
+                        when it can change something: the scope needs people below
+                        the viewer, and the basis only moves the director tabs —
+                        on Consultores it would be a control with no effect. */}
+                    {(canViewTeamScope || showBasis) && (
+                        <div className="mt-4 pt-4 border-t border-gray-200 flex flex-wrap items-center gap-x-6 gap-y-3">
+                            {canViewTeamScope && (
+                                <SegmentedToggle
+                                    label="Mostrar"
+                                    options={SCOPES}
+                                    value={scope}
+                                    onChange={setScope}
+                                    keepLabels
+                                />
+                            )}
+                            {showBasis && (
+                                <SegmentedToggle
+                                    label="Diretores por"
+                                    options={BASES}
+                                    value={basis}
+                                    onChange={(v) => reload({ basis: v })}
+                                    hintLabel="Como os diretores são ordenados"
+                                    hint="Um diretor tem duas produções: a que vendeu ele próprio e a de toda a sua estrutura. Os consultores contam sempre só a própria."
+                                    keepLabels
+                                />
+                            )}
+                        </div>
                     )}
 
-                    <button
-                        onClick={openHistory}
-                        className="text-sm font-medium text-accent hover:underline whitespace-nowrap"
-                    >
-                        Ver mais rankings »
-                    </button>
-                </div>
-
-                {/* Tabs */}
-                <Tabs value={activeTab} onValueChange={setActiveTab}>
-                    <TabsList className="w-full sm:w-auto flex flex-wrap sm:inline-flex">
-                        {visibleTabs.map((t) => (
-                            <TabsTrigger key={t.value} value={t.value} title={t.hint}>
-                                {t.label}
-                            </TabsTrigger>
-                        ))}
-                    </TabsList>
+                    {/* Only what the selected pill cannot say for itself. "Estrutura"
+                        is the default and the ⓘ already covers it; "Individual" is
+                        worth a line, because it is the state a dashboard link puts
+                        the page in and the reader did not choose it. */}
+                    {((showBasis && basis === "individual") || scope === "equipa") && (
+                        <div className="mt-2 space-y-1">
+                            {showBasis && basis === "individual" && (
+                                <p className="text-xs text-gray-500">
+                                    A mesma base do Top 3 da tua dashboard.
+                                </p>
+                            )}
+                            {scope === "equipa" && (
+                                <p className="text-xs text-gray-500">
+                                    Vês <strong>Equipa</strong> porque tens{" "}
+                                    <strong>{teamSize} {teamSize === 1 ? "pessoa" : "pessoas"}</strong> na tua
+                                    estrutura. Mostra-te a ti e a quem está abaixo de ti, cada um na posição
+                                    que ocupa no ranking nacional.
+                                </p>
+                            )}
+                        </div>
+                    )}
 
                     {visibleTabs.map((t) => (
                         <TabsContent key={t.value} value={t.value} className="mt-4">

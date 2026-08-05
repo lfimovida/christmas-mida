@@ -31,8 +31,12 @@ export const PERIOD_OPTIONS = [
  *
  * @param {Array<{value: string, label: string, Icon: Function, title?: string}>} options
  * @param {string} hint - optional ⓘ next to the switch, same as the counters use.
+ * @param {boolean} keepLabels - keep the words on small screens too. Collapsing to
+ *   an icon works for "Mês atual / Desde sempre", where a calendar and an infinity
+ *   sign carry the meaning on their own. It does not work for pairs whose icon is
+ *   a guess — "Estrutura / Individual" on the ranking page — so those opt out.
  */
-export default function SegmentedToggle({ label, options, value, onChange, hint, hintLabel }) {
+export default function SegmentedToggle({ label, options, value, onChange, hint, hintLabel, keepLabels = false }) {
     return (
         <div className="flex items-center gap-1.5 self-start">
             {label && <span className="text-xs text-gray-500 mr-0.5">{label}</span>}
@@ -60,7 +64,7 @@ export default function SegmentedToggle({ label, options, value, onChange, hint,
                             }`}
                         >
                             {Icon && <Icon size={14} className={active ? "text-accent" : ""} />}
-                            <span className="hidden sm:inline">{option.label}</span>
+                            <span className={keepLabels ? "" : "hidden sm:inline"}>{option.label}</span>
                         </button>
                     );
                 })}
