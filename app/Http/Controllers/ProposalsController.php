@@ -381,7 +381,6 @@ class ProposalsController extends Controller
 
                 $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
                 $hiddenPoliciesCount = 0;
-                $earliestPolicyDate = null;
             } else {
                 // Clone before date filters to count hidden policies
                 $policiesWithoutDateQuery = clone $policiesQuery;
@@ -395,9 +394,6 @@ class ProposalsController extends Controller
                 // Detect policies hidden by the date filter
                 $totalPoliciesWithoutDate = $policiesWithoutDateQuery->count();
                 $hiddenPoliciesCount = max(0, $totalPoliciesWithoutDate - $policies->count());
-                $earliestPolicyDate = $hiddenPoliciesCount > 0
-                    ? $policiesWithoutDateQuery->min('start_date')
-                    : null;
             }
 
             // Flatten the client/policyholder name (via the linked proposal) so the
@@ -536,7 +532,6 @@ class ProposalsController extends Controller
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
             'view' => $request->view,
             'hiddenPoliciesCount' => $hiddenPoliciesCount ?? 0,
-            'earliestPolicyDate' => $earliestPolicyDate ?? null,
             'oldPendingProposalsGroups' => $oldPendingProposalsGroups ?? [],
             'isDefaultDateRange' => $isDefaultDateRange ?? true,
         ]);

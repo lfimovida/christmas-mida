@@ -69,7 +69,6 @@ export default function ReviewProposals({
     view,
     policyUsers = [],
     hiddenPoliciesCount = 0,
-    earliestPolicyDate = null,
     oldPendingProposalsGroups = [],
     isDefaultDateRange = true,
     search = "",
@@ -272,13 +271,18 @@ export default function ReviewProposals({
         });
     };
 
+    // "Mostrar todas" has to mean all of them. Closing the range on today left
+    // future-dated policies out — a policy can start next month — so the banner
+    // came back saying 2 were still hidden and clicking again changed nothing.
+    // Same unbounded range the dashboard links carry; DateRangePicker recognises
+    // it and writes "Desde sempre" rather than "01/01/2000 - 31/12/2100".
     const handleShowAllPolicies = () => {
         const params = buildFilterParams({
             status_id: selectedStatusId,
             user_id: selectedUserId,
             policy_status_id: selectedPolicyStatusId,
-            start_date: earliestPolicyDate ? earliestPolicyDate.split('T')[0] : '2000-01-01',
-            end_date: format(new Date(), "yyyy-MM-dd"),
+            start_date: '2000-01-01',
+            end_date: '2100-12-31',
             view: 'policies',
         });
         router.get(route("proposal.review"), params, {
