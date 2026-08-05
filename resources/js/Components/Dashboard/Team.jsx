@@ -227,20 +227,25 @@ export default function TeamDashboard({ resultados }) {
         ...periodParams('team_insurance_proposals'),
     });
 
-    // Same narrowing as the counters, so a count of 6 opens a list of 6 — one
-    // consultant when someone is picked, the whole team on "Todos".
+    // Same people narrowing as the counters — one consultant when someone is
+    // picked, the whole team on "Todos" — but deliberately NO period. The
+    // process pages date-filter on created_at while grouping the cards by the
+    // deed date, so a link carrying the counter's month put a chip reading
+    // "01 ago - 31 ago 2026" above a folder headed "Outubro 2026": two
+    // different dates on one screen, which reads as a bug. Decided 5 Aug — the
+    // period stays on the counter, the process list shows every process in that
+    // state. The trade-off is accepted: a month-bound counter can open a longer
+    // list.
     //
     // Every destination is a state the process area already has, and each end
-    // state now has its own counter, so a count and its list always agree.
-    // "Pendentes" is the exception: it spans every open stage and no single page
-    // shows that, so it opens the process index.
-    const creditLink = (routeName, params, prefix) => route(routeName, {
+    // state has its own counter. "Pendentes" is the exception: it spans every
+    // open stage and no single page shows that, so it opens the process index.
+    const creditLink = (routeName, params) => route(routeName, {
         ...params,
         ...(scopeIds.length === 1
             ? { consultant_id: scopeIds[0] }
             : (scopeIds.length ? { consultant_ids: scopeIds.join(",") } : {})),
         ...rootsParam,
-        ...periodParams(prefix),
     });
 
     // Header for a counter block: title, "Filtrado" badge and its own picker.
@@ -315,7 +320,7 @@ export default function TeamDashboard({ resultados }) {
                     {blockHeader("Apólices", "policies")}
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
-                            status="Aprovadas"
+                            status="Ativas"
                             hint="Apólices da equipa ativas e não canceladas. Período pela data de início da apólice."
                             numberOfPolicies={resultados?.policies?.aprovadas ?? 0}
                             plusHyperLinkRoute={policiesLink(resultados?.policies?.active_status_id)}
@@ -335,7 +340,7 @@ export default function TeamDashboard({ resultados }) {
                     {blockHeader("Propostas", "insurance_proposals")}
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5 mb-6 sm:mb-8">
                         <PolicyStatusCounter
-                            status="Negadas"
+                            status="Recusadas"
                             hint="Propostas de seguro da equipa recusadas. Período pela data de submissão."
                             numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
 plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_status_id)}
@@ -386,7 +391,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             status="Agendadas"
                             hint="Processos da equipa na fase «Escrituras Agendada» — escritura marcada, ainda por realizar."
                             numberOfPolicies={resultados?.fundings?.agendadas ?? 0}
-                            plusHyperLinkRoute={creditLink("process.stage", { stage: "Escrituras Agendada" }, "team_fundings")}
+                            plusHyperLinkRoute={creditLink("process.stage", { stage: "Escrituras Agendada" })}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
@@ -409,28 +414,28 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             status="Escriturados"
                             hint="Processos da equipa na fase «Escriturado». Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.escriturados ?? 0}
-                            plusHyperLinkRoute={creditLink("process.completed", { status: "escriturados" }, "team_funding_proposals")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "escriturados" })}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Descontinuados"
                             hint="Processos da equipa na fase «Descontinuado». Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
-                            plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" }, "team_funding_proposals")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Cancelados"
                             hint="Processos da equipa na fase «Cancelado». Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.cancelados ?? 0}
-                            plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" }, "team_funding_proposals")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Recusados RGPD"
                             hint="Processos da equipa recusados no consentimento RGPD. Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
-                            plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" }, "team_funding_proposals")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter

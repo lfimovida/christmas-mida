@@ -145,15 +145,21 @@ export default function PersonalDashboard({ resultados }) {
         ...periodParams('insurance_proposals'),
     });
 
-    // The credit lists take the same narrowing the counters use, so a count of 6
-    // opens a list of 6. Every destination is a state the process area already
-    // has, and each end state now has its own counter, so a count and its list
-    // always agree. "Pendentes" is the exception: it spans every open stage and
-    // no single page shows that, so it opens the process index.
-    const creditLink = (routeName, params, prefix) => route(routeName, {
+    // The credit lists take the same narrowing the counters use — one person —
+    // but deliberately NO period. The process pages date-filter on created_at
+    // while grouping the cards by the deed date, so a link carrying the
+    // counter's month put a chip reading "01 ago - 31 ago 2026" above a folder
+    // headed "Outubro 2026": two different dates on one screen, which reads as
+    // a bug. Decided 5 Aug — the period stays on the counter, the process list
+    // shows every process in that state. The trade-off is accepted: a
+    // month-bound counter can open a longer list.
+    //
+    // Every destination is a state the process area already has, and each end
+    // state has its own counter. "Pendentes" is the exception: it spans every
+    // open stage and no single page shows that, so it opens the process index.
+    const creditLink = (routeName, params) => route(routeName, {
         ...params,
         consultant_id: resultados?.viewer_id,
-        ...periodParams(prefix),
     });
 
     // SUM() comes back as a string from the driver — coerce before formatting.
@@ -292,7 +298,7 @@ export default function PersonalDashboard({ resultados }) {
                     </div>
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
-                            status="Aprovadas"
+                            status="Ativas"
                             hint="Apólices ativas e não canceladas. Período pela data de início da apólice."
                             numberOfPolicies={resultados?.policies?.aprovadas ?? 0}
                             plusHyperLinkRoute={policiesLink(resultados?.policies?.active_status_id)}
@@ -327,7 +333,7 @@ export default function PersonalDashboard({ resultados }) {
                     </div>
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5 mb-6 sm:mb-8">
                         <PolicyStatusCounter
-                            status="Negadas"
+                            status="Recusadas"
                             hint="Propostas de seguro recusadas. Período pela data de submissão."
                             numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
 plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_status_id)}
@@ -409,7 +415,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             status="Agendadas"
                             hint="Processos na fase «Escrituras Agendada» — escritura marcada, ainda por realizar."
                             numberOfPolicies={resultados?.fundings?.agendadas ?? 0}
-                            plusHyperLinkRoute={creditLink("process.stage", { stage: "Escrituras Agendada" }, "fundings")}
+                            plusHyperLinkRoute={creditLink("process.stage", { stage: "Escrituras Agendada" })}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
@@ -452,28 +458,28 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             status="Escriturados"
                             hint="Processos na fase «Escriturado». Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.escriturados ?? 0}
-                            plusHyperLinkRoute={creditLink("process.completed", { status: "escriturados" }, "funding_proposals")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "escriturados" })}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Descontinuados"
                             hint="Processos na fase «Descontinuado». Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
-                            plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" }, "funding_proposals")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Cancelados"
                             hint="Processos na fase «Cancelado». Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.cancelados ?? 0}
-                            plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" }, "funding_proposals")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Recusados RGPD"
                             hint="Processos recusados no consentimento RGPD. Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
-                            plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" }, "funding_proposals")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
