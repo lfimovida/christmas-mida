@@ -19,12 +19,19 @@ export default function TopWorkers({ type, resultados }) {
     // role, since this tab is shared by consultants, DE, DDJ and top roles.
     const scopeLabel = resultados?.topWorkers?.scope_label;
     const rankingTab = resultados?.topWorkers?.ranking_tab;
+    // The Equipa tab sends "equipa" so the link opens the ranking on the
+    // viewer's own team; the Pessoal tab leaves it unset and lands on Geral.
+    const rankingScope = resultados?.topWorkers?.ranking_scope;
+    // Only sent by tabs that can explain an empty funding podium; absent
+    // elsewhere, in which case the extra line simply does not appear.
+    const inProgress = resultados?.topWorkers?.funding_in_progress ?? 0;
 
     const rankingUrl = route("ranking.index", {
         sector: isFunding ? "fundings" : "insurances",
         month: previousMonth,
         year: previousMonthYear,
         ...(rankingTab ? { tab: rankingTab } : {}),
+        ...(rankingScope ? { scope: rankingScope } : {}),
     });
 
     return (
@@ -60,10 +67,23 @@ export default function TopWorkers({ type, resultados }) {
                     // An empty podium says so. It used to render three blank
                     // TopWorkers, which fell back to the component's mock name
                     // and value and looked like a real ranking.
-                    <p className="text-sm text-gray-400">
-                        Ainda não há produção de {isFunding ? "financiamentos" : "seguros"} no
-                        mês anterior para construir este top.
-                    </p>
+                    <div className="text-sm text-gray-400">
+                        <p>
+                            Ainda não há produção de {isFunding ? "financiamentos" : "seguros"} no
+                            mês anterior para construir este top.
+                        </p>
+                        {/* A funding top counts deeds, which are rare — so an
+                            empty podium is the normal case even for a team with
+                            credit under way. Saying how much is in flight stops
+                            it reading as "nobody is doing anything". */}
+                        {isFunding && inProgress > 0 && (
+                            <p className="mt-1">
+                                {inProgress === 1
+                                    ? "Há 1 processo de crédito em curso, ainda por escriturar."
+                                    : `Há ${inProgress} processos de crédito em curso, ainda por escriturar.`}
+                            </p>
+                        )}
+                    </div>
                 )}
             </div>
         </div>

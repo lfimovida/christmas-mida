@@ -24,8 +24,10 @@ export default function MonthlyProductionChart({
         const params = new URLSearchParams(window.location.search);
         params.set('production_monthly_month', newMonth);
         params.set('production_monthly_year', newYear);
+        // Reload the page we are actually on — see ProductionChart for why a
+        // hard-coded route('dashboard') breaks every tab but Pessoal.
         // Don't affect yearly chart parameters
-        router.get(route('dashboard'), Object.fromEntries(params), {
+        router.get(window.location.pathname, Object.fromEntries(params), {
             preserveState: true,
             preserveScroll: true,
             only: ['resultados']

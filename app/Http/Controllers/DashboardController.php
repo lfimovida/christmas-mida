@@ -11,6 +11,7 @@ use App\Models\ProposalStatus;
 use App\Models\PolicyStatus;
 use App\Models\CommissionStatus;
 use App\Models\BusinessSector;
+use App\Models\Funding;
 use App\Models\User;
 use App\Models\PolicyPayment;
 use App\Models\SalaryPayment;
@@ -30,12 +31,25 @@ class DashboardController extends Controller
      * discontinued processes as pending. The FINANCIAMENTOS counters read
      * `stage` instead.
      *
-     * DROPPED groups every "did not go through" outcome. Cancellations and RGPD
-     * refusals are counted as discontinued so that DEEDED + DROPPED + the rest
-     * cover 100% of the proposals and none disappears from the dashboard.
+     * The three "did not go through" outcomes get a counter each rather than one
+     * combined figure. A single counter labelled "Descontinuados" that also held
+     * cancellations and RGPD refusals used a word the process area gives a
+     * narrower meaning, and could not link anywhere without under-showing: each
+     * of the three has its own page, no page holds all three.
+     *
+     * DROPPED is still derived from the parts, so DEEDED + DROPPED + the rest
+     * keep covering 100% of the proposals and none disappears from the dashboard.
      */
+    private const FUNDING_STAGE_DISCONTINUED = 'Descontinuado';
+    private const FUNDING_STAGE_CANCELLED = 'Cancelado';
+    private const FUNDING_STAGE_RGPD_REFUSED = 'Recusado RGPD';
+
     private const FUNDING_STAGES_DEEDED = ['Escriturado'];
-    private const FUNDING_STAGES_DROPPED = ['Descontinuado', 'Cancelado', 'Recusado RGPD'];
+    private const FUNDING_STAGES_DROPPED = [
+        self::FUNDING_STAGE_DISCONTINUED,
+        self::FUNDING_STAGE_CANCELLED,
+        self::FUNDING_STAGE_RGPD_REFUSED,
+    ];
     private const FUNDING_STAGES_SCHEDULED = ['Escrituras Agendada'];
 
     /**
@@ -63,6 +77,49 @@ class DashboardController extends Controller
         return $query
             ->whereDate($column, '>=', $start ?: now()->startOfMonth()->toDateString())
             ->whereDate($column, '<=', $end ?: now()->endOfMonth()->toDateString());
+    }
+
+    /**
+     * Credit proposals attributed to these people: the ones they are Responsável
+     * for, plus the ones they submitted that nobody was made responsible for.
+     *
+     * Same attribution the credit pages use — consultantGrouping() groups by
+     * `assigned_id ?? creator_id` and showByIssuer() filters the same way — so a
+     * dashboard counter and that page's consultant filter cannot disagree about
+     * whose process it is. Counting by creator alone put 7 processes on the wrong
+     * person.
+     */
+    private function creditProposalsFor(array $userIds, ?int $fundingSectorId)
+    {
+        return Proposal::where('business_sector_id', $fundingSectorId ?? 0)
+            ->where(function ($q) use ($userIds) {
+                $q->whereIn('assigned_id', $userIds)
+                  ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->whereIn('creator_id', $userIds));
+            });
+    }
+
+    /**
+     * Deeded processes with no Funding row yet.
+     *
+     * Registering the deed is a separate step: the credit team moves the process
+     * to "Escriturado", and the Direção Financeira then records the number, date,
+     * amount and producer on /financeira/escriturados, which is what creates the
+     * Funding. Between the two, the process is genuinely deeded but its amount is
+     * unknown to the system — so it counts under "Escriturados" and cannot count
+     * under "Efetuadas" or on the production chart.
+     *
+     * Same definition as FinancialEscrituradosController::index(), so the number
+     * shown here matches the queue that screen offers.
+     */
+    private function deededAwaitingRegistration(callable $freshProposalsQuery): int
+    {
+        // Takes a factory rather than a query: cloning would not protect the
+        // caller here, because `clone` on an Eloquent relation is shallow and
+        // leaves the underlying builder shared.
+        return $freshProposalsQuery()
+            ->whereIn('stage', self::FUNDING_STAGES_DEEDED)
+            ->whereNotIn('id', Funding::whereNotNull('proposal_id')->select('proposal_id'))
+            ->count();
     }
 
     public function index()
@@ -107,17 +164,24 @@ class DashboardController extends Controller
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
         $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
 
-        // Get user's policies counts (filtered by the "Apólices" date picker)
+        // A policy is cancelled when it carries a cancel_date, NOT when its
+        // policy_status_id says so. Only the manual cancellation screen writes
+        // that status; the monthly Real Vida import writes cancel_date alone, so
+        // 72 of the 115 cancelled policies still read "ativa". cancel_date is
+        // also the field the commission engine, the API bar and the production
+        // chart use — policy_status_id appears nowhere in app/Services/Commissions.
         $aprovadasCount = $this->applyDateRange(
-            $user->policies()->where('policy_status_id', $activeStatus->id ?? 0),
+            $user->policies()
+                ->where('policy_status_id', $activeStatus->id ?? 0)
+                ->whereNull('cancel_date'),
             'start_date',
             'policies'
         )->count();
 
-        // Cancelled policies are filtered by when they were cancelled, not by
-        // when they started — that is the number that matters for a period.
+        // Filtered by when they were cancelled, not by when they started — that
+        // is the number that matters for a period.
         $canceladasCount = $this->applyDateRange(
-            $user->policies()->where('policy_status_id', $cancelledStatus->id ?? 0),
+            $user->policies()->whereNotNull('cancel_date'),
             'cancel_date',
             'policies'
         )->count();
@@ -160,37 +224,50 @@ class DashboardController extends Controller
         // Scheduled deeds are still proposals, so they have no deed_date yet —
         // filter them by submission date.
         $agendadasCount = $this->applyDateRange(
-            $user->proposals()
-                ->where('business_sector_id', $fundingSector->id ?? 0)
+            $this->creditProposalsFor([$user->id], $fundingSector->id ?? null)
                 ->whereIn('stage', self::FUNDING_STAGES_SCHEDULED),
             'created_at',
             'fundings'
         )->count();
 
+        // Deeded processes still waiting for the Direção Financeira to register
+        // the deed on /financeira/escriturados — that step is what creates the
+        // Funding row with its date and amount.
+        //
+        // Until it happens, "Escriturados" counts the process while "Efetuadas"
+        // and the production chart cannot, because the amount is not yet known.
+        // Not date-filtered: this is a state the process is in right now.
+        $aguardamRegistoCount = $this->deededAwaitingRegistration(
+            fn () => $this->creditProposalsFor([$user->id], $fundingSector->id ?? null)
+        );
+
         // "Intermediação" block, filtered by its own date picker. Together the
         // three counters cover every credit proposal — see FUNDING_STAGES_*.
         $escrituradosCount = $this->applyDateRange(
-            $user->proposals()
-                ->where('business_sector_id', $fundingSector->id ?? 0)
+            $this->creditProposalsFor([$user->id], $fundingSector->id ?? null)
                 ->whereIn('stage', self::FUNDING_STAGES_DEEDED),
             'created_at',
             'funding_proposals'
         )->count();
 
-        $descontinuadosCount = $this->applyDateRange(
-            $user->proposals()
-                ->where('business_sector_id', $fundingSector->id ?? 0)
-                ->whereIn('stage', self::FUNDING_STAGES_DROPPED),
+        // One counter per end state, so each can link to the page of the same
+        // name instead of one figure pointing at a list that shows less.
+        $droppedCount = fn (string $stage) => $this->applyDateRange(
+            $this->creditProposalsFor([$user->id], $fundingSector->id ?? null)
+                ->where('stage', $stage),
             'created_at',
             'funding_proposals'
         )->count();
+
+        $descontinuadosCount = $droppedCount(self::FUNDING_STAGE_DISCONTINUED);
+        $canceladosCount = $droppedCount(self::FUNDING_STAGE_CANCELLED);
+        $recusadosRgpdCount = $droppedCount(self::FUNDING_STAGE_RGPD_REFUSED);
 
         // Anything not closed is still in flight — including stages added later
         // and rows with no stage yet, so nothing can silently disappear.
         $closedStages = array_merge(self::FUNDING_STAGES_DEEDED, self::FUNDING_STAGES_DROPPED);
         $pendentesFundingCount = $this->applyDateRange(
-            $user->proposals()
-                ->where('business_sector_id', $fundingSector->id ?? 0)
+            $this->creditProposalsFor([$user->id], $fundingSector->id ?? null)
                 ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage')),
             'created_at',
             'funding_proposals'
@@ -254,6 +331,10 @@ class DashboardController extends Controller
         // Get production data for charts
         // Get date range filters from request for production charts
         $productionYearlyYear = request()->get('production_yearly_year', now()->year);
+        // The insurance and funding yearly charts each own their own year, so
+        // changing one does not silently re-fetch the other behind an unchanged
+        // selector.
+        $productionFundingYearlyYear = request()->get('production_funding_yearly_year', now()->year);
         $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
 
@@ -296,7 +377,7 @@ class DashboardController extends Controller
 
         // Funding: Yearly production (monthly totals for selected year)
         $yearlyProductionFunding = $user->fundings()
-            ->whereYear('deed_date', $productionYearlyYear)
+            ->whereYear('deed_date', $productionFundingYearlyYear)
             ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
             ->groupBy(DB::raw('MONTH(deed_date)'))
             ->pluck('total_amount', 'month')
@@ -336,21 +417,37 @@ class DashboardController extends Controller
                 'current' => round($currentValueFunding, 2),
                 'max' => $maxValueFunding
             ],
+            // The lists these counters open show a director their whole team by
+            // default, so a personal count of 5 landed on a list of 6. Passing
+            // the viewer narrows the list to exactly what was counted.
+            'viewer_id' => $user->id,
             'policies' => [
                 'aprovadas' => $aprovadasCount,
-                'canceladas' => $canceladasCount
+                'canceladas' => $canceladasCount,
+                // So each counter can open the list already filtered to the very
+                // status it counted, instead of dropping the user on the lot.
+                'active_status_id' => $activeStatus->id ?? null,
+                'cancelled_status_id' => $cancelledStatus->id ?? null,
             ],
             'proposals_insurance' => [
                 'negadas' => $negadasCount,
-                'pendentes' => $pendentesInsuranceCount
+                'pendentes' => $pendentesInsuranceCount,
+                // "Pendentes" spans several statuses and the list filters by a
+                // single one, so only "Negadas" can be carried across.
+                'refused_status_id' => $refusedStatus->id ?? null,
             ],
             'fundings' => [
                 'efetuadas' => $efetuadasCount,
-                'agendadas' => $agendadasCount
+                'agendadas' => $agendadasCount,
+                // Deeded but not yet registered by the Direção Financeira; explains
+                // why they count under Escriturados but not here.
+                'aguardam_registo' => $aguardamRegistoCount
             ],
             'proposals_funding' => [
                 'escriturados' => $escrituradosCount,
                 'descontinuados' => $descontinuadosCount,
+                'cancelados' => $canceladosCount,
+                'recusados_rgpd' => $recusadosRgpdCount,
                 'pendentes' => $pendentesFundingCount
             ],
             'topWorkers' => [
@@ -844,15 +941,25 @@ class DashboardController extends Controller
 
         $teamPolicies = fn () => Policy::whereIn('user_id', $scopeIds);
 
+        // A policy is cancelled when it carries a cancel_date, NOT when its
+        // policy_status_id says so. Only the manual cancellation screen writes
+        // that status; the monthly Real Vida import writes cancel_date alone, so
+        // 72 of the 115 cancelled policies still read "ativa". cancel_date is
+        // also the field the commission engine, the API bar and the production
+        // chart use — policy_status_id appears nowhere in app/Services/Commissions.
         $aprovadasCount = $this->applyDateRange(
-            $teamPolicies()->where('policy_status_id', $activeStatus->id ?? 0),
+            $teamPolicies()
+                ->where('policy_status_id', $activeStatus->id ?? 0)
+                ->whereNull('cancel_date'),
             'start_date',
             'team_policies'
         )->count();
 
+        // Filtered by when they were cancelled, not by when they started — same
+        // as the Pessoal tab, and what the counter's own tooltip promises.
         $canceladasCount = $this->applyDateRange(
-            $teamPolicies()->where('policy_status_id', $cancelledStatus->id ?? 0),
-            'start_date',
+            $teamPolicies()->whereNotNull('cancel_date'),
+            'cancel_date',
             'team_policies'
         )->count();
 
@@ -868,84 +975,127 @@ class DashboardController extends Controller
         $teamProposals = fn () => Proposal::whereIn('creator_id', $scopeIds)
             ->where('business_sector_id', $insuranceSector->id ?? 0);
 
-        $negadasCount = $teamProposals()
-            ->where('proposal_status_id', $refusedStatus->id ?? 0)
+        $negadasCount = $this->applyDateRange(
+            $teamProposals()->where('proposal_status_id', $refusedStatus->id ?? 0),
+            'created_at',
+            'team_insurance_proposals'
+        )->count();
+
+        $pendentesInsuranceCount = $this->applyDateRange(
+            $teamProposals()->whereIn('proposal_status_id', $pendingStatuses),
+            'created_at',
+            'team_insurance_proposals'
+        )->count();
+
+        // FINANCIAMENTOS — same stages and date columns as the Pessoal tab, so
+        // the two tabs cannot drift apart in what they count. See the
+        // FUNDING_STAGES_* constants for why `stage` is used and not
+        // proposal_status_id.
+        $fundingSector = BusinessSector::where('slug', 'fundings')->first();
+
+        $teamFundingProposals = fn () => $this->creditProposalsFor($scopeIds, $fundingSector->id ?? null);
+
+        $efetuadasCount = $this->applyDateRange(
+            DB::table('fundings')->whereIn('user_id', $scopeIds),
+            'deed_date',
+            'team_fundings'
+        )->count();
+
+        // Scheduled deeds are still proposals, so they have no deed_date yet —
+        // filter them by submission date.
+        $agendadasCount = $this->applyDateRange(
+            $teamFundingProposals()->whereIn('stage', self::FUNDING_STAGES_SCHEDULED),
+            'created_at',
+            'team_fundings'
+        )->count();
+
+        // See deededAwaitingRegistration(): deeded, but the Direção Financeira has
+        // not recorded the deed yet, so the amount is not yet in the system.
+        $aguardamRegistoCount = $this->deededAwaitingRegistration($teamFundingProposals);
+
+        $escrituradosCount = $this->applyDateRange(
+            $teamFundingProposals()->whereIn('stage', self::FUNDING_STAGES_DEEDED),
+            'created_at',
+            'team_funding_proposals'
+        )->count();
+
+        // One counter per end state — see the Pessoal tab.
+        $droppedCount = fn (string $stage) => $this->applyDateRange(
+            $teamFundingProposals()->where('stage', $stage),
+            'created_at',
+            'team_funding_proposals'
+        )->count();
+
+        $descontinuadosCount = $droppedCount(self::FUNDING_STAGE_DISCONTINUED);
+        $canceladosCount = $droppedCount(self::FUNDING_STAGE_CANCELLED);
+        $recusadosRgpdCount = $droppedCount(self::FUNDING_STAGE_RGPD_REFUSED);
+
+        // Anything not closed is still in flight — including stages added later
+        // and rows with no stage yet, so nothing can silently disappear.
+        $closedStages = array_merge(self::FUNDING_STAGES_DEEDED, self::FUNDING_STAGES_DROPPED);
+        $pendentesFundingCount = $this->applyDateRange(
+            $teamFundingProposals()
+                ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage')),
+            'created_at',
+            'team_funding_proposals'
+        )->count();
+
+        // Context for an empty funding podium. Deliberately unfiltered by date:
+        // "in flight" is a state the team is in right now, not something that
+        // belongs to the podium's previous-month window. Counted over the whole
+        // team so the line does not change when someone is picked in the
+        // carousel — it is there to explain the empty podium, which is also
+        // team-wide.
+        $fundingInProgress = $this->creditProposalsFor($memberIds, $fundingSector->id ?? null)
+            ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage'))
             ->count();
 
-        $pendentesInsuranceCount = $teamProposals()
-            ->whereIn('proposal_status_id', $pendingStatuses)
-            ->count();
+        // Top 3 podium per sector, over the TEAM rather than the viewer's peers.
+        //
+        // [Ponto 118] Like the Pessoal tab, the podiums are fixed to the
+        // PREVIOUS month — a "top" of the month still in progress changes every
+        // day. The label under each title says so.
+        $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth();
+        $prevMonthEnd   = now()->subMonthNoOverflow()->endOfMonth();
 
-        // Team ranking — the members themselves, never the national top 10.
-        // Built off $memberIds rather than $scopeIds so that picking someone in
-        // the carousel still shows them in the context of the whole team.
-        $rankingTotals = $this->applyDateRange(
-            Policy::whereIn('user_id', $memberIds)
-                ->where('policy_status_id', $activeStatus->id ?? 0)
-                ->whereNull('cancel_date'),
-            'start_date',
-            'team_ranking'
-        )
-            ->selectRaw('user_id, SUM(base_api + complementary_api) as total_api')
+        $topSeguros = Policy::whereIn('user_id', $memberIds)
+            ->where('policy_status_id', $activeStatus->id ?? 0)
+            ->whereNull('cancel_date')
+            ->whereBetween('start_date', [$prevMonthStart, $prevMonthEnd])
+            ->selectRaw('user_id, SUM(base_api + complementary_api) as total')
             ->groupBy('user_id')
-            ->pluck('total_api', 'user_id');
-
-        // Breakdown behind each ranking row, opened by clicking the person.
-        // One grouped query per metric rather than per member, so the cost does
-        // not grow with the size of the team.
-        $countByMember = fn ($query) => $query->selectRaw('user_id, COUNT(*) as total')
-            ->groupBy('user_id')
+            ->orderByDesc('total')
+            ->limit(3)
             ->pluck('total', 'user_id');
 
-        $policiesApproved = $countByMember(
-            Policy::whereIn('user_id', $memberIds)->where('policy_status_id', $activeStatus->id ?? 0)
-        );
-        $policiesCancelled = $countByMember(
-            Policy::whereIn('user_id', $memberIds)->where('policy_status_id', $cancelledStatus->id ?? 0)
-        );
-
-        $proposalsByMember = fn ($query) => $query->selectRaw('creator_id, COUNT(*) as total')
-            ->groupBy('creator_id')
-            ->pluck('total', 'creator_id');
-
-        $proposalsDenied = $proposalsByMember(
-            Proposal::whereIn('creator_id', $memberIds)
-                ->where('business_sector_id', $insuranceSector->id ?? 0)
-                ->where('proposal_status_id', $refusedStatus->id ?? 0)
-        );
-        $proposalsPending = $proposalsByMember(
-            Proposal::whereIn('creator_id', $memberIds)
-                ->where('business_sector_id', $insuranceSector->id ?? 0)
-                ->whereIn('proposal_status_id', $pendingStatuses)
-        );
-
-        $fundingsTotal = DB::table('fundings')
+        $topFinanciamentos = DB::table('fundings')
             ->whereIn('user_id', $memberIds)
+            ->whereBetween('deed_date', [$prevMonthStart, $prevMonthEnd])
             ->selectRaw('user_id, SUM(deed_amount) as total')
             ->groupBy('user_id')
+            ->orderByDesc('total')
+            ->limit(3)
             ->pluck('total', 'user_id');
 
-        // Members with no policies in the period still belong on the ranking,
-        // at zero — a missing row reads as "not on the team".
-        $teamRanking = $members
-            ->map(fn ($member) => [
-                'id' => $member->id,
-                'name' => $member->name,
-                'value' => round((float) ($rankingTotals[$member->id] ?? 0), 2),
-                'avatar' => $member->photo,
-                'policies_approved' => (int) ($policiesApproved[$member->id] ?? 0),
-                'policies_cancelled' => (int) ($policiesCancelled[$member->id] ?? 0),
-                'proposals_denied' => (int) ($proposalsDenied[$member->id] ?? 0),
-                'proposals_pending' => (int) ($proposalsPending[$member->id] ?? 0),
-                'fundings_total' => round((float) ($fundingsTotal[$member->id] ?? 0), 2),
+        // Only people with production appear on a podium — a zero row is not a
+        // "top". Ordering is preserved from the queries above.
+        $podium = fn ($totals) => collect($totals)
+            ->map(fn ($total, $id) => [
+                'name' => $members->firstWhere('id', $id)?->name,
+                'value' => round((float) $total, 2),
+                'avatar' => $members->firstWhere('id', $id)?->photo,
             ])
-            ->sortByDesc('value')
+            ->filter(fn ($row) => $row['name'] !== null)
             ->values()
             ->toArray();
 
         // Get production data for charts
         // Get date range filters from request for production charts
         $productionYearlyYear = request()->get('production_yearly_year', now()->year);
+        // The insurance and funding yearly charts each own their own year, so
+        // changing one does not silently re-fetch the other behind an unchanged
+        // selector.
+        $productionFundingYearlyYear = request()->get('production_funding_yearly_year', now()->year);
         $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
 
@@ -965,8 +1115,10 @@ class DashboardController extends Controller
             $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
         }
 
-        // Insurance: Get production data for charts - monthly (by day for selected month)
-        // Get number of days in selected month
+        // The monthly series is still computed and sent even though the Equipa
+        // tab no longer draws it — the design has one chart per column. Same
+        // arrangement as the Pessoal tab, so switching the block back on is a
+        // frontend-only change.
         $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
         $monthlyProductionInsurance = [];
 
@@ -989,7 +1141,7 @@ class DashboardController extends Controller
         // Funding: Yearly production (monthly totals for selected year) - for all team
         $yearlyProductionFunding = DB::table('fundings')
             ->whereIn('user_id', $scopeIds)
-            ->whereYear('deed_date', $productionYearlyYear)
+            ->whereYear('deed_date', $productionFundingYearlyYear)
             ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
             ->groupBy(DB::raw('MONTH(deed_date)'))
             ->pluck('total_amount', 'month')
@@ -1024,14 +1176,46 @@ class DashboardController extends Controller
         return [
             'policies' => [
                 'aprovadas' => $aprovadasCount,
-                'canceladas' => $canceladasCount
+                'canceladas' => $canceladasCount,
+                // So each counter can open the list already filtered to the very
+                // status it counted, instead of dropping the user on the lot.
+                'active_status_id' => $activeStatus->id ?? null,
+                'cancelled_status_id' => $cancelledStatus->id ?? null,
             ],
             'proposals_insurance' => [
                 'negadas' => $negadasCount,
-                'pendentes' => $pendentesInsuranceCount
+                'pendentes' => $pendentesInsuranceCount,
+                // "Pendentes" spans several statuses and the list filters by a
+                // single one, so only "Negadas" can be carried across.
+                'refused_status_id' => $refusedStatus->id ?? null,
+            ],
+            'fundings' => [
+                'efetuadas' => $efetuadasCount,
+                'agendadas' => $agendadasCount,
+                // Deeded but not yet registered by the Direção Financeira; explains
+                // why they count under Escriturados but not here.
+                'aguardam_registo' => $aguardamRegistoCount
+            ],
+            'proposals_funding' => [
+                'escriturados' => $escrituradosCount,
+                'descontinuados' => $descontinuadosCount,
+                'cancelados' => $canceladosCount,
+                'recusados_rgpd' => $recusadosRgpdCount,
+                'pendentes' => $pendentesFundingCount
+            ],
+            // Consumed by TopWorkers, which reads topWorkers[type.toLowerCase()].
+            'topWorkers' => [
+                'seguros' => $podium($topSeguros),
+                'financiamentos' => $podium($topFinanciamentos),
+                'scope_label' => 'A tua equipa',
+                // "Ver mais rankings" stays on the viewer's own team instead of
+                // sending them to the national ranking.
+                'ranking_scope' => 'equipa',
+                // Softens an empty funding podium: deeds are rare, so the top is
+                // usually empty even for teams with credit work under way.
+                'funding_in_progress' => $fundingInProgress,
             ],
             'team' => [
-                'ranking' => $teamRanking,
                 'members' => $members->map(fn ($member) => [
                     'id' => $member->id,
                     'name' => $member->name,

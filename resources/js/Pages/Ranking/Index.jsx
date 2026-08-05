@@ -63,7 +63,12 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
         filters.tab
             ?? (allowedTabs.includes("consultores") ? "consultores" : (visibleTabs[0]?.value ?? "consultores"))
     );
-    const [scope, setScope] = useState("geral");
+    // filters.scope is set when arriving from the dashboard Equipa tab. Guarded
+    // by canViewTeamScope so a link can never open a scope whose toggle is
+    // hidden — that would leave the viewer with no way back to "Geral".
+    const [scope, setScope] = useState(
+        filters.scope === "equipa" && canViewTeamScope ? "equipa" : "geral"
+    );
     const [loading, setLoading] = useState(false);
     const [historyOpen, setHistoryOpen] = useState(false);
     const [historyLoading, setHistoryLoading] = useState(false);

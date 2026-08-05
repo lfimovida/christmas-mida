@@ -280,9 +280,25 @@ class ProposalsController extends Controller
                 });
             }
 
-            // Filter policies by status
+            // Filter policies by status.
+            //
+            // Cancellation is decided by cancel_date, not by policy_status_id.
+            // Only the manual cancellation screen writes that status; the monthly
+            // Real Vida import writes cancel_date alone, so most cancelled
+            // policies still read "ativa". cancel_date is what the commission
+            // engine and the dashboard counters use, so the list follows it too —
+            // otherwise "Canceladas: 18" opened a list of 5.
             if ($request->has('policy_status_id') && $request->policy_status_id) {
-                $policiesQuery->where('policy_status_id', $request->policy_status_id);
+                $requestedStatus = PolicyStatus::find($request->policy_status_id);
+
+                if ($requestedStatus?->slug === 'cancelled') {
+                    $policiesQuery->whereNotNull('cancel_date');
+                } elseif ($requestedStatus?->slug === 'active') {
+                    $policiesQuery->where('policy_status_id', $requestedStatus->id)
+                        ->whereNull('cancel_date');
+                } else {
+                    $policiesQuery->where('policy_status_id', $request->policy_status_id);
+                }
             }
 
             if ($hasSearch) {

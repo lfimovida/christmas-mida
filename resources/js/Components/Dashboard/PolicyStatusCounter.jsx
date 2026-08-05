@@ -43,20 +43,28 @@ export default function PolicyStatusCounter({
             </div>
             <div className="h-0.5 w-full bg-primary"></div>
             <div className="flex items-center justify-between gap-2">
-                <span className="text-primary text-xl sm:text-2xl md:text-3xl font-black">
+                {/* Gold, per the XD: the figure is the thing being read, and the
+                    label above it already carries the black. */}
+                <span className="text-accent text-2xl sm:text-3xl md:text-4xl font-black">
                     {numberOfPolicies}
                 </span>
 
-                <Link href={plusHyperLinkRoute}>
-                    <div
-                        className="flex items-center gap-0.5 flex-shrink-0"
-                    >
-                        <span className="text-xs sm:text-sm whitespace-nowrap">{`Mais >>`}</span>
-                        <IoDocumentTextSharp
-                            className="size-4 sm:size-5 flex-shrink-0 text-primary"
-                        />
-                    </div>
-                </Link>
+                {/* No route, no link. Some counters have no list that shows the
+                    same thing — "Efetuadas" counts registered deeds and nothing
+                    in the app lists those — and a link landing on a different
+                    number reads as one of the two being wrong. */}
+                {plusHyperLinkRoute && (
+                    <Link href={plusHyperLinkRoute}>
+                        <div
+                            className="flex items-center gap-0.5 flex-shrink-0"
+                        >
+                            <span className="text-xs sm:text-sm whitespace-nowrap">{`Mais >>`}</span>
+                            <IoDocumentTextSharp
+                                className="size-4 sm:size-5 flex-shrink-0 text-primary"
+                            />
+                        </div>
+                    </Link>
+                )}
             </div>
         </div>
     );

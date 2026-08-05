@@ -8,6 +8,7 @@ import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExcla
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import DropZone from "@/Components/ProcessManagement/DropZone";
 import SortSelect, { sortConsultants } from "@/Components/ProcessManagement/SortSelect";
+import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
 import { handleToast } from "@/Components/toast";
 
 // Priority Icon Components for Cards
@@ -409,7 +410,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     );
 }
 
-export default function Stage({ auth, stage = "Novo", proposals = [], stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, canUseDragAndDrop = false }) {
+export default function Stage({ auth, stage = "Novo", proposals = [], stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, canUseDragAndDrop = false, activeFilters = {} }) {
     // Decode the stage name from URL (handles spaces and special characters)
     const decodedStage = decodeURIComponent(stage);
 
@@ -647,6 +648,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
                                     <div className="w-full flex flex-col gap-3">
                                         <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
                                         <SortSelect value={sortBy} onChange={setSortBy} className="self-start" />
+                                        <ActiveListFilters filters={activeFilters} />
                                     </div>
                                 </div>
 
@@ -662,6 +664,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
                                     </div>
                                     <div className="flex items-center gap-3">
                                         <SortSelect value={sortBy} onChange={setSortBy} />
+                                        <ActiveListFilters filters={activeFilters} />
                                         <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
                                     </div>
                                 </div>

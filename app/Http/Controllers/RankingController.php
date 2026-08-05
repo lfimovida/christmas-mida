@@ -149,6 +149,10 @@ class RankingController extends Controller
                 'tab'        => in_array($request->input('tab'), $allowedTabs, true)
                     ? $request->input('tab')
                     : null,
+                // Which of the two scopes to open on. The Equipa tab of the
+                // dashboard links here with scope=equipa so the viewer stays on
+                // their own team instead of landing on the national ranking.
+                'scope'      => $request->input('scope') === 'equipa' ? 'equipa' : null,
             ],
             'years' => array_values($years),
         ]);
@@ -294,17 +298,25 @@ class RankingController extends Controller
 
     /**
      * SUM(base_api + complementary_api) over ACTIVE policies, grouped by user.
+     *
+     * A policy counts only while it carries no cancel_date. That is the same
+     * rule the commission engine, the wallet value and the dashboard counters
+     * use, and it has to be applied on top of the status rather than instead of
+     * it: only the manual cancellation screen writes policy_status_id, while the
+     * monthly Real Vida import writes cancel_date alone, so most cancelled
+     * policies still read "ativa".
+     *
+     * This used to be the two BRANCHES of a when() — status if there was one,
+     * cancel_date otherwise — so with the status present the date was never
+     * checked and cancelled policies kept counting as production.
      */
     private function insuranceProduction(Carbon $dateFrom, Carbon $dateTo): array
     {
         $activeStatusId = once(fn () => PolicyStatus::where('slug', 'active')->value('id'));
 
         return Policy::query()
-            ->when(
-                $activeStatusId,
-                fn ($q) => $q->where('policy_status_id', $activeStatusId),
-                fn ($q) => $q->whereNull('cancel_date')
-            )
+            ->whereNull('cancel_date')
+            ->when($activeStatusId, fn ($q) => $q->where('policy_status_id', $activeStatusId))
             ->whereNotNull('user_id')
             ->whereBetween('start_date', [$dateFrom, $dateTo])
             ->selectRaw('user_id, SUM(base_api + complementary_api) as total')

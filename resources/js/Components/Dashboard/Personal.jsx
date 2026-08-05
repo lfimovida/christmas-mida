@@ -13,44 +13,8 @@ import { IoIosCheckmarkCircle } from "react-icons/io";
 import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
 import CardObjective from "./CardObjective";
-import { format } from "date-fns";
-import { IoClose } from "react-icons/io5";
-
-const MONTH_LABELS = [
-    "jan", "fev", "mar", "abr", "mai", "jun",
-    "jul", "ago", "set", "out", "nov", "dez",
-];
-
-const shortDate = (iso) => {
-    const [y, m, d] = String(iso).split("-");
-    return `${d} ${MONTH_LABELS[Number(m) - 1]} ${y}`;
-};
-
-/**
- * Every block defaults to the current month. This badge appears only when the
- * user has picked a DIFFERENT period, so the numbers are never mistaken for the
- * default view. Clicking it goes back to the current month.
- */
-function FilterBadge({ startDate, endDate, onClear }) {
-    if (!startDate && !endDate) return null;
-
-    const period = startDate && endDate
-        ? `${shortDate(startDate)} – ${shortDate(endDate)}`
-        : shortDate(startDate || endDate);
-
-    return (
-        <button
-            type="button"
-            onClick={onClear}
-            title={`A mostrar ${period}. Clica para voltar ao mês atual.`}
-            className="inline-flex items-center gap-1 rounded-full bg-accent text-primary text-[10px] sm:text-[11px] font-bold px-2 py-0.5 hover:bg-accent-hover transition-colors whitespace-nowrap"
-        >
-            Filtrado
-            <IoClose className="size-3" aria-hidden="true" />
-            <span className="sr-only">Voltar ao mês atual</span>
-        </button>
-    );
-}
+import { format, startOfMonth, endOfMonth } from "date-fns";
+import FilterBadge from "@/Components/Dashboard/FilterBadge";
 
 export default function PersonalDashboard({ resultados }) {
     const urlParams = new URLSearchParams(window.location.search);
@@ -135,6 +99,58 @@ export default function PersonalDashboard({ resultados }) {
             only: ['resultados'],
         });
     };
+
+    // Every destination list keeps its own date filter, defaulting to the
+    // current month, so the dashboard's period has to travel with the link —
+    // otherwise a counter of 96 opens a list showing none of them. The wide
+    // lower bound mirrors the list's own "Mostrar todas" button.
+    const periodParams = (prefix) => {
+        const start = urlParams.get(`${prefix}_start_date`);
+        const end = urlParams.get(`${prefix}_end_date`);
+
+        if (start && end) return { start_date: start, end_date: end };
+        if (allTime) return { start_date: '2000-01-01', end_date: format(new Date(), 'yyyy-MM-dd') };
+
+        // The default is the current month and the counters DO apply it, so the
+        // link has to say so out loud. Sending nothing worked by luck on the
+        // insurance lists, which default to this month too, but the credit lists
+        // have no date default — a counter of 0 opened a list of everything.
+        const today = new Date();
+        return {
+            start_date: format(startOfMonth(today), 'yyyy-MM-dd'),
+            end_date: format(endOfMonth(today), 'yyyy-MM-dd'),
+        };
+    };
+
+    // user_id keeps the list on the person the counter is about: for a director
+    // it defaults to the whole team, so a personal count of 5 opened a list of 6.
+    // The status id pre-selects the list's own status filter, so "Canceladas"
+    // lands on cancelled policies rather than on everything.
+    const policiesLink = (policyStatusId = null) => route('proposal.review', {
+        view: 'policies',
+        user_id: resultados?.viewer_id,
+        ...(policyStatusId ? { policy_status_id: policyStatusId } : {}),
+        ...periodParams('policies'),
+    });
+
+    // "Pendentes" spans several statuses and the list filters by a single one,
+    // so it passes none and shows every proposal in the period.
+    const proposalsLink = (statusId = null) => route('proposal.review', {
+        user_id: resultados?.viewer_id,
+        ...(statusId ? { status_id: statusId } : {}),
+        ...periodParams('insurance_proposals'),
+    });
+
+    // The credit lists take the same narrowing the counters use, so a count of 6
+    // opens a list of 6. Every destination is a state the process area already
+    // has, and each end state now has its own counter, so a count and its list
+    // always agree. "Pendentes" is the exception: it spans every open stage and
+    // no single page shows that, so it opens the process index.
+    const creditLink = (routeName, params, prefix) => route(routeName, {
+        ...params,
+        consultant_id: resultados?.viewer_id,
+        ...periodParams(prefix),
+    });
 
     // SUM() comes back as a string from the driver — coerce before formatting.
     const currentValueAPI = Number(resultados?.api?.current ?? 0);
@@ -229,14 +245,21 @@ export default function PersonalDashboard({ resultados }) {
                 </div>
             </div>
 
-            <div className="mt-4 sm:mt-5 flex flex-col lg:flex-row gap-6 sm:gap-8 lg:gap-x-5">
-                <div className="flex flex-col w-full lg:w-1/2 min-w-0">
+            {/* From lg up the two columns are SUBGRIDS of one five-row grid —
+                pill, first block, second block, top 3, chart. Sharing the rows
+                is what keeps "Propostas" and "Intermediação" (and every rule
+                under them) on the same line no matter how tall the block above
+                gets: the note about deeds awaiting registration used to push the
+                whole right-hand column down on its own. */}
+            <div className="mt-4 sm:mt-5 flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:grid-rows-[auto_auto_auto_auto_1fr] lg:gap-x-5 lg:gap-y-0">
+                <div className="flex flex-col min-w-0 lg:grid lg:grid-rows-subgrid lg:row-span-5">
                     <div>
-                        <span className="p-2 pl-4 sm:pl-6 pr-4 sm:pr-6 rounded-tl-2xl rounded-tr-2xl bg-secondary text-white font-bold text-sm sm:text-base">SEGUROS</span>
+                        <span className="py-2 px-6 sm:px-8 rounded-tl-2xl rounded-tr-2xl bg-accent text-white font-bold text-base sm:text-lg tracking-wide">SEGUROS</span>
                     </div>
+                    <div>
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 pt-4 sm:pt-6">
                         <span className="flex items-center gap-2 flex-wrap">
-                            <span className="text-primary font-black text-lg sm:text-xl">Apólices</span>
+                            <span className="text-primary font-black text-xl sm:text-2xl">Apólices</span>
                             <FilterBadge
                                 startDate={urlParams.get('policies_start_date')}
                                 endDate={urlParams.get('policies_end_date')}
@@ -253,22 +276,25 @@ export default function PersonalDashboard({ resultados }) {
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
                             status="Aprovadas"
-                            hint="Apólices no estado Ativa. Período pela data de início da apólice."
+                            hint="Apólices ativas e não canceladas. Período pela data de início da apólice."
                             numberOfPolicies={resultados?.policies?.aprovadas ?? 0}
-                            plusHyperLinkRoute={route('proposal.review', { view: 'policies' })}
+                            plusHyperLinkRoute={policiesLink(resultados?.policies?.active_status_id)}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Canceladas"
-                            hint="Apólices no estado Cancelada. Período pela data de cancelamento."
+                            hint="Apólices com data de cancelamento — é esse o campo que a Real Vida atualiza todos os meses e que as comissões usam. Período pela data de cancelamento."
                             numberOfPolicies={resultados?.policies?.canceladas ?? 0}
-                            plusHyperLinkRoute={route('proposal.review', { view: 'policies' })}
+                            plusHyperLinkRoute={policiesLink(resultados?.policies?.cancelled_status_id)}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                     </div>
+                    </div>
+
+                    <div>
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 pt-4 sm:pt-6">
                         <span className="flex items-center gap-2 flex-wrap">
-                            <span className="text-primary font-black text-lg sm:text-xl">Propostas</span>
+                            <span className="text-primary font-black text-xl sm:text-2xl">Propostas</span>
                             <FilterBadge
                                 startDate={urlParams.get('insurance_proposals_start_date')}
                                 endDate={urlParams.get('insurance_proposals_end_date')}
@@ -287,20 +313,24 @@ export default function PersonalDashboard({ resultados }) {
                             status="Negadas"
                             hint="Propostas de seguro recusadas. Período pela data de submissão."
                             numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
-                            plusHyperLinkRoute={route('proposal.review')}
+plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_status_id)}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
                             hint="Propostas de seguro em qualquer fase pendente: validação, aceitação, elementos, informação médica ou pagamento. Período pela data de submissão."
                             numberOfPolicies={resultados?.proposals_insurance?.pendentes ?? 0}
-                            plusHyperLinkRoute={route('proposal.review')}
+                            plusHyperLinkRoute={proposalsLink()}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
-                    <TopWorkers type="Seguros" resultados={resultados} />
+                    </div>
 
-                    <div className="mt-6 sm:mt-8 md:mt-10">
+                    <div><TopWorkers type="Seguros" resultados={resultados} /></div>
+
+                    {/* Row 5 is the 1fr row, so both charts sit on the same line
+                        whatever the podium above them takes. */}
+                    <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
                         <ProductionChart 
                             inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []} 
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
@@ -320,13 +350,14 @@ export default function PersonalDashboard({ resultados }) {
                     </div>
                     */}
                 </div>
-                <div className="flex flex-col w-full lg:w-1/2 min-w-0">
+                <div className="flex flex-col min-w-0 lg:grid lg:grid-rows-subgrid lg:row-span-5">
                     <div>
-                        <span className="p-2 pl-4 sm:pl-6 pr-4 sm:pr-6 rounded-tl-2xl rounded-tr-2xl bg-secondary text-white font-bold text-sm sm:text-base">FINANCIAMENTOS</span>
+                        <span className="py-2 px-6 sm:px-8 rounded-tl-2xl rounded-tr-2xl bg-accent text-white font-bold text-base sm:text-lg tracking-wide">FINANCIAMENTOS</span>
                     </div>
+                    <div>
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 pt-4 sm:pt-6">
                         <span className="flex items-center gap-2 flex-wrap">
-                            <span className="text-primary font-black text-lg sm:text-xl">Escrituras</span>
+                            <span className="text-primary font-black text-xl sm:text-2xl">Escrituras</span>
                             <FilterBadge
                                 startDate={urlParams.get('fundings_start_date')}
                                 endDate={urlParams.get('fundings_end_date')}
@@ -345,7 +376,6 @@ export default function PersonalDashboard({ resultados }) {
                             status="Efetuadas"
                             hint="Escrituras já realizadas. Período pela data da escritura."
                             numberOfPolicies={resultados?.fundings?.efetuadas ?? 0}
-                            plusHyperLinkRoute={route("process.completed", { status: "escriturados" })}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         {/* Scheduled is a waiting state, not a failure — same
@@ -354,13 +384,26 @@ export default function PersonalDashboard({ resultados }) {
                             status="Agendadas"
                             hint="Processos na fase «Escrituras Agendada» — escritura marcada, ainda por realizar."
                             numberOfPolicies={resultados?.fundings?.agendadas ?? 0}
-                            plusHyperLinkRoute={route("process.stage", { stage: "Escrituras Agendada" })}
+                            plusHyperLinkRoute={creditLink("process.stage", { stage: "Escrituras Agendada" }, "fundings")}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
+                    {(resultados?.fundings?.aguardam_registo ?? 0) > 0 && (
+                        // Explains an empty "Efetuadas" / production chart sitting
+                        // next to a non-zero "Escriturados": the deed is done, the
+                        // registration that carries its amount is not.
+                        <p className="mt-3 text-xs text-neutral-500">
+                            {resultados.fundings.aguardam_registo === 1
+                                ? "1 processo escriturado aguarda o registo da escritura pela Direção Financeira, por isso ainda não conta aqui nem na produção."
+                                : `${resultados.fundings.aguardam_registo} processos escriturados aguardam o registo da escritura pela Direção Financeira, por isso ainda não contam aqui nem na produção.`}
+                        </p>
+                    )}
+                    </div>
+
+                    <div>
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 pt-4 sm:pt-6">
                         <span className="flex items-center gap-2 flex-wrap">
-                            <span className="text-primary font-black text-lg sm:text-xl">Intermediação</span>
+                            <span className="text-primary font-black text-xl sm:text-2xl">Intermediação</span>
                             <FilterBadge
                                 startDate={urlParams.get('funding_proposals_start_date')}
                                 endDate={urlParams.get('funding_proposals_end_date')}
@@ -374,7 +417,7 @@ export default function PersonalDashboard({ resultados }) {
                             overrideLabel={allTime ? "Desde sempre" : null}
                         />
                     </div>
-                    <div className="mt-5 grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-x-5 mb-6 sm:mb-8">
+                    <div className="mt-5 grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-x-5 gap-y-4 mb-6 sm:mb-8">
                         {/* Credit counters link to the process list, not to the
                             insurance policies page. "Descontinuados" and
                             "Pendentes" span several stages, so they open the
@@ -384,14 +427,28 @@ export default function PersonalDashboard({ resultados }) {
                             status="Escriturados"
                             hint="Processos na fase «Escriturado». Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.escriturados ?? 0}
-                            plusHyperLinkRoute={route("process.completed", { status: "escriturados" })}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "escriturados" }, "funding_proposals")}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Descontinuados"
-                            hint="Processos que não avançaram: fases «Descontinuado», «Cancelado» e «Recusado RGPD»."
+                            hint="Processos na fase «Descontinuado». Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
-                            plusHyperLinkRoute={route("processes")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" }, "funding_proposals")}
+                            Icon={<MdCancel size="20" color="#FF0000" />}
+                        />
+                        <PolicyStatusCounter
+                            status="Cancelados"
+                            hint="Processos na fase «Cancelado». Período pela data de submissão da proposta."
+                            numberOfPolicies={resultados?.proposals_funding?.cancelados ?? 0}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" }, "funding_proposals")}
+                            Icon={<MdCancel size="20" color="#FF0000" />}
+                        />
+                        <PolicyStatusCounter
+                            status="Recusados RGPD"
+                            hint="Processos recusados no consentimento RGPD. Período pela data de submissão da proposta."
+                            numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" }, "funding_proposals")}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
@@ -402,12 +459,15 @@ export default function PersonalDashboard({ resultados }) {
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
-                    <TopWorkers type="Financiamentos" resultados={resultados} />
+                    </div>
 
-                    <div className="mt-6 sm:mt-8 md:mt-10">
+                    <div><TopWorkers type="Financiamentos" resultados={resultados} /></div>
+
+                    <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
                         <ProductionChart
                             inputData={resultados?.production?.funding?.yearly || []}
-                            selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
+                            yearParam="production_funding_yearly_year"
+                            selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}
                             unit="€"
                         />
                     </div>

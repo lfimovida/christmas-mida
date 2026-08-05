@@ -20,9 +20,17 @@ ChartJS.register(
 
 // Renders only the line itself — the surrounding card (background, title and
 // period selector) belongs to the parent, so the chart is never boxed twice.
+// The y-axis plots thousands, so every tick has to be scaled back before it is
+// shown. "133,5 mil" instead of a bare "133", which read as 133 € when the point
+// was worth 133.500 €.
+const compactNumber = new Intl.NumberFormat("pt-PT", {
+    notation: "compact",
+    maximumFractionDigits: 1,
+});
+
 export default function Chart({ dataLabels, inputData = [], unit = "API" }) {
     // Values are plotted in thousands to keep the y-axis readable; the tooltip
-    // scales them back up.
+    // and the axis ticks scale them back up.
     const processedData = inputData.map((value) => value / 1000);
 
     const data = {
@@ -85,11 +93,17 @@ export default function Chart({ dataLabels, inputData = [], unit = "API" }) {
             y: {
                 ticks: {
                     color: "#333333", // primary
-                    stepSize: 10,
+                    // No fixed stepSize: with the data in thousands a step of 10
+                    // collapsed most charts to a single "0" tick and a top
+                    // label, so the line had almost nothing to be read against.
+                    // Capped instead, so an all-zero series does not draw a
+                    // ladder of ten labels for nothing.
+                    maxTicksLimit: 6,
                     font: {
                         size: 14,
                         weight: "bold",
                     },
+                    callback: (value) => compactNumber.format(value * 1000),
                 },
                 border: {
                     display: false,

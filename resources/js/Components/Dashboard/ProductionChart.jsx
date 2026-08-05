@@ -1,11 +1,27 @@
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { router } from "@inertiajs/react";
 import Chart from "../Chart";
 import YearSelector from "./YearSelector";
 
-export default function ProductionChart({ inputData = [], selectedYear, unit = "API", title = "Produção Pessoal" }) {
+export default function ProductionChart({
+    inputData = [],
+    selectedYear,
+    unit = "API",
+    title = "Produção Pessoal",
+    // Which query parameter this chart owns. Two charts on the same page must
+    // NOT share one: they sat side by side writing to `production_yearly_year`,
+    // so changing the year on one silently re-fetched the other's data while
+    // its own selector still showed the old year.
+    yearParam = "production_yearly_year",
+}) {
     const currentYear = new Date().getFullYear();
     const [year, setYear] = useState(selectedYear || currentYear);
+
+    // Reloads use preserveState, so the selector would keep showing a stale year
+    // after the URL moved on (back/forward, or a reset elsewhere on the page).
+    useEffect(() => {
+        setYear(selectedYear || currentYear);
+    }, [selectedYear]);
     
     const labels = [
         "jan",
@@ -25,9 +41,14 @@ export default function ProductionChart({ inputData = [], selectedYear, unit = "
     const handleYearChange = (newYear) => {
         setYear(newYear);
         const params = new URLSearchParams(window.location.search);
-        params.set('production_yearly_year', newYear);
+        params.set(yearParam, newYear);
+        // Reload the page we are actually on. This chart is shared by the
+        // Pessoal, Equipa, Todos and Produção tabs; a hard-coded
+        // route('dashboard') fetched the PERSONAL payload and swapped it into
+        // whichever tab was open, so changing the year on the Equipa tab
+        // emptied the team carousel and replaced the counters.
         // Don't affect monthly chart parameters
-        router.get(route('dashboard'), Object.fromEntries(params), {
+        router.get(window.location.pathname, Object.fromEntries(params), {
             preserveState: true,
             preserveScroll: true,
             only: ['resultados']

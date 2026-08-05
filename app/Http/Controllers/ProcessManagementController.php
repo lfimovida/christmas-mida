@@ -1304,6 +1304,33 @@ class ProcessManagementController extends Controller
             });
         }
 
+        // Optional narrowing, used by the dashboard counters so a count of 6
+        // opens a list of 6. Both are opt-in: with neither parameter present the
+        // page behaves exactly as before.
+        //
+        // Same attribution as consultantGrouping() and showByIssuer(): the
+        // processes this person is Responsável for, plus the ones they submitted
+        // that nobody was made responsible for. The dashboard counters use it
+        // too, so a count and this list cannot disagree about whose process it is.
+        if ($request->filled('consultant_id')) {
+            $consultantId = $request->consultant_id;
+
+            $query->where(function ($q) use ($consultantId) {
+                $q->where('assigned_id', $consultantId)
+                  ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->where('creator_id', $consultantId));
+            });
+        }
+
+        // Submission date, the same column the dashboard's credit counters filter
+        // on. A range with only one end is treated as open on the other side.
+        if ($request->filled('start_date')) {
+            $query->whereDate('created_at', '>=', $request->start_date);
+        }
+
+        if ($request->filled('end_date')) {
+            $query->whereDate('created_at', '<=', $request->end_date);
+        }
+
         // Eager load relationships
         $proposals = $query->with(['creator', 'assignee'])->get();
 
@@ -1440,6 +1467,7 @@ class ProcessManagementController extends Controller
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'canUseDragAndDrop' => $this->canUseDragAndDrop(),
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
+            'activeFilters' => $this->activeListFilters($request),
         ]);
     }
 
@@ -1634,7 +1662,28 @@ class ProcessManagementController extends Controller
             'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'canUseDragAndDrop' => $canDrag,
+            'activeFilters' => $this->activeListFilters($request),
         ]);
+    }
+
+    /**
+     * The narrowing currently applied by query string, so the page can SHOW it.
+     *
+     * A list silently reduced to one consultant and one period reads as the whole
+     * truth; these props let the page display the filters as chips the user can
+     * clear, the same way the dashboard flags a non-default period.
+     */
+    private function activeListFilters(Request $request): array
+    {
+        $consultant = $request->filled('consultant_id')
+            ? User::select('id', 'name')->find($request->consultant_id)
+            : null;
+
+        return [
+            'consultant' => $consultant ? ['id' => $consultant->id, 'name' => $consultant->name] : null,
+            'start_date' => $request->input('start_date'),
+            'end_date' => $request->input('end_date'),
+        ];
     }
 
     /**

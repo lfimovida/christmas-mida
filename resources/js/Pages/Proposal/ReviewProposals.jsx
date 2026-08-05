@@ -311,11 +311,25 @@ export default function ReviewProposals({
         );
     });
 
+    // A policy is cancelled when it carries a cancel_date, whatever policyStatus
+    // says. Only the manual cancellation screen writes that status; the monthly
+    // Real Vida import writes cancel_date alone, so most cancelled policies still
+    // read "Ativa". Same rule as the dashboard counters and the commission engine
+    // — without it the "Cancelada" filter listed policies painted green.
+    const effectivePolicyStatus = (policy) => {
+        if (policy.cancel_date) {
+            return { slug: 'cancelled', name: 'Cancelada' };
+        }
+
+        const status = policy.policyStatus || policy.policy_status;
+        return { slug: status?.slug?.toLowerCase() || '', name: status?.name || '—' };
+    };
+
     // Get color based on status
     const getStatusColor = (item, isPolicy = false) => {
         if (isPolicy) {
             // For policies: green for active, red for cancelled, yellow/orange for others
-            const statusSlug = item.policyStatus?.slug?.toLowerCase() || item.policy_status?.slug?.toLowerCase() || '';
+            const statusSlug = effectivePolicyStatus(item).slug;
             if (statusSlug === 'active') {
                 return 'bg-success'; // Green
             } else if (statusSlug === 'cancelled' || statusSlug === 'canceled') {
@@ -563,9 +577,9 @@ export default function ReviewProposals({
                                     </thead>
                                     <tbody className="divide-y divide-gray-100">
                                         {paginatedPolicies.map((policy) => {
-                                            const pStatus = policy.policyStatus || policy.policy_status;
-                                            const statusSlug = pStatus?.slug?.toLowerCase() || '';
-                                            const statusName = pStatus?.name || '—';
+                                            const pStatus = effectivePolicyStatus(policy);
+                                            const statusSlug = pStatus.slug;
+                                            const statusName = pStatus.name;
                                             const statusBg = statusSlug === 'active' ? 'bg-green-100 text-green-800' : statusSlug === 'cancelled' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800';
                                             const totalApi = (parseFloat(policy.base_api) || 0) + (parseFloat(policy.complementary_api) || 0);
                                             return (
