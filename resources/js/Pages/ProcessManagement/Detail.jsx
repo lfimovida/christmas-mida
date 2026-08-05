@@ -14,6 +14,7 @@ import { processZipFile, processFolderFiles } from "@/lib/zipProcessor";
 import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
+import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import axios from "axios";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -3211,7 +3212,13 @@ function SendToBanksCard({ proposalId, bankContacts = [] }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
+    // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
+    // do painel de documentos submetidos, com os documentos selecionados).
+    const [bankModalOpen, setBankModalOpen] = useState(false);
+    const [bankModalDocIds, setBankModalDocIds] = useState([]);
+    const openBankModal = (ids) => { setBankModalDocIds(ids || []); setBankModalOpen(true); };
+
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
@@ -3681,15 +3688,30 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         return opts;
     }, [holder1Data.id, holder2Data.id]);
 
-    // Anexos livres já carregados (document_type='other', sem slot) — listados
-    // no card "Outros Documentos" para não desaparecerem após submissão.
+    // Lista "Documentos carregados" (em baixo, no card "Outros Documentos").
+    // Mostra APENAS o que foi inserido por esta aba (pela staff) — não os
+    // documentos submetidos pelo cliente:
+    //  - anexos livres (document_type='other', sem categoria);
+    //  - ficheiros associados a uma categoria mas carregados pela staff
+    //    (created_by preenchido) — estes também aparecem em cima para validação.
     const otherDocuments = useMemo(() => {
-        const tag = (docs, label) => (docs || []).filter((d) => !d.purged).map((d) => ({ ...d, holderLabel: label }));
-        return [
+        const tag = (docs, label) => (docs || []).filter((d) => !d.purged).map((d) => ({ id: d.id, name: d.name, holderLabel: label }));
+        const freeAttachments = [
             ...tag(holder1Data.documents, hasSecondHolder ? '1º Titular' : null),
             ...(holder2Data.id ? tag(holder2Data.documents, '2º Titular') : []),
         ];
-    }, [holder1Data.documents, holder2Data.documents, holder2Data.id, hasSecondHolder]);
+        const staffUploadsInSlots = submittedCategories.flatMap((c) =>
+            (c.files || [])
+                .filter((f) => !f.purged && f.created_by) // só os carregados pela staff
+                .map((f) => ({ id: f.id, name: f.name || f.label, holderLabel: c.title }))
+        );
+        const seen = new Set();
+        return [...staffUploadsInSlots, ...freeAttachments].filter((d) => {
+            if (seen.has(d.id)) return false;
+            seen.add(d.id);
+            return true;
+        });
+    }, [holder1Data.documents, holder2Data.documents, holder2Data.id, hasSecondHolder, submittedCategories]);
 
     // Process notes
     const [processNotes, setProcessNotes] = useState(
@@ -4390,6 +4412,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     canManage={!!docsRequest.can_validate && !docsApproved}
                                     canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
                                     lastSubmission={docsRequest.submitted_at_formatted || null}
+                                    onSendToBanks={openBankModal}
                                 />
                             </section>
                         )}
@@ -4408,6 +4431,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 />
                             </section>
                         )}
+
+                        {/* Modal de envio (imediato / agendado) aos bancos. */}
+                        <SendToBanksModal
+                            open={bankModalOpen}
+                            onClose={() => setBankModalOpen(false)}
+                            proposalId={proposal?.id}
+                            bankContacts={bankContacts}
+                            selectedDocumentIds={bankModalDocIds}
+                            draft={bankSendDraft}
+                        />
 
                         {/* Client Documents Request Section — visible once a docs request
                             token has been generated (i.e., RGPD complete + request sent). */}

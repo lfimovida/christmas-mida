@@ -1,0 +1,191 @@
+// SendToBanksModal.jsx
+//
+// Modal "Escreve aqui uma nota para o banco" — envia (ou agenda) os documentos
+// selecionados aos bancos escolhidos, com uma nota. Suporta:
+//   • aba "Enviar" (imediato) e "Agendar Envio" (data + hora);
+//   • guardar rascunho persistente;
+//   • grelha de bancos (checkbox + email pré-preenchido).
+import React, { useMemo, useState } from 'react';
+import { router } from '@inertiajs/react';
+import { FaSpinner, FaRegCalendarAlt, FaRegClock } from 'react-icons/fa';
+import { handleToast } from '@/Components/toast';
+
+// Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
+const SHORT = {
+    'Banco BPI': 'BPI',
+    'Caixa Geral de Depósitos': 'CGD',
+    'Crédito Agrícola': 'CA',
+    'Santander': 'Santander',
+    'Bankinter': 'Bankinter',
+    'UCI': 'UCI',
+};
+
+export default function SendToBanksModal({
+    open,
+    onClose,
+    proposalId,
+    bankContacts = [],
+    selectedDocumentIds = [],
+    draft = null,
+}) {
+    const initialBanks = useMemo(() => {
+        const draftByName = {};
+        (draft?.recipients || []).forEach((r) => { draftByName[r.bank_name] = r.email; });
+        return (bankContacts || []).map((b) => {
+            const draftedEmail = draftByName[b.bank_name];
+            const email = draftedEmail ?? (b.email || '');
+            return {
+                bank_name: b.bank_name,
+                label: SHORT[b.bank_name] || b.bank_name,
+                email,
+                include: draft ? Object.prototype.hasOwnProperty.call(draftByName, b.bank_name) : false,
+            };
+        });
+    }, [bankContacts, draft]);
+
+    const [tab, setTab] = useState('enviar'); // enviar | agendar
+    const [note, setNote] = useState(draft?.note || '');
+    const [banks, setBanks] = useState(initialBanks);
+    const [date, setDate] = useState(draft?.scheduled_at ? String(draft.scheduled_at).slice(0, 10) : '');
+    const [time, setTime] = useState(draft?.scheduled_at ? String(draft.scheduled_at).slice(11, 16) : '');
+    const [busy, setBusy] = useState(false);
+
+    if (!open) return null;
+
+    const setBank = (idx, patch) => setBanks((prev) => prev.map((b, i) => (i === idx ? { ...b, ...patch } : b)));
+
+    const recipients = () => banks
+        .filter((b) => b.include && b.email.trim())
+        .map((b) => ({ bank_name: b.bank_name, email: b.email.trim() }));
+
+    const scheduledAt = () => (date && time ? `${date} ${time}:00` : null);
+
+    const commonPayload = () => ({
+        note,
+        recipients: recipients(),
+        document_ids: selectedDocumentIds,
+    });
+
+    const post = (routeName, extra, successMsg) => {
+        setBusy(true);
+        router.post(route(routeName, { id: proposalId }), { ...commonPayload(), ...extra }, {
+            preserveScroll: true,
+            onSuccess: () => { handleToast({ message: successMsg, type: 'success' }); onClose?.(); },
+            onError: (e) => handleToast({ message: 'Não foi possível concluir', description: Object.values(e)[0], type: 'error' }),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const handleSend = () => {
+        if (!note.trim()) return handleToast({ message: 'Escreve a nota para o banco.', type: 'error' });
+        if (recipients().length === 0) return handleToast({ message: 'Seleciona pelo menos um banco com email.', type: 'error' });
+        if (!selectedDocumentIds.length) return handleToast({ message: 'Não há documentos selecionados.', type: 'error' });
+        post('process.send-documents-to-banks', {}, 'Documentos enviados aos bancos.');
+    };
+
+    const handleSchedule = () => {
+        if (!note.trim()) return handleToast({ message: 'Escreve a nota para o banco.', type: 'error' });
+        if (recipients().length === 0) return handleToast({ message: 'Seleciona pelo menos um banco com email.', type: 'error' });
+        if (!selectedDocumentIds.length) return handleToast({ message: 'Não há documentos selecionados.', type: 'error' });
+        if (!scheduledAt()) return handleToast({ message: 'Escolhe a data e a hora do agendamento.', type: 'error' });
+        post('process.schedule-bank-send', { scheduled_at: scheduledAt() }, 'Envio agendado.');
+    };
+
+    const handleDraft = () => {
+        post('process.bank-send-draft', { scheduled_at: scheduledAt() }, 'Rascunho guardado.');
+    };
+
+    const Tab = ({ id, children }) => (
+        <button
+            type="button"
+            onClick={() => setTab(id)}
+            className={`px-5 py-2 rounded-full text-sm font-bold transition-colors ${tab === id ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
+        >
+            {children}
+        </button>
+    );
+
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
+            <div className="bg-white rounded-2xl shadow-xl w-full max-w-3xl max-h-[92vh] overflow-y-auto p-6 sm:p-8" onClick={(e) => e.stopPropagation()}>
+                <h3 className="text-primary font-extrabold text-xl mb-4">Escreve aqui uma nota para o banco</h3>
+
+                {/* Abas */}
+                <div className="flex gap-2 mb-4">
+                    <Tab id="enviar">Enviar</Tab>
+                    <Tab id="agendar">Agendar Envio</Tab>
+                </div>
+
+                {/* Nota */}
+                <textarea
+                    value={note}
+                    onChange={(e) => setNote(e.target.value)}
+                    rows={4}
+                    placeholder="Insere aqui as tuas observações…"
+                    className="w-full bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 p-4 border-0 focus:outline-none focus:ring-2 focus:ring-accent mb-4 resize-none"
+                />
+
+                {/* Data + hora (só no agendamento) */}
+                {tab === 'agendar' && (
+                    <div className="flex flex-wrap gap-3 mb-4">
+                        <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
+                            <FaRegCalendarAlt className="text-accent" />
+                            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
+                        </label>
+                        <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
+                            <FaRegClock className="text-accent" />
+                            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
+                        </label>
+                    </div>
+                )}
+
+                {/* Grelha de bancos */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3 mb-6">
+                    {banks.map((b, idx) => (
+                        <div key={b.bank_name} className="flex items-center gap-2">
+                            <input
+                                type="checkbox"
+                                checked={b.include}
+                                onChange={(e) => setBank(idx, { include: e.target.checked })}
+                                className="w-5 h-5 rounded accent-[#EAB849] cursor-pointer shrink-0"
+                            />
+                            <span className="font-bold text-sm text-gray-800 w-20 shrink-0">{b.label}</span>
+                            <span className="text-sm text-gray-500 shrink-0">Email:</span>
+                            <input
+                                type="email"
+                                value={b.email}
+                                onChange={(e) => setBank(idx, { email: e.target.value })}
+                                placeholder="email@banco.pt"
+                                className="flex-1 min-w-0 bg-gray-100 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent"
+                            />
+                        </div>
+                    ))}
+                </div>
+
+                {/* Ações */}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                    <button type="button" onClick={onClose} className="bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-primary-hover">
+                        Cancelar
+                    </button>
+                    <div className="flex flex-wrap gap-3 ml-auto">
+                        <button type="button" onClick={handleDraft} disabled={busy}
+                            className="border-2 border-accent text-accent px-5 py-2.5 rounded-full text-sm font-bold hover:bg-accent/10 disabled:opacity-60">
+                            Guardar Rascunho
+                        </button>
+                        {tab === 'enviar' ? (
+                            <button type="button" onClick={handleSend} disabled={busy}
+                                className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-60 inline-flex items-center gap-2">
+                                {busy ? <FaSpinner className="animate-spin" /> : null} Enviar
+                            </button>
+                        ) : (
+                            <button type="button" onClick={handleSchedule} disabled={busy}
+                                className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-60 inline-flex items-center gap-2">
+                                {busy ? <FaSpinner className="animate-spin" /> : null} Agendar o Envio
+                            </button>
+                        )}
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}

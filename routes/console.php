@@ -41,3 +41,11 @@ Schedule::command('reminders:send-birthdays')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// Envios agendados de documentos aos bancos. Corre a cada minuto para respeitar
+// a hora escolhida pela GC; só processa agendamentos "pending" já vencidos.
+Schedule::command('banks:send-scheduled')
+    ->everyMinute()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();

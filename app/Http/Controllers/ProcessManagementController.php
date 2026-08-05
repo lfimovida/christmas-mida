@@ -1941,7 +1941,8 @@ class ProcessManagementController extends Controller
                 foreach ($docs as $idx => $d) {
                     $base = $d->fieldLabel() ?: $d->name;
                     $files[] = [
-                        'id'     => $d->id,
+                        'id'         => $d->id,
+                        'created_by' => $d->created_by, // não-null = carregado pela staff via "Outros Documentos"
                         'name'   => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base,
                         'label'  => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base,
                         'purged' => $d->purged_at !== null,
@@ -2654,6 +2655,11 @@ class ProcessManagementController extends Controller
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'permissions' => $permissions,
             'bankContacts' => \App\Models\BankContact::orderBy('bank_name')->get(['bank_name', 'email']),
+            'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
+            'scheduledBankSends' => \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+                ->where('status', 'pending')
+                ->orderBy('scheduled_at')
+                ->get(),
             'ccDocuments' => $ccDocuments,
             'sharedRequiredDocuments' => $sharedChecklist,
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
@@ -3209,12 +3215,19 @@ class ProcessManagementController extends Controller
             $holderId = $requiredDoc->is_per_holder ? ($validated['holder_id'] ?? null) : null;
 
             try {
-                FundingDocumentRequestService::storeUploadedDocument(
+                $slotDoc = FundingDocumentRequestService::storeUploadedDocument(
                     $request->file('file'),
                     $proposal,
                     $requiredDoc,
                     $holderId
                 );
+                // Upload feito pela staff num processo já submetido → publica-o de
+                // imediato (submitted_at) para aparecer no painel "Documentos
+                // Submetidos pelo Cliente" e poder ser validado. Sem isto, o
+                // documento ficava invisível (o painel só mostra submitted_at).
+                // created_by marca-o como carregado pela staff (via "Outros
+                // Documentos"), para o distinguir dos submetidos pelo cliente.
+                $slotDoc->update(['submitted_at' => now(), 'created_by' => Auth::id()]);
             } catch (\Throwable $e) {
                 Log::error('Failed to store staff slot document', [
                     'proposal_id'  => $proposal->id,
@@ -3261,6 +3274,7 @@ class ProcessManagementController extends Controller
             'url' => $url,
             'proposal_id' => $proposal->id,
             'account_holder_id' => $validated['holder_id'] ?? null,
+            'created_by' => Auth::id(),
             'document_type' => $validated['document_type'] ?? 'other',
         ]);
 
@@ -3653,6 +3667,8 @@ class ProcessManagementController extends Controller
             'recipients' => 'required|array|min:1',
             'recipients.*.bank_name' => 'required|string|max:255',
             'recipients.*.email' => 'required|email|max:255',
+            'document_ids' => 'nullable|array',
+            'document_ids.*' => 'integer',
         ], [
             'note.required' => 'Escreva a nota a enviar aos bancos.',
             'recipients.required' => 'Selecione pelo menos um banco com email.',
@@ -3662,18 +3678,45 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
+        [$sent, $failed, $noDocs] = $this->dispatchBankDocuments(
+            $proposal,
+            $validated['note'],
+            $validated['recipients'],
+            $validated['document_ids'] ?? null
+        );
+
+        if ($noDocs) {
+            return redirect()->back()->withErrors(['recipients' => 'Não há documentos selecionados para enviar.']);
+        }
+
+        if (!empty($failed)) {
+            return redirect()->back()->withErrors([
+                'recipients' => 'Falha no envio para: ' . implode(', ', $failed) . '.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Documentos enviados a ' . count($sent) . ' banco(s).');
+    }
+
+    /**
+     * Envia o ZIP (dos documentos indicados, ou todos se null) a cada banco, com
+     * a nota. Reutilizado pelo envio imediato e pelo comando de agendamento.
+     *
+     * @return array{0: array<string>, 1: array<string>, 2: bool}  [sent, failed, noDocs]
+     */
+    public function dispatchBankDocuments(Proposal $proposal, string $note, array $recipients, ?array $documentIds = null): array
+    {
         // Persist bank emails so they are reused next time.
-        foreach ($validated['recipients'] as $r) {
+        foreach ($recipients as $r) {
             \App\Models\BankContact::updateOrCreate(
                 ['bank_name' => $r['bank_name']],
                 ['email' => $r['email']]
             );
         }
 
-        // Build the documents ZIP once and attach it to every bank email.
-        $zip = $this->zipProcessDocuments($proposal);
+        $zip = $this->zipProcessDocuments($proposal, $documentIds);
         if (!$zip) {
-            return redirect()->back()->withErrors(['recipients' => 'Não há documentos submetidos para enviar.']);
+            return [[], [], true];
         }
 
         $proposal->loadProposalDetails();
@@ -3684,11 +3727,11 @@ class ProcessManagementController extends Controller
 
         $sent = [];
         $failed = [];
-        foreach ($validated['recipients'] as $r) {
+        foreach ($recipients as $r) {
             try {
                 \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessDocumentsToBanksMail(
                     bankName: $r['bank_name'],
-                    noteText: $validated['note'],
+                    noteText: $note,
                     processNumber: $processNumber,
                     clientName: $clientName,
                     zipPath: $zip['path'],
@@ -3725,13 +3768,92 @@ class ProcessManagementController extends Controller
             @unlink($zip['path']);
         }
 
-        if (!empty($failed)) {
-            return redirect()->back()->withErrors([
-                'recipients' => 'Falha no envio para: ' . implode(', ', $failed) . '.',
-            ]);
+        return [$sent, $failed, false];
+    }
+
+    /**
+     * Guardar rascunho do envio aos bancos (persistente, 1 por processo).
+     */
+    public function saveBankSendDraft(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
         }
 
-        return redirect()->back()->with('success', 'Documentos enviados a ' . count($sent) . ' banco(s).');
+        $data = $request->validate([
+            'note' => 'nullable|string|max:5000',
+            'recipients' => 'nullable|array',
+            'recipients.*.bank_name' => 'required_with:recipients|string|max:255',
+            'recipients.*.email' => 'nullable|email|max:255',
+            'document_ids' => 'nullable|array',
+            'document_ids.*' => 'integer',
+            'scheduled_at' => 'nullable|date',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        \App\Models\BankSendDraft::updateOrCreate(
+            ['proposal_id' => $proposal->id],
+            [
+                'note' => $data['note'] ?? null,
+                'recipients' => $data['recipients'] ?? [],
+                'document_ids' => $data['document_ids'] ?? [],
+                'scheduled_at' => $data['scheduled_at'] ?? null,
+                'updated_by' => Auth::id(),
+            ]
+        );
+
+        return redirect()->back()->with('success', 'Rascunho guardado.');
+    }
+
+    /**
+     * Agendar o envio aos bancos para uma data/hora futura. Um comando agendado
+     * (SendScheduledBankDocuments) trata do envio quando chega a altura.
+     */
+    public function scheduleBankSend(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão para enviar documentos aos bancos.');
+        }
+
+        $data = $request->validate([
+            'note' => 'required|string|max:5000',
+            'recipients' => 'required|array|min:1',
+            'recipients.*.bank_name' => 'required|string|max:255',
+            'recipients.*.email' => 'required|email|max:255',
+            'document_ids' => 'nullable|array',
+            'document_ids.*' => 'integer',
+            'scheduled_at' => 'required|date|after:now',
+        ], [
+            'scheduled_at.after' => 'A data/hora do agendamento tem de ser no futuro.',
+            'recipients.min' => 'Selecione pelo menos um banco com email.',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // Guarda os emails para reutilização futura.
+        foreach ($data['recipients'] as $r) {
+            \App\Models\BankContact::updateOrCreate(['bank_name' => $r['bank_name']], ['email' => $r['email']]);
+        }
+
+        \App\Models\ScheduledBankSend::create([
+            'proposal_id' => $proposal->id,
+            'note' => $data['note'],
+            'recipients' => $data['recipients'],
+            'document_ids' => $data['document_ids'] ?? [],
+            'scheduled_at' => $data['scheduled_at'],
+            'status' => 'pending',
+            'created_by' => Auth::id(),
+        ]);
+
+        // Limpa o rascunho depois de agendado.
+        \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
+
+        return redirect()->back()->with('success', 'Envio agendado com sucesso.');
     }
 
     /**
@@ -3739,10 +3861,19 @@ class ProcessManagementController extends Controller
      * "Descarregar todos" download). Returns ['path' => tempFile, 'name' => zip]
      * or null when there is nothing to send. Caller must unlink the temp file.
      */
-    private function zipProcessDocuments(Proposal $proposal): ?array
+    private function zipProcessDocuments(Proposal $proposal, ?array $onlyIds = null): ?array
     {
         $documents = Document::where('proposal_id', $proposal->id)
-            ->where(fn ($q) => $q->whereNull('funding_required_document_id')->orWhereNotNull('submitted_at'))
+            ->when(
+                !empty($onlyIds),
+                // Seleção explícita: confia nos IDs escolhidos na checklist (que já
+                // são documentos submetidos válidos) — sem re-filtrar por
+                // submitted_at, que excluiria p.ex. o Cartão de Cidadão dado na
+                // criação.
+                fn ($q) => $q->whereIn('id', $onlyIds),
+                // Sem seleção: todos os submetidos (comportamento antigo).
+                fn ($q) => $q->where(fn ($w) => $w->whereNull('funding_required_document_id')->orWhereNotNull('submitted_at'))
+            )
             ->with('fundingRequiredDocument')
             ->get();
 
