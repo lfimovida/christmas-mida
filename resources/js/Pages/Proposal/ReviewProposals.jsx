@@ -71,6 +71,8 @@ export default function ReviewProposals({
     hiddenPoliciesCount = 0,
     oldPendingProposalsGroups = [],
     isDefaultDateRange = true,
+    isCurrentMonthRange = true,
+    policyDateColumn = "start_date",
     search = "",
 }) {
     const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
@@ -351,6 +353,10 @@ export default function ReviewProposals({
     // Real Vida import writes cancel_date alone, so most cancelled policies still
     // read "Ativa". Same rule as the dashboard counters and the commission engine
     // — without it the "Cancelada" filter listed policies painted green.
+    // Shown whenever the period is measuring cancellations, so each row carries
+    // the date that put it in the list.
+    const showCancelDate = viewMode === "policies" && policyDateColumn === "cancel_date";
+
     const effectivePolicyStatus = (policy) => {
         if (policy.cancel_date) {
             return { slug: 'cancelled', name: 'Cancelada' };
@@ -414,7 +420,9 @@ export default function ReviewProposals({
     // Combine and sort items for display (for proper chronological ordering in "all" view)
     const allItems = [
         ...displayProposals.map(item => ({ type: 'proposal', data: item, date: item.created_at || item.updated_at })),
-        ...displayPolicies.map(item => ({ type: 'policy', data: item, date: item.start_date || item.created_at || item.updated_at }))
+        // Ordered by the date the period is measuring, otherwise this client-side
+        // sort undoes the ordering the query just applied.
+        ...displayPolicies.map(item => ({ type: 'policy', data: item, date: (showCancelDate ? item.cancel_date : item.start_date) || item.created_at || item.updated_at }))
     ].sort((a, b) => {
         // Sort by date descending (newest first)
         const dateA = new Date(a.date);
@@ -489,7 +497,13 @@ export default function ReviewProposals({
                                 initialStartDate={startDate}
                                 initialEndDate={endDate}
                             />
-                            {!isDefaultDateRange && (
+                            {/* Offered on the range shown, not on how the page was
+                                reached. A dashboard counter links here with the
+                                current month spelled out, and "Repor mês atual"
+                                sitting next to a picker already reading
+                                "01/08/2026 - 31/08/2026" said something was
+                                narrowed when nothing was. */}
+                            {!isCurrentMonthRange && (
                                 <button
                                     type="button"
                                     onClick={handleResetDateRange}
@@ -498,6 +512,14 @@ export default function ReviewProposals({
                                 >
                                     Repor mês atual
                                 </button>
+                            )}
+                            {/* The period changes meaning with the status, so it
+                                says which date it is measuring. Same words as the
+                                dashboard's ⓘ on the counter that links here. */}
+                            {viewMode === "policies" && policyDateColumn === "cancel_date" && (
+                                <span className="text-sm text-gray-500">
+                                    Período pela data de cancelamento
+                                </span>
                             )}
                             {showUserFilter && (
                                 <SimpleDropdown
@@ -628,6 +650,13 @@ export default function ReviewProposals({
                                             <th className="px-4 py-3 text-left">Nº Apólice</th>
                                             <th className="px-4 py-3 text-left">Tipo</th>
                                             <th className="px-4 py-3 text-left">Data Início</th>
+                                            {/* Without this the filter says "cancelled
+                                                in August" while every row shows a start
+                                                date from January, and each line looks
+                                                like it does not belong in the list. */}
+                                            {showCancelDate && (
+                                                <th className="px-4 py-3 text-left">Data Cancelamento</th>
+                                            )}
                                             <th className="px-4 py-3 text-left">Estado</th>
                                             <th className="px-4 py-3 text-right">API Base</th>
                                             <th className="px-4 py-3 text-right">API Comp.</th>
@@ -652,6 +681,9 @@ export default function ReviewProposals({
                                                     <td className="px-4 py-3 font-medium text-gray-900">{policy.number}</td>
                                                     <td className="px-4 py-3 text-gray-600">{policy.insuranceType?.acronym || policy.insurance_type?.acronym || '—'}</td>
                                                     <td className="px-4 py-3 text-gray-600">{formatDate(policy.start_date)}</td>
+                                                    {showCancelDate && (
+                                                        <td className="px-4 py-3 text-gray-600">{formatDate(policy.cancel_date)}</td>
+                                                    )}
                                                     <td className="px-4 py-3">
                                                         <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusBg}`}>
                                                             {statusName}

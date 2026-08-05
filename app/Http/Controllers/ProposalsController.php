@@ -240,6 +240,16 @@ class ProposalsController extends Controller
             $endDate = $request->end_date ?? now()->endOfMonth()->format('Y-m-d');
             $isDefaultDateRange = !$request->has('start_date') && !$request->has('end_date');
 
+            // Whether the range on screen IS the current month, however it got
+            // there. Deliberately NOT the same question as the flag above, which
+            // also decides whether older still-pending proposals are pulled in:
+            // a dashboard counter links here with the month spelled out, and its
+            // list must stay strictly the month it counted. This one only drives
+            // the "Repor mês atual" affordance, which offered on a list already
+            // showing the current month reads as if something were narrowed.
+            $isCurrentMonthRange = $startDate === now()->startOfMonth()->format('Y-m-d')
+                && $endDate === now()->endOfMonth()->format('Y-m-d');
+
             if ($hasSearch) {
                 $proposalsQuery->where(function ($q) use ($search) {
                     $q->where('id', 'like', "%{$search}%")
@@ -356,11 +366,19 @@ class ProposalsController extends Controller
             // policies still read "ativa". cancel_date is what the commission
             // engine and the dashboard counters use, so the list follows it too —
             // otherwise "Canceladas: 18" opened a list of 5.
+            // Which date the period applies to. A policy carries two: when it
+            // started and when it was cancelled. "Canceladas: 3" on the dashboard
+            // means three were CANCELLED this month, so a list measuring the same
+            // number has to read the same column — those three started in January
+            // and October, and filtering by start_date returned none of them.
+            $policyDateColumn = 'start_date';
+
             if ($request->has('policy_status_id') && $request->policy_status_id) {
                 $requestedStatus = PolicyStatus::find($request->policy_status_id);
 
                 if ($requestedStatus?->slug === 'cancelled') {
                     $policiesQuery->whereNotNull('cancel_date');
+                    $policyDateColumn = 'cancel_date';
                 } elseif ($requestedStatus?->slug === 'active') {
                     $policiesQuery->where('policy_status_id', $requestedStatus->id)
                         ->whereNull('cancel_date');
@@ -385,11 +403,13 @@ class ProposalsController extends Controller
                 // Clone before date filters to count hidden policies
                 $policiesWithoutDateQuery = clone $policiesQuery;
 
-                // Apply date range filter
-                $policiesQuery->whereDate('start_date', '>=', $startDate);
-                $policiesQuery->whereDate('start_date', '<=', $endDate);
+                // Apply date range filter, on whichever column the period means.
+                $policiesQuery->whereDate($policyDateColumn, '>=', $startDate);
+                $policiesQuery->whereDate($policyDateColumn, '<=', $endDate);
 
-                $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
+                // Sorted by the same column, otherwise the list is ordered by one
+                // date and filtered by another.
+                $policies = $policiesQuery->orderBy($policyDateColumn, 'desc')->get();
 
                 // Detect policies hidden by the date filter
                 $totalPoliciesWithoutDate = $policiesWithoutDateQuery->count();
@@ -534,6 +554,8 @@ class ProposalsController extends Controller
             'hiddenPoliciesCount' => $hiddenPoliciesCount ?? 0,
             'oldPendingProposalsGroups' => $oldPendingProposalsGroups ?? [],
             'isDefaultDateRange' => $isDefaultDateRange ?? true,
+            'isCurrentMonthRange' => $isCurrentMonthRange ?? true,
+            'policyDateColumn' => $policyDateColumn ?? 'start_date',
         ]);
     }
 
