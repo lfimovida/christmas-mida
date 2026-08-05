@@ -21,10 +21,14 @@ export default function TopWorkers({ type, resultados }) {
     // Which peer group the viewer is being compared against — depends on their
     // role, since this tab is shared by consultants, DE, DDJ and top roles.
     const scopeLabel = resultados?.topWorkers?.scope_label;
+    // Doubles as the switch for "Ver mais rankings": it is only set when this
+    // podium IS a peer group the ranking has a tab for — the viewer against
+    // others at their level, which is exactly the longer list the ranking
+    // shows. The Equipa tab's podium is not that: it ranks the carousel among
+    // themselves, and in "Com equipa" by their structures' production, neither
+    // of which the ranking can display. There the link promised "the same list,
+    // longer" and delivered a different question, so it is not offered.
     const rankingTab = resultados?.topWorkers?.ranking_tab;
-    // The Equipa tab sends "equipa" so the link opens the ranking on the
-    // viewer's own team; the Pessoal tab leaves it unset and lands on Geral.
-    const rankingScope = resultados?.topWorkers?.ranking_scope;
     // Only sent by tabs that can explain an empty funding podium; absent
     // elsewhere, in which case the extra line simply does not appear.
     const inProgress = resultados?.topWorkers?.funding_in_progress ?? 0;
@@ -35,16 +39,48 @@ export default function TopWorkers({ type, resultados }) {
     // screenful away, so the podium repeats it here, in the same words and with
     // the same icon. Without it the numbers change and nothing on screen says
     // why. Absent on the Pessoal tab, where there is no such choice.
+    //
+    // Only NAMED when the switch exists: on a Diretor de Equipa's Equipa tab the
+    // carousel is consultants, none of whom has a team, so the switch is not
+    // offered and "Individual" would name a mode with nothing to switch to.
     const scope = resultados?.topWorkers?.scope;
+    const scopeAvailable = resultados?.topWorkers?.scope_available ?? false;
     const ScopeIcon = scope === "team" ? IoPeople : IoPerson;
 
-    const rankingUrl = route("ranking.index", {
-        sector: isFunding ? "fundings" : "insurances",
-        month: previousMonth,
-        year: previousMonthYear,
-        ...(rankingTab ? { tab: rankingTab } : {}),
-        ...(rankingScope ? { scope: rankingScope } : {}),
-    });
+    // Insurance production of OTHER people at your own level is not shown.
+    // RankingController applies the same rule ("Insurance rankings never expose
+    // API values — names + position only") and the two screens cannot disagree
+    // about the same three names: the ranking hid them while this podium spelt
+    // them out. The Equipa tab is the exception, and deliberately so — there the
+    // three are the viewer's own subordinates, whose API is already in the
+    // counters on the same screen. Fundings are unaffected: the ranking shows
+    // euros too.
+    const hideValues = !isFunding && !scope;
+
+    // The rule worth explaining everywhere: an empty podium usually means nobody
+    // sold last month, not that something is broken. Both tabs get it; only the
+    // Equipa tab has a carousel and a switch to describe.
+    const hint = scope
+        ? `Ordena as pessoas do carrossel pela produção do mês anterior.${
+              scopeAvailable
+                  ? ' Em "Com equipa", cada uma conta também com a produção da respetiva equipa.'
+                  : ""
+          } Só aparece quem teve produção nesse mês.`
+        : "Compara a produção do mês anterior dentro do grupo indicado por baixo do título. Só aparece quem teve produção nesse mês.";
+
+    // basis=individual because this podium ranks the viewer on their OWN sales.
+    // The ranking defaults to "estrutura" for the director tabs — a director's
+    // place is their team's place — and without saying which basis we want, a
+    // Diretor de Equipa saw himself 3rd here and 5th there.
+    const rankingUrl = rankingTab
+        ? route("ranking.index", {
+              sector: isFunding ? "fundings" : "insurances",
+              month: previousMonth,
+              year: previousMonthYear,
+              tab: rankingTab,
+              basis: "individual",
+          })
+        : null;
 
     return (
         <div>
@@ -52,7 +88,7 @@ export default function TopWorkers({ type, resultados }) {
                 <span className="text-primary font-black text-lg sm:text-xl">
                     <span className="inline-flex items-center gap-1.5">
                         Top 3 {type}
-                        {scope && (
+                        {hint && (
                             <TooltipProvider>
                                 <Tooltip>
                                     <TooltipTrigger asChild>
@@ -66,17 +102,14 @@ export default function TopWorkers({ type, resultados }) {
                                         </button>
                                     </TooltipTrigger>
                                     <TooltipContent className="max-w-xs text-xs leading-relaxed">
-                                        Ordena as pessoas do carrossel pela produção do mês
-                                        anterior. Em "Com equipa", cada uma conta também com a
-                                        produção da respetiva equipa. Só aparecem as que tiveram
-                                        produção nesse mês.
+                                        {hint}
                                     </TooltipContent>
                                 </Tooltip>
                             </TooltipProvider>
                         )}
                     </span>
                     <span className="block text-[11px] font-medium text-gray-400">
-                        {scope && (
+                        {scope && scopeAvailable && (
                             <span className="inline-flex items-center gap-1 mr-1 text-primary">
                                 <ScopeIcon size={10} className="text-accent" />
                                 {scope === "team" ? "Com equipa" : "Individual"}
@@ -86,7 +119,9 @@ export default function TopWorkers({ type, resultados }) {
                         {scopeLabel ? `${scopeLabel} · mês anterior` : "mês anterior"}
                     </span>
                 </span>
-                <a href={rankingUrl} className="text-xs cursor-pointer hover:text-accent">{`Ver mais rankings >>`}</a>
+                {rankingUrl && (
+                    <a href={rankingUrl} className="text-xs cursor-pointer hover:text-accent">{`Ver mais rankings >>`}</a>
+                )}
             </div>
             <div className="mt-5 flex flex-wrap justify-start gap-2 sm:gap-3 md:gap-4">
                 {topWorkersData.length > 0 ? (
@@ -96,6 +131,8 @@ export default function TopWorkers({ type, resultados }) {
                             name={worker.name || "Nome Apelido"}
                             value={worker.value || 0}
                             unit={unit}
+                            hideValue={hideValues}
+                            position={index + 1}
                             Avatar={
                                 <UserAvatar
                                     photo={worker.avatar}

@@ -68,7 +68,19 @@ class RankingController extends Controller
         // Insurance rankings never expose API values — names + position only.
         $hideValues = $sector === 'insurances';
 
-        $national = $this->nationalRankings($sector, $dateFrom, $dateTo, $childrenByParent, $rankingUsers);
+        // Which production a director is ranked on. "estrutura" is the classic
+        // manager ranking and stays the default: a director's place is their
+        // team's place. "individual" ranks them on what they sold themselves,
+        // which is the basis the dashboard's Pessoal Top 3 uses — that podium
+        // links here with basis=individual so the two lists are the same list.
+        // Without it a Diretor de Equipa saw himself 3rd on the dashboard and
+        // 5th here, with nothing on either screen saying why.
+        //
+        // Consultores are unaffected: they are never rolled up, so both bases
+        // give the same order and the toggle is not offered to them.
+        $basis = $request->input('basis') === 'individual' ? 'individual' : 'estrutura';
+
+        $national = $this->nationalRankings($sector, $dateFrom, $dateTo, $childrenByParent, $rankingUsers, $basis);
 
         // Each viewer only sees the ranking tabs of their OWN role level and below
         // — a DE has no business seeing the DDJ ranking, a Consultant sees only
@@ -109,7 +121,7 @@ class RankingController extends Controller
         // HISTORY — Top 3 of the previous 12 months. Loaded on demand (partial
         // reload with only:['history']) so the main view stays light.
         $history = $request->boolean('history')
-            ? $this->buildHistory($sector, $year, $month, $rankingUsers, $hideValues)
+            ? $this->buildHistory($sector, $year, $month, $rankingUsers, $hideValues, $basis)
             : null;
         if ($history) {
             // Keep only the role tabs the viewer is allowed to see.
@@ -153,6 +165,11 @@ class RankingController extends Controller
                 // dashboard links here with scope=equipa so the viewer stays on
                 // their own team instead of landing on the national ranking.
                 'scope'      => $request->input('scope') === 'equipa' ? 'equipa' : null,
+                // Which production directors are ranked on, and whether saying so
+                // is worth a control: only the DDJ and DE tabs roll up, so a
+                // viewer who can only see Consultores has nothing to switch.
+                'basis'          => $basis,
+                'basisAvailable' => (bool) array_intersect(['ddj', 'de'], $allowedTabs),
             ],
             'years' => array_values($years),
         ]);
@@ -208,16 +225,20 @@ class RankingController extends Controller
      * National ranking per role for a period. DDJ/DE roll up their subtree;
      * Consultants use their own production. Zero-production users are excluded.
      */
-    private function nationalRankings(string $sector, Carbon $dateFrom, Carbon $dateTo, array $childrenByParent, $rankingUsers): array
+    private function nationalRankings(string $sector, Carbon $dateFrom, Carbon $dateTo, array $childrenByParent, $rankingUsers, string $basis = 'estrutura'): array
     {
         $production = $sector === 'fundings'
             ? $this->fundingProduction($dateFrom, $dateTo)
             : $this->insuranceProduction($dateFrom, $dateTo);
 
+        // Only the director tabs roll up; consultores never did, which is why
+        // the basis makes no difference to them.
+        $rollup = $basis !== 'individual';
+
         return [
-            'ddj'         => $this->buildRanking($rankingUsers, 'JuniorDistrictDirector', true,  $production, $childrenByParent),
-            'de'          => $this->buildRanking($rankingUsers, 'TeamDirector',           true,  $production, $childrenByParent),
-            'consultores' => $this->buildRanking($rankingUsers, 'Consultant',             false, $production, $childrenByParent),
+            'ddj'         => $this->buildRanking($rankingUsers, 'JuniorDistrictDirector', $rollup, $production, $childrenByParent),
+            'de'          => $this->buildRanking($rankingUsers, 'TeamDirector',           $rollup, $production, $childrenByParent),
+            'consultores' => $this->buildRanking($rankingUsers, 'Consultant',             false,   $production, $childrenByParent),
         ];
     }
 
@@ -270,7 +291,7 @@ class RankingController extends Controller
      * Top 3 per role for each of the previous 12 months, relative to the selected
      * month (or the current month for a full-year view).
      */
-    private function buildHistory(string $sector, int $anchorYear, ?int $anchorMonth, $rankingUsers, bool $hideValues): array
+    private function buildHistory(string $sector, int $anchorYear, ?int $anchorMonth, $rankingUsers, bool $hideValues, string $basis = 'estrutura'): array
     {
         $anchor = $anchorMonth
             ? Carbon::create($anchorYear, $anchorMonth, 1)
@@ -281,7 +302,7 @@ class RankingController extends Controller
             $m = $anchor->copy()->subMonthsNoOverflow($i);
             [$from, $to] = $this->dateRange($m->year, $m->month);
             [$childrenByParent] = $this->orgMaps($to);
-            $national = $this->nationalRankings($sector, $from, $to, $childrenByParent, $rankingUsers);
+            $national = $this->nationalRankings($sector, $from, $to, $childrenByParent, $rankingUsers, $basis);
 
             $out[] = [
                 'year'        => $m->year,

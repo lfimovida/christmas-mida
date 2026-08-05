@@ -26,6 +26,13 @@ const SCOPES = [
     { value: "equipa", label: "Equipa" },
 ];
 
+// Which production a director is ranked on. Consultores are never rolled up, so
+// for them the two are the same list and the control is not offered.
+const BASES = [
+    { value: "estrutura", label: "Estrutura", hint: "O diretor conta com a produção de toda a sua estrutura" },
+    { value: "individual", label: "Individual", hint: "O diretor conta só com o que vendeu ele próprio" },
+];
+
 const formatValue = (value, unit) => {
     const n = Number(value || 0).toLocaleString("de-DE", {
         minimumFractionDigits: 2,
@@ -69,6 +76,12 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
     const [scope, setScope] = useState(
         filters.scope === "equipa" && canViewTeamScope ? "equipa" : "geral"
     );
+    // Which production directors are ranked on. Server-side, so it round-trips
+    // rather than living in local state — and it arrives set to "individual"
+    // when the link came from the dashboard's Pessoal Top 3, which ranks the
+    // viewer on their own sales. Only offered when a director tab is visible.
+    const basis = filters.basis === "individual" ? "individual" : "estrutura";
+    const canChooseBasis = !!filters.basisAvailable;
     const [loading, setLoading] = useState(false);
     const [historyOpen, setHistoryOpen] = useState(false);
     const [historyLoading, setHistoryLoading] = useState(false);
@@ -86,7 +99,7 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
     const reload = (next) => {
         router.get(
             route("ranking.index"),
-            { sector, year, month: month === null ? "" : month, ...next },
+            { sector, year, month: month === null ? "" : month, basis, ...next },
             {
                 preserveState: true,
                 preserveScroll: true,
@@ -102,7 +115,7 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
         setHistoryOpen(true);
         router.get(
             route("ranking.index"),
-            { sector, year, month: month === null ? "" : month, history: 1 },
+            { sector, year, month: month === null ? "" : month, basis, history: 1 },
             {
                 preserveState: true,
                 preserveScroll: true,
@@ -180,9 +193,10 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
                     for someone with people below them — see teamSize. Picking
                     "Equipa" adds a one-liner saying why it is on offer and what
                     it covers. */}
-                <div className={`flex items-start gap-3 mb-5 ${canViewTeamScope ? "justify-between" : "justify-end"}`}>
-                    {canViewTeamScope && (
+                <div className={`flex items-start gap-3 mb-5 ${canViewTeamScope || canChooseBasis ? "justify-between" : "justify-end"}`}>
+                    {(canViewTeamScope || canChooseBasis) && (
                     <div className="flex flex-col gap-1.5">
+                        {canViewTeamScope && (
                         <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
                             {SCOPES.map((s) => (
                                 <button
@@ -198,6 +212,41 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
                                 </button>
                             ))}
                         </div>
+                        )}
+
+                        {/* Which production the director tabs are ranked on. A
+                            director has two legitimate figures — what they sold
+                            and what their structure sold — and the two orders
+                            differ. Naming the basis is what lets the dashboard's
+                            Pessoal Top 3 (individual) and this page be the same
+                            list instead of two that quietly disagree. */}
+                        {canChooseBasis && (
+                        <div className="inline-flex rounded-lg bg-secondary p-1 self-start">
+                            {BASES.map((b) => (
+                                <button
+                                    key={b.value}
+                                    onClick={() => reload({ basis: b.value })}
+                                    title={b.hint}
+                                    className={`px-4 py-1.5 rounded-md text-sm font-medium transition-colors ${
+                                        basis === b.value
+                                            ? "bg-white text-primary shadow-sm"
+                                            : "text-gray-600 hover:text-primary"
+                                    }`}
+                                >
+                                    {b.label}
+                                </button>
+                            ))}
+                        </div>
+                        )}
+
+                        {canChooseBasis && (
+                            <p className="text-xs text-gray-500 max-w-md">
+                                {basis === "individual"
+                                    ? "Os diretores estão ordenados pelo que venderam eles próprios — a mesma base do Top 3 da tua dashboard."
+                                    : "Os diretores estão ordenados pela produção de toda a sua estrutura. Os consultores contam sempre só a própria."}
+                            </p>
+                        )}
+
                         {scope === "equipa" && (
                             <p className="text-xs text-gray-500 max-w-md">
                                 Vês <strong>Equipa</strong> porque tens{" "}
