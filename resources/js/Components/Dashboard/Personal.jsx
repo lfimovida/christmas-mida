@@ -474,7 +474,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
-                            hint="Processos ainda em curso — tudo o que não está escriturado, descontinuado, cancelado nem recusado por RGPD (RGPD, documentos, simulações, crédito aprovado, escritura agendada)."
+                            hint="Processos em curso — os que ainda não foram escriturados, descontinuados, cancelados nem recusados por RGPD. Abrange as fases de RGPD, documentos, simulações, crédito aprovado e escritura agendada."
                             numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
                             plusHyperLinkRoute={route("processes")}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}

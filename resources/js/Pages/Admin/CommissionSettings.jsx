@@ -493,7 +493,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                         {/* 6. Wallet Unlock */}
                         <Section title="Desbloqueio de Carteira">
                             <p className="text-xs text-gray-500 mb-4">
-                                API que é preciso atingir para a carteira desbloquear. Um campo em branco
+                                API necessário para o desbloqueio da carteira. Um campo em branco
                                 significa que o cargo ainda não tem limiar definido.
                             </p>
                             <div className="space-y-4">

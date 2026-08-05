@@ -561,7 +561,7 @@ export default function ReviewProposals({
                             Também evita ficar ao lado do "Mostrar todas" das datas. */}
                         <button
                             onClick={() => handleUserFilter(0)}
-                            title="Deixa de limitar a lista a estas pessoas"
+                            title="Mostra a lista sem esta limitação"
                             className="px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap self-start sm:self-auto"
                         >
                             Remover filtro

@@ -11,13 +11,13 @@ export const PERIOD_OPTIONS = [
         value: "month",
         label: "Mês atual",
         Icon: IoCalendar,
-        title: "Só o que aconteceu neste mês",
+        title: "Considera apenas o mês corrente",
     },
     {
         value: "all",
         label: "Desde sempre",
         Icon: IoInfinite,
-        title: "Tudo, sem limite de datas",
+        title: "Considera todo o histórico, sem limite de datas",
     },
 ];
 

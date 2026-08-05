@@ -85,25 +85,26 @@ export default function TeamMemberCarousel({
                                     value: "personal",
                                     label: "Individual",
                                     Icon: IoPerson,
-                                    title: "Cada cartão conta só o que essa pessoa produziu",
+                                    title: "Considera apenas a produção de cada pessoa",
                                 },
                                 {
                                     value: "team",
                                     label: "Com equipa",
                                     Icon: IoPeople,
-                                    title: "Cada cartão conta essa pessoa e toda a equipa dela",
+                                    title: "Inclui a produção da equipa de cada pessoa",
                                 },
                             ]}
                             hint={
                                 <>
-                                    <strong>Individual</strong> — os números são só do que cada
-                                    pessoa desta lista produziu.
+                                    <strong>Individual</strong> — considera apenas a produção de
+                                    cada pessoa.
                                     <br />
-                                    <strong>Com equipa</strong> — juntam-se os de quem está abaixo
-                                    dela: cada cartão mostra quantas pessoas acrescenta.
+                                    <strong>Com equipa</strong> — inclui também a produção da
+                                    respetiva equipa. Cada cartão indica quantas pessoas estão a ser
+                                    somadas.
                                     <br />
-                                    Vale para tudo o que está nesta página, incluindo as listas que
-                                    os "Mais &gt;&gt;" abrem.
+                                    A opção aplica-se a todos os indicadores desta página e às
+                                    listas abertas em "Mais &gt;&gt;".
                                 </>
                             }
                         />

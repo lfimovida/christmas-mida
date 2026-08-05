@@ -92,8 +92,8 @@ class TeamFilterLabel
         $note = null;
         if ($haveStructure) {
             $note = $includesTeams
-                ? ($count === 1 ? 'Inclui a equipa dele.' : 'Inclui as equipas deles.')
-                : ($count === 1 ? 'Não inclui a equipa dele.' : 'Não inclui as equipas deles.');
+                ? ($count === 1 ? 'Inclui a respetiva equipa.' : 'Inclui as respetivas equipas.')
+                : ($count === 1 ? 'Não inclui a respetiva equipa.' : 'Não inclui as respetivas equipas.');
         }
 
         return [
