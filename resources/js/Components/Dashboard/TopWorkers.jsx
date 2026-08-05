@@ -1,5 +1,8 @@
 import TopWorker from "./TopWorker";
 import UserAvatar from "../UserAvatar";
+import { IoPerson, IoPeople } from "react-icons/io5";
+import { FaInfoCircle } from "react-icons/fa";
+import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
 
 export default function TopWorkers({ type, resultados }) {
     // Get top workers data based on type
@@ -26,6 +29,15 @@ export default function TopWorkers({ type, resultados }) {
     // elsewhere, in which case the extra line simply does not appear.
     const inProgress = resultados?.topWorkers?.funding_in_progress ?? 0;
 
+    // On the Equipa tab the podium follows the "Individual / Com equipa" switch:
+    // the same three faces, ranked either by their own sales or by what their
+    // structures did — figures an order of magnitude apart. The switch is a
+    // screenful away, so the podium repeats it here, in the same words and with
+    // the same icon. Without it the numbers change and nothing on screen says
+    // why. Absent on the Pessoal tab, where there is no such choice.
+    const scope = resultados?.topWorkers?.scope;
+    const ScopeIcon = scope === "team" ? IoPeople : IoPerson;
+
     const rankingUrl = route("ranking.index", {
         sector: isFunding ? "fundings" : "insurances",
         month: previousMonth,
@@ -38,8 +50,39 @@ export default function TopWorkers({ type, resultados }) {
         <div>
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
                 <span className="text-primary font-black text-lg sm:text-xl">
-                    Top 3 {type}
+                    <span className="inline-flex items-center gap-1.5">
+                        Top 3 {type}
+                        {scope && (
+                            <TooltipProvider>
+                                <Tooltip>
+                                    <TooltipTrigger asChild>
+                                        <button
+                                            type="button"
+                                            aria-label="Como é feito este top"
+                                            className="text-gray-400 hover:text-accent transition-colors"
+                                            onClick={(e) => e.preventDefault()}
+                                        >
+                                            <FaInfoCircle size={12} />
+                                        </button>
+                                    </TooltipTrigger>
+                                    <TooltipContent className="max-w-xs text-xs leading-relaxed">
+                                        Ordena as pessoas do carrossel pela produção do mês
+                                        anterior. Em "Com equipa", cada uma conta também com a
+                                        produção da respetiva equipa. Só aparecem as que tiveram
+                                        produção nesse mês.
+                                    </TooltipContent>
+                                </Tooltip>
+                            </TooltipProvider>
+                        )}
+                    </span>
                     <span className="block text-[11px] font-medium text-gray-400">
+                        {scope && (
+                            <span className="inline-flex items-center gap-1 mr-1 text-primary">
+                                <ScopeIcon size={10} className="text-accent" />
+                                {scope === "team" ? "Com equipa" : "Individual"}
+                                <span className="text-gray-400">·</span>
+                            </span>
+                        )}
                         {scopeLabel ? `${scopeLabel} · mês anterior` : "mês anterior"}
                     </span>
                 </span>

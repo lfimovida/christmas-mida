@@ -1321,6 +1321,10 @@ class DashboardController extends Controller
                 'seguros' => $podium($topSeguros),
                 'financiamentos' => $podium($topFinanciamentos),
                 'scope_label' => 'A tua equipa',
+                // The podium follows the Individual / Com equipa switch, which is
+                // a screenful above it. It says which one it is on, so the change
+                // in the figures is never unexplained.
+                'scope' => $teamScope ? 'team' : 'personal',
                 // "Ver mais rankings" stays on the viewer's own team instead of
                 // sending them to the national ranking.
                 'ranking_scope' => 'equipa',
