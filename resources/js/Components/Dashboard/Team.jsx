@@ -2,22 +2,71 @@ import { router } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 import MonthlyProductionChart from "@/Components/Dashboard/MonthlyProductionChard";
-import TopWorkers from "@/Components/Dashboard/TopWorkers";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PoliciesStatusCounter from "@/Components/Dashboard/PoliciesStatusCounter";
+import TeamMemberCarousel from "@/Components/Dashboard/TeamMemberCarousel";
 import RankingTeam from "./RankingTeam";
 import { format } from "date-fns";
 
+/**
+ * Wording for the picker, taken from the job title the members share.
+ *
+ * The same tab is the DE's consultants, the DDJ's directors and the CEO's
+ * DE's / DDJ's / C's tabs, so the heading is derived from who is actually on
+ * the rail rather than hard-coded per role.
+ */
+function pickerCopy(members) {
+    const roles = new Set(members.map((member) => member.role).filter(Boolean));
+    if (roles.size !== 1) {
+        return {
+            label: "Equipa",
+            hint: "Seleciona o membro da equipa que queres analisar",
+            searchPlaceholder: "Procura aqui um membro da equipa...",
+        };
+    }
+
+    const role = [...roles][0];
+    const lower = role.toLowerCase();
+
+    return {
+        label: "Equipa",
+        hint: `Seleciona o ${lower} que queres analisar`,
+        searchPlaceholder: `Procura aqui um ${lower}...`,
+    };
+}
+
 export default function TeamDashboard({ resultados }) {
     const urlParams = new URLSearchParams(window.location.search);
-    
+
+    const members = resultados?.team?.members ?? [];
+    const selectedMember = resultados?.team?.selected ?? null;
+    const copy = pickerCopy(members);
+
+    // The charts belong to whoever the carousel is pointing at, so they say so —
+    // "Produção Pessoal" was left over from the personal tab and was wrong here
+    // in both readings.
+    const selectedName = members.find((member) => member.id === selectedMember)?.name;
+    const productionSubject = selectedName ? `de ${selectedName}` : "da Equipa";
+
+    // Every reload stays on the page we are on. This component backs four
+    // different tabs (Equipa, DE's, DDJ's, C's) and a hard-coded
+    // route('dashboard.team') used to bounce the CEO out of whichever one they
+    // had open.
+    const reload = (params) => {
+        router.get(window.location.pathname, Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados']
+        });
+    };
+
     const handleDateRangeChange = (type, range) => {
         const params = new URLSearchParams(window.location.search);
-        
+
         if (range && range.startDate && range.endDate) {
             const startDate = format(range.startDate, 'yyyy-MM-dd');
             const endDate = format(range.endDate, 'yyyy-MM-dd');
-            
+
             // Set the appropriate parameter based on the type
             switch(type) {
                 case 'policies':
@@ -42,79 +91,32 @@ export default function TeamDashboard({ resultados }) {
                     break;
             }
         }
-        
-        // Reload the dashboard with new parameters
-        router.get(route('dashboard.team'), Object.fromEntries(params), {
-            preserveState: true,
-            preserveScroll: true,
-            only: ['resultados']
-        });
+
+        reload(params);
     };
 
-    const currentValueAPI = resultados?.api?.current ?? 0;
-    const maxValueAPI = resultados?.api?.max ?? 55000;
-    const percentageAPI = Math.min(maxValueAPI > 0 ? (currentValueAPI / maxValueAPI) * 100 : 0, 100);
-    const teamWalletUnlocked = resultados?.api?.team_wallet_unlocked ?? false;
+    const handleMemberSelect = (memberId) => {
+        const params = new URLSearchParams(window.location.search);
 
-    const currentValueFunding = resultados?.funding?.current ?? 0;
-    const maxValueFunding = resultados?.funding?.max ?? 375000;
-    const percentageFunding = Math.min(maxValueFunding > 0 ? (currentValueFunding / maxValueFunding) * 100 : 0, 100);
+        if (memberId === null) {
+            params.delete('team_member');
+        } else {
+            params.set('team_member', memberId);
+        }
+
+        reload(params);
+    };
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
-            <div className="w-full flex flex-col items-center">
-                {teamWalletUnlocked ? (
-                    <span className="text-center text-xs text-green-600 font-bold">✓ Carteira de Equipa Desbloqueada</span>
-                ) : (
-                    <span className="text-center text-xs">
-                        Quanto falta para o desbloqueio da tua carteira?
-                    </span>
-                )}
-                <div className="mt-5 relative w-full max-w-full h-8 sm:h-10 rounded-full bg-lf-light-blue overflow-hidden">
-                    <div
-                        className="absolute top-0 left-0 h-full"
-                        style={{ width: `${Math.min(percentageAPI, 100)}%` }}
-                    >
-                        <div className="w-full h-full bg-lf-blue opacity-50 rounded-full" />
-                        <div className="text-center absolute inset-0 flex justify-center items-center px-2 text-white text-xs sm:text-sm font-bold">
-                            <span className="truncate">
-                                {currentValueAPI.toLocaleString("de-DE")} API
-                            </span>
-                        </div>
-                    </div>
-
-                    {/* Text inside the progress bar */}
-                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 text-primary text-xs sm:text-sm font-bold">
-                        <span className="truncate">
-                            {maxValueAPI.toLocaleString("de-DE")} API
-                        </span>
-                    </div>
-                </div>
-            </div>
-
-            <div className="mt-6 sm:mt-8 md:mt-10 w-full flex flex-col items-center">
-                <span className="text-center text-xs">Financiamentos</span>
-                <div className="mt-5 relative w-full max-w-full h-8 sm:h-10 rounded-full bg-lf-light-blue overflow-hidden">
-                    <div
-                        className="absolute top-0 left-0 h-full"
-                        style={{ width: `${Math.min(percentageFunding, 100)}%` }}
-                    >
-                        <div className="w-full h-full bg-lf-blue opacity-50 rounded-full" />
-                        <div className="text-center absolute inset-0 flex justify-center items-center px-2 text-white text-xs sm:text-sm font-bold">
-                            <span className="truncate">
-                                {currentValueFunding.toLocaleString("de-DE")} API
-                            </span>
-                        </div>
-                    </div>
-
-                    {/* Text inside the progress bar */}
-                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 text-primary text-xs sm:text-sm font-bold">
-                        <span className="truncate">
-                            {maxValueFunding.toLocaleString("de-DE")} API
-                        </span>
-                    </div>
-                </div>
-            </div>
+            <TeamMemberCarousel
+                members={members}
+                selected={selectedMember}
+                onSelect={handleMemberSelect}
+                label={copy.label}
+                hint={copy.hint}
+                searchPlaceholder={copy.searchPlaceholder}
+            />
 
             <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col lg:flex-row gap-6 sm:gap-8 lg:gap-x-20">
                 <div className="flex flex-col w-full lg:w-3/5 min-w-0">
@@ -133,18 +135,24 @@ export default function TeamDashboard({ resultados }) {
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <ProductionChart inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []} />
+                        <ProductionChart
+                            title={`Produção ${productionSubject}`}
+                            inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
+                        />
                     </div>
 
                     <div className="mt-6 sm:mt-8 md:mt-10">
-                        <MonthlyProductionChart inputData={resultados?.production?.insurance?.monthly || resultados?.production?.monthly || []} />
+                        <MonthlyProductionChart
+                            title={`Produção ${productionSubject} Mensal`}
+                            inputData={resultados?.production?.insurance?.monthly || resultados?.production?.monthly || []}
+                        />
                     </div>
                 </div>
 
                 <div className="flex flex-col gap-y-6 sm:gap-y-8 md:gap-y-10 w-full lg:w-2/5 min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
                         <span className="text-primary font-black text-lg sm:text-xl">
-                            Ranking das equipes
+                            Ranking da equipa
                         </span>
                         <DateRangePicker 
                             onRangeSelect={(range) => handleDateRangeChange('ranking', range)}

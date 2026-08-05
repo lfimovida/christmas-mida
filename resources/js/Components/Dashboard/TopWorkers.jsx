@@ -57,20 +57,13 @@ export default function TopWorkers({ type, resultados }) {
                         />
                     ))
                 ) : (
-                    // Show placeholder if no data available
-                    Array.from({ length: 3 }).map((_, index) => (
-                        <TopWorker
-                            key={index}
-                            Avatar={
-                                <UserAvatar
-                                    photo={null}
-                                    name=""
-                                    size="w-14 h-14 sm:w-16 sm:h-16 md:w-20 md:h-20 lg:w-24 lg:h-24"
-                                    textClass="text-lg sm:text-xl md:text-2xl"
-                                />
-                            }
-                        />
-                    ))
+                    // An empty podium says so. It used to render three blank
+                    // TopWorkers, which fell back to the component's mock name
+                    // and value and looked like a real ranking.
+                    <p className="text-sm text-gray-400">
+                        Ainda não há produção de {isFunding ? "financiamentos" : "seguros"} no
+                        mês anterior para construir este top.
+                    </p>
                 )}
             </div>
         </div>

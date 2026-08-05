@@ -770,29 +770,91 @@ class DashboardController extends Controller
         return Inertia::render('Dashboard/Index', $props);
     }
 
-    public function team()
+    /**
+     * Job titles as they read in the interface. Roles are stored as English
+     * identifiers; the team carousel shows the Portuguese title under each name.
+     */
+    private const ROLE_LABELS = [
+        'Consultant' => 'Consultor',
+        'TeamDirector' => 'Diretor de Equipa',
+        'JuniorDistrictDirector' => 'Diretor Distrital Júnior',
+        'Coordinator' => 'Coordenador',
+        'NationalCoordinator' => 'Coordenador Nacional',
+        'OperationsDirector' => 'Diretor de Operações',
+        'Trainee' => 'Estagiário',
+    ];
+
+    /**
+     * The people a team dashboard reports on: the viewer's direct subordinates.
+     *
+     * Direct-only is the definition the business already uses —
+     * TeamDirectorWalletUnlock::teamPolicies() measures the team wallet against
+     * $teamDirector->subordinates(). The same route serves both levels, so a DE
+     * gets consultants here and a DDJ gets the DEs below them.
+     */
+    private function teamMembers(User $user)
     {
-        $user = Auth::user();
-        $user_role = $user->getRoleNames()->first();
-        // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
-        $user_role = str_replace(' ', '', $user_role);
+        return $user->subordinates()->with('roles')->orderBy('name')->get();
+    }
 
-        // Get API values for team (all users)
-        $currentValueAPI = Policy::whereNull('cancel_date')
-            ->sum(DB::raw('base_api + complementary_api'));
+    /**
+     * Everyone below the viewer in the org chart, at any depth, optionally
+     * narrowed to one role.
+     *
+     * The DE's / DDJ's / C's tabs belong to the roles above a team — CEO,
+     * Coordinator, NationalCoordinator. A subtree gives each of them the right
+     * answer without a special case: the CEO sits at the top so their subtree is
+     * the company, while a coordinator only ever sees their own branch.
+     */
+    private function subtreeMembers(User $user, string $role)
+    {
+        $ids = $user->getAllSubordinates()->pluck('id')->unique();
 
-        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
+        return User::whereIn('id', $ids)
+            ->whereHas('roles', fn ($q) => $q->where('name', $role))
+            ->with('roles')
+            ->orderBy('name')
+            ->get();
+    }
 
-        // Get Funding values for team
-        $currentValueFunding = DB::table('fundings')->sum('deed_amount');
-        $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
+    /**
+     * The Equipa tab, shared by every dashboard that reports on other people:
+     * a DE's consultants, a DDJ's directors, and the CEO's DE's / DDJ's / C's
+     * tabs. They all render the same component, so they all build the same
+     * payload — only the membership differs.
+     */
+    private function buildTeamPayload($members): array
+    {
+        $memberIds = $members->pluck('id')->all();
+
+        // The carousel doubles as the filter for the whole tab: "Todos" reports
+        // on the team, picking someone narrows every block below to that person.
+        // An id that is not on this viewer's team falls back to "Todos", so the
+        // parameter cannot be used to read someone else's numbers.
+        $selectedMember = (int) request()->get('team_member');
+        $selectedMember = in_array($selectedMember, $memberIds, true) ? $selectedMember : null;
+
+        // Every query below is scoped to these ids. An empty team produces an
+        // empty IN (), which is what we want: zeros, not the company total.
+        $scopeIds = $selectedMember ? [$selectedMember] : $memberIds;
 
         // Get Policy Statuses for team counts
         $activeStatus = PolicyStatus::where('slug', 'active')->first();
         $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
 
-        $aprovadasCount = Policy::where('policy_status_id', $activeStatus->id ?? 0)->count();
-        $canceladasCount = Policy::where('policy_status_id', $cancelledStatus->id ?? 0)->count();
+        $teamPolicies = fn () => Policy::whereIn('user_id', $scopeIds);
+
+        $aprovadasCount = $this->applyDateRange(
+            $teamPolicies()->where('policy_status_id', $activeStatus->id ?? 0),
+            'start_date',
+            'team_policies'
+        )->count();
+
+        $canceladasCount = $this->applyDateRange(
+            $teamPolicies()->where('policy_status_id', $cancelledStatus->id ?? 0),
+            'start_date',
+            'team_policies'
+        )->count();
 
         // Get Proposal Statuses
         $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
@@ -801,24 +863,83 @@ class DashboardController extends Controller
             ->where('slug', 'like', 'insurance-pending%')
             ->pluck('id');
 
-        $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+        // Proposals belong to whoever created them; that is the column
+        // User::proposals() and the Leads funnel already scope on.
+        $teamProposals = fn () => Proposal::whereIn('creator_id', $scopeIds)
+            ->where('business_sector_id', $insuranceSector->id ?? 0);
+
+        $negadasCount = $teamProposals()
             ->where('proposal_status_id', $refusedStatus->id ?? 0)
             ->count();
 
-        $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
+        $pendentesInsuranceCount = $teamProposals()
             ->whereIn('proposal_status_id', $pendingStatuses)
             ->count();
 
-        // Get team ranking - top users by API value
-        $teamRanking = User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
-            ->join('policies', 'users.id', '=', 'policies.user_id')
-            ->where('policies.policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('policies.cancel_date')
-            ->groupBy('users.id', 'users.name', 'users.photo')
-            ->orderByDesc('total_api')
-            ->limit(10)
-            ->get()
-            ->map(fn($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
+        // Team ranking — the members themselves, never the national top 10.
+        // Built off $memberIds rather than $scopeIds so that picking someone in
+        // the carousel still shows them in the context of the whole team.
+        $rankingTotals = $this->applyDateRange(
+            Policy::whereIn('user_id', $memberIds)
+                ->where('policy_status_id', $activeStatus->id ?? 0)
+                ->whereNull('cancel_date'),
+            'start_date',
+            'team_ranking'
+        )
+            ->selectRaw('user_id, SUM(base_api + complementary_api) as total_api')
+            ->groupBy('user_id')
+            ->pluck('total_api', 'user_id');
+
+        // Breakdown behind each ranking row, opened by clicking the person.
+        // One grouped query per metric rather than per member, so the cost does
+        // not grow with the size of the team.
+        $countByMember = fn ($query) => $query->selectRaw('user_id, COUNT(*) as total')
+            ->groupBy('user_id')
+            ->pluck('total', 'user_id');
+
+        $policiesApproved = $countByMember(
+            Policy::whereIn('user_id', $memberIds)->where('policy_status_id', $activeStatus->id ?? 0)
+        );
+        $policiesCancelled = $countByMember(
+            Policy::whereIn('user_id', $memberIds)->where('policy_status_id', $cancelledStatus->id ?? 0)
+        );
+
+        $proposalsByMember = fn ($query) => $query->selectRaw('creator_id, COUNT(*) as total')
+            ->groupBy('creator_id')
+            ->pluck('total', 'creator_id');
+
+        $proposalsDenied = $proposalsByMember(
+            Proposal::whereIn('creator_id', $memberIds)
+                ->where('business_sector_id', $insuranceSector->id ?? 0)
+                ->where('proposal_status_id', $refusedStatus->id ?? 0)
+        );
+        $proposalsPending = $proposalsByMember(
+            Proposal::whereIn('creator_id', $memberIds)
+                ->where('business_sector_id', $insuranceSector->id ?? 0)
+                ->whereIn('proposal_status_id', $pendingStatuses)
+        );
+
+        $fundingsTotal = DB::table('fundings')
+            ->whereIn('user_id', $memberIds)
+            ->selectRaw('user_id, SUM(deed_amount) as total')
+            ->groupBy('user_id')
+            ->pluck('total', 'user_id');
+
+        // Members with no policies in the period still belong on the ranking,
+        // at zero — a missing row reads as "not on the team".
+        $teamRanking = $members
+            ->map(fn ($member) => [
+                'id' => $member->id,
+                'name' => $member->name,
+                'value' => round((float) ($rankingTotals[$member->id] ?? 0), 2),
+                'avatar' => $member->photo,
+                'policies_approved' => (int) ($policiesApproved[$member->id] ?? 0),
+                'policies_cancelled' => (int) ($policiesCancelled[$member->id] ?? 0),
+                'proposals_denied' => (int) ($proposalsDenied[$member->id] ?? 0),
+                'proposals_pending' => (int) ($proposalsPending[$member->id] ?? 0),
+                'fundings_total' => round((float) ($fundingsTotal[$member->id] ?? 0), 2),
+            ])
+            ->sortByDesc('value')
             ->values()
             ->toArray();
 
@@ -829,7 +950,8 @@ class DashboardController extends Controller
         $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
 
         // Insurance: Yearly production (monthly totals for selected year) - for all team
-        $yearlyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $yearlyProductionInsurance = $teamPolicies()
+            ->where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionYearlyYear)
             ->selectRaw('MONTH(start_date) as month, SUM(base_api + complementary_api) as total_api')
@@ -849,7 +971,8 @@ class DashboardController extends Controller
         $monthlyProductionInsurance = [];
 
         // Get policies by day for selected month
-        $dailyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
+        $dailyProductionInsurance = $teamPolicies()
+            ->where('policy_status_id', $activeStatus->id ?? 0)
             ->whereNull('cancel_date')
             ->whereYear('start_date', $productionMonthlyYear)
             ->whereMonth('start_date', $productionMonthlyMonth)
@@ -865,6 +988,7 @@ class DashboardController extends Controller
 
         // Funding: Yearly production (monthly totals for selected year) - for all team
         $yearlyProductionFunding = DB::table('fundings')
+            ->whereIn('user_id', $scopeIds)
             ->whereYear('deed_date', $productionYearlyYear)
             ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
             ->groupBy(DB::raw('MONTH(deed_date)'))
@@ -882,6 +1006,7 @@ class DashboardController extends Controller
 
         // Get fundings by day for selected month
         $dailyProductionFunding = DB::table('fundings')
+            ->whereIn('user_id', $scopeIds)
             ->whereYear('deed_date', $productionMonthlyYear)
             ->whereMonth('deed_date', $productionMonthlyMonth)
             ->selectRaw('DAY(deed_date) as day, SUM(deed_amount) as total_amount')
@@ -894,16 +1019,9 @@ class DashboardController extends Controller
             $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
         }
 
-        $resultados = [
-            'api' => [
-                'current' => $currentValueAPI,
-                'max' => $maxValueAPI,
-                'team_wallet_unlocked' => $user->team_wallet_unlocked ?? false,
-            ],
-            'funding' => [
-                'current' => $currentValueFunding,
-                'max' => $maxValueFunding
-            ],
+        // No wallet or funding bar here: both measure the viewer's own targets
+        // and belong on the Pessoal tab. This tab reports on other people.
+        return [
             'policies' => [
                 'aprovadas' => $aprovadasCount,
                 'canceladas' => $canceladasCount
@@ -913,7 +1031,14 @@ class DashboardController extends Controller
                 'pendentes' => $pendentesInsuranceCount
             ],
             'team' => [
-                'ranking' => $teamRanking
+                'ranking' => $teamRanking,
+                'members' => $members->map(fn ($member) => [
+                    'id' => $member->id,
+                    'name' => $member->name,
+                    'photo' => $member->photo,
+                    'role' => self::ROLE_LABELS[$member->roles->first()?->name] ?? '',
+                ])->values()->toArray(),
+                'selected' => $selectedMember,
             ],
             'production' => [
                 'insurance' => [
@@ -929,393 +1054,49 @@ class DashboardController extends Controller
                 'monthly' => $monthlyProductionInsurance
             ]
         ];
+    }
 
-        $props = [
+    /**
+     * Render the shared Equipa tab under one of its references.
+     */
+    private function renderTeamDashboard($members, string $reference)
+    {
+        $user_role = str_replace(' ', '', Auth::user()->getRoleNames()->first());
+
+        return Inertia::render('Dashboard/Index', [
             'role' => $user_role,
-            'reference' => 'team',
-            'resultados' => $resultados
-        ];
+            'reference' => $reference,
+            'resultados' => $this->buildTeamPayload($members),
+        ]);
+    }
 
-        return Inertia::render('Dashboard/Index', $props);
+    public function team()
+    {
+        return $this->renderTeamDashboard($this->teamMembers(Auth::user()), 'team');
     }
 
     public function ddjs()
     {
-        $user = Auth::user();
-        $user_role = $user->getRoleNames()->first();
-        $user_role = str_replace(' ', '', $user_role);
-
-        // Get same data as team() but with ddjs reference
-        $currentValueAPI = Policy::whereNull('cancel_date')
-            ->sum(DB::raw('base_api + complementary_api'));
-
-        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
-        $currentValueFunding = DB::table('fundings')->sum('deed_amount');
-        $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
-
-        $activeStatus = PolicyStatus::where('slug', 'active')->first();
-        $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
-        $aprovadasCount = Policy::where('policy_status_id', $activeStatus->id ?? 0)->count();
-        $canceladasCount = Policy::where('policy_status_id', $cancelledStatus->id ?? 0)->count();
-
-        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
-        $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
-        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('slug', 'like', 'insurance-pending%')
-            ->pluck('id');
-
-        $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('proposal_status_id', $refusedStatus->id ?? 0)
-            ->count();
-
-        $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->whereIn('proposal_status_id', $pendingStatuses)
-            ->count();
-
-        $teamRanking = User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
-            ->join('policies', 'users.id', '=', 'policies.user_id')
-            ->where('policies.policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('policies.cancel_date')
-            ->groupBy('users.id', 'users.name', 'users.photo')
-            ->orderByDesc('total_api')
-            ->limit(10)
-            ->get()
-            ->map(fn($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
-            ->values()
-            ->toArray();
-
-        // Get production data for charts (same as team())
-        $productionYearlyYear = request()->get('production_yearly_year', now()->year);
-        $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
-        $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
-
-        $yearlyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('cancel_date')
-            ->whereYear('start_date', $productionYearlyYear)
-            ->selectRaw('MONTH(start_date) as month, SUM(base_api + complementary_api) as total_api')
-            ->groupBy(DB::raw('MONTH(start_date)'))
-            ->pluck('total_api', 'month')
-            ->toArray();
-
-        $yearlyProductionInsuranceArray = [];
-        for ($i = 1; $i <= 12; $i++) {
-            $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
-        }
-
-        $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
-        $monthlyProductionInsurance = [];
-
-        $dailyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('cancel_date')
-            ->whereYear('start_date', $productionMonthlyYear)
-            ->whereMonth('start_date', $productionMonthlyMonth)
-            ->selectRaw('DAY(start_date) as day, SUM(base_api + complementary_api) as total_api')
-            ->groupBy(DB::raw('DAY(start_date)'))
-            ->pluck('total_api', 'day')
-            ->toArray();
-
-        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
-            $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
-        }
-
-        $yearlyProductionFunding = DB::table('fundings')
-            ->whereYear('deed_date', $productionYearlyYear)
-            ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
-            ->groupBy(DB::raw('MONTH(deed_date)'))
-            ->pluck('total_amount', 'month')
-            ->toArray();
-
-        $yearlyProductionFundingArray = [];
-        for ($i = 1; $i <= 12; $i++) {
-            $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
-        }
-
-        $monthlyProductionFunding = [];
-        $dailyProductionFunding = DB::table('fundings')
-            ->whereYear('deed_date', $productionMonthlyYear)
-            ->whereMonth('deed_date', $productionMonthlyMonth)
-            ->selectRaw('DAY(deed_date) as day, SUM(deed_amount) as total_amount')
-            ->groupBy(DB::raw('DAY(deed_date)'))
-            ->pluck('total_amount', 'day')
-            ->toArray();
-
-        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
-            $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
-        }
-
-        $resultados = [
-            'api' => [
-                'current' => $currentValueAPI,
-                'max' => $maxValueAPI
-            ],
-            'funding' => [
-                'current' => $currentValueFunding,
-                'max' => $maxValueFunding
-            ],
-            'policies' => [
-                'aprovadas' => $aprovadasCount,
-                'canceladas' => $canceladasCount
-            ],
-            'proposals_insurance' => [
-                'negadas' => $negadasCount,
-                'pendentes' => $pendentesInsuranceCount
-            ],
-            'team' => [
-                'ranking' => $teamRanking
-            ],
-            'production' => [
-                'insurance' => [
-                    'yearly' => $yearlyProductionInsuranceArray,
-                    'monthly' => $monthlyProductionInsurance
-                ],
-                'funding' => [
-                    'yearly' => $yearlyProductionFundingArray,
-                    'monthly' => $monthlyProductionFunding
-                ],
-                'yearly' => $yearlyProductionInsuranceArray,
-                'monthly' => $monthlyProductionInsurance
-            ]
-        ];
-
-        $props = [
-            'role' => $user_role,
-            'reference' => 'ddjs',
-            'resultados' => $resultados
-        ];
-
-        return Inertia::render('Dashboard/Index', $props);
+        return $this->renderTeamDashboard(
+            $this->subtreeMembers(Auth::user(), 'JuniorDistrictDirector'),
+            'ddjs'
+        );
     }
+
     public function des()
     {
-        $user = Auth::user();
-        $user_role = $user->getRoleNames()->first();
-        $user_role = str_replace(' ', '', $user_role);
-
-        // Get same data as team() but with des reference
-        $currentValueAPI = Policy::whereNull('cancel_date')
-            ->sum(DB::raw('base_api + complementary_api'));
-
-        $maxValueAPI = CommissionSetting::getWalletUnlockThreshold($user_role);
-        $currentValueFunding = DB::table('fundings')->sum('deed_amount');
-        $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
-
-        $activeStatus = PolicyStatus::where('slug', 'active')->first();
-        $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
-        $aprovadasCount = Policy::where('policy_status_id', $activeStatus->id ?? 0)->count();
-        $canceladasCount = Policy::where('policy_status_id', $cancelledStatus->id ?? 0)->count();
-
-        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
-        $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
-        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('slug', 'like', 'insurance-pending%')
-            ->pluck('id');
-
-        $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('proposal_status_id', $refusedStatus->id ?? 0)
-            ->count();
-
-        $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->whereIn('proposal_status_id', $pendingStatuses)
-            ->count();
-
-        $teamRanking = User::select('users.name', 'users.photo', DB::raw('SUM(policies.base_api + policies.complementary_api) as total_api'))
-            ->join('policies', 'users.id', '=', 'policies.user_id')
-            ->where('policies.policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('policies.cancel_date')
-            ->groupBy('users.id', 'users.name', 'users.photo')
-            ->orderByDesc('total_api')
-            ->limit(10)
-            ->get()
-            ->map(fn($u) => ['name' => $u->name, 'value' => round($u->total_api, 2), 'avatar' => $u->photo])
-            ->values()
-            ->toArray();
-
-        // Get production data for charts (same as team())
-        $productionYearlyYear = request()->get('production_yearly_year', now()->year);
-        $productionMonthlyMonth = request()->get('production_monthly_month', now()->month);
-        $productionMonthlyYear = request()->get('production_monthly_year', now()->year);
-
-        $yearlyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('cancel_date')
-            ->whereYear('start_date', $productionYearlyYear)
-            ->selectRaw('MONTH(start_date) as month, SUM(base_api + complementary_api) as total_api')
-            ->groupBy(DB::raw('MONTH(start_date)'))
-            ->pluck('total_api', 'month')
-            ->toArray();
-
-        $yearlyProductionInsuranceArray = [];
-        for ($i = 1; $i <= 12; $i++) {
-            $yearlyProductionInsuranceArray[] = round($yearlyProductionInsurance[$i] ?? 0, 2);
-        }
-
-        $daysInSelectedMonth = Carbon::create($productionMonthlyYear, $productionMonthlyMonth, 1)->daysInMonth;
-        $monthlyProductionInsurance = [];
-
-        $dailyProductionInsurance = Policy::where('policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('cancel_date')
-            ->whereYear('start_date', $productionMonthlyYear)
-            ->whereMonth('start_date', $productionMonthlyMonth)
-            ->selectRaw('DAY(start_date) as day, SUM(base_api + complementary_api) as total_api')
-            ->groupBy(DB::raw('DAY(start_date)'))
-            ->pluck('total_api', 'day')
-            ->toArray();
-
-        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
-            $monthlyProductionInsurance[] = round($dailyProductionInsurance[$i] ?? 0, 2);
-        }
-
-        $yearlyProductionFunding = DB::table('fundings')
-            ->whereYear('deed_date', $productionYearlyYear)
-            ->selectRaw('MONTH(deed_date) as month, SUM(deed_amount) as total_amount')
-            ->groupBy(DB::raw('MONTH(deed_date)'))
-            ->pluck('total_amount', 'month')
-            ->toArray();
-
-        $yearlyProductionFundingArray = [];
-        for ($i = 1; $i <= 12; $i++) {
-            $yearlyProductionFundingArray[] = round($yearlyProductionFunding[$i] ?? 0, 2);
-        }
-
-        $monthlyProductionFunding = [];
-        $dailyProductionFunding = DB::table('fundings')
-            ->whereYear('deed_date', $productionMonthlyYear)
-            ->whereMonth('deed_date', $productionMonthlyMonth)
-            ->selectRaw('DAY(deed_date) as day, SUM(deed_amount) as total_amount')
-            ->groupBy(DB::raw('DAY(deed_date)'))
-            ->pluck('total_amount', 'day')
-            ->toArray();
-
-        for ($i = 1; $i <= $daysInSelectedMonth; $i++) {
-            $monthlyProductionFunding[] = round($dailyProductionFunding[$i] ?? 0, 2);
-        }
-
-        $resultados = [
-            'api' => [
-                'current' => $currentValueAPI,
-                'max' => $maxValueAPI
-            ],
-            'funding' => [
-                'current' => $currentValueFunding,
-                'max' => $maxValueFunding
-            ],
-            'policies' => [
-                'aprovadas' => $aprovadasCount,
-                'canceladas' => $canceladasCount
-            ],
-            'proposals_insurance' => [
-                'negadas' => $negadasCount,
-                'pendentes' => $pendentesInsuranceCount
-            ],
-            'team' => [
-                'ranking' => $teamRanking
-            ],
-            'production' => [
-                'insurance' => [
-                    'yearly' => $yearlyProductionInsuranceArray,
-                    'monthly' => $monthlyProductionInsurance
-                ],
-                'funding' => [
-                    'yearly' => $yearlyProductionFundingArray,
-                    'monthly' => $monthlyProductionFunding
-                ],
-                'yearly' => $yearlyProductionInsuranceArray,
-                'monthly' => $monthlyProductionInsurance
-            ]
-        ];
-
-        $props = [
-            'role' => $user_role,
-            'reference' => 'des',
-            'resultados' => $resultados
-        ];
-
-        return Inertia::render('Dashboard/Index', $props);
+        return $this->renderTeamDashboard(
+            $this->subtreeMembers(Auth::user(), 'TeamDirector'),
+            'des'
+        );
     }
+
     public function cs()
     {
-        $user = Auth::user();
-        $user_role = $user->getRoleNames()->first();
-        $user_role = str_replace(' ', '', $user_role);
-
-        // Get same data as team() but with cs reference
-        $currentValueAPI = Policy::whereNull('cancel_date')
-            ->get()
-            ->sum(fn($policy) => $policy->totalApi());
-
-        $maxValueAPI = 32000;
-        $currentValueFunding = DB::table('fundings')->sum('deed_amount');
-        $maxValueFunding = CommissionSetting::getFundingAnnualTarget($user_role);
-
-        $activeStatus = PolicyStatus::where('slug', 'active')->first();
-        $cancelledStatus = PolicyStatus::where('slug', 'cancelled')->first();
-        $aprovadasCount = Policy::where('policy_status_id', $activeStatus->id ?? 0)->count();
-        $canceladasCount = Policy::where('policy_status_id', $cancelledStatus->id ?? 0)->count();
-
-        $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
-        $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
-        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('slug', 'like', 'insurance-pending%')
-            ->pluck('id');
-
-        $negadasCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('proposal_status_id', $refusedStatus->id ?? 0)
-            ->count();
-
-        $pendentesInsuranceCount = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->whereIn('proposal_status_id', $pendingStatuses)
-            ->count();
-
-        $teamRanking = User::whereHas('policies', function($query) use ($activeStatus) {
-                $query->where('policy_status_id', $activeStatus->id ?? 0)
-                      ->whereNull('cancel_date');
-            })
-            ->with(['policies' => function($query) use ($activeStatus) {
-                $query->where('policy_status_id', $activeStatus->id ?? 0)
-                      ->whereNull('cancel_date');
-            }])
-            ->get()
-            ->map(function($user) {
-                $apiValue = $user->policies->sum(fn($policy) => $policy->totalApi());
-                return [
-                    'name' => $user->name,
-                    'value' => round($apiValue, 2),
-                    'avatar' => $user->photo ?? null
-                ];
-            })
-            ->sortByDesc('value')
-            ->take(10)
-            ->values()
-            ->toArray();
-
-        $resultados = [
-            'api' => [
-                'current' => $currentValueAPI,
-                'max' => $maxValueAPI
-            ],
-            'funding' => [
-                'current' => $currentValueFunding,
-                'max' => $maxValueFunding
-            ],
-            'policies' => [
-                'aprovadas' => $aprovadasCount,
-                'canceladas' => $canceladasCount
-            ],
-            'proposals_insurance' => [
-                'negadas' => $negadasCount,
-                'pendentes' => $pendentesInsuranceCount
-            ],
-            'team' => [
-                'ranking' => $teamRanking
-            ]
-        ];
-
-        $props = [
-            'role' => $user_role,
-            'reference' => 'cs',
-            'resultados' => $resultados
-        ];
-
-        return Inertia::render('Dashboard/Index', $props);
+        return $this->renderTeamDashboard(
+            $this->subtreeMembers(Auth::user(), 'Consultant'),
+            'cs'
+        );
     }
 
     public function payments()

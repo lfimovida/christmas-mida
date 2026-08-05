@@ -1,6 +1,9 @@
+// No default name or value: the mock ones ("Nome Apelido", 45789) were being
+// rendered whenever a ranking came back empty, so an empty podium read as three
+// real people with a real number.
 export default function TopWorker({
-    name = "Nome Apelido",
-    value = 45789,
+    name = "",
+    value = 0,
     unit = "API",
     Avatar,
 }) {

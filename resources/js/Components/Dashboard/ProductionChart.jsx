@@ -3,7 +3,7 @@ import { router } from "@inertiajs/react";
 import Chart from "../Chart";
 import YearSelector from "./YearSelector";
 
-export default function ProductionChart({ inputData = [], selectedYear, unit = "API" }) {
+export default function ProductionChart({ inputData = [], selectedYear, unit = "API", title = "Produção Pessoal" }) {
     const currentYear = new Date().getFullYear();
     const [year, setYear] = useState(selectedYear || currentYear);
     
@@ -38,7 +38,7 @@ export default function ProductionChart({ inputData = [], selectedYear, unit = "
         <div className="bg-secondary rounded-3xl p-3 sm:p-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-3 sm:mb-5">
                 <div className="text-base sm:text-lg md:text-xl font-black text-primary">
-                    Produção Pessoal
+                    {title}
                 </div>
                 <YearSelector
                     onYearSelect={handleYearChange}
