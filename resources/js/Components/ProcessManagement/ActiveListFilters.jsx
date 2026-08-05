@@ -1,26 +1,19 @@
 import { router } from "@inertiajs/react";
 import { IoClose } from "react-icons/io5";
 
-const MONTH_LABELS = [
-    "jan", "fev", "mar", "abr", "mai", "jun",
-    "jul", "ago", "set", "out", "nov", "dez",
-];
-
-const shortDate = (iso) => {
-    const [y, m, d] = String(iso).split("-");
-    return `${d} ${MONTH_LABELS[Number(m) - 1]} ${y}`;
-};
-
 /**
  * Shows the narrowing a link arrived with, and lets it be undone.
  *
- * Arriving here from a dashboard counter filters the list to one consultant and
- * one period. Without this the page looks like the full picture while quietly
+ * Arriving here from a dashboard counter filters the list to one consultant, or
+ * to a team. Without this the page looks like the full picture while quietly
  * hiding most of it — the same trap the dashboard's own "Filtrado" badge exists
- * to avoid. Each chip clears its own parameter and reloads.
+ * to avoid. Each chip clears its own parameters and reloads.
+ *
+ * No period chip: this page has no date filter, because it groups the cards by
+ * the deed date and the dashboard counts by the submission date.
  */
 export default function ActiveListFilters({ filters = {} }) {
-    const { consultant, team, start_date: startDate, end_date: endDate } = filters;
+    const { consultant, team } = filters;
 
     const chips = [];
 
@@ -30,24 +23,17 @@ export default function ActiveListFilters({ filters = {} }) {
 
     // A narrowing to several people is named by what they are ("3 diretores de
     // equipa"), with the names themselves on hover.
+    //
+    // Both keys go: team_roots only words this chip ("3 diretores de equipa"
+    // rather than "10 pessoas"), so on its own it filters nothing and just rides
+    // along on every later navigation of this page, which rebuilds the query
+    // string from the current URL.
     if (team?.label) {
-        chips.push({ key: "consultant_ids", label: team.label, title: team.names?.join(", ") });
-    }
-
-    if (startDate || endDate) {
-        // The "Desde sempre" scope travels as a deliberately wide range (the credit
-        // lists have no date default of their own). Spelling out "01 jan 2000 –
-        // 31 dez 2100" would read as a bug, so it gets its name back.
-        const unbounded = String(startDate).startsWith("2000-01-01")
-            && String(endDate).startsWith("2100-12-31");
-
-        const period = unbounded
-            ? "Desde sempre"
-            : startDate && endDate
-            ? `${shortDate(startDate)} – ${shortDate(endDate)}`
-            : shortDate(startDate || endDate);
-        // Both ends belong to one choice, so one ✕ clears the pair.
-        chips.push({ key: ["start_date", "end_date"], label: period });
+        chips.push({
+            key: ["consultant_ids", "team_roots"],
+            label: team.label,
+            title: team.names?.join(", "),
+        });
     }
 
     if (chips.length === 0) return null;

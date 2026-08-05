@@ -1333,15 +1333,11 @@ class ProcessManagementController extends Controller
             });
         }
 
-        // Submission date, the same column the dashboard's credit counters filter
-        // on. A range with only one end is treated as open on the other side.
-        if ($request->filled('start_date')) {
-            $query->whereDate('created_at', '>=', $request->start_date);
-        }
-
-        if ($request->filled('end_date')) {
-            $query->whereDate('created_at', '<=', $request->end_date);
-        }
+        // No date filter here on purpose. This page groups the cards into folders
+        // by the deed date, so filtering on created_at put a chip reading
+        // "01 ago 2026 - 31 ago 2026" above a folder headed "Outubro 2026" — two
+        // different dates on one screen. The dashboard's credit counters stay
+        // month-bound; their links carry only the people.
 
         // Eager load relationships
         $proposals = $query->with(['creator', 'assignee'])->get();
@@ -1681,9 +1677,9 @@ class ProcessManagementController extends Controller
     /**
      * The narrowing currently applied by query string, so the page can SHOW it.
      *
-     * A list silently reduced to one consultant and one period reads as the whole
-     * truth; these props let the page display the filters as chips the user can
-     * clear, the same way the dashboard flags a non-default period.
+     * A list silently reduced to a few people reads as the whole truth; these
+     * props let the page display the narrowing as chips the user can clear, the
+     * same way the dashboard flags a block it has filtered.
      */
     private function activeListFilters(Request $request): array
     {
@@ -1709,8 +1705,6 @@ class ProcessManagementController extends Controller
             // The roots decide the wording: which people the set grew from, and
             // whether their teams came along.
             'team' => \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
-            'start_date' => $request->input('start_date'),
-            'end_date' => $request->input('end_date'),
         ];
     }
 
