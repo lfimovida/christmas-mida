@@ -29,6 +29,18 @@ use App\Services\MockModeService;
 
 class FundingProposalEmissionController extends Controller
 {
+    /**
+     * The wizard steps that actually hold an account holder's data.
+     *
+     * Matching these by substring ("does the key contain 'holder'?") also picks
+     * up the insurance steps 'proposal.policyholder-question' and
+     * 'proposal.policyholder', which survive in the session when a user starts
+     * an insurance proposal, goes back to the sector chooser and emits a funding
+     * one instead. The question step carries no name/email/phone at all, so the
+     * submission blew up with `Undefined array key "name"`.
+     */
+    private const HOLDER_STEPS = ['proposal.first-holder', 'proposal.second-holder'];
+
     private function getStepStoredData()
     {
         $proposal = session()->get('proposal');
@@ -276,7 +288,7 @@ class FundingProposalEmissionController extends Controller
             $missingDocs = [];
 
             foreach ($steps as $stepKey => $step) {
-                if (strpos($stepKey, 'holder') === false) continue;
+                if (!in_array($stepKey, self::HOLDER_STEPS, true)) continue;
 
                 $titularType = 'account_holder';
                 $titularIndex = $stepKey === 'proposal.first-holder' ? 0 : 1;
@@ -383,7 +395,7 @@ class FundingProposalEmissionController extends Controller
 
 
             foreach ($steps as $key => $step) {
-                if (strpos($key, 'holder') !== false) {
+                if (in_array($key, self::HOLDER_STEPS, true)) {
                     $person = $this->createAccountHolderObject($steps[$key]);
                     if ($key == 'proposal.first-holder') {
                         $person->first_holder = true;
@@ -537,7 +549,7 @@ class FundingProposalEmissionController extends Controller
 
         // Add account holders
         foreach ($steps as $key => $step) {
-            if (strpos($key, 'holder') !== false) {
+            if (in_array($key, self::HOLDER_STEPS, true)) {
                 $holder = $step;
                 if ($key == 'proposal.first-holder') {
                     $holder['first_holder'] = true;

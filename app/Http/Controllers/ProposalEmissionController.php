@@ -148,6 +148,21 @@ class ProposalEmissionController extends Controller
         $nextRoute = $business_sector_id == 1 ? 'proposal.insurance-type' : 'proposal.first-holder';
 
         $proposal = session()->get('proposal');
+
+        // The sector page deliberately keeps the steps already filled in, so a
+        // user who goes back does not lose their work. That only makes sense
+        // while the sector stays the same: switching it leaves the previous
+        // sector's steps behind, and each wizard then reads answers that were
+        // never given for the proposal it is about to emit.
+        $previousSector = $proposal['steps']['proposal.business-sector']['business_sector'] ?? null;
+        if ($previousSector !== null && (int) $previousSector !== (int) $business_sector_id) {
+            $proposal['steps'] = [];
+            // Identity documents are keyed by titular type/index, which mean
+            // different people in each wizard — they belong to the abandoned
+            // proposal, not to this one.
+            unset($proposal['cc_documents']);
+        }
+
         $proposal['steps'][$proposal['current_route']] = $validated;
         session()->put('proposal', $proposal);
 
