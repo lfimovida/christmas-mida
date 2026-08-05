@@ -662,10 +662,17 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
                                             {decodedStage.toUpperCase()}
                                         </span>
                                     </div>
-                                    <div className="flex items-center gap-3">
-                                        <SortSelect value={sortBy} onChange={setSortBy} />
+                                    {/* The chips go BELOW the controls, never between
+                                        them: they are a sentence of variable length
+                                        ("3 diretores de equipa" + the teams note), and
+                                        inline they pushed the search box around and read
+                                        as a third input. Same shape as Completed.jsx. */}
+                                    <div className="flex flex-col items-end gap-3">
+                                        <div className="flex items-center gap-3">
+                                            <SortSelect value={sortBy} onChange={setSortBy} />
+                                            <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
+                                        </div>
                                         <ActiveListFilters filters={activeFilters} />
-                                        <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
                                     </div>
                                 </div>
                             </div>
