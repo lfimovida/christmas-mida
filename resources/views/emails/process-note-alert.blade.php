@@ -13,10 +13,10 @@
                 Processo de crédito <strong>{{ $processNumber }}</strong>
             </p>
 
-            <p style="font-size:14px;margin:0 0 12px;">Exmo(a). Sr(a).@if($recipientName) <strong>{{ $recipientName }}</strong>@endif,</p>
+            <p style="font-size:14px;margin:0 0 12px;">Exmo(a). Sr(a).{!! $recipientName ? ' <strong>'.e($recipientName).'</strong>' : '' !!},</p>
 
             <p style="font-size:14px;line-height:1.6;margin:0 0 12px;">
-                Foi adicionada uma nova nota ao processo@if($authorLabel) por <strong>{{ $authorLabel }}</strong>@endif:
+                Foi adicionada uma nova nota ao processo{!! $authorLabel ? ' por <strong>'.e($authorLabel).'</strong>' : '' !!}:
             </p>
 
             <div style="font-size:14px;line-height:1.6;white-space:pre-wrap;background:#f9fafb;border:1px solid #eef0f2;border-radius:8px;padding:16px;margin:0 0 20px;">{{ $noteText }}</div>

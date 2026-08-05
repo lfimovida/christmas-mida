@@ -1817,7 +1817,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
     // Atribuição da nota + canais de entrega do alerta.
     const [assign, setAssign] = useState({ consultor: false, cliente: false });
     const [assignOpen, setAssignOpen] = useState(true);
-    const [channels, setChannels] = useState({ email: false, whatsapp: false, site: false });
+    const [channels, setChannels] = useState({ email: false, site: false });
     const [channelsOpen, setChannelsOpen] = useState(true);
 
     // Update notes when initialNotes changes (after reload)
@@ -1825,10 +1825,20 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
         setNotes(initialNotes || []);
     }, [initialNotes]);
 
+    // O canal "Site" (sino in-app) só faz sentido quando o consultor está
+    // incluído na atribuição — o cliente não tem conta/sino. Se ficar só
+    // "Cliente" selecionado, o Site é desativado e desmarcado.
+    const siteDisabled = !assign.consultor;
+    useEffect(() => {
+        if (siteDisabled) {
+            setChannels((c) => (c.site ? { ...c, site: false } : c));
+        }
+    }, [siteDisabled]);
+
     const resetForm = () => {
         setNewNote("");
         setAssign({ consultor: false, cliente: false });
-        setChannels({ email: false, whatsapp: false, site: false });
+        setChannels({ email: false, site: false });
     };
 
     const assignedTo = () => {
@@ -1886,7 +1896,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
         return `${day}/${month}/${year} às ${hours}h${minutes}`;
     };
 
-    const CHANNEL_LABELS = { email: "Email", whatsapp: "Whatsapp", site: "Site" };
+    const CHANNEL_LABELS = { email: "Email", site: "Site" };
     const channelsSummary = (list) => (list && list.length ? list.map((c) => CHANNEL_LABELS[c] || c).join(", ") : null);
     const assignedLabel = (a) => (a === "ambos" ? "Consultor e Cliente" : a === "consultor" ? "Consultor" : a === "cliente" ? "Cliente" : null);
 
@@ -1972,13 +1982,16 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
                                 </button>
                                 {channelsOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
-                                        {[["email", "Email"], ["whatsapp", "Whatsapp"], ["site", "Site"]].map(([k, lbl]) => (
-                                            <label key={k} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                                <input type="checkbox" checked={channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> {lbl}
-                                            </label>
-                                        ))}
+                                        {[["email", "Email"], ["site", "Site (apenas consultor)"]].map(([k, lbl]) => {
+                                            const disabled = k === "site" && siteDisabled;
+                                            return (
+                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? "O Site só se aplica ao consultor — inclui o consultor na atribuição para o ativar." : undefined}>
+                                                    <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
+                                                </label>
+                                            );
+                                        })}
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={channels.email && channels.whatsapp && channels.site} onChange={(e) => setChannels({ email: e.target.checked, whatsapp: e.target.checked, site: e.target.checked })} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Todos
+                                            <input type="checkbox" checked={channels.email && (siteDisabled || channels.site)} onChange={(e) => setChannels({ email: e.target.checked, site: siteDisabled ? false : e.target.checked })} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Todos
                                         </label>
                                     </div>
                                 )}

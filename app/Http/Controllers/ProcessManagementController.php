@@ -2032,11 +2032,11 @@ class ProcessManagementController extends Controller
         // Rótulo + código curto (para o avatar) do papel do autor da nota.
         $noteRoleInfo = function ($user) {
             $role = $user?->getRoleNames()->first();
-            // Chat de dois lados: gestão de crédito (GC) vs consultor. O CEO/SGC
-            // atuam do lado da gestão de crédito, por isso aparecem como "Gestora
-            // de Crédito".
+            // Cada autor aparece com o seu cargo real (label) e iniciais (code).
             return match ($role) {
-                'CreditTeamManager', 'CreditManager', 'CEO' => ['label' => 'Gestora de Crédito', 'code' => 'GC'],
+                'CEO' => ['label' => 'CEO', 'code' => 'CEO'],
+                'CreditManager' => ['label' => 'Super Gestora de Crédito', 'code' => 'SGC'],
+                'CreditTeamManager' => ['label' => 'Gestora de Crédito', 'code' => 'GC'],
                 'Consultant' => ['label' => 'Consultor', 'code' => 'CO'],
                 default => ['label' => $role ?: 'Utilizador', 'code' => mb_strtoupper(mb_substr($user?->name ?? '?', 0, 2))],
             };
@@ -3459,7 +3459,7 @@ class ProcessManagementController extends Controller
             'note' => 'required|string|max:5000',
             'assigned_to' => 'nullable|in:consultor,cliente,ambos',
             'delivery_channels' => 'nullable|array',
-            'delivery_channels.*' => 'in:email,whatsapp,site',
+            'delivery_channels.*' => 'in:email,site',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -3510,7 +3510,10 @@ class ProcessManagementController extends Controller
         $assigned = $processNote->assigned_to;
         if (in_array('email', $channels, true) && $assigned) {
             try {
-                $proposal->loadMissing('creator', 'proposalDetails.accountHolders');
+                // proposalDetails carrega-se via método próprio (não é uma relação
+                // eager-loadable normal — loadMissing('proposalDetails...') rebenta).
+                $proposal->loadMissing('creator');
+                $proposal->loadProposalDetails();
                 $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
 
                 $authorRole = Auth::user()?->getRoleNames()->first();
