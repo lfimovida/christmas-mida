@@ -2029,17 +2029,35 @@ class ProcessManagementController extends Controller
         ] : null;
 
         // Load process notes (comments)
+        // Rótulo + código curto (para o avatar) do papel do autor da nota.
+        $noteRoleInfo = function ($user) {
+            $role = $user?->getRoleNames()->first();
+            // Cada autor aparece com o seu cargo real (label) e iniciais (code).
+            return match ($role) {
+                'CEO' => ['label' => 'CEO', 'code' => 'CEO'],
+                'CreditManager' => ['label' => 'Super Gestora de Crédito', 'code' => 'SGC'],
+                'CreditTeamManager' => ['label' => 'Gestora de Crédito', 'code' => 'GC'],
+                'Consultant' => ['label' => 'Consultor', 'code' => 'CO'],
+                default => ['label' => $role ?: 'Utilizador', 'code' => mb_strtoupper(mb_substr($user?->name ?? '?', 0, 2))],
+            };
+        };
+
         $processNotes = \App\Models\ProcessNote::where('proposal_id', $proposal->id)
             ->with('user')
             ->orderBy('created_at', 'desc')
             ->get()
-            ->map(function ($note) {
+            ->map(function ($note) use ($noteRoleInfo) {
+                $info = $noteRoleInfo($note->user);
                 return [
                     'id' => $note->id,
                     'note' => $note->note,
+                    'assigned_to' => $note->assigned_to,
+                    'delivery_channels' => $note->delivery_channels ?? [],
                     'user' => [
                         'id' => $note->user->id,
                         'name' => $note->user->name,
+                        'role_label' => $info['label'],
+                        'role_code' => $info['code'],
                     ],
                     'created_at' => $note->created_at->toISOString(),
                     'created_at_formatted' => $note->created_at->format('d-m-Y H:i'),
@@ -3439,6 +3457,9 @@ class ProcessManagementController extends Controller
 
         $validated = $request->validate([
             'note' => 'required|string|max:5000',
+            'assigned_to' => 'nullable|in:consultor,cliente,ambos',
+            'delivery_channels' => 'nullable|array',
+            'delivery_channels.*' => 'in:email,site',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -3451,6 +3472,8 @@ class ProcessManagementController extends Controller
             'proposal_id' => $proposal->id,
             'user_id' => Auth::id(),
             'note' => $validated['note'],
+            'assigned_to' => $validated['assigned_to'] ?? null,
+            'delivery_channels' => !empty($validated['delivery_channels']) ? array_values($validated['delivery_channels']) : null,
         ]);
 
         // Load the user relationship
@@ -3478,6 +3501,72 @@ class ProcessManagementController extends Controller
             );
         } catch (\Exception $e) {
             Log::warning('Failed to send process note added notification: ' . $e->getMessage());
+        }
+
+        // Alerta por email ao destinatário escolhido (consultor / cliente), quando
+        // o canal "Email" está marcado. O "Site" é in-app (a nota fica visível no
+        // processo); o "Whatsapp" fica pendente de fornecedor.
+        $channels = $processNote->delivery_channels ?? [];
+        $assigned = $processNote->assigned_to;
+        if (in_array('email', $channels, true) && $assigned) {
+            try {
+                // proposalDetails carrega-se via método próprio (não é uma relação
+                // eager-loadable normal — loadMissing('proposalDetails...') rebenta).
+                $proposal->loadMissing('creator');
+                $proposal->loadProposalDetails();
+                $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
+
+                $authorRole = Auth::user()?->getRoleNames()->first();
+                $authorLabel = in_array($authorRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)
+                    ? 'Gestora de Crédito'
+                    : ($authorRole === 'Consultant' ? 'Consultor' : ($authorRole ?: null));
+
+                $recipients = [];
+                if (in_array($assigned, ['consultor', 'ambos'], true)) {
+                    $agent = $proposal->creator;
+                    if ($agent && filter_var($agent->email, FILTER_VALIDATE_EMAIL)) {
+                        $recipients[] = ['email' => $agent->email, 'name' => $agent->name];
+                    }
+                }
+                if (in_array($assigned, ['cliente', 'ambos'], true)) {
+                    $holders = $proposal->proposalDetails?->accountHolders;
+                    $holder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+                    if ($holder && filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
+                        $recipients[] = ['email' => $holder->email, 'name' => $holder->name];
+                    }
+                }
+
+                foreach ($recipients as $r) {
+                    \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessNoteAlertMail(
+                        noteText: $processNote->note,
+                        processNumber: $processNumber,
+                        recipientName: $r['name'],
+                        authorLabel: $authorLabel,
+                    ));
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Failed to send process note email alert: ' . $e->getMessage());
+            }
+        }
+
+        // Alerta "Site" (in-app / sino) — só para o consultor (o agente do
+        // processo, que tem conta na app). O cliente não tem login, por isso o
+        // "Site" para o cliente resume-se à nota ficar visível no processo.
+        if (in_array('site', $channels, true) && in_array($assigned, ['consultor', 'ambos'], true)) {
+            try {
+                $proposal->loadMissing('creator');
+                $agent = $proposal->creator;
+                if ($agent && (int) $agent->id !== (int) Auth::id()) {
+                    $agent->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
+                        'proposal_id' => $proposal->id,
+                        'proposal_number' => $proposal->number,
+                        'author_name' => $processNote->user->name,
+                        'note' => mb_substr($processNote->note, 0, 140),
+                    ], $proposal));
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Failed to send process note site alert: ' . $e->getMessage());
+            }
         }
 
         // If this is an Inertia request, redirect back to reload the page
