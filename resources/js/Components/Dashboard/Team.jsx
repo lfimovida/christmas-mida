@@ -3,7 +3,7 @@ import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PolicyStatusCounter from "@/Components/Dashboard/PolicyStatusCounter";
-import TopWorkers from "@/Components/Dashboard/TopWorkers";
+import TeamProduction from "@/Components/Dashboard/TeamProduction";
 import TeamMemberCarousel from "@/Components/Dashboard/TeamMemberCarousel";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
 import SegmentedToggle, { PERIOD_OPTIONS } from "@/Components/Dashboard/SegmentedToggle";
@@ -48,18 +48,23 @@ export default function TeamDashboard({ resultados }) {
 
     // The charts belong to whoever the carousel is pointing at, so they say so —
     // "Produção Pessoal" was left over from the personal tab and was wrong here
-    // in both readings.
-    // Who the charts are about. It goes on a line of its own under the title
-    // rather than inside it: "Produção de Patrícia Lemos e equipa · Financiamentos"
-    // wrapped to two lines and left the two charts at different baselines, with
-    // the "·" dangling at the end of the first.
+    // in both readings. It goes on a line of its own under the title rather than
+    // inside it: "Produção de Patrícia Lemos e equipa · Financiamentos" wrapped
+    // to two lines and left the two charts at different baselines, with the "·"
+    // dangling at the end of the first.
     //
-    // In "com a equipa" the line is that person's structure, not that person, and
-    // it has to say which — the two differ by a lot at district level.
+    // WHO the charts are about — and only that. How it is counted travels
+    // separately, in the one vocabulary the switch and the production list
+    // already use ("Individual" / "Com equipa").
+    //
+    // This line used to carry both and needed three phrasings to do it: "A
+    // equipa" / "Toda a estrutura" with nobody picked, and "Sandra Vilela e
+    // equipa" once someone was. Worse, the individual mode read "A equipa" —
+    // the word "equipa" on screen precisely where teams are NOT counted. And
+    // "Toda a estrutura" was only ever true with nobody selected: with one
+    // director picked it is that director's structure, not the district's.
     const selectedName = members.find((member) => member.id === selectedMember)?.name;
-    const productionSubject = selectedName
-        ? (resultados?.team?.scope === 'team' ? `${selectedName} e equipa` : selectedName)
-        : (resultados?.team?.scope === 'team' ? "Toda a estrutura" : "A equipa");
+    const productionSubject = selectedName ?? "A equipa";
 
     // The podiums are team-wide by nature — a top 3 of one person is not a top.
     // With someone picked, every other block narrows to them, so a team-scoped
@@ -304,14 +309,19 @@ export default function TeamDashboard({ resultados }) {
                 counters and its own production chart, so a column reads
                 top-to-bottom as one story. Stacks below lg.
 
-                From lg up the two columns are SUBGRIDS of one five-row grid —
-                pill, first block, second block, top 3, chart. Sharing the rows
-                is what keeps "Propostas" and "Intermediação" (and every rule
-                under them) on the same line no matter how tall the block above
-                gets: the note about deeds awaiting registration used to push the
-                whole right-hand column down on its own. */}
-            <div className="mt-4 sm:mt-5 flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:grid-rows-[auto_auto_auto_auto_1fr] lg:gap-x-5 lg:gap-y-0">
-                <div className="flex flex-col min-w-0 lg:grid lg:grid-rows-subgrid lg:row-span-5">
+                From lg up the two columns are SUBGRIDS of one four-row grid —
+                pill, first block, second block, chart. Sharing the rows is what
+                keeps "Propostas" and "Intermediação" (and every rule under them)
+                on the same line no matter how tall the block above gets: the
+                note about deeds awaiting registration used to push the whole
+                right-hand column down on its own.
+
+                The per-person production list used to be a fifth row of its own.
+                It now lives inside the first block of each column, under the
+                picker that actually drives it — so row 2 is the taller of the
+                two and the rest still lines up. */}
+            <div className="mt-4 sm:mt-5 flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:grid-rows-[auto_auto_auto_1fr] lg:gap-x-5 lg:gap-y-0">
+                <div className="flex flex-col min-w-0 lg:grid lg:grid-rows-subgrid lg:row-span-4">
                     <div>
                         <span className="py-2 px-6 sm:px-8 rounded-tl-2xl rounded-tr-2xl bg-accent text-white font-bold text-base sm:text-lg tracking-wide">SEGUROS</span>
                     </div>
@@ -334,6 +344,7 @@ export default function TeamDashboard({ resultados }) {
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                     </div>
+                    {showPodiums && <TeamProduction type="Seguros" resultados={resultados} />}
                     </div>
 
                     <div>
@@ -356,10 +367,6 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     </div>
                     </div>
 
-                    <div>{showPodiums && <TopWorkers type="Seguros" resultados={resultados} />}</div>
-
-                    {/* Row 5 is the 1fr row, so both charts sit on the same line
-                        whatever the podium above them takes. */}
                     <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
                         {/* The two columns end in a chart each, one in API and the
                             other in €. Without the qualifier both carry the same
@@ -367,13 +374,14 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         <ProductionChart
                             title="Produção · Seguros"
                             subtitle={productionSubject}
+                            scope={scopeAvailable ? (teamScope ? "team" : "personal") : null}
                             inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
                     </div>
                 </div>
 
-                <div className="flex flex-col min-w-0 lg:grid lg:grid-rows-subgrid lg:row-span-5">
+                <div className="flex flex-col min-w-0 lg:grid lg:grid-rows-subgrid lg:row-span-4">
                     <div>
                         <span className="py-2 px-6 sm:px-8 rounded-tl-2xl rounded-tr-2xl bg-accent text-white font-bold text-base sm:text-lg tracking-wide">FINANCIAMENTOS</span>
                     </div>
@@ -395,10 +403,17 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
+                    {showPodiums && <TeamProduction type="Financiamentos" resultados={resultados} />}
                     {(resultados?.fundings?.aguardam_registo ?? 0) > 0 && (
                         // Explains an empty "Efetuadas" / production chart sitting
                         // next to a non-zero "Escriturados": the deed is done, the
                         // registration that carries its amount is not.
+                        //
+                        // Below the list, not above it: the sentence ends "nem na
+                        // produção", so it explains this list too — and between the
+                        // counters and the list it pushed this column's list ~44px
+                        // below the other one, which on a tab where everything else
+                        // lines up reads as a bug.
                         <p className="mt-3 text-xs text-neutral-500">
                             {resultados.fundings.aguardam_registo === 1
                                 ? "1 processo escriturado aguarda o registo da escritura pela Direção Financeira, por isso ainda não conta aqui nem na produção."
@@ -448,12 +463,11 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     </div>
                     </div>
 
-                    <div>{showPodiums && <TopWorkers type="Financiamentos" resultados={resultados} />}</div>
-
                     <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
                         <ProductionChart
                             title="Produção · Financiamentos"
                             subtitle={productionSubject}
+                            scope={scopeAvailable ? (teamScope ? "team" : "personal") : null}
                             inputData={resultados?.production?.funding?.yearly || []}
                             yearParam="production_funding_yearly_year"
                             selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}

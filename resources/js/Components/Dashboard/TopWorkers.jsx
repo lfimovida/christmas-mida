@@ -1,9 +1,16 @@
 import TopWorker from "./TopWorker";
 import UserAvatar from "../UserAvatar";
-import { IoPerson, IoPeople } from "react-icons/io5";
 import { FaInfoCircle } from "react-icons/fa";
 import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
 
+/**
+ * The Pessoal tab's podium: the viewer against their peers at the same level,
+ * nationally. A competition the viewer may place in.
+ *
+ * The Equipa tab used to render this same component over the viewer's own
+ * subordinates, which is a different question wearing the same clothes — see
+ * TeamProduction, which now owns that side.
+ */
 export default function TopWorkers({ type, resultados }) {
     // Get top workers data based on type
     const topWorkersData = resultados?.topWorkers?.[type.toLowerCase()] || [];
@@ -21,52 +28,38 @@ export default function TopWorkers({ type, resultados }) {
     // Which peer group the viewer is being compared against — depends on their
     // role, since this tab is shared by consultants, DE, DDJ and top roles.
     const scopeLabel = resultados?.topWorkers?.scope_label;
-    // Doubles as the switch for "Ver mais rankings": it is only set when this
-    // podium IS a peer group the ranking has a tab for — the viewer against
-    // others at their level, which is exactly the longer list the ranking
-    // shows. The Equipa tab's podium is not that: it ranks the carousel among
-    // themselves, and in "Com equipa" by their structures' production, neither
-    // of which the ranking can display. There the link promised "the same list,
-    // longer" and delivered a different question, so it is not offered.
+    // Which ranking tab "Ver mais rankings" should open — the longer version of
+    // this very list.
     const rankingTab = resultados?.topWorkers?.ranking_tab;
-    // Only sent by tabs that can explain an empty funding podium; absent
-    // elsewhere, in which case the extra line simply does not appear.
-    const inProgress = resultados?.topWorkers?.funding_in_progress ?? 0;
 
-    // On the Equipa tab the podium follows the "Individual / Com equipa" switch:
-    // the same three faces, ranked either by their own sales or by what their
-    // structures did — figures an order of magnitude apart. The switch is a
-    // screenful away, so the podium repeats it here, in the same words and with
-    // the same icon. Without it the numbers change and nothing on screen says
-    // why. Absent on the Pessoal tab, where there is no such choice.
+    // This podium always ranks people on their OWN sales, and
+    // nothing on screen said so: the subtitle names the peer group ("Diretores
+    // de Equipa") and the ⓘ said "a produção", which for a director reads as
+    // their team's. Meanwhile the ranking defaults to "estrutura" for the same
+    // people, so a Diretor de Equipa saw himself 3rd here and absent there.
     //
-    // Only NAMED when the switch exists: on a Diretor de Equipa's Equipa tab the
-    // carousel is consultants, none of whom has a team, so the switch is not
-    // offered and "Individual" would name a mode with nothing to switch to.
-    const scope = resultados?.topWorkers?.scope;
-    const scopeAvailable = resultados?.topWorkers?.scope_available ?? false;
-    const ScopeIcon = scope === "team" ? IoPeople : IoPerson;
+    // Said only where the two bases can differ (basis_matters) — a consultant is
+    // never summed, so for them it would name a distinction with no other side.
+    const basisMatters = resultados?.topWorkers?.basis_matters ?? false;
 
     // Insurance production of OTHER people at your own level is not shown.
     // RankingController applies the same rule ("Insurance rankings never expose
     // API values — names + position only") and the two screens cannot disagree
     // about the same three names: the ranking hid them while this podium spelt
-    // them out. The Equipa tab is the exception, and deliberately so — there the
-    // three are the viewer's own subordinates, whose API is already in the
-    // counters on the same screen. Fundings are unaffected: the ranking shows
-    // euros too.
-    const hideValues = !isFunding && !scope;
+    // them out. Fundings are unaffected: the ranking shows euros too.
+    const hideValues = !isFunding;
 
-    // The rule worth explaining everywhere: an empty podium usually means nobody
-    // sold last month, not that something is broken. Both tabs get it; only the
-    // Equipa tab has a carousel and a switch to describe.
-    const hint = scope
-        ? `Ordena as pessoas do carrossel pela produção do mês anterior.${
-              scopeAvailable
-                  ? ' Em "Com equipa", cada uma conta também com a produção da respetiva equipa.'
-                  : ""
-          } Só aparece quem teve produção nesse mês.`
-        : "Compara a produção do mês anterior dentro do grupo indicado por baixo do título. Só aparece quem teve produção nesse mês.";
+    // An empty podium usually means nobody sold last month, not that something
+    // is broken.
+    const hint = `Compara a produção do mês anterior dentro do grupo indicado por baixo do título.${
+        basisMatters
+            ? " Conta só o que cada pessoa vendeu; a produção das equipas não entra."
+            : ""
+    }${
+        basisMatters && rankingTab
+            ? " No Ranking Nacional podes ver a mesma lista por estrutura."
+            : ""
+    } Só aparece quem teve produção nesse mês.`;
 
     // basis=individual because this podium ranks the viewer on their OWN sales.
     // The ranking defaults to "estrutura" for the director tabs — a director's
@@ -109,14 +102,13 @@ export default function TopWorkers({ type, resultados }) {
                         )}
                     </span>
                     <span className="block text-[11px] font-medium text-gray-400">
-                        {scope && scopeAvailable && (
-                            <span className="inline-flex items-center gap-1 mr-1 text-primary">
-                                <ScopeIcon size={10} className="text-accent" />
-                                {scope === "team" ? "Com equipa" : "Individual"}
-                                <span className="text-gray-400">·</span>
-                            </span>
-                        )}
-                        {scopeLabel ? `${scopeLabel} · mês anterior` : "mês anterior"}
+                        {[
+                            scopeLabel,
+                            basisMatters ? "produção individual" : null,
+                            "mês anterior",
+                        ]
+                            .filter(Boolean)
+                            .join(" · ")}
                     </span>
                 </span>
                 {rankingUrl && (
@@ -152,17 +144,6 @@ export default function TopWorkers({ type, resultados }) {
                             Ainda não há produção de {isFunding ? "financiamentos" : "seguros"} no
                             mês anterior para construir este top.
                         </p>
-                        {/* A funding top counts deeds, which are rare — so an
-                            empty podium is the normal case even for a team with
-                            credit under way. Saying how much is in flight stops
-                            it reading as "nobody is doing anything". */}
-                        {isFunding && inProgress > 0 && (
-                            <p className="mt-1">
-                                {inProgress === 1
-                                    ? "Há 1 processo de crédito em curso, ainda por escriturar."
-                                    : `Há ${inProgress} processos de crédito em curso, ainda por escriturar.`}
-                            </p>
-                        )}
                     </div>
                 )}
             </div>

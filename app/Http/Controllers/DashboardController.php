@@ -302,14 +302,23 @@ class DashboardController extends Controller
         // administrative coordinators, direction) never appears: they are
         // attached to policies/fundings because they PROCESS them, not because
         // they sold them.
-        [$topRoles, $topScopeLabel, $topRankingTab] = match ($user_role) {
-            'Consultant'             => [['Consultant'], 'Consultores', 'consultores'],
-            'TeamDirector'           => [['TeamDirector'], 'Diretores de Equipa', 'de'],
-            'JuniorDistrictDirector' => [['JuniorDistrictDirector'], 'Diretores de Distrito Júnior', 'ddj'],
+        //
+        // The fourth element says whether the peer group is one whose members can
+        // have people under them. This podium always ranks on a person's OWN
+        // sales (the join below is on policies.user_id), while the ranking page
+        // defaults to "estrutura" for the director tabs — so for a director the
+        // two screens legitimately disagree, and the podium has to say which
+        // basis it is on. Consultants are never summed, so for them the
+        // distinction names a difference that cannot exist.
+        [$topRoles, $topScopeLabel, $topRankingTab, $topBasisMatters] = match ($user_role) {
+            'Consultant'             => [['Consultant'], 'Consultores', 'consultores', false],
+            'TeamDirector'           => [['TeamDirector'], 'Diretores de Equipa', 'de', true],
+            'JuniorDistrictDirector' => [['JuniorDistrictDirector'], 'Diretores de Distrito Júnior', 'ddj', true],
             default                  => [
                 ['JuniorDistrictDirector', 'TeamDirector', 'Consultant'],
                 'Toda a rede comercial',
                 'consultores',
+                true,
             ],
         };
 
@@ -477,6 +486,9 @@ class DashboardController extends Controller
                 // tab "Ver mais rankings" should open.
                 'scope_label' => $topScopeLabel,
                 'ranking_tab' => $topRankingTab,
+                // Whether saying "produção individual" tells the reader anything
+                // — see the match above.
+                'basis_matters' => $topBasisMatters,
             ],
             'production' => [
                 'insurance' => [
@@ -1173,42 +1185,55 @@ class DashboardController extends Controller
             ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage'))
             ->count();
 
-        // Top 3 podium per sector, over the TEAM rather than the viewer's peers.
+        // The team ordered by production, per sector — NOT a "Top 3".
         //
-        // [Ponto 118] Like the Pessoal tab, the podiums are fixed to the
-        // PREVIOUS month — a "top" of the month still in progress changes every
-        // day. The label under each title says so.
-        $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth();
-        $prevMonthEnd   = now()->subMonthNoOverflow()->endOfMonth();
-
-        $policyTotals = Policy::whereIn('user_id', $podiumIds)
-            ->where('policy_status_id', $activeStatus->id ?? 0)
-            ->whereNull('cancel_date')
-            ->whereBetween('start_date', [$prevMonthStart, $prevMonthEnd])
+        // The Pessoal tab's podium is a competition: the viewer against their
+        // peers nationally, where they may or may not place. This is a different
+        // question with the same faces as the carousel above it — "who on my team
+        // is producing" — and a top-3 framing does not survive the real scale.
+        // The largest actual team is 7 people and three of the four are 2–3, so a
+        // "Top 3" was the whole team in a hat; over the last 12 months that
+        // podium held fewer than three names in ten of them. So: every member,
+        // ordered, plus a count of the ones with nothing.
+        //
+        // It also follows the block's own date range instead of being pinned to
+        // the previous month. Each list sits directly under the counters for its
+        // sector and now answers for the same window — the podium used to be the
+        // only thing on this tab that ignored the period controls.
+        $policyTotals = $this->applyDateRange(
+            Policy::whereIn('user_id', $podiumIds)
+                ->where('policy_status_id', $activeStatus->id ?? 0)
+                ->whereNull('cancel_date'),
+            'start_date',
+            'team_policies'
+        )
             ->selectRaw('user_id, SUM(base_api + complementary_api) as total')
             ->groupBy('user_id')
             ->pluck('total', 'user_id');
 
-        $fundingTotals = DB::table('fundings')
-            ->whereIn('user_id', $podiumIds)
-            ->whereBetween('deed_date', [$prevMonthStart, $prevMonthEnd])
+        $fundingTotals = $this->applyDateRange(
+            DB::table('fundings')->whereIn('user_id', $podiumIds),
+            'deed_date',
+            'team_fundings'
+        )
             ->selectRaw('user_id, SUM(deed_amount) as total')
             ->groupBy('user_id')
             ->pluck('total', 'user_id');
 
-        // Only people with production make a podium — a zero row is not a "top".
+        // Everyone in the carousel gets a total; the zeros are counted rather
+        // than listed, so a quiet month reads as "4 de 7 sem produção" instead of
+        // four rows of 0,00.
         $rankBranches = fn ($totals) => collect($podiumBranches)
             ->map(fn ($ids) => collect($ids)->sum(fn ($id) => (float) ($totals[$id] ?? 0)))
-            ->filter(fn ($total) => $total > 0)
-            ->sortDesc()
-            ->take(3);
+            ->sortDesc();
 
         $topSeguros = $rankBranches($policyTotals);
         $topFinanciamentos = $rankBranches($fundingTotals);
 
-        // Only people with production appear on a podium — a zero row is not a
-        // "top". Ordering is preserved from the queries above.
-        $podium = fn ($totals) => collect($totals)
+        // Rows for the listed people — the producers. Ordering is preserved from
+        // the sort above.
+        $produced = fn ($totals) => collect($totals)
+            ->filter(fn ($total) => $total > 0)
             ->map(fn ($total, $id) => [
                 'name' => $members->firstWhere('id', $id)?->name,
                 'value' => round((float) $total, 2),
@@ -1332,26 +1357,31 @@ class DashboardController extends Controller
                 'recusados_rgpd' => $recusadosRgpdCount,
                 'pendentes' => $pendentesFundingCount
             ],
-            // Consumed by TopWorkers, which reads topWorkers[type.toLowerCase()].
-            'topWorkers' => [
-                'seguros' => $podium($topSeguros),
-                'financiamentos' => $podium($topFinanciamentos),
-                'scope_label' => 'A tua equipa',
-                // The podium follows the Individual / Com equipa switch, which is
-                // a screenful above it. It says which one it is on, so the change
-                // in the figures is never unexplained.
+            // Consumed by TeamProduction, which reads teamProduction[sector].
+            // Deliberately NOT called topWorkers: that key feeds the Pessoal
+            // tab's podium, a national competition between peers, and having one
+            // name for both is what made the two screens look like the same
+            // thing when they answer different questions.
+            'teamProduction' => [
+                'seguros' => $produced($topSeguros),
+                'financiamentos' => $produced($topFinanciamentos),
+                // How many of the carousel had nothing in the period. Listing
+                // them as 0,00 rows buried the ones actually producing.
+                'idle' => [
+                    'seguros' => $topSeguros->filter(fn ($total) => $total <= 0)->count(),
+                    'financiamentos' => $topFinanciamentos->filter(fn ($total) => $total <= 0)->count(),
+                ],
+                // The list follows the Individual / Com equipa switch, which is a
+                // screenful above it. It says which one it is on, so the change
+                // in the figures is never unexplained...
                 'scope' => $teamScope ? 'team' : 'personal',
                 // ...but only names it when the switch is actually on screen. A
                 // Diretor de Equipa's carousel is consultants, nobody has a team
-                // under them, so the switch is not offered — and a podium saying
+                // under them, so the switch is not offered — and naming
                 // "Individual" there names a mode the viewer can never change.
                 'scope_available' => $scopeAvailable,
-                // No ranking_tab on purpose: this podium ranks the carousel among
-                // themselves, which the ranking page cannot show, so TopWorkers
-                // leaves out "Ver mais rankings" here. The ranking stays reachable
-                // from the Pessoal tab and the homepage card.
-                // Softens an empty funding podium: deeds are rare, so the top is
-                // usually empty even for teams with credit work under way.
+                // Softens an empty funding list: deeds are rare, so it is usually
+                // empty even for teams with credit work under way.
                 'funding_in_progress' => $fundingInProgress,
             ],
             'team' => [
