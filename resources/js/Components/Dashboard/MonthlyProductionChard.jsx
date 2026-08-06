@@ -7,6 +7,8 @@ export default function MonthlyProductionChart({
     inputData = [],
     selectedMonth,
     selectedYear,
+    unit = "API",
+    title = "Produção Pessoal Mensal",
 }) {
     const currentDate = new Date();
     const [month, setMonth] = useState(selectedMonth || currentDate.getMonth() + 1);
@@ -22,8 +24,10 @@ export default function MonthlyProductionChart({
         const params = new URLSearchParams(window.location.search);
         params.set('production_monthly_month', newMonth);
         params.set('production_monthly_year', newYear);
+        // Reload the page we are actually on — see ProductionChart for why a
+        // hard-coded route('dashboard') breaks every tab but Pessoal.
         // Don't affect yearly chart parameters
-        router.get(route('dashboard'), Object.fromEntries(params), {
+        router.get(window.location.pathname, Object.fromEntries(params), {
             preserveState: true,
             preserveScroll: true,
             only: ['resultados']
@@ -31,12 +35,12 @@ export default function MonthlyProductionChart({
     };
 
     return (
-        <div className="bg-lf-light-blue rounded-3xl p-3 sm:p-4">
+        <div className="bg-secondary rounded-3xl p-3 sm:p-4">
             <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-3 sm:mb-5">
-                <div className="text-base sm:text-lg md:text-xl font-black text-accent">
-                    Produção Pessoal Mensal
+                <div className="text-base sm:text-lg md:text-xl font-black text-primary">
+                    {title}
                 </div>
-                <MonthYearSelector 
+                <MonthYearSelector
                     onMonthYearSelect={handleMonthYearChange}
                     initialMonth={month}
                     initialYear={year}
@@ -44,9 +48,9 @@ export default function MonthlyProductionChart({
             </div>
             <div className="h-64">
                 <Chart
-                    title=""
                     dataLabels={labels}
                     inputData={inputData}
+                    unit={unit}
                 />
             </div>
         </div>

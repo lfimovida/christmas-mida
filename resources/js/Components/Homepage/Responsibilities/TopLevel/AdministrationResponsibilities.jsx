@@ -8,6 +8,7 @@ import EmailSettingsCard from "../../ResponsibilityCards/EmailSettings";
 import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
 import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
 import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
+import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 
 export default function AdministrationResponsibilities({ isOpen, user, userRole }) {
     const getAdministrationDashboardTile = () => (
@@ -38,6 +39,7 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             <ReviewProposalsCard />
             {<ContractsCard />}
             {<DelayedPaymentsCard />}
+            <NationalRankingCard />
             {isCEO && <EmailSettingsCard />}
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}

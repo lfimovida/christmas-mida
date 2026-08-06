@@ -1,146 +1,144 @@
 import React from "react";
 import { router } from "@inertiajs/react";
-import MonthSelect from "@/Components/Dashboard/MonthSelect";
-import CardObjective from "@/Components/Dashboard/CardObjective";
 import CardSingle from "@/Components/Dashboard/CardSingle";
-import Maps from "./Maps";
+import SegmentedToggle from "@/Components/Dashboard/SegmentedToggle";
+import { IoShieldCheckmark, IoCard } from "react-icons/io5";
+
+const SECTORS = [
+    { value: "insurances", label: "Seguros", Icon: IoShieldCheckmark },
+    { value: "fundings", label: "Crédito", Icon: IoCard },
+];
+
+const MONTHS = [
+    "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
+    "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
+];
+
+// Native <select> with an explicit chevron, matching the ranking page.
+const SELECT_CLASS =
+    "appearance-none rounded-lg border border-gray-300 bg-white text-sm pl-3 pr-8 py-1.5 bg-no-repeat focus:outline-none focus:ring-2 focus:ring-accent";
+const SELECT_STYLE = {
+    backgroundImage:
+        "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' fill='none' viewBox='0 0 20 20'%3E%3Cpath stroke='%236b7280' stroke-linecap='round' stroke-linejoin='round' stroke-width='1.5' d='m6 8 4 4 4-4'/%3E%3C/svg%3E\")",
+    backgroundPosition: "right 0.5rem center",
+    backgroundSize: "1rem",
+};
 
 export default function LeadsDashboard({ resultados }) {
-    const urlParams = new URLSearchParams(window.location.search);
-    
-    // Map month labels to numbers
-    const monthMap = {
-        'JAN': 1, 'FEV': 2, 'MAR': 3, 'ABR': 4,
-        'MAI': 5, 'JUN': 6, 'JUL': 7, 'AGO': 8,
-        'SET': 9, 'OUT': 10, 'NOV': 11, 'DEZ': 12
-    };
-    
-    const handleMonthSelect = (section, monthLabel) => {
+    const funnel = resultados?.funnel || [];
+    const filters = resultados?.filters || {};
+    const years = resultados?.years || [];
+    const sector = filters.sector || "insurances";
+    const month = filters.month ?? null;
+    const year = filters.year || new Date().getFullYear();
+    const scopeLabel = resultados?.scope_label || "";
+
+    const sectorLabel = SECTORS.find((s) => s.value === sector)?.label || "";
+    const periodLabel = month ? `${MONTHS[month - 1]} ${year}` : `Ano de ${year}`;
+
+    const reload = (patch) => {
         const params = new URLSearchParams(window.location.search);
-        const monthNumber = monthMap[monthLabel];
-        const currentYear = new Date().getFullYear();
-        
-        if (monthNumber) {
-            params.set(`${section}_month`, monthNumber);
-            params.set(`${section}_year`, currentYear);
-        } else {
-            params.delete(`${section}_month`);
-            params.delete(`${section}_year`);
-        }
-        
-        router.get(route('dashboard.leads'), Object.fromEntries(params), {
+        Object.entries(patch).forEach(([key, value]) => {
+            if (value === "" || value === null) {
+                params.delete(key);
+            } else {
+                params.set(key, value);
+            }
+        });
+
+        router.get(route("dashboard.leads"), Object.fromEntries(params), {
             preserveState: true,
             preserveScroll: true,
-            only: ['resultados']
+            only: ["resultados"],
         });
     };
 
-    const data = resultados || [];
-
-    // Use map data from resultados if available, otherwise use empty defaults
-    const maps1 = resultados?.maps?.recrutamento || {}
-    const maps2 = resultados?.maps?.produto || {}
-
     return (
-        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8 md:space-y-10">
-            {/* Leads - Recrutamento e Produto */}
-            <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8">
-                <div className="w-full xl:w-1/2 min-w-0">
-                    {/* Leads - Recrutamento */}
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <h2 className="text-primary font-bold text-lg sm:text-xl md:text-2xl">Leads - Recrutamento</h2>
-                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('leads_recrutamento', month)} />
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 sm:mb-8">
-                        {data.recrutamento?.map((item, index) => (
-                            <CardSingle
-                                key={index}
-                                title={item.title}
-                                value={item.value}
-                                backgroundColor="bg-primary-light"
-                                textColor="text-primary"
-                            />
-                        ))}
-                    </div>
-                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Leads - Recrutamento")}`} className="text-accent text-right text-xs sm:text-sm cursor-pointer hover:text-primary">Ver mais &gt;&gt;</a>
+        <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col space-y-6 sm:space-y-8">
+            <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+                <div>
+                    <h2 className="text-primary font-black text-xl sm:text-2xl">Leads</h2>
+                    <p className="text-sm text-gray-500">
+                        {sectorLabel} · {periodLabel}
+                        {scopeLabel && <> · {scopeLabel}</>}
+                    </p>
                 </div>
 
-                {/* Leads - Produto */}
-                <div className="w-full xl:w-1/2 min-w-0">
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <h2 className="text-accent font-bold text-lg sm:text-xl md:text-2xl">Leads - Produto</h2>
-                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('leads_produto', month)} />
-                    </div>
-                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4 mb-6 sm:mb-8">
-                        {data.produto?.map((item, index) => (
-                            <CardSingle
-                                key={index}
-                                title={item.title}
-                                value={item.value}
-                                backgroundColor="bg-accent-light"
-                                textColor="text-accent"
-                            />
-                        ))}
-                    </div>
-                    <a href={`${route("coming-soon")}?feature=${encodeURIComponent("Leads - Produto")}`} className="text-accent text-right text-xs sm:text-sm cursor-pointer hover:text-primary">Ver mais &gt;&gt;</a>
-                </div>
-            </div>
+                <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    {/* Product / service filter — same switch as the period one on
+                        the other tabs, so the dashboards have one shape for
+                        "choose one of two". */}
+                    <SegmentedToggle
+                        value={sector}
+                        onChange={(value) => reload({ sector: value })}
+                        options={SECTORS.map((s) => ({ value: s.value, label: s.label, Icon: s.Icon }))}
+                    />
 
-            {/* Percentagem de Adesão */}
-            <div className="flex flex-col xl:flex-row justify-between gap-6 sm:gap-8">
-                <div className="w-full xl:w-1/2 min-w-0">
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <h2 className="text-primary font-bold text-lg sm:text-xl md:text-2xl">Percentagem de Adesão - Recrutamento</h2>
-                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('adesao_recrutamento', month)} />
-                    </div>
-                    <div className="w-full overflow-x-auto">
-                    <Maps params={maps1}></Maps>
-                    </div>
-                </div>
-                <div className="w-full xl:w-1/2 min-w-0">
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <h2 className="text-accent font-bold text-lg sm:text-xl md:text-2xl">Percentagem de Adesão - Produto</h2>
-                        <MonthSelect onRangeSelect={(month) => handleMonthSelect('adesao_produto', month)} />
-                    </div>
-                    <div className="w-full overflow-x-auto">
-                    <Maps params={maps2}></Maps>
+                    <div className="flex items-center gap-2">
+                        <select
+                            value={month === null ? "" : month}
+                            onChange={(e) => reload({ month: e.target.value })}
+                            className={SELECT_CLASS}
+                            style={SELECT_STYLE}
+                        >
+                            <option value="">Ano inteiro</option>
+                            {MONTHS.map((m, i) => (
+                                <option key={i + 1} value={i + 1}>{m}</option>
+                            ))}
+                        </select>
+                        <select
+                            value={year}
+                            onChange={(e) => reload({ year: e.target.value })}
+                            className={SELECT_CLASS}
+                            style={SELECT_STYLE}
+                        >
+                            {years.map((y) => (
+                                <option key={y} value={y}>{y}</option>
+                            ))}
+                        </select>
                     </div>
                 </div>
             </div>
 
-                {/* Navegar por Objetivo */}
-                {/* TODO: Commented out for now - will be re-enabled in the future */}
-                {/* <div className="w-full">
-                <div className="flex flex-col sm:flex-row justify-center items-center gap-2 sm:gap-0 mb-4">
-                    <span className="font-black text-lg sm:text-xl text-primary">Navegar por objetivo</span>
-                </div>
-                <div className="bg-primary-light rounded-3xl p-3 sm:p-5">
-                    <div className="grid grid-cols-2 sm:hidden gap-2">
-                        <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
-                        <CardObjective title="Propostas" route={route("processes")} />
-                        <CardObjective title="Produção" route={route("dashboard.team")} />
-                        <CardObjective title="Criar User" route={route("staff.create")} />
-                        <CardObjective title="Homepage" route={route("homepage")} />
-                        <CardObjective title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} />
-                        <CardObjective title="Emitir Proposta" route={route("proposal.business-sector")} />
-                        <CardObjective backgroundColor="bg-lf-blue" title="Leads" route={route("dashboard.leads")} />
-                    </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                {funnel.map((item, index) => (
+                    <CardSingle
+                        key={index}
+                        title={item.title}
+                        value={item.value}
+                        backgroundColor="bg-primary-light"
+                        textColor="text-primary"
+                    />
+                ))}
+            </div>
 
-                    <div className="hidden sm:flex items-center min-h-[7rem]">
-                        <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
-                        <div className="flex space-x-2 overflow-x-auto flex-1">
-                            <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
-                            <CardObjective title="Propostas" route={route("processes")} />
-                            <CardObjective title="Produção" route={route("dashboard.team")} />
-                            <CardObjective title="Criar User" route={route("staff.create")} />
-                            <CardObjective title="Homepage" route={route("homepage")} />
-                            <CardObjective title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} />
-                            <CardObjective title="Emitir Proposta" route={route("proposal.business-sector")} />
-                            <CardObjective backgroundColor="bg-lf-blue" title="Leads" route={route("dashboard.leads")} />
-                        </div>
-                    </div>
-                </div>
-            </div> */}
+            {/* States plainly what these numbers are, so the funnel is not read
+                as a set of exclusive steps that add up. */}
+            <div className="rounded-2xl bg-primary-light p-4 text-xs sm:text-sm text-gray-600 space-y-1">
+                <p className="font-bold text-primary">Como ler estes números</p>
+                <p>
+                    Cada etapa conta as propostas de <strong>{sectorLabel.toLowerCase()}</strong> pelo
+                    estado em que se encontram neste momento, filtradas pela data de submissão
+                    ({periodLabel.toLowerCase()}).
+                </p>
+                <p>
+                    As etapas <strong>não são exclusivas entre si</strong> — a mesma proposta pode ser
+                    contada em mais do que uma — e por isso não somam o total do primeiro cartão.
+                </p>
+                <p>
+                    O percurso apresentado é o de <strong>angariação e adesão à L&amp;F</strong>,
+                    terminando em "Inscreveram-se na L&amp;F".
+                </p>
+            </div>
+
+            {/* "Percentagem de Adesão" (Portugal maps) — hidden on purpose: the
+                controller never sent resultados.maps, so the maps always showed
+                the component's default state rather than real data. Bring back
+                once per-district adhesion data exists:
+
+                import Maps from "./Maps";
+                <Maps params={resultados?.maps?.produto || {}} />
+            */}
         </div>
     );
 }

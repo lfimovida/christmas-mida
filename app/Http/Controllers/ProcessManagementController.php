@@ -1304,6 +1304,41 @@ class ProcessManagementController extends Controller
             });
         }
 
+        // Optional narrowing, used by the dashboard counters so a count of 6
+        // opens a list of 6. Both are opt-in: with neither parameter present the
+        // page behaves exactly as before.
+        //
+        // Same attribution as consultantGrouping() and showByIssuer(): the
+        // processes this person is Responsável for, plus the ones they submitted
+        // that nobody was made responsible for. The dashboard counters use it
+        // too, so a count and this list cannot disagree about whose process it is.
+        // consultant_ids is the same narrowing for a whole team: the Equipa tab
+        // counts the viewer's direct subordinates, which no single consultant_id
+        // can express, so "Todos" opened a list wider than the counter.
+        $consultantIds = null;
+
+        if ($request->filled('consultant_ids')) {
+            $consultantIds = array_values(array_unique(array_filter(
+                array_map('intval', explode(',', (string) $request->input('consultant_ids'))),
+                fn ($id) => $id > 0
+            )));
+        } elseif ($request->filled('consultant_id')) {
+            $consultantIds = [(int) $request->consultant_id];
+        }
+
+        if ($consultantIds !== null) {
+            $query->where(function ($q) use ($consultantIds) {
+                $q->whereIn('assigned_id', $consultantIds)
+                  ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->whereIn('creator_id', $consultantIds));
+            });
+        }
+
+        // No date filter here on purpose. This page groups the cards into folders
+        // by the deed date, so filtering on created_at put a chip reading
+        // "01 ago 2026 - 31 ago 2026" above a folder headed "Outubro 2026" — two
+        // different dates on one screen. The dashboard's credit counters stay
+        // month-bound; their links carry only the people.
+
         // Eager load relationships
         $proposals = $query->with(['creator', 'assignee'])->get();
 
@@ -1440,6 +1475,7 @@ class ProcessManagementController extends Controller
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'canUseDragAndDrop' => $this->canUseDragAndDrop(),
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
+            'activeFilters' => $this->activeListFilters($request),
         ]);
     }
 
@@ -1634,7 +1670,42 @@ class ProcessManagementController extends Controller
             'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'canUseDragAndDrop' => $canDrag,
+            'activeFilters' => $this->activeListFilters($request),
         ]);
+    }
+
+    /**
+     * The narrowing currently applied by query string, so the page can SHOW it.
+     *
+     * A list silently reduced to a few people reads as the whole truth; these
+     * props let the page display the narrowing as chips the user can clear, the
+     * same way the dashboard flags a block it has filtered.
+     */
+    private function activeListFilters(Request $request): array
+    {
+        $consultant = $request->filled('consultant_id')
+            ? User::select('id', 'name')->find($request->consultant_id)
+            : null;
+
+        // A narrowing to several people has no single name to show. Saying "a
+        // equipa" would be ambiguous — to a DDJ that means three Diretores de
+        // Equipa — so the chip says what those people are: "3 diretores de equipa".
+        // Built from the ids the query actually used, never from the raw string.
+        $idList = fn ($raw) => $raw
+            ? array_values(array_unique(array_filter(
+                array_map('intval', explode(',', (string) $raw)),
+                fn ($id) => $id > 0
+            )))
+            : [];
+
+        $teamIds = $idList($request->input('consultant_ids'));
+
+        return [
+            'consultant' => $consultant ? ['id' => $consultant->id, 'name' => $consultant->name] : null,
+            // The roots decide the wording: which people the set grew from, and
+            // whether their teams came along.
+            'team' => \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
+        ];
     }
 
     /**

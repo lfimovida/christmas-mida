@@ -10,6 +10,7 @@ import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import ModulesCard from "../ResponsibilityCards/Modules";
 import { hasDocumentsManagementAccess } from "@/Utils/permissions";
+import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 
 export default function AdministrativeCoordinatorResponsibilities({ user }) {
     const getAdministrationDashboardTile = () => (
@@ -33,6 +34,7 @@ export default function AdministrativeCoordinatorResponsibilities({ user }) {
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             {hasDocumentsManagementAccess(user) && <DocumentsManagementCard invertColors />}
+            <NationalRankingCard invertColors />
             <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
             <ModulesCard onClick={route("academy.modules.index")} invertColors />
         </div>

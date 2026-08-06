@@ -12,6 +12,7 @@ import CreditCard from "../ResponsibilityCards/Credit";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
+import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 
 export default function ConsultantResponsibilities() {
     // The follow-up card is only useful for the 30 days right after the
@@ -31,6 +32,7 @@ export default function ConsultantResponsibilities() {
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
             <CreditCard invertColors />
+            <NationalRankingCard invertColors />
             <ClientAnniversariesCard invertColors />
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
         </ResponsibilityContainer>

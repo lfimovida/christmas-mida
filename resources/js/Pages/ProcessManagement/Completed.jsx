@@ -8,6 +8,8 @@ import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExcla
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import DropZone from "@/Components/ProcessManagement/DropZone";
 import SortSelect, { sortConsultants } from "@/Components/ProcessManagement/SortSelect";
+import StatusSelect from "@/Components/ProcessManagement/StatusSelect";
+import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
 import { handleToast } from "@/Components/toast";
 
 const MONTH_NAMES = [
@@ -407,7 +409,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     );
 }
 
-export default function Completed({ auth, status = "escriturados", proposals = [], stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, canUseDragAndDrop = false }) {
+export default function Completed({ auth, status = "escriturados", proposals = [], stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, canUseDragAndDrop = false, activeFilters = {} }) {
     // Status labels mapping
     const statusLabels = {
         "escriturados": "Escriturados",
@@ -417,6 +419,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
     };
 
     const statusLabel = statusLabels[status] || status;
+
 
     // Transform proposals from backend to consultant format
     const toConsultant = (proposal) => ({
@@ -699,7 +702,11 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                     {/* Search Bar + Sort Below */}
                                     <div className="w-full flex flex-col gap-3">
                                         <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
-                                        <SortSelect value={sortBy} onChange={setSortBy} className="self-start" />
+                                        <div className="flex flex-wrap gap-2">
+                                            <SortSelect value={sortBy} onChange={setSortBy} />
+                                            <StatusSelect value={status} />
+                                        </div>
+                                        <ActiveListFilters filters={activeFilters} />
                                     </div>
                                 </div>
 
@@ -713,9 +720,13 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                             {statusLabel.toUpperCase()}
                                         </span>
                                     </div>
-                                    <div className="flex items-center gap-3">
-                                        <SortSelect value={sortBy} onChange={setSortBy} />
-                                        <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
+                                    <div className="flex flex-col items-end gap-3">
+                                        <div className="flex items-center gap-3">
+                                            <StatusSelect value={status} />
+                                            <SortSelect value={sortBy} onChange={setSortBy} />
+                                            <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
+                                        </div>
+                                        <ActiveListFilters filters={activeFilters} />
                                     </div>
                                 </div>
                             </div>

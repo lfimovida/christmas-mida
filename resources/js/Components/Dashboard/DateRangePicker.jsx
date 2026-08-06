@@ -5,7 +5,24 @@ import "react-date-range/dist/styles.css"; // Main style file
 import "react-date-range/dist/theme/default.css"; // Theme css
 import { IoMdArrowDropdown } from "react-icons/io";
 
-const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate }) => {
+/**
+ * "Desde sempre" has to travel to a list as a real range — the credit lists apply
+ * no date filter of their own, so an open end would show everything while the
+ * counter showed one month. The bounds are therefore deliberately wide, and a
+ * chip reading "01/01/2000 - 31/12/2100" would look like a bug rather than like
+ * the choice the user made. Recognised here and named instead.
+ */
+export const isUnboundedRange = (start, end) =>
+    start instanceof Date && end instanceof Date &&
+    start.getFullYear() <= 2000 && end.getFullYear() >= 2100;
+
+/**
+ * @param {string} overrideLabel - Optional. Replaces the date range on the chip
+ *   while the block has no range of its own and the page scope is not a month
+ *   (e.g. "Desde sempre"). Keeps the chip from announcing a period that is not
+ *   the one being applied.
+ */
+const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate, overrideLabel }) => {
     // Initialize with provided dates or last month
     const getInitialDate = (dateString) => {
         if (dateString) {
@@ -168,12 +185,16 @@ const DateRangePicker = ({ onRangeSelect, initialStartDate, initialEndDate }) =>
                 onClick={() => setShowCalendar(!showCalendar)}
             >
                 <div className="text-xs sm:text-sm truncate">
-                    {`${format(state[0].startDate, "dd/MM/yyyy")} - ${format(
-                        state[0].endDate,
-                        "dd/MM/yyyy"
-                    )}`}
+                    {overrideLabel && !initialStartDate && !initialEndDate
+                        ? overrideLabel
+                        : isUnboundedRange(state[0].startDate, state[0].endDate)
+                        ? "Desde sempre"
+                        : `${format(state[0].startDate, "dd/MM/yyyy")} - ${format(
+                              state[0].endDate,
+                              "dd/MM/yyyy"
+                          )}`}
                 </div>
-                <IoMdArrowDropdown color="#00A4DF" className="ml-1 flex-shrink-0"></IoMdArrowDropdown>
+                <IoMdArrowDropdown color="#333333" className="ml-1 flex-shrink-0"></IoMdArrowDropdown>
             </div>
 
             {/* Calendar Dropdown */}

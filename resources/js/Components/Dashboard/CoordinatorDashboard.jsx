@@ -11,12 +11,17 @@ export default function CoordinatorDashboard({ role, reference, resultados }) {
                     <NavButton label="C's" path="dashboard.cs" active={reference === 'cs'} />
                     <NavButton label="DE's" path="dashboard.des" active={reference === 'des'} />
                     <NavButton label="DDJ's" path="dashboard.ddjs" active={reference === 'ddjs'} />
-                    <NavButton label="Sul/Norte" path="dashboard" active={reference === 'people'} />
+                    <NavButton label="Pessoal" path="dashboard" active={reference === 'people'} />
                 </div>
             </div>
 
-            {/* {reference === "team" && <TeamDashboard />} */}
-            <TeamDashboard resultados={resultados} />
+            {/*
+             * Same as the national coordinator: the "dashboard" route carries the
+             * personal payload, so its tab renders the personal component. The tab
+             * was labelled "Sul/Norte" and fell through to the team component.
+             */}
+            {reference === "people" && <PersonalDashboard resultados={resultados} />}
+            {reference !== "people" && <TeamDashboard resultados={resultados} />}
         </>
     );
 }

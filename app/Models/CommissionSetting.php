@@ -229,12 +229,32 @@ class CommissionSetting extends Model
             return (int) $user->wallet_personal_unlock_threshold;
         }
 
+        // A row holding "0" means the threshold has not been decided for this role
+        // yet: zero API would unlock a wallet with no production, so it is never a
+        // real target. Until someone types a value on the settings screen, the
+        // previous behaviour (config, then 20000) stands.
         $value = self::getRate('wallet_unlock', $role, null, 'api_threshold', $date);
-        if ($value !== null) {
+        if ($value !== null && (int) $value > 0) {
             return (int) $value;
         }
 
         return (int) config("commissions.insurances.api_for_wallet_unlock.{$role}", 20000);
+    }
+
+    // -------------------------------------------------------
+    // Annual funding target (deed_amount) for the personal dashboard bar
+    // -------------------------------------------------------
+    public static function getFundingAnnualTarget(string $role, ?Carbon $date = null): float
+    {
+        $value = self::getRate('funding_target', $role, null, 'annual_amount', $date);
+        if ($value !== null) {
+            return (float) $value;
+        }
+
+        return (float) config(
+            "commissions.fundings.annual_target.{$role}",
+            config('commissions.fundings.annual_target.default', 375000)
+        );
     }
 
     // -------------------------------------------------------
