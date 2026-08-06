@@ -44,8 +44,15 @@ class CancelledDataImport implements ToCollection
                 $policy = \App\Models\Policy::where('number', $formattedApolice)->first();
                 if ($policy) {
                     $wasCancelled = !is_null($policy->cancel_date);
+                    // Never let an empty "Data Vencimento" cell UN-cancel a policy:
+                    // a row with Situacao=anulado and no date used to write
+                    // cancel_date = NULL, silently reverting cancellations set
+                    // elsewhere (e.g. the RVS status sync) on every generation.
+                    // Unknown date on a fresh cancellation → today.
+                    $newCancelDate = $dataVencimento
+                        ?: ($policy->cancel_date ? $policy->cancel_date : now()->toDateString());
                     $policy->update([
-                        'cancel_date' => $dataVencimento
+                        'cancel_date' => $newCancelDate
                     ]);
                     if (!$wasCancelled) {
                         \App\Models\PolicyStatusHistory::create([
