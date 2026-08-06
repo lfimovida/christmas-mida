@@ -14,7 +14,9 @@ const pct = (v) => (parseFloat(v) * 100).toFixed(2);
 // Higher precision (up to 3 decimals, trailing zeros trimmed) — used only for
 // the credit-team override, whose rate is 0,225% and would round to 0,23% with pct().
 const pct3 = (v) => parseFloat((parseFloat(v) * 100).toFixed(3)).toString();
-const fromPct = (v) => (parseFloat(v) / 100).toString();
+// Round after dividing: 0,225 / 100 lands on 0.0022500000000000003 in binary
+// floating point, and that noise would be stored verbatim and shown in the audit log.
+const fromPct = (v) => parseFloat((parseFloat(v) / 100).toFixed(8)).toString();
 
 const SLUG_LABELS = {
     "home-life": "Vida Habitação",
@@ -262,11 +264,12 @@ const TierEditor = ({ tiers, onChange }) => {
 // -------------------------------------------------------
 // Main Page
 // -------------------------------------------------------
-export default function CommissionSettings({ auth, settings, insuranceTypes, commissionRoles }) {
+export default function CommissionSettings({ auth, settings, insuranceTypes, commissionRoles, creditManagers = [] }) {
     const { flash } = usePage().props;
     const [changes, setChanges] = useState({});
     const [changeReason, setChangeReason] = useState("");
     const [saving, setSaving] = useState(false);
+    const [newGcException, setNewGcException] = useState({ user_id: "", percentage: "" });
 
     useEffect(() => {
         if (flash?.success) {
@@ -299,12 +302,40 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
         setChanges((prev) => ({ ...prev, [id]: value }));
     }, []);
 
+    // Always the general setting for the role — per-user exception rows (user_id
+    // set) live in the same category and must never be picked up here.
     const getSettingValue = (category, role, slug, key) => {
         const setting = allSettings.find(
-            (s) => s.category === category && s.role === role && s.insurance_type_slug === slug && s.setting_key === key
+            (s) => s.category === category && s.role === role && s.insurance_type_slug === slug
+                && s.setting_key === key && s.user_id == null
         );
         if (!setting) return null;
         return { id: setting.id, value: changes[setting.id] !== undefined ? changes[setting.id] : setting.setting_value };
+    };
+
+    // Per-GC exceptions to the credit_gc_process_fee rate. A row whose value was
+    // emptied is a removed exception: kept in the DB for the audit trail, hidden here.
+    const gcExceptions = allSettings
+        .filter((s) => s.category === "credit_gc_process_fee" && s.user_id != null && s.setting_key === "percentage")
+        .map((s) => ({ ...s, value: changes[s.id] !== undefined ? changes[s.id] : s.setting_value }))
+        .filter((s) => String(s.value).trim() !== "")
+        .sort((a, b) => (a.user_name || "").localeCompare(b.user_name || ""));
+
+    const gcExceptionUserIds = new Set(gcExceptions.map((s) => String(s.user_id)));
+    const gcCandidates = creditManagers.filter((u) => !gcExceptionUserIds.has(String(u.id)));
+
+    const handleAddGcException = () => {
+        const rate = normalizeRate(newGcException.percentage);
+        if (!newGcException.user_id || rate === "") return;
+
+        router.post(route("admin.commission-settings.credit-gc-exception"), {
+            user_id: newGcException.user_id,
+            percentage: fromPct(rate),
+            change_reason: changeReason || null,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => setNewGcException({ user_id: "", percentage: "" }),
+        });
     };
 
     const handleSave = () => {
@@ -532,7 +563,7 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                 esta comissão. Ex.: 0,25%.
                             </p>
                             <div className="space-y-4">
-                                {[...new Set(allSettings.filter((s) => s.category === "credit_gc_process_fee").map((s) => s.role))]
+                                {[...new Set(allSettings.filter((s) => s.category === "credit_gc_process_fee" && s.user_id == null).map((s) => s.role))]
                                     .filter(Boolean)
                                     .map((role) => {
                                         const setting = getSettingValue("credit_gc_process_fee", role, null, "percentage");
@@ -547,8 +578,78 @@ export default function CommissionSettings({ auth, settings, insuranceTypes, com
                                             </div>
                                         ) : null;
                                     })}
-                                {!allSettings.some((s) => s.category === "credit_gc_process_fee") && (
+                                {!allSettings.some((s) => s.category === "credit_gc_process_fee" && s.user_id == null) && (
                                     <p className="text-sm text-gray-500">Sem configuração encontrada. Execute o seeder primeiro.</p>
+                                )}
+                            </div>
+
+                            {/* Exceções por gestora: a taxa acima continua a valer para todas
+                                as restantes. Remover uma exceção limpa o valor da linha em vez
+                                de a apagar, para o histórico de alterações não se perder. */}
+                            <div className="mt-8 border-t border-gray-200 pt-6">
+                                <h4 className="font-bold text-primary mb-1">Exceções por gestora</h4>
+                                <p className="text-xs text-gray-500 mb-4">
+                                    Percentagem específica para uma gestora de crédito. Todas as
+                                    gestoras sem exceção continuam com a taxa geral acima.
+                                </p>
+
+                                {gcExceptions.length === 0 ? (
+                                    <p className="text-sm text-gray-500 mb-4">Sem exceções definidas.</p>
+                                ) : (
+                                    <div className="space-y-3 mb-6">
+                                        {gcExceptions.map((exception) => (
+                                            <div key={exception.id} className="flex items-end gap-4">
+                                                <span className="font-medium text-sm w-48 pb-2">{exception.user_name}</span>
+                                                <RateInput
+                                                    label="Comissão por processo atribuído (%)"
+                                                    value={pct3(exception.value)}
+                                                    onChange={(v) => onChangeRate(exception.id, fromPct(v))}
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onChangeRate(exception.id, "")}
+                                                    className="text-sm text-red-600 hover:underline pb-2"
+                                                >
+                                                    Remover
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+
+                                <div className="flex items-end gap-4">
+                                    <div className="flex flex-col gap-1">
+                                        <label className="text-xs text-gray-500 font-medium">Gestora de crédito</label>
+                                        <select
+                                            value={newGcException.user_id}
+                                            onChange={(e) => setNewGcException((p) => ({ ...p, user_id: e.target.value }))}
+                                            className="border border-gray-300 rounded-lg px-2 py-1.5 text-sm focus:ring-primary focus:border-primary min-w-56"
+                                        >
+                                            <option value="">Selecionar…</option>
+                                            {gcCandidates.map((u) => (
+                                                <option key={u.id} value={u.id}>{u.name}</option>
+                                            ))}
+                                        </select>
+                                    </div>
+                                    <RateInput
+                                        label="Comissão por processo atribuído (%)"
+                                        value={newGcException.percentage}
+                                        onChange={(v) => setNewGcException((p) => ({ ...p, percentage: v }))}
+                                    />
+                                    <button
+                                        type="button"
+                                        onClick={handleAddGcException}
+                                        disabled={!newGcException.user_id || normalizeRate(newGcException.percentage) === ""}
+                                        className="pb-2 text-sm font-medium text-primary hover:underline disabled:text-gray-400 disabled:no-underline disabled:cursor-not-allowed"
+                                    >
+                                        + Adicionar exceção
+                                    </button>
+                                </div>
+                                {gcCandidates.length === 0 && creditManagers.length > 0 && (
+                                    <p className="text-xs text-gray-500 mt-2">Todas as gestoras de crédito já têm exceção definida.</p>
+                                )}
+                                {creditManagers.length === 0 && (
+                                    <p className="text-xs text-gray-500 mt-2">Não existem utilizadores com o cargo de Gestor(a) de Crédito.</p>
                                 )}
                             </div>
                         </Section>

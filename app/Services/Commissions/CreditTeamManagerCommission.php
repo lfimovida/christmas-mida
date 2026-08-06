@@ -19,7 +19,8 @@ use Illuminate\Support\Facades\Log;
  *      The retention fund applies to this part exactly like any producer.
  *
  *   2. PER-PROCESS FEE — a flat fee (default 0.25%, configurable under the
- *      "credit_gc_process_fee" category) on the deed amount of every credit
+ *      "credit_gc_process_fee" category, and overridable per GC via an
+ *      exception row in that same category) on the deed amount of every credit
  *      process ASSIGNED to her (proposals.credit_manager_id = her) that hits
  *      the commission trigger in the month. The trigger is the exact same
  *      mechanism the funding commissions use: the explicit
@@ -46,7 +47,8 @@ class CreditTeamManagerCommission extends BaseCommissionCalculator
 
     public function calculate()
     {
-        $rate = CommissionSetting::getCreditGcProcessFeeRate('CreditTeamManager', $this->date);
+        // Role-wide rate unless this GC has an exception configured for her.
+        $rate = CommissionSetting::getCreditGcProcessFeeRate('CreditTeamManager', $this->date, $this->user);
 
         $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
         if (!$deededStatus) {
