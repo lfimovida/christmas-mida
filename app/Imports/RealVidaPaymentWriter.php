@@ -119,6 +119,19 @@ class RealVidaPaymentWriter
                 ->exists();
 
             if ($hasLiveReceipt) {
+                // Cancellations registered from the portal's anuladas list are
+                // authoritative — lingering in_collection/overdue receipts on a
+                // genuinely cancelled policy prove nothing, so the self-heal
+                // must not undo them.
+                $latestCancelledNote = \App\Models\PolicyStatusHistory::where('policy_id', $policy->id)
+                    ->where('status', 'cancelled')
+                    ->orderByDesc('id')
+                    ->value('notes');
+                if ($latestCancelledNote === \App\Models\PolicyStatusHistory::NOTE_RVS_LIST_SYNC) {
+                    Log::info("Policy {$policy->number}: keeping cancel_date — cancellation came from the RVS anuladas list sync");
+                    return;
+                }
+
                 // Self-heal: undo a cancellation a previous import wrongly stamped.
                 // Only touch cancellations WE set (cancellation_cycle_* populated),
                 // never a manual cancel_date.

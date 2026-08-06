@@ -186,7 +186,7 @@ class SyncPolicyStatusesFromRvs extends Command
             'status' => 'cancelled',
             'effective_date' => Carbon::now()->toDateString(),
             'changed_by' => null,
-            'notes' => 'Anulada — sincronização lista RVS',
+            'notes' => PolicyStatusHistory::NOTE_RVS_LIST_SYNC,
         ]);
 
         Log::info("RVS sync cancelled policy {$policy->number} (cycle {$cycleMonth}/{$cycleYear})");
