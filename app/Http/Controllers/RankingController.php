@@ -20,18 +20,23 @@ class RankingController extends Controller
     ];
 
     /**
-     * Ranking page with two scopes:
+     * The national ranking: Top 3 per role (DDJ / DE / Consultores), plus the
+     * viewer's own position when they are outside it.
      *
-     *   - GENERAL ("Geral"): national Top 3 per role (DDJ / DE / Consultores).
-     *   - TEAM ("Equipa"): the viewer's chain — everyone in their subtree plus
-     *     their superiors shown only at their own national ranking position.
+     * It used to carry a second mode, "Equipa", that filtered the same lists to
+     * the viewer's subtree. That was not a filter but a second page — the
+     * general list is capped at three and the team one was not — and it forced
+     * the page title to contradict itself. Nothing linked to it, the choice
+     * never reached the server, and the question it answered ("how is my team
+     * doing") is now better answered on the dashboard's Equipa tab, which shows
+     * the same people WITH their production values.
      *
      * Metric per sector:
      *   - insurances: SUM(base_api + complementary_api) over ACTIVE policies, by
      *     start_date. Values are HIDDEN in the UI (names + position only).
      *   - fundings:   SUM(deed_amount) over fundings, by deed_date. Values shown.
      *
-     * People with zero production never appear. History ("Ver mais rankings")
+     * People with zero production never appear. History ("Meses anteriores")
      * returns the Top 3 of each of the previous 12 months (loaded on demand).
      */
     public function index(Request $request)
@@ -106,16 +111,33 @@ class RankingController extends Controller
             'consultores' => $this->present(array_slice($national['consultores'], 0, 3), $hideValues),
         ], $allowKey);
 
-        // TEAM — national ranking filtered to the viewer's chain (subtree below +
-        // superiors above, each at their own national position), self included.
-        $visibleIds = $this->visibleIdsFor($request->user(), $childrenByParent);
-        $team = [];
-        foreach ($allowedTabs as $key) {
-            $filtered = array_values(array_filter(
-                $national[$key],
-                fn ($row) => isset($visibleIds[$row['id']])
+        // THE VIEWER'S OWN POSITION. buildRanking() ranks the whole list before
+        // the slice above, so the number already exists — it just never reached
+        // the page. Without it a ranking answers "who are the best three" and
+        // never "where am I", which is the question most people open one for:
+        // anyone outside the podium had no way to find themselves, here or in
+        // the history modal (also a Top 3).
+        //
+        // A person appears in exactly one tab — their own role's. Roles outside
+        // the sales hierarchy (direção, crédito, financeira) are in no ranking
+        // at all, so they get null and the page says nothing.
+        $viewerTab = match ($viewerRole) {
+            'Consultant' => 'consultores',
+            'TeamDirector' => 'de',
+            'JuniorDistrictDirector' => 'ddj',
+            default => null,
+        };
+        $viewerId = $request->user()?->id;
+        $viewerRow = null;
+        if ($viewerTab && $viewerId && in_array($viewerTab, $allowedTabs, true)) {
+            $found = array_values(array_filter(
+                $national[$viewerTab],
+                fn ($row) => $row['id'] === $viewerId
             ));
-            $team[$key] = $this->present($filtered, $hideValues);
+            // Absent when they produced nothing in the period: buildRanking()
+            // drops everyone at zero, so the page has to say so rather than
+            // leave the reader looking for a line that will never come.
+            $viewerRow = $found ? $this->present($found, $hideValues)[0] : null;
         }
 
         // HISTORY — Top 3 of the previous 12 months. Loaded on demand (partial
@@ -138,19 +160,10 @@ class RankingController extends Controller
 
         return Inertia::render('Ranking/Index', [
             'general'     => $general,
-            'team'        => $team,
             'history'     => $history,
             'allowedTabs' => $allowedTabs,
-            // The TEAM scope is only worth offering to someone who actually has
-            // people under them. With an empty subtree it degenerates to the
-            // viewer alone (a Consultant) or to nothing at all (Financial
-            // Director, Credit Manager and other roles outside the sales
-            // hierarchy), so the toggle is hidden rather than showing an empty
-            // list. Driven by the org chart, not by role.
-            //
-            // teamSize feeds the one-line explanation next to the toggle, so it
-            // is clear WHY the scope is on offer and what it covers.
-            'teamSize' => count($this->collectSubtreeIds($request->user()->id, $childrenByParent)),
+            // Where the viewer stands, and on which tab to say it.
+            'viewer'      => ['tab' => $viewerTab, 'row' => $viewerRow],
             'filters' => [
                 'sector'     => $sector,
                 'year'       => $year,
@@ -161,10 +174,6 @@ class RankingController extends Controller
                 'tab'        => in_array($request->input('tab'), $allowedTabs, true)
                     ? $request->input('tab')
                     : null,
-                // Which of the two scopes to open on. The Equipa tab of the
-                // dashboard links here with scope=equipa so the viewer stays on
-                // their own team instead of landing on the national ranking.
-                'scope'      => $request->input('scope') === 'equipa' ? 'equipa' : null,
                 // Which production directors are ranked on, and whether saying so
                 // is worth a control: only the DDJ and DE tabs roll up, so a
                 // viewer who can only see Consultores has nothing to switch.
@@ -195,8 +204,9 @@ class RankingController extends Controller
      * so a user who moved teams shows under the supervisor they had during the
      * period.
      *
-     * The reverse map (parentById) went with the upward walk in visibleIdsFor():
-     * nothing else ever read it.
+     * Only the downward map survives: it feeds subtreeSum(), which builds the
+     * "estrutura" basis. The reverse map went with the upward walk that the team
+     * scope needed, and the team scope itself is gone.
      */
     private function orgMaps(Carbon $dateTo): array
     {
@@ -244,40 +254,12 @@ class RankingController extends Controller
     }
 
     /**
-     * The set of user ids the viewer may see in the TEAM scope: themselves and
-     * their whole subtree, each shown at their own national position. Returned
-     * as an [id => true] lookup.
-     *
-     * It used to walk UP the chain as well and include every superior. Nothing
-     * asked for that: the toggle is called "Equipa", the line beside it promised
-     * "quem está abaixo de ti", and the project's own model says the ranking
-     * scope is the subárvore. The upward walk only surfaced with a broken org
-     * chart — consultants supervised by consultants met their own supervisor in
-     * a list saying the opposite — so the code was brought in line with the word.
-     */
-    private function visibleIdsFor($viewer, array $childrenByParent): array
-    {
-        if (!$viewer) {
-            return [];
-        }
-
-        $visible = [$viewer->id => true];
-
-        foreach ($this->collectSubtreeIds($viewer->id, $childrenByParent) as $id) {
-            $visible[$id] = true;
-        }
-
-        return $visible;
-    }
-
-    /**
-     * Strip the internal drill-down and, for the insurance sector, remove the
-     * value so only the name and ranking position reach the client.
+     * For the insurance sector, remove the value so only the name and ranking
+     * position reach the client.
      */
     private function present(array $list, bool $hideValues): array
     {
         return array_map(function ($row) use ($hideValues) {
-            unset($row['team']);
             if ($hideValues) {
                 $row['value'] = null;
             }
@@ -431,30 +413,4 @@ class RankingController extends Controller
         return $sum;
     }
 
-    /**
-     * Collect every descendant id under $rootId (excludes the root itself).
-     */
-    private function collectSubtreeIds(int $rootId, array $childrenByParent): array
-    {
-        $ids   = [];
-        $stack = $childrenByParent[$rootId] ?? [];
-        $seen  = [$rootId => true];
-
-        while ($stack) {
-            $id = array_pop($stack);
-            if (isset($seen[$id])) {
-                continue;
-            }
-            $seen[$id] = true;
-            $ids[] = $id;
-
-            foreach ($childrenByParent[$id] ?? [] as $childId) {
-                if (!isset($seen[$childId])) {
-                    $stack[] = $childId;
-                }
-            }
-        }
-
-        return $ids;
-    }
 }
