@@ -3,6 +3,7 @@
 namespace App\Services\Commissions;
 
 use App\Models\Commission;
+use App\Models\CommissionPolicy;
 use App\Models\CommissionSetting;
 use App\Models\Policy;
 use App\Models\User;
@@ -192,6 +193,62 @@ abstract class BaseCommissionCalculator implements CommissionInterface
         }
 
         return $refund;
+    }
+
+    /**
+     * Reactivation compensation (LF-150): the net first-year devolution still
+     * owed back to a commission owner for each reactivated policy.
+     *
+     * For a (policy_number, commission owner) pair the net uncompensated
+     * devolution is:
+     *   SUM(total_commission of 'C' rows) - SUM(total_commission of 'R' rows)
+     * over the owner's commissions in months STRICTLY BEFORE the generation
+     * month. Rows of the generation month itself are ignored because the
+     * converter deletes-and-recreates the current month on every (re)generation,
+     * so a deterministic recompute against prior months alone is idempotent:
+     * once an 'R' has been emitted in an earlier month it cancels the prior 'C'
+     * and the net drops to zero, so no later month double-credits.
+     *
+     * Returns [['policy' => Policy, 'net' => float], ...] for policies whose
+     * net is > 0.
+     *
+     * @param  \Illuminate\Support\Collection|array  $reactivatedPolicies
+     */
+    public static function reversalsForReactivatedPolicies($commissionOwner, $reactivatedPolicies, int $month, int $year): array
+    {
+        $results = [];
+
+        foreach ($reactivatedPolicies as $policy) {
+            $priorC = (float) CommissionPolicy::where('user_id', $commissionOwner->id)
+                ->where('policy_number', $policy->number)
+                ->where('status', 'C')
+                ->whereHas('commission', fn ($q) => self::scopePriorCommissionMonths($q, $month, $year))
+                ->sum('total_commission');
+
+            $priorR = (float) CommissionPolicy::where('user_id', $commissionOwner->id)
+                ->where('policy_number', $policy->number)
+                ->where('status', 'R')
+                ->whereHas('commission', fn ($q) => self::scopePriorCommissionMonths($q, $month, $year))
+                ->sum('total_commission');
+
+            $net = round($priorC - $priorR, 2);
+            if ($net > 0) {
+                $results[] = ['policy' => $policy, 'net' => $net];
+            }
+        }
+
+        return $results;
+    }
+
+    /** Constrain a Commission query to months strictly before ($month/$year). */
+    private static function scopePriorCommissionMonths($query, int $month, int $year): void
+    {
+        $query->where(function ($q) use ($month, $year) {
+            $q->where('year', '<', $year)
+                ->orWhere(function ($q2) use ($month, $year) {
+                    $q2->where('year', $year)->where('month', '<', $month);
+                });
+        });
     }
 
     /** Earliest paid receipt we have imported — memoised per request. */

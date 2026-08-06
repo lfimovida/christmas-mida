@@ -744,6 +744,85 @@ class ConsultantCommission implements CommissionInterface
         return [$totalAPICancelled, $totalCommissionToReturn, $totalCancelledCharged];
     }
 
+    /**
+     * Reactivation compensation (LF-150): credit back the first-year devolution
+     * (and clawed rappel) for the consultant's own policies that were
+     * reactivated and still carry a net uncompensated 'C' from a prior month.
+     * Emits 'R' rows that ADD to gross — the positive mirror of the 'C' clawback.
+     *
+     * Candidates are read from the reactivation TIMELINE (a 'reactivated'
+     * PolicyStatusHistory event on a currently-active policy), NOT the
+     * is_reactivated cache — so a policy that cancelled and reactivated several
+     * times is handled per cycle, and one whose flag never got set (e.g. no
+     * prior 'A' row) is still compensated when a net devolution is owed.
+     */
+    public function calculateReversalsForReactivatedInMonth(): void
+    {
+        $personalMonth = $this->commissionsSummary->getPersonal();
+
+        $reactivated = $this->consultant->policies()
+            ->whereNull('cancel_date')
+            ->whereHas('statusHistory', fn ($q) => $q->where('status', 'reactivated'))
+            ->with(['insuranceType', 'paymentSplitting', 'priceHistory'])
+            ->get();
+
+        if ($reactivated->isEmpty()) {
+            return;
+        }
+
+        $reversals = BaseCommissionCalculator::reversalsForReactivatedPolicies(
+            $this->consultant, $reactivated, (int) $this->month, (int) $this->year
+        );
+
+        if (empty($reversals)) {
+            return;
+        }
+
+        $totalReversal = 0.0;
+        $rappelPolicies = [];
+
+        foreach ($reversals as $reversal) {
+            $policy = $reversal['policy'];
+            $net = $reversal['net'];
+            $totalReversal += $net;
+            $rappelPolicies[] = $policy;
+
+            $apiAt = $policy->apiAt($this->date);
+            $personalMonth->addReversalPolicy([
+                'policy' => $policy,
+                'total_api' => $policy->totalApiAt($this->date),
+                'total_commission' => $net,
+                'charged_base_ammount' => 0,
+                'base_api' => $apiAt['base_api'],
+                'base_rate' => 0,
+                'base_commission' => 0,
+                'charged_complementary_ammount' => 0,
+                'complementary_api' => $apiAt['complementary_api'],
+                'complementary_rate' => 0,
+                'complementary_commission' => 0,
+                'months_paid' => 0,
+                'payment_splitting' => 'Reativação — devolução revertida',
+            ]);
+
+            Log::info("Reversal for reactivated policy {$policy->number}: +€{$net}");
+        }
+
+        // Rappel reversal: mirror of the emission-bonus clawback. This recomputes
+        // the tier delta on CURRENT data (v1 approximation) — the same function
+        // that clawed it back, now credited positively. Only for policies whose
+        // devolution reversal is being emitted (the net > 0 gate above).
+        $bonusReversal = BaseCommissionCalculator::rappelRefundForCancelledPolicies(
+            $this->consultant, $rappelPolicies, 'Consultant'
+        );
+
+        $personalMonth->commission_reversal = round($totalReversal, 2);
+        $personalMonth->bonus_reversal = round($bonusReversal, 2);
+
+        if ($bonusReversal > 0) {
+            Log::info("Total rapel reversal for reactivated policies: €{$bonusReversal}");
+        }
+    }
+
     public function calculateRoyal(float $totalDeedAmount): float
     {
         if ($totalDeedAmount == 0) {
@@ -828,6 +907,7 @@ class ConsultantCommission implements CommissionInterface
         Log::info("\n--------------------------------------------------");
         $this->calculateTotalToReceiveInMonth();
         $this->calculateTotalCancelledInMonth();
+        $this->calculateReversalsForReactivatedInMonth();
         $this->calculateTotalToReceiveFromFundingsInMonth();
 
 
@@ -870,6 +950,7 @@ class ConsultantCommission implements CommissionInterface
 
         $grossCommission = round(
             $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund
+            + $personalMonth->commission_reversal + $personalMonth->bonus_reversal
             + $personalWallet->commission_receivable - $personalWallet->commission_refund
             + $personalFunding->commission_receivable,
             2

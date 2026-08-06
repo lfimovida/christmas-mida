@@ -58,6 +58,7 @@ class CommissionToDBConverter
                 // Sum excluded amounts by status so we can adjust the commission totals.
                 $excludedActiveSum = (float) $preservedExclusionRows->where('status', 'A')->sum('total_commission');
                 $excludedCancelledSum = (float) $preservedExclusionRows->where('status', 'C')->sum('total_commission');
+                $excludedReversalSum = (float) $preservedExclusionRows->where('status', 'R')->sum('total_commission');
 
                 // Delete associated ledger entries (both debt_created AND commission_deduction)
                 // tied to the old commissions being regenerated. Without this, the entries
@@ -93,9 +94,12 @@ class CommissionToDBConverter
             // at the 1000€ cap, correctly withholds 0 even after the exclusion adjustment.
             $excludedActive = $excludedActiveSum ?? 0.0;
             $excludedCancelled = $excludedCancelledSum ?? 0.0;
-            if ($excludedActive > 0 || $excludedCancelled > 0) {
+            // A reversal ('R') row ADDS to gross (mirror of 'C'), so excluding it
+            // subtracts back out — the opposite sign of an excluded cancelled row.
+            $excludedReversal = $excludedReversalSum ?? 0.0;
+            if ($excludedActive > 0 || $excludedCancelled > 0 || $excludedReversal > 0) {
                 $newGross = round(
-                    $commissionSummary->gross_commission - $excludedActive + $excludedCancelled,
+                    $commissionSummary->gross_commission - $excludedActive + $excludedCancelled - $excludedReversal,
                     2
                 );
                 $commissionSummary->gross_commission = $newGross;
@@ -368,27 +372,27 @@ class CommissionToDBConverter
     private static function savePolicies(Commission $commission, CommissionSummary $summary, string $type, int $userId)
     {
         $policySources = [
-            'P' => ['active' => $summary->getPersonal()->getActivePolicies(), 'cancelled' => $summary->getPersonal()->getCancelledPolicies()],
-            'T' => ['active' => $summary->getTeam()->getActivePolicies(), 'cancelled' => $summary->getTeam()->getCancelledPolicies()],
-            'WP' => ['active' => $summary->getPersonalWallet()->getActivePolicies(), 'cancelled' => $summary->getPersonalWallet()->getCancelledPolicies()],
-            'WT' => ['active' => $summary->getTeamWallet()->getActivePolicies(), 'cancelled' => $summary->getTeamWallet()->getCancelledPolicies()],
+            'P' => ['active' => $summary->getPersonal()->getActivePolicies(), 'cancelled' => $summary->getPersonal()->getCancelledPolicies(), 'reversal' => $summary->getPersonal()->getReversalPolicies()],
+            'T' => ['active' => $summary->getTeam()->getActivePolicies(), 'cancelled' => $summary->getTeam()->getCancelledPolicies(), 'reversal' => $summary->getTeam()->getReversalPolicies()],
+            'WP' => ['active' => $summary->getPersonalWallet()->getActivePolicies(), 'cancelled' => $summary->getPersonalWallet()->getCancelledPolicies(), 'reversal' => $summary->getPersonalWallet()->getReversalPolicies()],
+            'WT' => ['active' => $summary->getTeamWallet()->getActivePolicies(), 'cancelled' => $summary->getTeamWallet()->getCancelledPolicies(), 'reversal' => $summary->getTeamWallet()->getReversalPolicies()],
         ];
 
 
         if (!isset($policySources[$type])) {
             return;
         }
-        
+
         $totalPolicies = 0;
-        foreach (['active' => 'A', 'cancelled' => 'C'] as $key => $status) {
+        foreach (['active' => 'A', 'cancelled' => 'C', 'reversal' => 'R'] as $key => $status) {
             $policies = $policySources[$type][$key];
             $count = $policies->count();
             $totalPolicies += $count;
             Log::info("Commission {$commission->id}: Saving {$count} {$status} policies for type {$type}");
-            
+
             foreach ($policies as $policy) {
-                // Skip cancelled policies with 0 refund — they add noise to the PDF
-                if ($status === 'C' && ($policy['total_commission'] ?? 0) == 0) {
+                // Skip cancelled/reversal rows with 0 amount — they add noise to the PDF
+                if (in_array($status, ['C', 'R'], true) && ($policy['total_commission'] ?? 0) == 0) {
                     continue;
                 }
                 self::createPolicy($commission, $policy, $status, $type, $userId);
@@ -411,7 +415,10 @@ class CommissionToDBConverter
                 'cancel_date' => $policyDBData->cancel_date,
                 'nif' => $policyDBData->taxpayer_number,
                 'insurance_type' => $policyDBData->insuranceType?->acronym ?? 'N/A',
-                'payment_splitting' => $policyDBData->paymentSplitting ? $policyDBData->paymentSplitting->name : 'N/A',
+                // Reversal ('R') rows carry a short PT note here (there is no
+                // dedicated notes column) — the real payment splitting is not
+                // meaningful for a devolution reversal. Real policies keep theirs.
+                'payment_splitting' => $policy['payment_splitting'] ?? ($policyDBData->paymentSplitting ? $policyDBData->paymentSplitting->name : 'N/A'),
                 'total_api' => $policy['total_api'],
                 'total_commission' => $policy['total_commission'] ?? 0,
                 'charged_base_ammount' => $policy['charged_base_ammount'] ?? 0,
