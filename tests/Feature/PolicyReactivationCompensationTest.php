@@ -9,9 +9,12 @@ use App\Models\CommissionStatus;
 use App\Models\InsuranceType;
 use App\Models\Policy;
 use App\Models\PolicyStatus;
+use App\Models\PolicyStatusHistory;
 use App\Models\User;
 use App\Services\Commissions\CommissionToDBConverter;
 use App\Services\Commissions\ConsultantCommission;
+use App\Services\PolicyReactivationService;
+use Carbon\Carbon;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -64,7 +67,7 @@ class PolicyReactivationCompensationTest extends TestCase
         $activeStatus = PolicyStatus::firstWhere('slug', 'active')
             ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
 
-        return Policy::create([
+        $policy = Policy::create([
             'number' => '07/900001',
             'start_date' => '2026-06-01',
             'cancel_date' => null,
@@ -76,6 +79,23 @@ class PolicyReactivationCompensationTest extends TestCase
             'policy_status_id' => $activeStatus->id,
             'user_id' => $user->id,
         ]);
+
+        // The reversal reads the reactivation timeline, so the policy must carry
+        // a 'reactivated' history event (a cancel preceding it, for realism).
+        PolicyStatusHistory::create([
+            'policy_id' => $policy->id,
+            'status' => 'cancelled',
+            'effective_date' => '2026-06-20',
+            'changed_by' => null,
+        ]);
+        PolicyStatusHistory::create([
+            'policy_id' => $policy->id,
+            'status' => 'reactivated',
+            'effective_date' => '2026-06-25',
+            'changed_by' => null,
+        ]);
+
+        return $policy;
     }
 
     /** Seed a prior-month commission carrying a 'C' devolution row for the policy. */
@@ -193,5 +213,90 @@ class PolicyReactivationCompensationTest extends TestCase
             'Regeneration must delete-and-recreate, not accumulate reversal rows'
         );
         $this->assertEqualsWithDelta(100.00, (float) $julyCommission->gross_commission, 0.001);
+    }
+
+    /**
+     * A policy that cancels, reactivates, cancels AGAIN and reactivates again
+     * must have BOTH devolutions compensated — driven off the history timeline,
+     * not the is_reactivated boolean (which resets to false on each cancel).
+     */
+    public function test_second_cancel_reactivate_cycle_is_also_compensated(): void
+    {
+        $user = $this->makeConsultant();
+        $type = $this->makeInsuranceType();
+        $activeStatus = PolicyStatus::firstWhere('slug', 'active')
+            ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
+
+        $policy = Policy::create([
+            'number' => '07/900002',
+            'start_date' => '2026-04-01',
+            'cancel_date' => null,
+            'is_reactivated' => false,
+            'base_api' => 500,
+            'complementary_api' => 0,
+            'taxpayer_number' => '123456789',
+            'insurance_type_id' => $type->id,
+            'policy_status_id' => $activeStatus->id,
+            'user_id' => $user->id,
+        ]);
+
+        $service = app(PolicyReactivationService::class);
+
+        // ---- Cycle 1: cancel in May (devolution 100), reactivate, generate June.
+        $this->cancelPolicy($policy, '2026-05-10');
+        $this->seedPriorCancelledRow($user, $policy, 5, 2026, 100.00);
+        $service->reactivate($policy->fresh(), $user, 'Reativada — teste ciclo 1');
+
+        $june = (new ConsultantCommission($user, 6, 2026))->calculate();
+        CommissionToDBConverter::saveToDatabase($june, $user->id);
+        $juneCommission = Commission::where('user_id', $user->id)->where('month', 6)->where('year', 2026)->first();
+        $this->assertEqualsWithDelta(
+            100.00,
+            (float) CommissionPolicy::where('commission_id', $juneCommission->id)->where('status', 'R')->sum('total_commission'),
+            0.001,
+            'First devolution must be reversed in June'
+        );
+
+        // The reactivation reset is_reactivated only if there was an 'A' row;
+        // regardless, a fresh cancel must clear it so a new cycle can run.
+        $this->assertFalse((bool) $policy->fresh()->is_reactivated || $policy->fresh()->cancel_date !== null);
+
+        // ---- Cycle 2: cancel again in July (devolution 80), reactivate, generate Aug.
+        $this->cancelPolicy($policy->fresh(), '2026-07-10');
+        $this->assertFalse((bool) $policy->fresh()->is_reactivated, 'Re-cancel must reset is_reactivated to false');
+        $this->seedPriorCancelledRow($user, $policy, 7, 2026, 80.00);
+        $service->reactivate($policy->fresh(), $user, 'Reativada — teste ciclo 2');
+
+        $august = (new ConsultantCommission($user, 8, 2026))->calculate();
+        CommissionToDBConverter::saveToDatabase($august, $user->id);
+        $augustCommission = Commission::where('user_id', $user->id)->where('month', 8)->where('year', 2026)->first();
+
+        // Net for August = C(100 + 80) - R(100 from June) = 80.
+        $this->assertEqualsWithDelta(
+            80.00,
+            (float) CommissionPolicy::where('commission_id', $augustCommission->id)->where('status', 'R')->sum('total_commission'),
+            0.001,
+            'Second devolution must also be reversed'
+        );
+    }
+
+    /** Mimic a cancellation: cache columns + a 'cancelled' history row. */
+    private function cancelPolicy(Policy $policy, string $onDate): void
+    {
+        $cancelledStatus = PolicyStatus::firstWhere('slug', 'cancelled')
+            ?? PolicyStatus::forceCreate(['name' => 'Cancelada', 'slug' => 'cancelled']);
+
+        $policy->update([
+            'cancel_date' => $onDate,
+            'is_reactivated' => false,
+            'policy_status_id' => $cancelledStatus->id,
+        ]);
+
+        PolicyStatusHistory::create([
+            'policy_id' => $policy->id,
+            'status' => 'cancelled',
+            'effective_date' => Carbon::parse($onDate)->toDateString(),
+            'changed_by' => null,
+        ]);
     }
 }

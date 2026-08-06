@@ -701,6 +701,10 @@ class TeamDirectorCommission implements CommissionInterface
      * those subordinate policies is reactivated the director's net devolution is
      * credited back as an 'R' row on the team (T) section. Mirrors the personal
      * path in ConsultantCommission::calculateReversalsForReactivatedInMonth.
+     *
+     * Candidates come from the reactivation timeline (a 'reactivated'
+     * PolicyStatusHistory event on a currently-active subordinate policy), not
+     * the is_reactivated cache — so repeat cancel/reactivate cycles each settle.
      */
     public function calculateTeamReversalsInMonth(): void
     {
@@ -711,7 +715,8 @@ class TeamDirectorCommission implements CommissionInterface
         $teamMonth = $this->commissionsSummary->getTeam();
 
         $reactivated = Policy::whereIn('user_id', $this->teamSubordinateIds)
-            ->where('is_reactivated', true)
+            ->whereNull('cancel_date')
+            ->whereHas('statusHistory', fn ($q) => $q->where('status', 'reactivated'))
             ->with(['insuranceType', 'paymentSplitting', 'priceHistory'])
             ->get();
 

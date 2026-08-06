@@ -749,13 +749,20 @@ class ConsultantCommission implements CommissionInterface
      * (and clawed rappel) for the consultant's own policies that were
      * reactivated and still carry a net uncompensated 'C' from a prior month.
      * Emits 'R' rows that ADD to gross — the positive mirror of the 'C' clawback.
+     *
+     * Candidates are read from the reactivation TIMELINE (a 'reactivated'
+     * PolicyStatusHistory event on a currently-active policy), NOT the
+     * is_reactivated cache — so a policy that cancelled and reactivated several
+     * times is handled per cycle, and one whose flag never got set (e.g. no
+     * prior 'A' row) is still compensated when a net devolution is owed.
      */
     public function calculateReversalsForReactivatedInMonth(): void
     {
         $personalMonth = $this->commissionsSummary->getPersonal();
 
         $reactivated = $this->consultant->policies()
-            ->where('is_reactivated', true)
+            ->whereNull('cancel_date')
+            ->whereHas('statusHistory', fn ($q) => $q->where('status', 'reactivated'))
             ->with(['insuranceType', 'paymentSplitting', 'priceHistory'])
             ->get();
 

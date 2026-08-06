@@ -157,4 +157,36 @@ class SyncPolicyStatusesCommandTest extends TestCase
         $reactivated = Policy::whereNull('cancel_date')->pluck('number')->sort()->values()->all();
         $this->assertEqualsCanonicalizing(['07/710009', '07/710010'], $reactivated);
     }
+
+    // ----- policies:backfill-status-history -----
+
+    public function test_backfill_writes_synthetic_cancelled_row_for_legacy_data(): void
+    {
+        $legacy = $this->makePolicy('07/800001', cancelled: true); // cancel_date 2026-05-01, no history
+        $this->assertSame(0, PolicyStatusHistory::where('policy_id', $legacy->id)->count());
+
+        $this->artisan('policies:backfill-status-history')->assertExitCode(0);
+
+        $this->assertDatabaseHas('policy_status_histories', [
+            'policy_id' => $legacy->id,
+            'status' => 'cancelled',
+            'effective_date' => '2026-05-01',
+            'notes' => 'Anulação registada retroativamente — histórico reconstruído',
+        ]);
+    }
+
+    public function test_backfill_does_not_duplicate_existing_history(): void
+    {
+        $policy = $this->makePolicy('07/800002', cancelled: true);
+        PolicyStatusHistory::create([
+            'policy_id' => $policy->id,
+            'status' => 'cancelled',
+            'effective_date' => '2026-04-15',
+            'changed_by' => null,
+        ]);
+
+        $this->artisan('policies:backfill-status-history')->assertExitCode(0);
+
+        $this->assertSame(1, PolicyStatusHistory::where('policy_id', $policy->id)->where('status', 'cancelled')->count());
+    }
 }
