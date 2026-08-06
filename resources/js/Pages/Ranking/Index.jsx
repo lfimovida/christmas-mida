@@ -26,7 +26,7 @@ const TABS = [
 
 const SCOPES = [
     { value: "geral", label: "Geral", Icon: IoGlobe, title: "Todos, a nível nacional" },
-    { value: "equipa", label: "Equipa", Icon: IoPeople, title: "A tua cadeia, cada um na posição nacional" },
+    { value: "equipa", label: "Equipa", Icon: IoPeople, title: "Tu e quem está abaixo de ti, cada um na posição nacional" },
 ];
 
 // Which production a director is ranked on. Consultores are never rolled up, so
@@ -247,20 +247,16 @@ export default function RankingIndex({ general = {}, team = {}, history = null, 
                                     A mesma base do Top 3 da tua dashboard.
                                 </p>
                             )}
-                            {/* Says the whole truth about visibleIdsFor(): the viewer,
-                                everyone below AND the chain of superiors above. Saying
-                                only "quem está abaixo de ti" was wrong — with the
-                                supervisor_id mess, consultants supervised by consultants
-                                see their own supervisor right here. And nobody with zero
-                                production appears, the viewer included, so the list can
-                                be shorter than the structure. */}
+                            {/* The last sentence is the one addition: nobody with zero
+                                production appears, the viewer included, so the list is
+                                often shorter than the structure the first sentence
+                                counts. */}
                             {scope === "equipa" && (
                                 <p className="text-xs text-gray-500">
                                     Vês <strong>Equipa</strong> porque tens{" "}
                                     <strong>{teamSize} {teamSize === 1 ? "pessoa" : "pessoas"}</strong> na tua
-                                    estrutura. Mostra a tua cadeia — tu, quem está abaixo e as tuas chefias —
-                                    cada um na posição que ocupa no ranking nacional. Só aparece quem teve
-                                    produção no período.
+                                    estrutura. Mostra-te a ti e a quem está abaixo de ti, cada um na posição
+                                    que ocupa no ranking nacional. Só aparece quem teve produção no período.
                                 </p>
                             )}
                         </div>

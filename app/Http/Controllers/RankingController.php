@@ -58,7 +58,7 @@ class RankingController extends Controller
         }
 
         [$dateFrom, $dateTo] = $this->dateRange($year, $month);
-        [$childrenByParent, $parentById] = $this->orgMaps($dateTo);
+        [$childrenByParent] = $this->orgMaps($dateTo);
 
         $rankingUsers = User::select(['id', 'name', 'email', 'photo', 'agent_code', 'supervisor_id'])
             ->with('roles')
@@ -108,7 +108,7 @@ class RankingController extends Controller
 
         // TEAM — national ranking filtered to the viewer's chain (subtree below +
         // superiors above, each at their own national position), self included.
-        $visibleIds = $this->visibleIdsFor($request->user(), $childrenByParent, $parentById);
+        $visibleIds = $this->visibleIdsFor($request->user(), $childrenByParent);
         $team = [];
         foreach ($allowedTabs as $key) {
             $filtered = array_values(array_filter(
@@ -191,9 +191,12 @@ class RankingController extends Controller
     }
 
     /**
-     * Org-chart maps for a reference date, overlaying historical supervision so a
-     * user who moved teams shows under the supervisor they had during the period.
-     * Returns [childrenByParent, parentById].
+     * Children by parent for a reference date, overlaying historical supervision
+     * so a user who moved teams shows under the supervisor they had during the
+     * period.
+     *
+     * The reverse map (parentById) went with the upward walk in visibleIdsFor():
+     * nothing else ever read it.
      */
     private function orgMaps(Carbon $dateTo): array
     {
@@ -209,16 +212,14 @@ class RankingController extends Controller
             ->toArray();
 
         $childrenByParent = [];
-        $parentById = [];
         foreach ($allUsers as $u) {
             $parentId = $historicalParent[$u->id] ?? $u->supervisor_id;
-            $parentById[$u->id] = $parentId;
             if ($parentId !== null) {
                 $childrenByParent[$parentId][] = $u->id;
             }
         }
 
-        return [$childrenByParent, $parentById];
+        return [$childrenByParent];
     }
 
     /**
@@ -243,11 +244,18 @@ class RankingController extends Controller
     }
 
     /**
-     * The set of user ids the viewer may see in the TEAM scope: themselves, their
-     * whole subtree (everyone below), and their superiors up the chain (shown at
-     * their own ranking position). Returned as an [id => true] lookup.
+     * The set of user ids the viewer may see in the TEAM scope: themselves and
+     * their whole subtree, each shown at their own national position. Returned
+     * as an [id => true] lookup.
+     *
+     * It used to walk UP the chain as well and include every superior. Nothing
+     * asked for that: the toggle is called "Equipa", the line beside it promised
+     * "quem está abaixo de ti", and the project's own model says the ranking
+     * scope is the subárvore. The upward walk only surfaced with a broken org
+     * chart — consultants supervised by consultants met their own supervisor in
+     * a list saying the opposite — so the code was brought in line with the word.
      */
-    private function visibleIdsFor($viewer, array $childrenByParent, array $parentById): array
+    private function visibleIdsFor($viewer, array $childrenByParent): array
     {
         if (!$viewer) {
             return [];
@@ -255,16 +263,6 @@ class RankingController extends Controller
 
         $visible = [$viewer->id => true];
 
-        // Superiors (ancestors) up the chain.
-        $seen = [$viewer->id => true];
-        $cur = $parentById[$viewer->id] ?? null;
-        while ($cur !== null && !isset($seen[$cur])) {
-            $seen[$cur] = true;
-            $visible[$cur] = true;
-            $cur = $parentById[$cur] ?? null;
-        }
-
-        // Subtree (everyone below).
         foreach ($this->collectSubtreeIds($viewer->id, $childrenByParent) as $id) {
             $visible[$id] = true;
         }
