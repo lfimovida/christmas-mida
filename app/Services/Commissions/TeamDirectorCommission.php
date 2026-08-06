@@ -695,6 +695,81 @@ class TeamDirectorCommission implements CommissionInterface
         return [$policies->count(), $totalAPICancelled, $totalCommissionToReturn];
     }
 
+    /**
+     * Reactivation compensation (LF-150) for the team: the director holds their
+     * own 'C' rows for subordinates' first-year cancellations, so when one of
+     * those subordinate policies is reactivated the director's net devolution is
+     * credited back as an 'R' row on the team (T) section. Mirrors the personal
+     * path in ConsultantCommission::calculateReversalsForReactivatedInMonth.
+     */
+    public function calculateTeamReversalsInMonth(): void
+    {
+        if (empty($this->teamSubordinateIds)) {
+            return;
+        }
+
+        $teamMonth = $this->commissionsSummary->getTeam();
+
+        $reactivated = Policy::whereIn('user_id', $this->teamSubordinateIds)
+            ->where('is_reactivated', true)
+            ->with(['insuranceType', 'paymentSplitting', 'priceHistory'])
+            ->get();
+
+        if ($reactivated->isEmpty()) {
+            return;
+        }
+
+        $reversals = BaseCommissionCalculator::reversalsForReactivatedPolicies(
+            $this->teamDirector, $reactivated, (int) $this->month, (int) $this->year
+        );
+
+        if (empty($reversals)) {
+            return;
+        }
+
+        $totalReversal = 0.0;
+        $rappelPolicies = [];
+
+        foreach ($reversals as $reversal) {
+            $policy = $reversal['policy'];
+            $net = $reversal['net'];
+            $totalReversal += $net;
+            $rappelPolicies[] = $policy;
+
+            $apiAt = $policy->apiAt($this->date);
+            $teamMonth->addReversalPolicy([
+                'policy' => $policy,
+                'total_api' => $policy->totalApiAt($this->date),
+                'total_commission' => $net,
+                'charged_base_ammount' => 0,
+                'base_api' => $apiAt['base_api'],
+                'base_rate' => 0,
+                'base_commission' => 0,
+                'charged_complementary_ammount' => 0,
+                'complementary_api' => $apiAt['complementary_api'],
+                'complementary_rate' => 0,
+                'complementary_commission' => 0,
+                'months_paid' => 0,
+                'payment_splitting' => 'Reativação — devolução revertida',
+            ]);
+
+            Log::info("Team reversal for reactivated policy {$policy->number}: +€{$net}");
+        }
+
+        // Rappel reversal: mirror of the team clawback, recomputed on current
+        // data (v1 approximation), only for policies with a net devolution owed.
+        $bonusReversal = BaseCommissionCalculator::rappelRefundForCancelledPolicies(
+            $this->teamDirector, $rappelPolicies, 'TeamDirector'
+        );
+
+        $teamMonth->commission_reversal = round($totalReversal, 2);
+        $teamMonth->bonus_reversal = round($bonusReversal, 2);
+
+        if ($bonusReversal > 0) {
+            Log::info("Total rapel reversal for reactivated team policies: €{$bonusReversal}");
+        }
+    }
+
     public function calculateRoyal(float $totalDeedAmount): float
     {
         if ($totalDeedAmount == 0) {
@@ -782,6 +857,7 @@ class TeamDirectorCommission implements CommissionInterface
 
         $this->calculateTotalToReceiveInMonth();
         $this->calculateTotalCancelledInMonth();
+        $this->calculateTeamReversalsInMonth();
         $this->calculateTotalToReceiveFromFundingsInMonth();
         Log::info("Total API Equipa no mês atual: {$teamMonth->active_api}");
         Log::info("Total apólices feitas pela equipa no mês atual: {$teamMonth->nrActivePolicies()}");
@@ -850,6 +926,7 @@ class TeamDirectorCommission implements CommissionInterface
 
         $grossPersonalCommission = round(
             $personalMonth->commission_receivable - $personalMonth->commission_refund - $personalMonth->bonus_refund
+            + $personalMonth->commission_reversal + $personalMonth->bonus_reversal
             + $personalWallet->commission_receivable - $personalWallet->commission_refund
             + $personalFunding->commission_receivable,
             2
@@ -857,6 +934,7 @@ class TeamDirectorCommission implements CommissionInterface
 
         $grossTeamCommission = round(
             $teamMonth->commission_receivable - $teamMonth->commission_refund - $teamMonth->bonus_refund
+            + $teamMonth->commission_reversal + $teamMonth->bonus_reversal
             + $teamWallet->commission_receivable - $teamWallet->commission_refund
             + $teamFunding->commission_receivable,
             2

@@ -267,49 +267,9 @@ class PolicyController extends Controller
                 ], 400);
             }
 
-            // Check if policy was previously included in commissions
-            $wasInCommissions = CommissionPolicy::where('policy_number', $policy->number)
-                ->where('status', 'A') // Active status
-                ->exists();
-
-            // Clear cancel_date
-            $policy->update([
-                'cancel_date' => null,
-                'is_reactivated' => $wasInCommissions, // Legacy flag — kept for backwards compat
-            ]);
-
-            // Record policy status history
-            PolicyStatusHistory::create([
-                'policy_id' => $policy->id,
-                'status' => 'reactivated',
-                'effective_date' => Carbon::now()->toDateString(),
-                'changed_by' => $user->id,
-                'notes' => $wasInCommissions
-                    ? 'Reativada — comissão 1º ano já paga, elegível para carteira com catch-up'
-                    : 'Reativada — sem comissão anterior',
-            ]);
-
-            // Update policy status to active
-            $activeStatus = PolicyStatus::where('slug', 'active')->first();
-            if ($activeStatus) {
-                $policy->update(['policy_status_id' => $activeStatus->id]);
-            }
-
-            // Create status history entry for the associated proposal
-            if ($policy->proposal_id) {
-                $proposal = $policy->proposal()->with('status')->first();
-                if ($proposal && $proposal->status) {
-                    $reactivatedNote = "Apólice {$policy->number} reativada. Data de reativação: " . Carbon::now()->format('d/m/Y H:i:s');
-                    if ($wasInCommissions) {
-                        $reactivatedNote .= " (Comissão 1º ano já paga — elegível para carteira)";
-                    }
-                    $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
-                        'proposal_status_id' => $proposal->status->id,
-                        'user_id' => $user->id,
-                        'description' => $reactivatedNote
-                    ]));
-                }
-            }
+            // Delegate the state change + side effects to the shared service so
+            // the manual action and the RVS sync command reactivate identically.
+            app(\App\Services\PolicyReactivationService::class)->reactivate($policy, $user, '');
 
             DB::commit();
 
@@ -318,28 +278,8 @@ class PolicyController extends Controller
                 'policy_number' => $policy->number,
                 'reactivated_by' => $user->id,
                 'user_role' => $user_role,
-                'was_in_commissions' => $wasInCommissions,
-                'is_reactivated' => $policy->is_reactivated,
+                'is_reactivated' => $policy->fresh()->is_reactivated,
             ]);
-
-            // Notify consultant + Admin + CEO of the status change (best effort, excludes the actor)
-            try {
-                \App\Services\EmailNotificationService::send(
-                    'policy_status_changed',
-                    [
-                        'policy_number' => $policy->number,
-                        'proposal_number' => $policy->proposal?->number,
-                        'agent_name' => $policy->user?->name,
-                        'old_status' => 'Cancelada',
-                        'new_status' => 'Reativada',
-                    ],
-                    $policy,
-                    null,
-                    $user->id
-                );
-            } catch (\Exception $e) {
-                Log::warning('Failed to send policy status changed (reactivate) notification: ' . $e->getMessage());
-            }
 
             if (request()->header('X-Inertia')) {
                 return redirect()->back()->with('success', 'Apólice reativada com sucesso.');
