@@ -1683,7 +1683,19 @@ class ProcessManagementController extends Controller
      */
     private function activeListFilters(Request $request): array
     {
-        $consultant = $request->filled('consultant_id')
+        // Whoever can only ever see their own processes gets no consultant chip.
+        // getFilteredProposalsQuery() already scopes them to creator/assigned =
+        // themselves, so the consultant_id a dashboard counter sends narrows to
+        // the set they were already going to get. Shown, the chip read "A
+        // mostrar apenas Paulo Reis" over a list that could not have held anyone
+        // else, and — worse — it carries an ✕: clearing it changed nothing,
+        // which tells the consultant there is more behind it than there is.
+        // Directors keep it: for them the page defaults to the whole team, so
+        // the narrowing is real and has to be visible.
+        $selfScopedRoles = ['Consultant', 'AdministrativeCoordinator', 'Trainee'];
+        $seesOnlyOwn = in_array(Auth::user()?->getRoleNames()->first(), $selfScopedRoles, true);
+
+        $consultant = ($request->filled('consultant_id') && !$seesOnlyOwn)
             ? User::select('id', 'name')->find($request->consultant_id)
             : null;
 

@@ -111,15 +111,38 @@ class DashboardController extends Controller
      * Same definition as FinancialEscrituradosController::index(), so the number
      * shown here matches the queue that screen offers.
      */
-    private function deededAwaitingRegistration(callable $freshProposalsQuery): int
+    private function deededAwaitingRegistration(callable $freshProposalsQuery, string $prefix): int
     {
         // Takes a factory rather than a query: cloning would not protect the
         // caller here, because `clone` on an Eloquent relation is shallow and
         // leaves the underlying builder shared.
-        return $freshProposalsQuery()
-            ->whereIn('stage', self::FUNDING_STAGES_DEEDED)
-            ->whereNotIn('id', Funding::whereNotNull('proposal_id')->select('proposal_id'))
-            ->count();
+        //
+        // Dated by `escriturado_at`, not created_at: these ARE deeds, they just
+        // have no Funding row yet, so the deed date the block filters "Efetuadas"
+        // by does not exist for them. escriturado_at is the closest the system
+        // has to when the deed happened, and it is the same date the completed
+        // process list groups its month folders by.
+        return $this->applyDateRange(
+            $freshProposalsQuery()
+                ->whereIn('stage', self::FUNDING_STAGES_DEEDED)
+                ->whereNotIn('id', Funding::whereNotNull('proposal_id')->select('proposal_id')),
+            'escriturado_at',
+            $prefix
+        )->count();
+    }
+
+    /**
+     * Where the "Por registar" counter points, or null when the viewer cannot
+     * go there. The registration queue is the Direção Financeira's own screen
+     * (FinancialEscrituradosController aborts 403 for anyone else), so for a
+     * consultant the figure is information without a destination — the same
+     * position "Efetuadas" is in.
+     */
+    private function registrationQueueRoute(): ?string
+    {
+        return Auth::user()?->hasAnyRole(['FinancialDirector', 'CEO'])
+            ? route('financial.escriturados')
+            : null;
     }
 
     public function index()
@@ -209,9 +232,7 @@ class DashboardController extends Controller
         $fundingSector = BusinessSector::where('slug', 'fundings')->first();
 
         $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
-        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('slug', 'like', 'insurance-pending%')
-            ->pluck('id');
+        $pendingStatuses = ProposalStatus::insurancePendingIds();
 
         // Get user's insurance proposals counts (filtered by the "Propostas"
         // date picker of the SEGUROS column; proposals have no business date of
@@ -224,15 +245,19 @@ class DashboardController extends Controller
             'insurance_proposals'
         )->count();
 
-        // NOT date-filtered, unlike every other counter here. "Pendente" is a
-        // state, not something that happened in a month: a proposal submitted in
-        // June and still open is still open today, and filtering by submission
-        // month produced "opened this month and still open", a quantity nobody
-        // asks for. Its ⓘ says the period does not apply.
-        $pendentesInsuranceCount = $user->proposals()
-            ->where('business_sector_id', $insuranceSector->id ?? 0)
-            ->whereIn('proposal_status_id', $pendingStatuses)
-            ->count();
+        // Date-filtered like every other counter in the block. It used to be
+        // the exception — "pendente is a state, not an event" — but a block
+        // headed by a date picker whose counters do not all obey it makes the
+        // header lie about half of what is under it. Whoever wants every open
+        // proposal regardless of month has "Desde sempre" to say so, which is
+        // the same answer the old behaviour gave silently. Decided 10 Aug.
+        $pendentesInsuranceCount = $this->applyDateRange(
+            $user->proposals()
+                ->where('business_sector_id', $insuranceSector->id ?? 0)
+                ->whereIn('proposal_status_id', $pendingStatuses),
+            'created_at',
+            'insurance_proposals'
+        )->count();
 
         // Get user's funding counts (filtered by the "Escrituras" date picker)
         $efetuadasCount = $this->applyDateRange(
@@ -256,9 +281,9 @@ class DashboardController extends Controller
         //
         // Until it happens, "Escriturados" counts the process while "Efetuadas"
         // and the production chart cannot, because the amount is not yet known.
-        // Not date-filtered: this is a state the process is in right now.
         $aguardamRegistoCount = $this->deededAwaitingRegistration(
-            fn () => $this->creditProposalsFor([$user->id], $fundingSector->id ?? null)
+            fn () => $this->creditProposalsFor([$user->id], $fundingSector->id ?? null),
+            'fundings'
         );
 
         // "Intermediação" block, filtered by its own date picker. Together the
@@ -286,12 +311,14 @@ class DashboardController extends Controller
         // Anything not closed is still in flight — including stages added later
         // and rows with no stage yet, so nothing can silently disappear.
         $closedStages = array_merge(self::FUNDING_STAGES_DEEDED, self::FUNDING_STAGES_DROPPED);
-        // A state, not an event — see the insurance "Pendentes" above. The four
-        // counters beside it ARE events (deeded, discontinued, cancelled,
-        // refused happened on a date), so they keep the block's period.
-        $pendentesFundingCount = $this->creditProposalsFor([$user->id], $fundingSector->id ?? null)
-            ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage'))
-            ->count();
+        // Date-filtered like the four counters beside it — see the insurance
+        // "Pendentes" above for why the exception was dropped.
+        $pendentesFundingCount = $this->applyDateRange(
+            $this->creditProposalsFor([$user->id], $fundingSector->id ?? null)
+                ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage')),
+            'created_at',
+            'funding_proposals'
+        )->count();
 
         // [Ponto 118] Os rankings (Top 3) da dashboard são relativos ao MÊS ANTERIOR.
         $prevMonthStart = now()->subMonthNoOverflow()->startOfMonth();
@@ -470,7 +497,8 @@ class DashboardController extends Controller
                 'agendadas' => $agendadasCount,
                 // Deeded but not yet registered by the Direção Financeira; explains
                 // why they count under Escriturados but not here.
-                'aguardam_registo' => $aguardamRegistoCount
+                'aguardam_registo' => $aguardamRegistoCount,
+                'aguardam_registo_route' => $this->registrationQueueRoute(),
             ],
             'proposals_funding' => [
                 'escriturados' => $escrituradosCount,
@@ -549,9 +577,7 @@ class DashboardController extends Controller
         // Get proposal statistics
         $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
         $approvedStatus = ProposalStatus::where('slug', 'insurance-approved')->first();
-        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('slug', 'like', 'insurance-pending%')
-            ->pluck('id');
+        $pendingStatuses = ProposalStatus::insurancePendingIds();
         $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
 
         $emissoesAceitas = Proposal::where('business_sector_id', $insuranceSector->id ?? 0)
@@ -794,9 +820,7 @@ class DashboardController extends Controller
         // Get proposal statuses for contracts
         $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
         $approvedStatus = ProposalStatus::where('slug', 'insurance-approved')->first();
-        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id)
-            ->where('slug', 'like', 'insurance-pending%')
-            ->pluck('id');
+        $pendingStatuses = ProposalStatus::insurancePendingIds();
         $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
 
         // Calculate contract statistics
@@ -1076,9 +1100,7 @@ class DashboardController extends Controller
         // Get Proposal Statuses
         $insuranceSector = BusinessSector::where('slug', 'insurances')->first();
         $refusedStatus = ProposalStatus::where('slug', 'insurance-refused')->first();
-        $pendingStatuses = ProposalStatus::where('business_sector_id', $insuranceSector->id ?? 0)
-            ->where('slug', 'like', 'insurance-pending%')
-            ->pluck('id');
+        $pendingStatuses = ProposalStatus::insurancePendingIds();
 
         // Proposals belong to whoever created them; that is the column
         // User::proposals() and the Leads funnel already scope on.
@@ -1091,11 +1113,13 @@ class DashboardController extends Controller
             'team_insurance_proposals'
         )->count();
 
-        // A state, not an event — same rule as the Pessoal tab, so the two tabs
-        // cannot drift apart in what they count.
-        $pendentesInsuranceCount = $teamProposals()
-            ->whereIn('proposal_status_id', $pendingStatuses)
-            ->count();
+        // Date-filtered — same rule as the Pessoal tab, so the two tabs cannot
+        // drift apart in what they count.
+        $pendentesInsuranceCount = $this->applyDateRange(
+            $teamProposals()->whereIn('proposal_status_id', $pendingStatuses),
+            'created_at',
+            'team_insurance_proposals'
+        )->count();
 
         // FINANCIAMENTOS — same stages and date columns as the Pessoal tab, so
         // the two tabs cannot drift apart in what they count. See the
@@ -1121,7 +1145,7 @@ class DashboardController extends Controller
 
         // See deededAwaitingRegistration(): deeded, but the Direção Financeira has
         // not recorded the deed yet, so the amount is not yet in the system.
-        $aguardamRegistoCount = $this->deededAwaitingRegistration($teamFundingProposals);
+        $aguardamRegistoCount = $this->deededAwaitingRegistration($teamFundingProposals, 'team_fundings');
 
         $escrituradosCount = $this->applyDateRange(
             $teamFundingProposals()->whereIn('stage', self::FUNDING_STAGES_DEEDED),
@@ -1143,12 +1167,15 @@ class DashboardController extends Controller
         // Anything not closed is still in flight — including stages added later
         // and rows with no stage yet, so nothing can silently disappear.
         $closedStages = array_merge(self::FUNDING_STAGES_DEEDED, self::FUNDING_STAGES_DROPPED);
-        // A state, not an event — see the Pessoal tab. This is also what makes it
-        // agree with the "processos em curso" line under the funding podium,
-        // which was never date-filtered: they now count the same thing.
-        $pendentesFundingCount = $teamFundingProposals()
-            ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage'))
-            ->count();
+        // Date-filtered — see the Pessoal tab. The "processos em curso" line
+        // under the funding podium takes the same range, so the two keep saying
+        // the same number.
+        $pendentesFundingCount = $this->applyDateRange(
+            $teamFundingProposals()
+                ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage')),
+            'created_at',
+            'team_funding_proposals'
+        )->count();
 
         // The podium lists the people in the carousel, so in "com a equipa" it
         // ranks them by what their structures produced — a director's place is
@@ -1172,18 +1199,21 @@ class DashboardController extends Controller
             ? []
             : ($selectedMember === null ? $branches : $this->subtreeByRoot($memberIds));
 
-        // Context for an empty funding podium. Deliberately unfiltered by date:
-        // "in flight" is a state the team is in right now, not something that
-        // belongs to the podium's previous-month window. Counted over the same
-        // people as the podium, so the line does not change when someone is
-        // picked in the carousel.
+        // Context for an empty funding podium. Counted over the same people as
+        // the podium, so the line does not change when someone is picked in the
+        // carousel.
         //
-        // This used to read "0 pendentes" above and "17 em curso" here, because
-        // the counter applied the block's month and this did not. The counter is
-        // no longer date-filtered either, so the two now say the same number.
-        $fundingInProgress = $this->creditProposalsFor($podiumIds, $fundingSector->id ?? null)
-            ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage'))
-            ->count();
+        // It takes the block's date range for one reason only: this line and
+        // the "Pendentes" counter above it describe the same set, and when one
+        // applied the month and the other did not the column read "0 pendentes"
+        // over "17 em curso" — both true, and impossible to reconcile on screen.
+        // They move together or not at all.
+        $fundingInProgress = $this->applyDateRange(
+            $this->creditProposalsFor($podiumIds, $fundingSector->id ?? null)
+                ->where(fn ($q) => $q->whereNotIn('stage', $closedStages)->orWhereNull('stage')),
+            'created_at',
+            'team_funding_proposals'
+        )->count();
 
         // The team ordered by production, per sector — NOT a "Top 3".
         //
@@ -1348,7 +1378,8 @@ class DashboardController extends Controller
                 'agendadas' => $agendadasCount,
                 // Deeded but not yet registered by the Direção Financeira; explains
                 // why they count under Escriturados but not here.
-                'aguardam_registo' => $aguardamRegistoCount
+                'aguardam_registo' => $aguardamRegistoCount,
+                'aguardam_registo_route' => $this->registrationQueueRoute(),
             ],
             'proposals_funding' => [
                 'escriturados' => $escrituradosCount,
