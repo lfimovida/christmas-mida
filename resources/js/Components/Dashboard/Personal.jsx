@@ -36,6 +36,40 @@ const SECTOR_OPTIONS = [
     { value: SECTOR_FUNDINGS, label: "Financiamentos", Icon: FaEuroSign, title: "Escrituras, intermediação e produção de financiamentos" },
 ];
 
+/**
+ * One row of the tab: two blocks side by side, with a real gutter between them.
+ *
+ * They used to be `lg:grid-cols-2 lg:gap-x-5`, which left exactly 20px between
+ * the columns — the same 20px that separates two counters INSIDE a block.
+ * Measured on screen: four counters, four identical 265px boxes, three
+ * identical 20px gaps, so nothing said that "Ativas"/"Canceladas" belong to
+ * Apólices and "Recusadas"/"Pendentes" to Propostas. Financiamentos was worse:
+ * Escrituras' three and Intermediação's first three made one uniform strip of
+ * six, and the block boundary fell in the middle of it.
+ *
+ * So the gutter is now several times the gap inside a block, which lets
+ * proximity group the counters correctly on its own, and a hairline states the
+ * break instead of leaving it implied. The rule is its own grid track rather
+ * than a border on the second block: that keeps both blocks exactly the same
+ * width, which a border-left plus padding would not.
+ */
+function TwoColumns({ children, rule = true }) {
+    const [left, right] = children;
+
+    return (
+        <div className="flex flex-col gap-8 sm:gap-10 lg:grid lg:grid-cols-[minmax(0,1fr)_1px_minmax(0,1fr)] lg:gap-x-8 xl:gap-x-10 lg:gap-y-0 lg:items-start">
+            {left}
+            {/* Decorative: the grouping it marks is already carried by the two
+                headings, so it stays out of the accessibility tree. */}
+            <div
+                className={`hidden lg:block self-stretch w-px ${rule ? "bg-gray-200" : ""}`}
+                aria-hidden="true"
+            />
+            {right}
+        </div>
+    );
+}
+
 export default function PersonalDashboard({ resultados }) {
     const urlParams = new URLSearchParams(window.location.search);
     // Read from the URL so a reload, a bookmark, or Back from one of the
@@ -384,10 +418,10 @@ export default function PersonalDashboard({ resultados }) {
                 chart + podium on the next. The old version needed a subgrid to
                 keep the two sectors' rows aligned; with a single sector on
                 screen there is nothing left to align. */}
-            <div className="mt-4 sm:mt-5 flex flex-col gap-6 sm:gap-8">
+            <div className="mt-5 sm:mt-6 flex flex-col gap-8 sm:gap-12">
                 {sector === SECTOR_INSURANCES ? (
                 <>
-                <div className="flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:gap-x-5 lg:gap-y-0 lg:items-start">
+                <TwoColumns>
                     <div className="min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
                         <span className="flex items-center gap-2 flex-wrap">
@@ -457,12 +491,16 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                     </div>
                     </div>
-                </div>
+                </TwoColumns>
 
                 {/* Chart on the left, podium on the right — the sector is
                     already named by the switch above, but the title stays
-                    because the two charts differ in unit (API vs €). */}
-                <div className="flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:gap-x-5 lg:items-start">
+                    because the two charts differ in unit (API vs €). No rule
+                    down the middle here — the chart is already a card, so its
+                    own edge marks the boundary that the counters above had
+                    nothing to mark theirs with. The gutter is still the same
+                    width, so the two rows line up down the page. */}
+                <TwoColumns rule={false}>
                     <div className="min-w-0">
                         <ProductionChart
                             title="Produção · Seguros"
@@ -472,7 +510,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                     </div>
                     <div className="min-w-0"><TopWorkers type="Seguros" resultados={resultados} /></div>
-                </div>
+                </TwoColumns>
 
                 {/* "Produção Pessoal Mensal" (insurances) — hidden: the design
                     only has one chart per sector. The backend still sends
@@ -489,7 +527,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                 </>
                 ) : (
                 <>
-                <div className="flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:gap-x-5 lg:gap-y-0 lg:items-start">
+                <TwoColumns>
                     <div className="min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
                         <span className="flex items-center gap-2 flex-wrap">
@@ -516,7 +554,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         Ordered by how far along the deed is, which puts the two
                         "already happened" figures side by side and leaves the
                         one that has not happened yet at the end. */}
-                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-4">
+                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
                         <PolicyStatusCounter
                             status="Efetuadas"
                             hint="Escrituras já realizadas E registadas pela Direção Financeira — são estas que contam para a produção. Período pela data da escritura."
@@ -563,7 +601,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     </div>
                     {/* Five counters in half the width now, so the third column
                         only comes in at xl — at lg they were shaving digits. */}
-                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-4">
+                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
                         {/* Credit counters link to the process list, not to the
                             insurance policies page. "Descontinuados" and
                             "Pendentes" span several stages, so they open the
@@ -606,9 +644,10 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                     </div>
                     </div>
-                </div>
+                </TwoColumns>
 
-                <div className="flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:gap-x-5 lg:items-start">
+                {/* Same as the seguros chart row — no rule, matching gutter. */}
+                <TwoColumns rule={false}>
                     <div className="min-w-0">
                         <ProductionChart
                             title="Produção · Financiamentos"
@@ -620,7 +659,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                     </div>
                     <div className="min-w-0"><TopWorkers type="Financiamentos" resultados={resultados} /></div>
-                </div>
+                </TwoColumns>
 
                 {/* "Produção Pessoal Mensal" (fundings) — hidden, see the note
                     in the insurances branch.
