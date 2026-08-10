@@ -3706,14 +3706,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Lista unificada para o painel "Documentos Submetidos pelo Cliente":
     // funde as categorias pedidas de ambos os titulares + comuns por título,
     // juntando os ficheiros e recalculando o estado agregado da categoria.
-    const submittedCategories = useMemo(() => {
-        const source = [
-            ...(holder1Data.required_documents || []),
-            ...(holder2Data.required_documents || []),
-            ...sharedRequiredDocuments,
-        ];
+    // Constrói a lista de categorias (com estado agregado) a partir de um conjunto
+    // de linhas de checklist. Funde por título e ordena.
+    const buildCategoriesFrom = (rows) => {
         const byTitle = new Map();
-        for (const r of source) {
+        for (const r of (rows || [])) {
             if (!byTitle.has(r.title)) {
                 byTitle.set(r.title, { title: r.title, subtitle: r.subtitle, is_required: !!r.is_required, order: r.order ?? 999, files: [] });
             }
@@ -3732,7 +3729,34 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 return { ...c, category_status: status };
             })
             .sort((a, b) => a.order - b.order);
-    }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments]);
+    };
+
+    // Grupos por titular para o painel "Documentos Submetidos pelo Cliente".
+    // Com 2 titulares → 1º Titular / 2º Titular (+ Documentos Comuns, se houver).
+    // Com 1 titular → um único grupo (holder1 já funde os comuns).
+    const docGroups = useMemo(() => {
+        const groups = [];
+        if (hasSecondHolder) {
+            groups.push({ label: '1º Titular', categories: buildCategoriesFrom(holder1Data.required_documents) });
+            groups.push({ label: '2º Titular', categories: buildCategoriesFrom(holder2Data.required_documents) });
+            if ((sharedRequiredDocuments || []).length) {
+                groups.push({ label: 'Documentos Comuns', categories: buildCategoriesFrom(sharedRequiredDocuments) });
+            }
+        } else {
+            groups.push({ label: null, categories: buildCategoriesFrom(holder1RequiredDocuments) });
+        }
+        return groups.filter((g) => g.categories.length > 0);
+    }, [hasSecondHolder, holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments, holder1RequiredDocuments]);
+
+    // Lista fundida (todas as categorias) — usada pela lista "Documentos carregados".
+    const submittedCategories = useMemo(
+        () => buildCategoriesFrom([
+            ...(holder1Data.required_documents || []),
+            ...(holder2Data.required_documents || []),
+            ...sharedRequiredDocuments,
+        ]),
+        [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments]
+    );
 
     // Opções para o "Outros Documentos": categorias (slot) únicas por id + titulares.
     const docCategoryOptions = useMemo(() => {
@@ -4472,7 +4496,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {!isCoordinator && effectivePermissions.canViewDocuments && docsSubmitted && (
                             <section className="mb-6 sm:mb-8">
                                 <ClientSubmittedDocsCard
-                                    categories={submittedCategories}
+                                    groups={docGroups}
                                     proposalId={proposal?.id}
                                     canManage={!!docsRequest.can_validate && !docsApproved}
                                     canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}

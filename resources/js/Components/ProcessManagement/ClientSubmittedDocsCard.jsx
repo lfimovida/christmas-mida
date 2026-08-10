@@ -37,6 +37,7 @@ function StatusBadge({ status }) {
 }
 
 export default function ClientSubmittedDocsCard({
+    groups: groupsProp = null,
     categories = [],
     proposalId,
     canManage = false,
@@ -45,14 +46,20 @@ export default function ClientSubmittedDocsCard({
     submissionHistory = [],
     onSendToBanks = null,
 }) {
-    const rows = useMemo(
-        () => categories.map((c) => ({ ...c, activeFiles: (c.files || []).filter((f) => !f.purged) })),
-        [categories]
-    );
+    // Aceita `groups` [{label, categories}] (dividido por titular) ou, em
+    // retrocompatibilidade, `categories` (lista única → um grupo sem rótulo).
+    const groups = useMemo(() => {
+        const src = (groupsProp && groupsProp.length) ? groupsProp : [{ label: null, categories }];
+        return src.map((g) => ({
+            label: g.label,
+            categories: (g.categories || []).map((c) => ({ ...c, activeFiles: (c.files || []).filter((f) => !f.purged) })),
+        }));
+    }, [groupsProp, categories]);
 
-    const totalCats = rows.length;
-    const validatedCats = rows.filter((c) => c.category_status === 'approved').length;
-    const allFiles = useMemo(() => rows.flatMap((c) => c.activeFiles), [rows]);
+    const allCats = useMemo(() => groups.flatMap((g) => g.categories), [groups]);
+    const totalCats = allCats.length;
+    const validatedCats = allCats.filter((c) => c.category_status === 'approved').length;
+    const allFiles = useMemo(() => allCats.flatMap((c) => c.activeFiles), [allCats]);
     const totalFiles = allFiles.length;
 
     const [selected, setSelected] = useState(() => new Set());
@@ -79,6 +86,12 @@ export default function ClientSubmittedDocsCard({
 
     const allSelected = totalFiles > 0 && allFiles.every((f) => selected.has(f.id));
     const toggleAll = () => setSelected(allSelected ? new Set() : new Set(allFiles.map((f) => f.id)));
+
+    const toggleGroupSel = (ids, allSel) => setSelected((prev) => {
+        const next = new Set(prev);
+        ids.forEach((id) => (allSel ? next.delete(id) : next.add(id)));
+        return next;
+    });
 
     const toggleCollapse = (title) => setCollapsed((prev) => {
         const next = new Set(prev);
@@ -206,15 +219,42 @@ export default function ClientSubmittedDocsCard({
                 <span className="w-[168px] shrink-0 text-sm font-bold text-primary">Ações</span>
             </div>
 
-            {/* Categorias */}
-            <div className="space-y-2 pt-2">
-                {rows.map((cat) => {
+            {/* Grupos (por titular) → categorias → documentos */}
+            <div className="space-y-3 pt-2">
+                {groups.map((group, gi) => {
+                    const groupKey = `group::${group.label ?? '_'}::${gi}`;
+                    const groupCollapsed = collapsed.has(groupKey);
+                    const groupIds = group.categories.flatMap((c) => c.activeFiles.map((f) => f.id));
+                    const groupAllSel = groupIds.length > 0 && groupIds.every((id) => selected.has(id));
+
+                    return (
+                        <div key={groupKey} className="space-y-2">
+                            {/* Barra do titular (dourada) — só quando há rótulo (2 titulares) */}
+                            {group.label && (
+                                <div className="flex items-center gap-3 bg-accent px-3 sm:px-4 py-2.5 text-white rounded-lg">
+                                    {canManage && groupIds.length > 0 && (
+                                        <input
+                                            type="checkbox"
+                                            checked={groupAllSel}
+                                            onChange={() => toggleGroupSel(groupIds, groupAllSel)}
+                                            className="w-4 h-4 rounded accent-white cursor-pointer"
+                                        />
+                                    )}
+                                    <button type="button" onClick={() => toggleCollapse(groupKey)} className="flex flex-1 items-center gap-2 text-left min-w-0">
+                                        <span className="font-bold text-sm truncate">{group.label}</span>
+                                    </button>
+                                    <FaChevronDown className={`text-xs transition-transform ${groupCollapsed ? '-rotate-90' : ''}`} />
+                                </div>
+                            )}
+
+                            {!groupCollapsed && group.categories.map((cat) => {
                     const s = STATUS[cat.category_status] || STATUS.nao_submetido;
-                    const isCollapsed = collapsed.has(cat.title);
+                    const catKey = `${group.label ?? '_'}::${cat.title}`;
+                    const isCollapsed = collapsed.has(catKey);
                     const notSubmitted = cat.category_status === 'nao_submetido';
 
                     return (
-                        <div key={cat.title} className="rounded-xl overflow-hidden border border-gray-100">
+                        <div key={catKey} className="rounded-xl overflow-hidden border border-gray-100">
                             {/* Barra da categoria */}
                             <div className="flex items-center gap-3 bg-neutral-700 px-3 sm:px-4 py-3 text-white">
                                 {notSubmitted ? (
@@ -224,7 +264,7 @@ export default function ClientSubmittedDocsCard({
                                 )}
                                 <button
                                     type="button"
-                                    onClick={() => !notSubmitted && toggleCollapse(cat.title)}
+                                    onClick={() => !notSubmitted && toggleCollapse(catKey)}
                                     className="flex flex-1 items-center gap-2 text-left min-w-0"
                                 >
                                     <span className="font-semibold text-sm truncate">
@@ -247,7 +287,7 @@ export default function ClientSubmittedDocsCard({
                                         )}
                                     </div>
                                 ) : (
-                                    <button type="button" onClick={() => toggleCollapse(cat.title)} className="shrink-0 p-1">
+                                    <button type="button" onClick={() => toggleCollapse(catKey)} className="shrink-0 p-1">
                                         <FaChevronDown className={`text-xs text-gray-300 transition-transform ${isCollapsed ? '-rotate-90' : ''}`} />
                                     </button>
                                 )}
@@ -295,8 +335,11 @@ export default function ClientSubmittedDocsCard({
                             )}
                         </div>
                     );
+                            })}
+                        </div>
+                    );
                 })}
-                {rows.length === 0 && (
+                {totalCats === 0 && (
                     <p className="text-sm text-gray-400 italic py-6 text-center">Sem documentos pedidos para este processo.</p>
                 )}
             </div>
@@ -410,30 +453,39 @@ export function OtherDocumentsCard({ proposalId, categoryOptions = [], holderOpt
                         </div>
                     </div>
 
-                    {/* Zona de drag-drop */}
-                    <div
-                        onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
-                        onDragLeave={() => setDragOver(false)}
-                        onDrop={(e) => { e.preventDefault(); setDragOver(false); doUpload(e.dataTransfer.files); }}
-                        onClick={() => !uploading && inputRef.current?.click()}
-                        className={`mt-4 rounded-2xl border-2 border-dashed px-4 py-10 text-center cursor-pointer transition-colors ${dragOver ? 'border-accent bg-accent/5' : 'border-gray-300 hover:border-accent/60'}`}
-                    >
-                        <input
-                            ref={inputRef}
-                            type="file"
-                            multiple
-                            accept=".pdf,.jpg,.jpeg,.png"
-                            className="hidden"
-                            onChange={(e) => { doUpload(e.target.files); e.target.value = ''; }}
-                        />
-                        {uploading ? (
-                            <FaSpinner className="animate-spin mx-auto text-2xl text-accent" />
-                        ) : (
-                            <FaPlus className="mx-auto text-2xl text-gray-700" />
-                        )}
-                        <p className="mt-2 text-sm font-bold text-gray-700">Arrasta para aqui o teu documento</p>
-                        <p className="text-xs text-gray-400">Ou clica para fazer upload</p>
-                    </div>
+                    {/* Zona de drag-drop — desativada quando não é possível carregar
+                        (ex.: documentos já aprovados). */}
+                    {canUpload ? (
+                        <div
+                            onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
+                            onDragLeave={() => setDragOver(false)}
+                            onDrop={(e) => { e.preventDefault(); setDragOver(false); doUpload(e.dataTransfer.files); }}
+                            onClick={() => !uploading && inputRef.current?.click()}
+                            className={`mt-4 rounded-2xl border-2 border-dashed px-4 py-10 text-center cursor-pointer transition-colors ${dragOver ? 'border-accent bg-accent/5' : 'border-gray-300 hover:border-accent/60'}`}
+                        >
+                            <input
+                                ref={inputRef}
+                                type="file"
+                                multiple
+                                accept=".pdf,.jpg,.jpeg,.png"
+                                className="hidden"
+                                onChange={(e) => { doUpload(e.target.files); e.target.value = ''; }}
+                            />
+                            {uploading ? (
+                                <FaSpinner className="animate-spin mx-auto text-2xl text-accent" />
+                            ) : (
+                                <FaPlus className="mx-auto text-2xl text-gray-700" />
+                            )}
+                            <p className="mt-2 text-sm font-bold text-gray-700">Arrasta para aqui o teu documento</p>
+                            <p className="text-xs text-gray-400">Ou clica para fazer upload</p>
+                        </div>
+                    ) : (
+                        <div className="mt-4 rounded-2xl border-2 border-dashed border-gray-200 bg-gray-50 px-4 py-10 text-center cursor-not-allowed">
+                            <FaPlus className="mx-auto text-2xl text-gray-300" />
+                            <p className="mt-2 text-sm font-bold text-gray-400">Não é possível carregar documentos</p>
+                            <p className="text-xs text-gray-400">Os documentos deste processo já foram aprovados.</p>
+                        </div>
+                    )}
 
                     {/* Documentos já carregados como "outros" (anexos livres). */}
                     {existingDocuments.length > 0 && (
