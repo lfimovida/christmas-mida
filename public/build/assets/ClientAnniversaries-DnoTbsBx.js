@@ -1,1 +1,0 @@
-import{j as r,bb as e}from"./app-CaLeeTyc.js";import{R as t}from"./ResponsibilityCard-dLaIN77N.js";function a({...i}){return r.jsx(t,{Icon:e,onClick:route("reminders.anniversaries"),title:i.title?i.title:"Aniversários",...i})}export{a as C};
