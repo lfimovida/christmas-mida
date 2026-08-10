@@ -109,39 +109,54 @@ class Proposal extends Model
     }
 
     /**
-     * Next sequential process number for a given month: LFS.{mm}.{nnn}.
+     * The continuous sequence starts above this value. Client request
+     * 2026-08-10: numbers should convey scale, so the first one is 5001
+     * rather than 001. Legacy per-month numbers never went past 3 digits,
+     * so the two ranges cannot collide.
+     */
+    private const NUMBER_SEQUENCE_FLOOR = 5000;
+
+    /**
+     * Next process number: LFS.{mm}.{seq}.
      *
      * Was duplicated verbatim as a private method in ProcessManagementController
-     * and FinancialEscrituradosController; both now call this.
+     * and FinancialEscrituradosController; both now call this, as does the
+     * generate-proposal-number endpoint behind the "sugerir número" button.
      *
-     * $reference is the month the number belongs to and defaults to now, which
-     * is what a brand-new process gets (created_at is not stamped yet when the
-     * saving hook runs). An older row still lacking a number is numbered under
-     * the month it was created in, so the number keeps telling the truth about
-     * when the process started. Under the old rule it did not: LFS.07.001 and
-     * LFS.07.002 are both May processes that only got numbered in July.
+     * The sequence is GLOBAL and CONTINUOUS — it never resets, not monthly,
+     * not yearly (client request 2026-08-10, replacing the per-month reset:
+     * a single reference whose sequence keeps growing). The month in the
+     * prefix is informational only: it records when the process started but
+     * plays no part in the sequence.
      *
-     * The sequence is per calendar month and does not reset each year, so
-     * January 2027 continues after LFS.01.036 instead of colliding with it.
-     * That is the existing scheme and is left alone.
+     * $reference is the month stamped on the number and defaults to now,
+     * which is what a brand-new process gets (created_at is not stamped yet
+     * when the saving hook runs). An older row still lacking a number is
+     * stamped with the month it was created in, so the number keeps telling
+     * the truth about when the process started.
+     *
+     * Legacy numbers (LFS.{mm}.{001..N}, per-month sequences up to 3 digits)
+     * are left untouched; the global max is computed across all of them and
+     * lifted to the 5000 floor, so the first number under this scheme is
+     * LFS.{mm}.5001.
      *
      * Known limit: the read and the insert are not atomic, so two processes
      * created in the same instant can compute the same number. The column has
-     * no unique index to catch it. Never observed, and numbering has been
-     * running for seven months, but the window is wider now that a number is
-     * handed out per creation instead of per deed.
+     * no unique index to catch it. Never observed since numbering started in
+     * April 2025.
      */
     public static function generateNumber(?Carbon $reference = null): string
     {
         $prefix = 'LFS.' . ($reference ?? Carbon::now())->format('m') . '.';
 
-        $last = self::where('number', 'like', $prefix . '%')
+        $last = self::where('number', 'like', 'LFS.%')
             ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
             ->first();
 
-        $next = $last ? ((int) Str::afterLast($last->number, '.')) + 1 : 1;
+        $lastSeq = $last ? (int) Str::afterLast($last->number, '.') : 0;
+        $next = max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1;
 
-        return $prefix . str_pad((string) $next, 3, '0', STR_PAD_LEFT);
+        return $prefix . $next;
     }
 
     public function businessSector()

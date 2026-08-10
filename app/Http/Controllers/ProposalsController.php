@@ -1654,24 +1654,8 @@ class ProposalsController extends Controller
 
     public function generateProposalNumber(Request $request)
     {
-        $month = Carbon::now()->format('m');
-        $prefix = "LFS." . $month . ".";
-        $lastProposal = Proposal::where('number', 'like', $prefix . '%')
-            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
-            ->first();
-
-        $nextNumber = 1;
-
-        if ($lastProposal) {
-            $lastNumber = (int) Str::afterLast($lastProposal->number, '.');
-            $nextNumber = $lastNumber + 1;
-        }
-
-        $nextNumberFormat = str_pad($nextNumber, 3, '0', STR_PAD_LEFT);
-        $number = $prefix . $nextNumberFormat;
-
         return response()->json([
-            'number' => $number
+            'number' => Proposal::generateNumber()
         ]);
     }
 

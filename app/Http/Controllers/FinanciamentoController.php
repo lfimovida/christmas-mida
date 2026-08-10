@@ -106,6 +106,7 @@ class FinanciamentoController extends Controller
                     'client_phone' => $validated['client_phone'],
                     'requested_capital' => $validated['requested_capital'],
                     'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
                 ], $proposal);
             } catch (\Exception $e) {
                 Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
