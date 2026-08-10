@@ -6,9 +6,10 @@ class FundingDocumentsApprovedNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        $proposalId = $this->data['proposal_id'] ?? null;
-        return $proposalId
-            ? "Documentação validada — Proposta #{$proposalId}"
+        $ref = $this->data['proposal_number']
+            ?? (isset($this->data['proposal_id']) ? '#' . $this->data['proposal_id'] : null);
+        return $ref
+            ? "Documentação validada — Proposta {$ref}"
             : 'Documentação validada';
     }
 

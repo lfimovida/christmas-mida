@@ -83,6 +83,7 @@ class CheckExpiredRgpdConsents extends Command
                     [
                         'client_name' => $consent->client_name,
                         'proposal_id' => $consent->proposal_id,
+                        'proposal_number' => $consent->proposal?->number,
                     ],
                     $consent->proposal,
                     $consent->client_email
@@ -95,6 +96,7 @@ class CheckExpiredRgpdConsents extends Command
                         'client_name' => $consent->client_name,
                         'client_email' => $consent->client_email,
                         'proposal_id' => $consent->proposal_id,
+                        'proposal_number' => $consent->proposal?->number,
                         'sent_at' => optional($consent->sent_at)->format('Y-m-d H:i'),
                         'rejected_at' => optional($consent->rejected_at)->format('Y-m-d H:i'),
                     ],

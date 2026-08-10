@@ -1182,6 +1182,7 @@ class ProposalsController extends Controller
                     'base_api' => $validatedData['base_api'],
                     'complementary_api' => $validatedData['complementary_api'],
                     'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
                 ], $policy);
             } catch (\Exception $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to send policy created notification: ' . $e->getMessage());
@@ -2343,6 +2344,8 @@ class ProposalsController extends Controller
                 [
                     'old_status' => $oldStatusName,
                     'new_status' => $cancelledStatus->name,
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
                 ],
                 $proposal,
                 null,
@@ -2460,6 +2463,8 @@ class ProposalsController extends Controller
                 [
                     'old_status' => $cancelledStatus->name,
                     'new_status' => $restoredStatus?->name ?? 'N/A',
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
                 ],
                 $proposal,
                 null,

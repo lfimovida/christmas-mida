@@ -6,9 +6,10 @@ class FundingDocumentsRejectedConsultantNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        $proposalId = $this->data['proposal_id'] ?? null;
-        return $proposalId
-            ? "Documentação devolvida ao cliente — Proposta #{$proposalId}"
+        $ref = $this->data['proposal_number']
+            ?? (isset($this->data['proposal_id']) ? '#' . $this->data['proposal_id'] : null);
+        return $ref
+            ? "Documentação devolvida ao cliente — Proposta {$ref}"
             : 'Documentação devolvida ao cliente';
     }
 

@@ -226,6 +226,7 @@ class FundingDocumentRequestService
                 'funding_documents_submitted',
                 [
                     'proposal_id'             => $proposal->id,
+                    'proposal_number'         => $proposal->number,
                     'client_name'             => $firstHolder?->name,
                     'financing_type'          => $details?->financing_type,
                     'submitted_at_formatted'  => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
@@ -294,6 +295,7 @@ class FundingDocumentRequestService
                     [
                         'client_name'           => $firstHolder->name,
                         'proposal_id'           => $proposal->id,
+                        'proposal_number'       => $proposal->number,
                         'financing_type'        => $details?->financing_type,
                         'approved_at_formatted' => $proposal->docs_approved_at?->format('d-m-Y H:i'),
                         'rgpd_withdraw_url'     => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
@@ -364,6 +366,7 @@ class FundingDocumentRequestService
         $sharedPayload = [
             'client_name'           => $firstHolder?->name,
             'proposal_id'           => $proposal->id,
+            'proposal_number'       => $proposal->number,
             'financing_type'        => $details?->financing_type,
             'rejection_note'        => $note,
             'rejected_at_formatted' => $proposal->docs_last_rejection_at?->format('d-m-Y H:i'),
