@@ -254,11 +254,24 @@ export default function PersonalDashboard({ resultados }) {
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
             <div className="w-full h-full flex flex-col items-center">
+                {/* Both states are STATEMENTS, deliberately — not the question
+                    this used to ask ("Quanto falta para o desbloqueio da tua
+                    carteira?"). That question can sit on top of a FULL bar,
+                    because the two sides measure different things: the bar is
+                    `visiblePolicies()->whereNull('cancel_date')->sum(...)`, all
+                    time, while the unlock reads users.wallet_unlocked, written
+                    only during commission generation over the 12 months from
+                    unlock_start_date. Reproduced with 42.924,82 API against a
+                    20.000 threshold — bar at 100%, asking how much was missing,
+                    and never answering.
+                    The "Quanto te falta para…" wording (the shape used on the
+                    fundings bar below) can only come back once the sum is
+                    scoped to that same 12-month window. */}
                 {walletUnlocked ? (
-                    <span className="text-center text-xs text-green-600 font-bold">✓ Carteira Pessoal Desbloqueada</span>
+                    <span className="text-center text-xs text-green-600 font-bold">✓ Carteira pessoal desbloqueada</span>
                 ) : (
                     <span className="text-center text-xs">
-                        Quanto falta para o desbloqueio da tua carteira?
+                        Carteira pessoal por desbloquear
                     </span>
                 )}
                 <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-secondary">
@@ -300,7 +313,16 @@ export default function PersonalDashboard({ resultados }) {
             </div>
 
             <div className="mt-6 sm:mt-8 md:mt-10 w-full h-full flex flex-col items-center">
-                <span className="text-center text-xs">Financiamentos</span>
+                {/* Deliberately NOT "meta anual", though the setting behind the
+                    375.000 is called annual_amount and resolved by
+                    getFundingAnnualTarget(): the value on the left is
+                    `$user->fundings()->sum('deed_amount')` with NO date filter,
+                    so it is every deed ever, not this year's. The two agree only
+                    because the database has no deeds before 2026 — from January
+                    2027 the bar starts adding last year's production to a
+                    one-year target. Say "anual" only after the sum is scoped to
+                    the year. */}
+                <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos</span>
                 <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-secondary">
                     <div
                         className="absolute top-0 left-0 h-full"
