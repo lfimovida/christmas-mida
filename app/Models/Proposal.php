@@ -103,7 +103,7 @@ class Proposal extends Model
             if (!$proposal->number
                 && (int) $proposal->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
             ) {
-                $proposal->number = self::generateNumber($proposal->created_at);
+                $proposal->number = self::generateNumber();
             }
         });
     }
@@ -117,46 +117,38 @@ class Proposal extends Model
     private const NUMBER_SEQUENCE_FLOOR = 5000;
 
     /**
-     * Next process number: LFS.{mm}.{seq}.
+     * Next process number: a bare sequence number ("5001", "5002", …).
      *
      * Was duplicated verbatim as a private method in ProcessManagementController
      * and FinancialEscrituradosController; both now call this, as does the
      * generate-proposal-number endpoint behind the "sugerir número" button.
      *
      * The sequence is GLOBAL and CONTINUOUS — it never resets, not monthly,
-     * not yearly (client request 2026-08-10, replacing the per-month reset:
-     * a single reference whose sequence keeps growing). The month in the
-     * prefix is informational only: it records when the process started but
-     * plays no part in the sequence.
-     *
-     * $reference is the month stamped on the number and defaults to now,
-     * which is what a brand-new process gets (created_at is not stamped yet
-     * when the saving hook runs). An older row still lacking a number is
-     * stamped with the month it was created in, so the number keeps telling
-     * the truth about when the process started.
+     * not yearly. Client decision 2026-08-10 (second iteration, same day):
+     * the LFS prefix and the month are dropped entirely; the reference is
+     * only the number.
      *
      * Legacy numbers (LFS.{mm}.{001..N}, per-month sequences up to 3 digits)
-     * are left untouched; the global max is computed across all of them and
-     * lifted to the 5000 floor, so the first number under this scheme is
-     * LFS.{mm}.5001.
+     * are left untouched; the max is computed across every existing number —
+     * SUBSTRING_INDEX handles both formats, returning the whole value when
+     * there is no dot — and lifted to the 5000 floor, so the first number
+     * under this scheme is 5001.
      *
      * Known limit: the read and the insert are not atomic, so two processes
      * created in the same instant can compute the same number. The column has
      * no unique index to catch it. Never observed since numbering started in
      * April 2025.
      */
-    public static function generateNumber(?Carbon $reference = null): string
+    public static function generateNumber(): string
     {
-        $prefix = 'LFS.' . ($reference ?? Carbon::now())->format('m') . '.';
-
-        $last = self::where('number', 'like', 'LFS.%')
+        $last = self::whereNotNull('number')
+            ->where('number', '!=', '')
             ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
             ->first();
 
         $lastSeq = $last ? (int) Str::afterLast($last->number, '.') : 0;
-        $next = max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1;
 
-        return $prefix . $next;
+        return (string) (max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1);
     }
 
     public function businessSector()

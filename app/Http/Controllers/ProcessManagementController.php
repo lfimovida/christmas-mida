@@ -2642,9 +2642,6 @@ class ProcessManagementController extends Controller
         ]);
     }
 
-    /**
-     * Generate proposal number in format LFS.{month}.{number}
-     */
     /** @deprecated Numbering lives on the model now — Proposal::generateNumber(). */
     private function generateProposalNumber(): string
     {
@@ -4415,6 +4412,7 @@ class ProcessManagementController extends Controller
                     'requested_capital' => $validated['requested_capital'],
                     'priority' => $validated['priority'] ?? 'media',
                     'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
                     // Name of whoever submitted the process (may be a consultant or
                     // any other role, e.g. a coordinator creating on someone's behalf).
                     'submitted_by' => $proposal->creator?->name ?? 'N/A',

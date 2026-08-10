@@ -419,6 +419,7 @@ class FundingProposalEmissionController extends Controller
                     'new_funding_proposal',
                     [
                         'proposal_id' => $proposalDB->id,
+                        'proposal_number' => $proposalDB->number,
                         'client_name' => $firstHolderName,
                         'requested_capital' => $requestedCapital,
                         // Name of whoever submitted the process (may be a consultant or

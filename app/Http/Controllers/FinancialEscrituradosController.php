@@ -332,12 +332,9 @@ class FinancialEscrituradosController extends Controller
     }
 
     /**
-     * Generate proposal number in format LFS.{month}.{number}
-     */
-    /**
      * Fallback for legacy processes that reached the deed unnumbered. Since the
-     * model assigns the number when the stage first leaves "Novo", new processes
-     * arrive here already numbered and this never fires.
+     * model assigns the number on creation, new processes arrive here already
+     * numbered and this never fires.
      */
     private function generateProposalNumber(): string
     {
