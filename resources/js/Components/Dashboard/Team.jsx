@@ -7,6 +7,12 @@ import TeamProduction from "@/Components/Dashboard/TeamProduction";
 import TeamMemberCarousel from "@/Components/Dashboard/TeamMemberCarousel";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
 import SegmentedToggle, { PERIOD_OPTIONS } from "@/Components/Dashboard/SegmentedToggle";
+import {
+    SECTOR_INSURANCES,
+    SECTOR_OPTIONS,
+    TwoColumns,
+    useSector,
+} from "@/Components/Dashboard/sectorLayout";
 import { IoIosCheckmarkCircle } from "react-icons/io";
 import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
@@ -41,6 +47,7 @@ function pickerCopy(members) {
 
 export default function TeamDashboard({ resultados }) {
     const urlParams = new URLSearchParams(window.location.search);
+    const [sector, changeSector] = useSector();
 
     const members = resultados?.team?.members ?? [];
     const selectedMember = resultados?.team?.selected ?? null;
@@ -258,10 +265,31 @@ export default function TeamDashboard({ resultados }) {
     // A plain function, not a component: declared inside the render it would be
     // a new component type on every pass, so React would unmount and remount the
     // DateRangePicker underneath it and throw away its open/selected state.
+    // What a block's picker is currently showing, in the picker's own words.
+    // The per-person production list sits beside the chart now, away from the
+    // picker that drives it, so it has to be able to say the window out loud.
+    const periodLabel = (type) => {
+        const prefix = DATE_FILTERS[type];
+        const start = urlParams.get(`${prefix}_start_date`);
+        const end = urlParams.get(`${prefix}_end_date`);
+
+        // Split rather than parse: 'yyyy-MM-dd' through new Date() is UTC
+        // midnight, which lands on the previous day west of Greenwich.
+        const pt = (iso) => iso.split('-').reverse().join('/');
+
+        if (start && end) return `${pt(start)} - ${pt(end)}`;
+        if (allTime) return "Desde sempre";
+
+        const today = new Date();
+        return `${format(startOfMonth(today), 'dd/MM/yyyy')} - ${format(endOfMonth(today), 'dd/MM/yyyy')}`;
+    };
+
     const blockHeader = (title, type) => {
         const prefix = DATE_FILTERS[type];
         return (
-            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 pt-4 sm:pt-6">
+            // No top padding: the two blocks of a row sit side by side now, and
+            // padding on one of them put the two headings on different lines.
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
                 <span className="flex items-center gap-2 flex-wrap">
                     <span className="text-primary font-black text-xl sm:text-2xl">{title}</span>
                     <FilterBadge
@@ -294,9 +322,24 @@ export default function TeamDashboard({ resultados }) {
                 onScopeChange={setTeamScope}
             />
 
-            {/* Page-level period scope for every counter below. Same segmented
-                control as the Pessoal tab, so it reads as a known pattern. */}
-            <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col sm:flex-row sm:items-center sm:justify-end gap-2">
+            {/* Sector switch on the left, page-level period scope on the right —
+                the same pair, in the same place, as the Pessoal tab.
+
+                The switch replaces the gold SEGUROS / FINANCIAMENTOS pills that
+                used to head two side-by-side columns. Showing one sector at a
+                time is what lets a row's two columns be the two BLOCKS of that
+                sector, which in turn is what makes the gutter between them mean
+                something — with the sectors side by side, the widest gap on the
+                row fell between "Canceladas" and "Efetuadas" at the same 20px as
+                every gap inside a block. */}
+            <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <SegmentedToggle
+                    value={sector}
+                    onChange={changeSector}
+                    options={SECTOR_OPTIONS}
+                    hintLabel="Que negócio mostrar"
+                    keepLabels
+                />
                 <SegmentedToggle
                     label="Estatísticas de"
                     value={allTime ? 'all' : 'month'}
@@ -305,28 +348,20 @@ export default function TeamDashboard({ resultados }) {
                 />
             </div>
 
-            {/* Same two-column split as the Pessoal tab: each sector owns its
-                counters and its own production chart, so a column reads
-                top-to-bottom as one story. Stacks below lg.
+            {/* One sector at a time, and each sector lays out the same way as on
+                the Pessoal tab: two blocks of counters on one row, then chart
+                and per-person production on the next.
 
-                From lg up the two columns are SUBGRIDS of one four-row grid —
-                pill, first block, second block, chart. Sharing the rows is what
-                keeps "Propostas" and "Intermediação" (and every rule under them)
-                on the same line no matter how tall the block above gets: the
-                note about deeds awaiting registration used to push the whole
-                right-hand column down on its own.
-
-                The per-person production list used to be a fifth row of its own.
-                It now lives inside the first block of each column, under the
-                picker that actually drives it — so row 2 is the taller of the
-                two and the rest still lines up. */}
-            <div className="mt-4 sm:mt-5 flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:grid-rows-[auto_auto_auto_1fr] lg:gap-x-5 lg:gap-y-0">
-                <div className="flex flex-col min-w-0 lg:grid lg:grid-rows-subgrid lg:row-span-4">
-                    <div>
-                        <span className="py-2 px-6 sm:px-8 rounded-tl-2xl rounded-tr-2xl bg-accent text-white font-bold text-base sm:text-lg tracking-wide">SEGUROS</span>
-                    </div>
-
-                    <div>
+                The subgrid went with the pills. It existed to hold "Propostas"
+                and "Intermediação" on the same line while the two SECTORS ran
+                down the page in parallel — with one sector on screen, the two
+                things sharing a row are already siblings of one grid and line
+                up by themselves. */}
+            <div className="mt-5 sm:mt-6 flex flex-col gap-8 sm:gap-12">
+                {sector === SECTOR_INSURANCES ? (
+                <>
+                <TwoColumns>
+                    <div className="min-w-0">
                     {blockHeader("Apólices", "policies")}
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
@@ -344,12 +379,11 @@ export default function TeamDashboard({ resultados }) {
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                     </div>
-                    {showPodiums && <TeamProduction type="Seguros" resultados={resultados} />}
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                     {blockHeader("Propostas", "insurance_proposals")}
-                    <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5 mb-6 sm:mb-8">
+                    <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
                             status="Recusadas"
                             hint="Propostas de seguro da equipa recusadas. Período pela data de submissão."
@@ -367,10 +401,15 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     </div>
                     </div>
 
-                    <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
-                        {/* The two columns end in a chart each, one in API and the
-                            other in €. Without the qualifier both carry the same
-                            title and nothing on screen tells them apart. */}
+                </TwoColumns>
+
+                {/* Chart on the left, the per-person breakdown on the right. No
+                    rule between them — the chart is a card and its own edge
+                    marks the boundary. The title keeps its sector because the
+                    two charts differ in unit (API vs €) and nothing else on
+                    screen would tell them apart. */}
+                <TwoColumns rule={false}>
+                    <div className="min-w-0">
                         <ProductionChart
                             title="Produção · Seguros"
                             subtitle={productionSubject}
@@ -379,18 +418,25 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
                     </div>
-                </div>
-
-                <div className="flex flex-col min-w-0 lg:grid lg:grid-rows-subgrid lg:row-span-4">
-                    <div>
-                        <span className="py-2 px-6 sm:px-8 rounded-tl-2xl rounded-tr-2xl bg-accent text-white font-bold text-base sm:text-lg tracking-wide">FINANCIAMENTOS</span>
+                    <div className="min-w-0">
+                        {showPodiums && (
+                            <TeamProduction
+                                type="Seguros"
+                                resultados={resultados}
+                                periodLabel={periodLabel('policies')}
+                            />
+                        )}
                     </div>
-
-                    <div>
+                </TwoColumns>
+                </>
+                ) : (
+                <>
+                <TwoColumns>
+                    <div className="min-w-0">
                     {blockHeader("Escrituras", "fundings")}
                     {/* Three states, same as the Pessoal tab — see the note
                         there. Was a grey line of prose under the list. */}
-                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-4">
+                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
                         <PolicyStatusCounter
                             status="Efetuadas"
                             hint="Escrituras da equipa já realizadas E registadas pela Direção Financeira — são estas que contam para a produção. Período pela data da escritura."
@@ -412,12 +458,17 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
-                    {showPodiums && <TeamProduction type="Financiamentos" resultados={resultados} />}
                     </div>
 
-                    <div>
+                    <div className="min-w-0">
                     {blockHeader("Intermediação", "funding_proposals")}
-                    <div className="mt-5 grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-x-5 gap-y-4 mb-6 sm:mb-8">
+                    {/* Five counters in half the width, so the third column only
+                        comes in at xl. At lg they were not merely tight: three
+                        across left "Recusados RGPD" running 48px past its box,
+                        under its own icon, and three more labels behind it. The
+                        Pessoal tab was moved to xl for exactly this and this one
+                        was left behind. */}
+                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
                         <PolicyStatusCounter
                             status="Escriturados"
                             hint="Processos da equipa na fase «Escriturado». Período pela data de submissão da proposta."
@@ -439,8 +490,10 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
+                        {/* "RGPD" first, so it is the last word to be truncated
+                            — see the note on the Pessoal tab. */}
                         <PolicyStatusCounter
-                            status="Recusados RGPD"
+                            status="RGPD recusado"
                             hint="Processos da equipa recusados no consentimento RGPD. Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
@@ -456,7 +509,11 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     </div>
                     </div>
 
-                    <div className="flex flex-col justify-end pt-6 sm:pt-8 md:pt-10">
+                </TwoColumns>
+
+                {/* Same pairing as the seguros side. */}
+                <TwoColumns rule={false}>
+                    <div className="min-w-0">
                         <ProductionChart
                             title="Produção · Financiamentos"
                             subtitle={productionSubject}
@@ -467,7 +524,18 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             unit="€"
                         />
                     </div>
-                </div>
+                    <div className="min-w-0">
+                        {showPodiums && (
+                            <TeamProduction
+                                type="Financiamentos"
+                                resultados={resultados}
+                                periodLabel={periodLabel('fundings')}
+                            />
+                        )}
+                    </div>
+                </TwoColumns>
+                </>
+                )}
             </div>
 
             {/* Navigation sits on its own row now that the ranking list is

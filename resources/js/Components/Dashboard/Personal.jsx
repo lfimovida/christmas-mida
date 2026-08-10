@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { router } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
@@ -10,107 +9,23 @@ import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PoliciesStatusCounter from "@/Components/Dashboard/PoliciesStatusCounter";
 import PolicyStatusCounter from "./PolicyStatusCounter";
 import SegmentedToggle, { PERIOD_OPTIONS } from "@/Components/Dashboard/SegmentedToggle";
+import {
+    SECTOR_INSURANCES,
+    SECTOR_OPTIONS,
+    TwoColumns,
+    useSector,
+} from "@/Components/Dashboard/sectorLayout";
 import { IoIosCheckmarkCircle } from "react-icons/io";
 import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
-import { FaShieldAlt, FaEuroSign } from "react-icons/fa";
 import CardObjective from "./CardObjective";
 import { format, startOfMonth, endOfMonth } from "date-fns";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
 
-/**
- * Which business the tab is showing. The two used to sit side by side in a
- * two-column grid; the revised design shows one at a time so each gets the
- * full width. Same switch component as the period, so the two read as the
- * same kind of control.
- *
- * The values are the BusinessSector slugs the backend already uses, so the URL
- * does not invent a third name for the same two things.
- */
-const SECTOR_PARAM = "sector";
-const SECTOR_INSURANCES = "insurances";
-const SECTOR_FUNDINGS = "fundings";
-
-const SECTOR_OPTIONS = [
-    { value: SECTOR_INSURANCES, label: "Seguros", Icon: FaShieldAlt, title: "Apólices, propostas e produção de seguros" },
-    { value: SECTOR_FUNDINGS, label: "Financiamentos", Icon: FaEuroSign, title: "Escrituras, intermediação e produção de financiamentos" },
-];
-
-/**
- * One row of the tab: two blocks side by side, with a real gutter between them.
- *
- * They used to be `lg:grid-cols-2 lg:gap-x-5`, which left exactly 20px between
- * the columns — the same 20px that separates two counters INSIDE a block.
- * Measured on screen: four counters, four identical 265px boxes, three
- * identical 20px gaps, so nothing said that "Ativas"/"Canceladas" belong to
- * Apólices and "Recusadas"/"Pendentes" to Propostas. Financiamentos was worse:
- * Escrituras' three and Intermediação's first three made one uniform strip of
- * six, and the block boundary fell in the middle of it.
- *
- * So the gutter is now several times the gap inside a block, which lets
- * proximity group the counters correctly on its own, and a hairline states the
- * break instead of leaving it implied. The rule is its own grid track rather
- * than a border on the second block: that keeps both blocks exactly the same
- * width, which a border-left plus padding would not.
- */
-function TwoColumns({ children, rule = true }) {
-    const [left, right] = children;
-
-    return (
-        <div className="flex flex-col gap-8 sm:gap-10 lg:grid lg:grid-cols-[minmax(0,1fr)_1px_minmax(0,1fr)] lg:gap-x-8 xl:gap-x-10 lg:gap-y-0 lg:items-start">
-            {left}
-            {/* Decorative: the grouping it marks is already carried by the two
-                headings, so it stays out of the accessibility tree. */}
-            <div
-                className={`hidden lg:block self-stretch w-px ${rule ? "bg-gray-200" : ""}`}
-                aria-hidden="true"
-            />
-            {right}
-        </div>
-    );
-}
-
 export default function PersonalDashboard({ resultados }) {
     const urlParams = new URLSearchParams(window.location.search);
-    // Read from the URL so a reload, a bookmark, or Back from one of the
-    // "Mais >>" lists returns to the sector you were on. Anything unrecognised
-    // falls back to seguros rather than rendering an empty tab.
-    const [sector, setSector] = useState(() =>
-        urlParams.get(SECTOR_PARAM) === SECTOR_FUNDINGS ? SECTOR_FUNDINGS : SECTOR_INSURANCES
-    );
+    const [sector, changeSector] = useSector();
 
-    // Written straight into the address bar instead of through a visit: both
-    // sectors already travel inside `resultados`, so a round trip would buy
-    // nothing and cost a flicker on every click. replaceState and not
-    // pushState because Back should leave the dashboard, not walk backwards
-    // through toggle clicks. Absent means seguros, mirroring how `period` is
-    // only in the URL when it is not the default.
-    //
-    // `router.page.url` has to move with it. Inertia re-writes the address bar
-    // from its own copy of the URL on every scroll — handleScrollEvent →
-    // saveScrollPositions → replaceState(page) — so touching only
-    // window.history left the parameter to be wiped a second later, and Back
-    // restored the sector-less URL. Undocumented property, but it is the same
-    // bookkeeping Inertia does to itself; guarded so a future rename degrades
-    // to "the toggle stops surviving reloads" rather than to a crash.
-    const changeSector = (value) => {
-        setSector(value);
-
-        const params = new URLSearchParams(window.location.search);
-        if (value === SECTOR_FUNDINGS) {
-            params.set(SECTOR_PARAM, value);
-        } else {
-            params.delete(SECTOR_PARAM);
-        }
-
-        const query = params.toString();
-        const url = query ? `${window.location.pathname}?${query}` : window.location.pathname;
-
-        if (router.page) {
-            router.page.url = url;
-        }
-        window.history.replaceState({ ...window.history.state, url }, '', url);
-    };
     const handleDateRangeChange = (type, range) => {
         const params = new URLSearchParams(window.location.search);
         
@@ -628,8 +543,15 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
+                        {/* "RGPD" leads deliberately. The label truncates in a
+                            narrow track, and as "Recusados RGPD" the word that
+                            fell off was the only one identifying it —
+                            "Recusados …" sits one letter from "Recusadas", the
+                            insurance-proposal counter on the other sector.
+                            Leading with RGPD makes the identifying word the
+                            last to go. */}
                         <PolicyStatusCounter
-                            status="Recusados RGPD"
+                            status="RGPD recusado"
                             hint="Processos recusados no consentimento RGPD. Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
