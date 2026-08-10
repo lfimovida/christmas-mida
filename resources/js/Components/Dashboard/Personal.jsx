@@ -182,6 +182,9 @@ export default function PersonalDashboard({ resultados }) {
     const currentValueFunding = Number(resultados?.funding?.current ?? 0);
     const maxValueFunding = Number(resultados?.funding?.max ?? 375000);
     const percentageFunding = Math.min(maxValueFunding > 0 ? (currentValueFunding / maxValueFunding) * 100 : 0, 100);
+    // Compared on the raw values, not on the percentage: that one is capped at
+    // 100 by Math.min, so it can only ever say "full", never "past it".
+    const fundingReached = maxValueFunding > 0 && currentValueFunding >= maxValueFunding;
 
     // One list feeding both the mobile grid and the desktop rail — they were
     // two hand-kept copies of the same cards. Order and contents follow the
@@ -216,8 +219,18 @@ export default function PersonalDashboard({ resultados }) {
                     The "Quanto te falta para…" wording (the shape used on the
                     fundings bar below) can only come back once the sum is
                     scoped to that same 12-month window. */}
+                {/* Once unlocked the threshold moves OFF the bar and into this
+                    sentence. On a full bar it was printed at the right-hand end
+                    as a second figure — "42.924,82 API … 20.000 API" — which
+                    reads as a target still to be met, and a smaller one than the
+                    number beside it. As a fact about the past it is unambiguous,
+                    and the bar is left with one number on it.
+                    While it is still a target it stays on the bar, because
+                    that is the only place it is shown. */}
                 {walletUnlocked ? (
-                    <span className="text-center text-xs text-green-600 font-bold">✓ Carteira pessoal desbloqueada</span>
+                    <span className="text-center text-xs text-green-600 font-bold">
+                        ✓ Carteira pessoal desbloqueada aos {maxValueAPI.toLocaleString("de-DE")} API
+                    </span>
                 ) : (
                     <span className="text-center text-xs">
                         Carteira pessoal por desbloquear
@@ -252,12 +265,16 @@ export default function PersonalDashboard({ resultados }) {
                         </div>
                     )}
 
-                    {/* Text inside the progress bar */}
-                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
-                        <span className="text-primary truncate">
-                            {maxValueAPI.toLocaleString("de-DE")} API
-                        </span>
-                    </div>
+                    {/* The threshold, at the right-hand end — only while it is
+                        still a threshold. Once unlocked the sentence above says
+                        it instead. */}
+                    {!walletUnlocked && (
+                        <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
+                            <span className="text-primary truncate">
+                                {maxValueAPI.toLocaleString("de-DE")} API
+                            </span>
+                        </div>
+                    )}
                 </div>
             </div>
 
@@ -271,7 +288,18 @@ export default function PersonalDashboard({ resultados }) {
                     2027 the bar starts adding last year's production to a
                     one-year target. Say "anual" only after the sum is scoped to
                     the year. */}
-                <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos</span>
+                {/* Same rule as the wallet bar: once the target is met it stops
+                    being a target, so it moves off the bar and into the
+                    sentence. Left where it was, the question "quanto te falta?"
+                    would sit on top of a full bar and never be answered — the
+                    exact fault the wallet caption had. */}
+                {fundingReached ? (
+                    <span className="text-center text-xs text-green-600 font-bold">
+                        ✓ Meta da L&amp;F de financiamentos atingida — {maxValueFunding.toLocaleString("de-DE")} €
+                    </span>
+                ) : (
+                    <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos</span>
+                )}
                 <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-secondary">
                     <div
                         className="absolute top-0 left-0 h-full"
@@ -299,12 +327,15 @@ export default function PersonalDashboard({ resultados }) {
                         </div>
                     )}
 
-                    {/* Text inside the progress bar */}
-                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
-                        <span className="text-primary truncate">
-                            {maxValueFunding.toLocaleString("de-DE")} €
-                        </span>
-                    </div>
+                    {/* The target, at the right-hand end — only while it is still
+                        a target. See the wallet bar above. */}
+                    {!fundingReached && (
+                        <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
+                            <span className="text-primary truncate">
+                                {maxValueFunding.toLocaleString("de-DE")} €
+                            </span>
+                        </div>
+                    )}
                 </div>
             </div>
             {/* Sector switch on the left, page-level period scope on the right.
