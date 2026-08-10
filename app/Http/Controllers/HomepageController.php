@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\GeneralSetting;
+use App\Services\Reminders\BirthdayReminderService;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
@@ -48,7 +49,33 @@ class HomepageController extends Controller
             'homepageSimulateUrlGod' => $homepageSimulateUrlGod,
             'homepageWelcomeSection' => $homepageWelcomeSection,
             'homepageNewsSection' => $homepageNewsSection,
+            // Pop-ups de prioridade alta — clientes do utilizador que fazem anos
+            // HOJE (para o pop-up de aniversário na homepage).
+            'birthdaysToday' => $this->birthdaysToday(),
         ]);
+    }
+
+    /**
+     * Clientes do utilizador autenticado cujo aniversário é hoje.
+     * Reutiliza o BirthdayReminderService (mesma resolução de datas dos lembretes).
+     */
+    private function birthdaysToday(): array
+    {
+        try {
+            $uid = (int) Auth::id();
+            return app(BirthdayReminderService::class)
+                ->upcoming(1)
+                ->filter(fn ($c) => (int) ($c['days_until'] ?? -1) === 0 && (int) ($c['owner_user_id'] ?? 0) === $uid)
+                ->map(fn ($c) => [
+                    'name'   => $c['name'] ?? 'Cliente',
+                    'phone'  => $c['client_phone'] ?? null,
+                    'number' => $c['policies'][0]['number'] ?? null,
+                ])
+                ->values()
+                ->all();
+        } catch (\Throwable $e) {
+            return [];
+        }
 
     }
 }
