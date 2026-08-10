@@ -230,9 +230,17 @@ class ProposalsController extends Controller
                 });
             }
 
-            // Filter by status
+            // Filter by status. "pending" is a group, not an id: the dashboard's
+            // "Pendentes" counter spans six statuses and had no single id to
+            // link with, so it sent none at all and this list opened on every
+            // status — approved and refused included. The sentinel keeps the
+            // filter expressible, and the dropdown shows it as its selection.
             if ($request->has('status_id') && $request->status_id) {
-                $proposalsQuery->where('proposal_status_id', $request->status_id);
+                if ($request->status_id === ProposalStatus::PENDING_FILTER_VALUE) {
+                    $proposalsQuery->whereIn('proposal_status_id', ProposalStatus::insurancePendingIds());
+                } else {
+                    $proposalsQuery->where('proposal_status_id', $request->status_id);
+                }
             }
 
             // Filter by date range - default to current calendar month (1st day to last day)

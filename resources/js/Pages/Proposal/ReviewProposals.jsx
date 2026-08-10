@@ -6,7 +6,14 @@ import EntityDisplay from "@/Components/EntityDisplay";
 import SimpleDropdown from "@/Components/SimpleDropdown";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import { Link } from "@inertiajs/react";
-import { format } from "date-fns";
+import { format, startOfMonth, endOfMonth } from "date-fns";
+
+/**
+ * "Pendentes" is a group of six statuses rather than one of them, so the
+ * filter carries this sentinel and the backend expands it (see
+ * ProposalStatus::PENDING_FILTER_VALUE — the two must stay in step).
+ */
+const PENDING_OPTION = "pending";
 import { IoGrid, IoList } from "react-icons/io5";
 
 /** "A, B e C" — and a tail count once the list would run long. */
@@ -80,6 +87,16 @@ export default function ReviewProposals({
     // Drive viewMode from the URL (via the `view` prop) instead of local state,
     // so the tab visually reflects what the backend is actually filtering on.
     const viewMode = view === 'policies' ? 'policies' : 'proposals';
+
+    // On "Pendentes" over the default range the list is every open proposal,
+    // whatever month it was opened in — the range genuinely filters nothing.
+    // Leaving the chip reading "01/08/2026 - 31/08/2026" made the page's most
+    // visible control contradict the February and June rows below it, and left
+    // the banner to explain the contradiction instead of there being none.
+    // Same fix, and same word, as the dashboard's "Desde sempre". Declared up
+    // here because the date handlers below it change behaviour on this flag.
+    const pendingSpansAllMonths =
+        viewMode === "proposals" && selectedStatusId === PENDING_OPTION && isDefaultDateRange;
     const [searchQuery, setSearchQuery] = useState(search || "");
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 10;
@@ -259,11 +276,24 @@ export default function ReviewProposals({
         });
     };
 
+    // Dropping the dates normally IS going back to the current month. On
+    // "Pendentes" it is the opposite: no dates is what makes the list span
+    // every month, so the current month has to be spelled out or the button
+    // would land on the state it was offered from and appear to do nothing.
     const handleResetDateRange = () => {
+        const today = new Date();
+        const monthParams = pendingSpansAllMonths
+            ? {
+                  start_date: format(startOfMonth(today), "yyyy-MM-dd"),
+                  end_date: format(endOfMonth(today), "yyyy-MM-dd"),
+              }
+            : {};
+
         const params = buildFilterParams({
             status_id: selectedStatusId,
             user_id: selectedUserId,
             policy_status_id: selectedPolicyStatusId,
+            ...monthParams,
             search: searchQuery || null,
             view: viewMode === 'policies' ? 'policies' : null,
         });
@@ -293,9 +323,13 @@ export default function ReviewProposals({
         });
     };
 
-    // Format options for dropdowns
+    // Format options for dropdowns. "Pendentes" sits right below "Todos"
+    // because it is the widest real choice, and it is what the dashboard's
+    // "Pendentes" counter links to — without it the dropdown would read
+    // "Todos" while the list showed only the open ones.
     const statusOptions = [
         { id: 0, name: "Todos" },
+        { id: PENDING_OPTION, name: "Pendentes" },
         ...statuses.map((status) => ({
             id: status.id,
             name: status.name,
@@ -492,18 +526,28 @@ export default function ReviewProposals({
 
                         {/* Secondary row: filters */}
                         <div className="mt-3 flex flex-wrap gap-3 items-center">
+                            {/* The initial dates are withheld on purpose while
+                                "Desde sempre" is showing: DateRangePicker only
+                                honours overrideLabel when it has no range of
+                                its own. The calendar still opens on the current
+                                month, so only the wording changes. */}
                             <DateRangePicker
                                 onRangeSelect={handleDateRangeChange}
-                                initialStartDate={startDate}
-                                initialEndDate={endDate}
+                                initialStartDate={pendingSpansAllMonths ? null : startDate}
+                                initialEndDate={pendingSpansAllMonths ? null : endDate}
+                                overrideLabel={pendingSpansAllMonths ? "Desde sempre" : null}
                             />
                             {/* Offered on the range shown, not on how the page was
                                 reached. A dashboard counter links here with the
                                 current month spelled out, and "Repor mês atual"
                                 sitting next to a picker already reading
                                 "01/08/2026 - 31/08/2026" said something was
-                                narrowed when nothing was. */}
-                            {!isCurrentMonthRange && (
+                                narrowed when nothing was. By the same rule it
+                                IS offered next to "Desde sempre": the backend
+                                still calls that range the current month, but
+                                the chip says otherwise and the button follows
+                                the chip. */}
+                            {(!isCurrentMonthRange || pendingSpansAllMonths) && (
                                 <button
                                     type="button"
                                     onClick={handleResetDateRange}
@@ -595,8 +639,14 @@ export default function ReviewProposals({
                     </div>
                 )}
 
-                {/* Old pending proposals banner — only shown on default date range, only on proposals tab */}
-                {viewMode === "proposals" && oldPendingProposalsGroups.length > 0 && (
+                {/* Old pending proposals banner — only shown on default date
+                    range, only on proposals tab, and never while the chip reads
+                    "Desde sempre". This banner is corrective: it justifies rows
+                    that appear DESPITE a chip naming a single month. Once the
+                    chip says the scope is every month there is no exception
+                    left to justify, and "estão incluídas automaticamente" reads
+                    as an answer to a question nobody asked. */}
+                {viewMode === "proposals" && !pendingSpansAllMonths && oldPendingProposalsGroups.length > 0 && (
                     <div className="mt-4 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
                         <span className="text-blue-400 text-xl leading-none mt-0.5">ℹ</span>
                         <div>
