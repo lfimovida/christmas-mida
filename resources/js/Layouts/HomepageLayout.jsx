@@ -4,6 +4,7 @@ import { Head, usePage } from "@inertiajs/react";
 import { FaFacebook } from "react-icons/fa";
 import { useState } from "react";
 import Modal from "@/Components/Modal";
+import AtRiskPopup from "@/Components/Homepage/AtRiskPopup";
 
 export default function Homepage({ auth, children }) {
     const { homepageWelcomeSection, homepageNewsSection } = usePage().props;
@@ -29,6 +30,7 @@ export default function Homepage({ auth, children }) {
             }
         >
             <Head title="Homepage" />
+            <AtRiskPopup />
             <div className="pt-12 px-4 sm:px-6 md:px-10 lg:px-20 xl:px-40">
                 <section className="flex justify-center">
                     <div className="w-full flex flex-col sm:flex-row sm:justify-between sm:items-center gap-4">
