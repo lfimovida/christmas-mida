@@ -15,6 +15,7 @@ import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowu
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
+import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
 
 export default function JuniorDistrictDirectorResponsibilities({ user }) {
@@ -36,6 +37,9 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             <PerformanceEvaluationCard invertColors />
             <CreditCard invertColors />
             <ClientAnniversariesCard invertColors />
+            {/* Beside Aniversários: the two /lembretes lists, both scoped to the
+                viewer's own book plus the team's. */}
+            <PoliciesAtRiskCard invertColors />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
             <PostTrainingFollowupCard invertColors />

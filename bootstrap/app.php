@@ -40,6 +40,9 @@ return Application::configure(basePath: dirname(__DIR__))
             \App\Http\Middleware\HandleInertiaRequests::class,
             \Illuminate\Http\Middleware\AddLinkHeadersForPreloadedAssets::class,
             // \App\Http\Middleware\EnsureProposalSessionExists::class,
+            // Counts arrivals at catalogued feature pages (all work happens in
+            // terminate(), after the response) — see CountFeatureVisit.
+            \App\Http\Middleware\CountFeatureVisit::class,
         ]);
 
         $middleware->group('api', [

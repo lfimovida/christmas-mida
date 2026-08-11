@@ -18,7 +18,15 @@ export default function PolicyStatusCounter({
         <div className="flex flex-col gap-1.5 min-w-0 w-full">
             <div className="flex justify-between items-center gap-2">
                 <span className="flex items-center gap-1 min-w-0">
-                    <span className="text-xs sm:text-sm font-medium whitespace-nowrap">{status}</span>
+                    {/* truncate, not just nowrap. The label sits next to a fixed
+                        20px icon in a track that shrinks with the column, and
+                        nowrap alone let a long one slide UNDER the icon rather
+                        than being clipped — "Descontinuad[✗]s". Measured at
+                        1280: 23px of overlap on "Descontinuados", 31px on
+                        "Recusados RGPD". An ellipsis says there is more; an
+                        overlap just reads as broken. The full wording is always
+                        in the ⓘ next to it. */}
+                    <span className="text-xs sm:text-sm font-medium truncate" title={status}>{status}</span>
                     {hint && (
                         <TooltipProvider>
                             <Tooltip>

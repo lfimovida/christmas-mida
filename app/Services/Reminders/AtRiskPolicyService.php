@@ -49,7 +49,25 @@ class AtRiskPolicyService
         'cancelled'            => 'Recibos anulados',
     ];
 
-    /** Card the page opens on. */
+    /**
+     * The subset a commercial role (consultant, DE, DDJ) is shown.
+     *
+     * The page is titled "Apólices em Risco de Cancelamento" and these three are
+     * the ones that live up to it: one to collect, one to save, one already
+     * lost. The two left out are not risk at all —
+     *
+     *  - "em cobrança" is the ordinary collection cycle: every row carries
+     *    days_overdue = 0 and due dates that run into the future. It is the
+     *    biggest number on the screen and the least true one;
+     *  - "recibos cobrados" is money already in.
+     *
+     * Both stay for CEO / Direção Financeira, where the five are a mirror of the
+     * Real Vida dashboard (same order, same wording, so the screens can be read
+     * side by side) and the pair is what gives the collection rate.
+     */
+    public const RISK_CARDS = ['overdue', 'pending_cancellation', 'cancelled'];
+
+    /** Card the page opens on — inside RISK_CARDS, so it serves every role. */
     public const DEFAULT_CARD = 'overdue';
 
     /** Consultant-filter sentinel: receipts whose policy we could not match. */
@@ -59,10 +77,11 @@ class AtRiskPolicyService
      * Per-card figures: apólices / recibos / valores, plus when each report was
      * last synced and the average collection delay.
      *
-     * @param int[]|null $ownerUserIds  Restrict to these owners' books (null = all).
+     * @param int[]|null    $ownerUserIds  Restrict to these owners' books (null = all).
+     * @param string[]|null $reports       Restrict to these reports (null = all five).
      * @return array{cards: array<string,array>, last_sync: string|null, average_collection_days: float|null}
      */
-    public function counts(?array $ownerUserIds = null): array
+    public function counts(?array $ownerUserIds = null, ?array $reports = null): array
     {
         $rows = $this->scoped($ownerUserIds)
             ->selectRaw('report')
@@ -83,7 +102,7 @@ class AtRiskPolicyService
         $cards = [];
         $lastSync = null;
 
-        foreach (self::CARDS as $report => $label) {
+        foreach ($this->visibleCards($reports) as $report => $label) {
             $row = $rows->get($report);
 
             // MAX() inside a selectRaw escapes the model casts and would reach the
@@ -109,10 +128,40 @@ class AtRiskPolicyService
         }
 
         return [
-            'cards'                   => $cards,
-            'last_sync'               => $lastSync,
-            'average_collection_days' => $this->averageCollectionDays($ownerUserIds),
+            'cards'     => $cards,
+            'last_sync' => $lastSync,
+            // Derived from the "cobrados" report: without that card on screen
+            // the average has no visible base, so it is not shown either.
+            'average_collection_days' => array_key_exists('paid', $cards)
+                ? $this->averageCollectionDays($ownerUserIds)
+                : null,
         ];
+    }
+
+    /**
+     * CARDS narrowed to the reports the caller may see, keeping the canonical
+     * order. Null means the whole set.
+     *
+     * @param string[]|null $reports
+     * @return array<string,string>
+     */
+    private function visibleCards(?array $reports): array
+    {
+        if ($reports === null) {
+            return self::CARDS;
+        }
+
+        return array_intersect_key(self::CARDS, array_flip($reports));
+    }
+
+    /**
+     * The reports a viewer may see, given whether they see the whole company.
+     *
+     * @return string[]
+     */
+    public static function reportsFor(bool $canSeeAll): array
+    {
+        return $canSeeAll ? array_keys(self::CARDS) : self::RISK_CARDS;
     }
 
     /**
@@ -160,16 +209,20 @@ class AtRiskPolicyService
      * single consultant in it. Zeros are kept so an absent consultant is
      * visibly clean in this quadro rather than merely missing from the list.
      *
-     * @param int[]|null $ownerUserIds
+     * @param int[]|null    $ownerUserIds
+     * @param string[]|null $reports  Restrict to these reports (null = all five),
+     *                                so the cross-report total cannot exceed what
+     *                                the cards on screen add up to.
      * @return array<int,array{id: string, name: string, policies: int, total: int}>
      */
-    public function consultants(?array $ownerUserIds = null, string $card = self::DEFAULT_CARD): array
+    public function consultants(?array $ownerUserIds = null, string $card = self::DEFAULT_CARD, ?array $reports = null): array
     {
         if (! array_key_exists($card, self::CARDS)) {
             $card = self::DEFAULT_CARD;
         }
 
         $rows = $this->scoped($ownerUserIds)
+            ->when($reports !== null, fn ($q) => $q->whereIn('report', $reports))
             ->selectRaw('owner_user_id')
             ->selectRaw('COUNT(DISTINCT policy_number) AS total')
             ->selectRaw('COUNT(DISTINCT CASE WHEN report = ? THEN policy_number END) AS policies', [$card])
@@ -268,13 +321,26 @@ class AtRiskPolicyService
      * a policy number they know nothing about would read "sem apólices nesta
      * categoria" as "this policy is fine", when it may sit in the next card
      * over. A search answers "does this policy have a problem, and which" — so
-     * it spans all five reports and each row says which one it came from.
+     * it spans every report the viewer may see, and each row says which one it
+     * came from. It cannot span more than that: a search that reached into the
+     * two reports a commercial role does not get would put back on screen,
+     * one policy at a time, exactly what the cards leave out.
      *
-     * @param int[]|null  $ownerUserIds
-     * @param string|null $owner  User id, self::UNASSIGNED, or null for all.
+     * @param int[]|null    $ownerUserIds
+     * @param string|null   $owner    User id, self::UNASSIGNED, or null for all.
+     * @param string[]|null $reports  Restrict to these reports (null = all five).
+     * @param bool $byOwnerName  Match the consultant's name too. False for whoever
+     *                           only sees their own book: the sole name that could
+     *                           match is their own, and the page does not offer
+     *                           consultant as something to search by.
      */
-    public function search(?array $ownerUserIds, string $term, ?string $owner = null): Collection
-    {
+    public function search(
+        ?array $ownerUserIds,
+        string $term,
+        ?string $owner = null,
+        ?array $reports = null,
+        bool $byOwnerName = true,
+    ): Collection {
         $term = trim($term);
         if ($term === '') {
             return collect();
@@ -283,13 +349,14 @@ class AtRiskPolicyService
         $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $term) . '%';
 
         $receipts = $this->scoped($ownerUserIds)
+            ->when($reports !== null, fn ($q) => $q->whereIn('report', $reports))
             ->tap(fn ($q) => $this->applyOwner($q, $owner))
             ->with('owner:id,name,phone_number')
-            ->where(function ($q) use ($like) {
+            ->where(function ($q) use ($like, $byOwnerName) {
                 $q->where('policy_number', 'like', $like)
                     ->orWhere('holder_name', 'like', $like)
                     ->orWhere('taxpayer_number', 'like', $like)
-                    ->orWhereHas('owner', fn ($o) => $o->where('name', 'like', $like));
+                    ->when($byOwnerName, fn ($w) => $w->orWhereHas('owner', fn ($o) => $o->where('name', 'like', $like)));
             })
             ->tap(fn ($q) => $this->orderDeterministically($q))
             ->get();
