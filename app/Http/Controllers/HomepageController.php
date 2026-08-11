@@ -56,12 +56,25 @@ class HomepageController extends Controller
     }
 
     /**
+     * Perfis que veem o pop-up de aniversário — apenas os que têm carteira de
+     * clientes própria (o consultor que trata do cliente). Perfis de
+     * gestão/administração (CEO, coordenadores, diretores nacionais, etc.) já
+     * consultam os aniversários nas suas listas, por isso não recebem o pop-up.
+     */
+    private const BIRTHDAY_POPUP_ROLES = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
+
+    /**
      * Clientes do utilizador autenticado cujo aniversário é hoje.
      * Reutiliza o BirthdayReminderService (mesma resolução de datas dos lembretes).
      */
     private function birthdaysToday(): array
     {
         try {
+            $role = Auth::user()?->roles->first()?->name;
+            if (!in_array($role, self::BIRTHDAY_POPUP_ROLES, true)) {
+                return []; // perfis de gestão não veem o pop-up
+            }
+
             $uid = (int) Auth::id();
             return app(BirthdayReminderService::class)
                 ->upcoming(1)
