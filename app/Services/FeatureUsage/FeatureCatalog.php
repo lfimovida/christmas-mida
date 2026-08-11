@@ -30,6 +30,7 @@ class FeatureCatalog
         'proposal-review'   => 'proposal.review',
         'processes'         => 'processes',
         'leads'             => 'dashboard.leads',
+        'charges'           => 'dashboard.charges',
         'at-risk'           => 'reminders.at-risk',
         'anniversaries'     => 'reminders.anniversaries',
         'calendar'          => 'calendar',

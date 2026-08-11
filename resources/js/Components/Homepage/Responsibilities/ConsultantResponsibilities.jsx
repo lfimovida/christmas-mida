@@ -36,7 +36,7 @@ export default function ConsultantResponsibilities() {
             <NationalRankingCard invertColors />
             <ClientAnniversariesCard invertColors />
             {/* Beside Aniversários: the two /lembretes lists, both scoped to the
-                viewer's own book by RemindersController::resolveScope(). */}
+                viewer's own book by AtRiskPolicyService::scopeFor(). */}
             <PoliciesAtRiskCard invertColors />
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
         </ResponsibilityContainer>
