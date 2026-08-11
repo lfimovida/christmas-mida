@@ -1203,11 +1203,12 @@ function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposa
 }
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, whatsappOptIn = false, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
+    const [whatsappOptInValue, setWhatsappOptInValue] = useState(!!whatsappOptIn);
     const [isSaving, setIsSaving] = useState(false);
     const [holderDocuments, setHolderDocuments] = useState(documents);
     const [isUploading, setIsUploading] = useState(false);
@@ -1535,7 +1536,8 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             await router.patch(route('process.update-holder', { proposalId, holderId }), {
                 name: nameValue,
                 email: emailValue,
-                phone: phoneValue
+                phone: phoneValue,
+                whatsapp_opt_in: whatsappOptInValue
             }, {
                 preserveScroll: true,
                 onSuccess: () => {
@@ -1666,6 +1668,21 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             placeholder="+351 911 111 111"
                         />
                     </div>
+                </div>
+
+                {/* WhatsApp opt-in (RGPD) — LF-152. Nothing is sent via WhatsApp
+                    unless this is checked (and the integration is active). */}
+                <div>
+                    <label className={`flex items-center gap-2 text-sm ${isEditing ? 'text-gray-700 cursor-pointer' : 'text-gray-500'}`}>
+                        <input
+                            type="checkbox"
+                            checked={whatsappOptInValue}
+                            onChange={(e) => setWhatsappOptInValue(e.target.checked)}
+                            disabled={!isEditing}
+                            className="h-4 w-4 rounded border-gray-300 text-primary focus:ring-primary disabled:opacity-60"
+                        />
+                        <span>O cliente autorizou o contacto via WhatsApp (RGPD)</span>
+                    </label>
                 </div>
             </div>
 
@@ -3089,6 +3106,64 @@ function EmailLogCard({ logs = [] }) {
     );
 }
 
+// "WhatsApp enviados" — mirrors EmailLogCard but for the WhatsApp channel
+// (LF-152). Unlike email, each row carries a per-message delivery/read status
+// reconciled from Meta's status webhooks.
+const WHATSAPP_STATUS_STYLES = {
+    queued:    { label: 'Em fila',   className: 'bg-gray-100 text-gray-600' },
+    sent:      { label: 'Enviado',   className: 'bg-blue-100 text-blue-700' },
+    delivered: { label: 'Entregue',  className: 'bg-emerald-100 text-emerald-700' },
+    read:      { label: 'Lido',      className: 'bg-green-100 text-green-700' },
+    failed:    { label: 'Falhou',    className: 'bg-red-100 text-red-700' },
+};
+
+function WhatsAppLogCard({ logs = [] }) {
+    const [expanded, setExpanded] = useState(false);
+    const visibleLogs = expanded ? logs : logs.slice(0, 5);
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
+                WhatsApp enviados
+            </h3>
+            {logs.length === 0 ? (
+                <p className="text-sm text-gray-500">
+                    Ainda não foi registado o envio de mensagens WhatsApp neste processo. (Requer a integração ativa e o consentimento do cliente.)
+                </p>
+            ) : (
+                <>
+                    <div className="space-y-2">
+                        {visibleLogs.map((log) => {
+                            const status = WHATSAPP_STATUS_STYLES[log.status] || WHATSAPP_STATUS_STYLES.queued;
+                            return (
+                                <div key={log.id} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 bg-gray-50 rounded-lg px-3 py-2">
+                                    <span className="text-xs text-gray-500 whitespace-nowrap sm:w-28">{log.sent_at_formatted}</span>
+                                    <div className="flex-1 min-w-0">
+                                        <p className="text-sm font-semibold text-gray-800 truncate">{log.type_name}</p>
+                                        <p className="text-xs text-gray-500 truncate">Para: {log.phone}</p>
+                                    </div>
+                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${status.className}`}>
+                                        {status.label}
+                                    </span>
+                                </div>
+                            );
+                        })}
+                    </div>
+                    {logs.length > 5 && (
+                        <button
+                            type="button"
+                            onClick={() => setExpanded((v) => !v)}
+                            className="mt-3 text-sm font-semibold text-primary hover:underline"
+                        >
+                            {expanded ? 'Mostrar menos' : `Mostrar todos (${logs.length})`}
+                        </button>
+                    )}
+                </>
+            )}
+        </div>
+    );
+}
+
 // DEV-ONLY card to simulate "day N" of the RGPD / documents reminder windows.
 // Backdates the real anchor timestamps and runs the real scheduled commands
 // scoped to this proposal. The backend route 404s in production.
@@ -4318,6 +4393,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             birthDate={holder1Data.birth_date}
                                             holderId={holder1Data.id}
                                             proposalId={proposal?.id}
+                                            whatsappOptIn={holder1Data.whatsapp_opt_in}
                                             documents={holder1Data.documents || []}
                                             requiredDocuments={holder1RequiredDocuments}
                                             docsSubmitted={docsSubmitted}
@@ -4352,6 +4428,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 birthDate={holder2Data.birth_date}
                                                 holderId={holder2Data.id}
                                                 proposalId={proposal?.id}
+                                                whatsappOptIn={holder2Data.whatsapp_opt_in}
                                                 documents={holder2Data.documents || []}
                                                 requiredDocuments={holder2Data.required_documents || []}
                                                 docsSubmitted={docsSubmitted}
@@ -4673,8 +4750,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                         {/* Sent Emails Registry */}
                         {!proposal?.is_mock && (
-                            <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
+                            <section className="mb-6 sm:mb-8">
                                 <EmailLogCard logs={proposal?.emailLogs || []} />
+                            </section>
+                        )}
+
+                        {/* Sent WhatsApp Registry (LF-152) */}
+                        {!proposal?.is_mock && (
+                            <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
+                                <WhatsAppLogCard logs={proposal?.whatsappLogs || []} />
                             </section>
                         )}
 

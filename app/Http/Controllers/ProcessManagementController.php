@@ -1764,6 +1764,7 @@ class ProcessManagementController extends Controller
                     'email' => $holder['email'] ?? '',
                     'phone' => $holder['phone'] ?? $holder['phone_number'] ?? '',
                     'phone_number' => $holder['phone'] ?? $holder['phone_number'] ?? '',
+                    'whatsapp_opt_in' => (bool) ($holder['whatsapp_opt_in'] ?? false),
                     'first_holder' => $holder['first_holder'] ?? ($index === 0),
                     'documents' => array_map(function($doc) {
                         return [
@@ -2251,6 +2252,7 @@ class ProcessManagementController extends Controller
                         'email' => $isCoordinator ? 'anonymized@example.com' : $holder->email,
                         'phone' => $isCoordinator ? 'N/A' : $holder->phone_number,
                         'phone_number' => $isCoordinator ? 'N/A' : $holder->phone_number,
+                        'whatsapp_opt_in' => (bool) $holder->whatsapp_opt_in,
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
                         'birth_date' => $holder->birth_date,
                         'first_holder' => $holder->first_holder,
@@ -2510,6 +2512,26 @@ class ProcessManagementController extends Controller
                     'days_left'         => $log->context['days_left'] ?? null,
                     'is_final_day'      => (bool) ($log->context['is_final_day'] ?? false),
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
+                ])->values()->all();
+            })(),
+            // Registry of every WhatsApp message sent for this process (LF-152),
+            // with the per-message delivery/read status reconciled from Meta's
+            // status webhooks. Rendered as the "WhatsApp enviados" panel.
+            'whatsappLogs' => (function () use ($proposal) {
+                $messages = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+                    ->where('direction', 'outbound')
+                    ->orderByDesc('created_at')
+                    ->limit(200)
+                    ->get();
+                $typeNames = \App\Models\EmailNotificationType::whereIn('key', $messages->pluck('type_key')->unique())
+                    ->pluck('name', 'key');
+                return $messages->map(fn ($m) => [
+                    'id'                => $m->id,
+                    'type_key'          => $m->type_key,
+                    'type_name'         => $typeNames[$m->type_key] ?? $m->type_key,
+                    'phone'             => $m->phone,
+                    'status'            => $m->status,
+                    'sent_at_formatted' => $m->created_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
             // Grouped by scenario ("multiopções") — each scenario has its own
@@ -2986,6 +3008,9 @@ class ProcessManagementController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:50',
+            // RGPD opt-in for the WhatsApp channel (LF-152). Optional — omitted
+            // requests leave the stored value untouched.
+            'whatsapp_opt_in' => 'nullable|boolean',
         ]);
 
         // Check if this is a mock process
@@ -3019,6 +3044,9 @@ class ProcessManagementController extends Controller
                 $accountHolders[$holderIndex]['email'] = $validated['email'];
                 $accountHolders[$holderIndex]['phone'] = $validated['phone'];
                 $accountHolders[$holderIndex]['phone_number'] = $validated['phone'];
+                if (array_key_exists('whatsapp_opt_in', $validated)) {
+                    $accountHolders[$holderIndex]['whatsapp_opt_in'] = (bool) $validated['whatsapp_opt_in'];
+                }
 
                 $mockProcess['proposal_details']['account_holders'] = $accountHolders;
                 MockModeService::updateMockProcess($proposalId, $mockProcess);
@@ -3046,6 +3074,9 @@ class ProcessManagementController extends Controller
         $holder->name = $validated['name'];
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
+        if (array_key_exists('whatsapp_opt_in', $validated)) {
+            $holder->whatsapp_opt_in = (bool) $validated['whatsapp_opt_in'];
+        }
         $holder->save();
 
         // If the email changed AND there's a pending consent for this holder,

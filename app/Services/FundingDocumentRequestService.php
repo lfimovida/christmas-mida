@@ -82,6 +82,32 @@ class FundingDocumentRequestService
         $proposal->docs_request_send_failed = !$emailSent;
         $proposal->save();
 
+        // Also send the docs request via WhatsApp when the channel is enabled +
+        // the 1st holder opted in (LF-152). Best-effort, fully gated inside the
+        // service — never affects the email flow or the stage transition.
+        try {
+            $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+            WhatsAppService::sendTemplateForType(
+                'funding_documents_request',
+                (bool) $firstHolder->whatsapp_opt_in,
+                $firstHolder->phone_number,
+                [
+                    $firstHolder->name,
+                    $details->financing_type ?? 'financiamento',
+                    $uploadUrl,
+                ],
+                "Olá {$firstHolder->name}, para avançar com o seu processo de crédito no Grupo L&F precisamos da sua documentação. Envie aqui: {$uploadUrl}",
+                $proposal,
+                $firstHolder->id,
+                $proposal->creator_id,
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send docs request WhatsApp', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
         // Audit the RGPD-complete milestone in ProposalStatusHistory. We
         // deliberately don't write "RGPD Submetido" to the stage column (it
         // would be overwritten by the line above), so the history table is the

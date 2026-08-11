@@ -201,6 +201,32 @@ class ProposalRgpdConsent extends Model
                     'holder_id'   => $holder->id,
                 ]);
             }
+
+            // Also send via WhatsApp when the channel is enabled + the holder
+            // opted in (LF-152). Best-effort and fully gated inside the service —
+            // never affects the email flow above.
+            try {
+                \App\Services\WhatsAppService::sendTemplateForType(
+                    'rgpd_consent_request',
+                    (bool) $holder->whatsapp_opt_in,
+                    $holder->phone_number,
+                    [
+                        $consent->client_name,
+                        $proposal->creator?->name,
+                        $signingUrl,
+                    ],
+                    "Olá {$consent->client_name}, o Grupo L&F precisa do seu consentimento RGPD para avançar com o seu processo de crédito. Aceda aqui: {$signingUrl}",
+                    $proposal,
+                    $holder->id,
+                    $proposal->creator_id,
+                );
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to send RGPD consent WhatsApp for holder', [
+                    'proposal_id' => $proposal->id,
+                    'holder_id'   => $holder->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
         }
 
         if ($anyEmailSent) {

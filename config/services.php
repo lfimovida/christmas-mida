@@ -75,4 +75,27 @@ return [
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
     ],
 
+    // WhatsApp Business Platform — Meta Cloud API (graph.facebook.com).
+    // Outbound transactional channel (LF-152 Phase 1). INERT by default: the
+    // WhatsAppService sends NOTHING unless `enabled` is true, the credentials
+    // are set AND the target client has opted in. Mirrors the Mida gate pattern.
+    'whatsapp' => [
+        'enabled' => env('WHATSAPP_ENABLED', false),
+        'phone_number_id' => env('WHATSAPP_PHONE_NUMBER_ID'),
+        'token' => env('WHATSAPP_TOKEN'),
+        'api_version' => env('WHATSAPP_API_VERSION', 'v21.0'),
+        // Locale of the Meta-approved templates (templates are per-locale).
+        'language' => env('WHATSAPP_TEMPLATE_LANGUAGE', 'pt_PT'),
+        // App secret used to verify inbound webhook signatures (X-Hub-Signature-256).
+        'app_secret' => env('WHATSAPP_APP_SECRET'),
+        // Token echoed back during Meta's webhook verification handshake (GET).
+        'verify_token' => env('WHATSAPP_VERIFY_TOKEN'),
+        // Maps our notification type keys → Meta-approved template names. Only the
+        // two Phase-1 client-facing types are wired; add more as templates are approved.
+        'templates' => [
+            'rgpd_consent_request' => env('WHATSAPP_TEMPLATE_RGPD_CONSENT', 'rgpd_consent_request'),
+            'funding_documents_request' => env('WHATSAPP_TEMPLATE_DOCS_REQUEST', 'funding_documents_request'),
+        ],
+    ],
+
 ];

@@ -50,6 +50,7 @@ class EmailSettingsController extends Controller
                     'setting' => $setting ? [
                         'id' => $setting->id,
                         'is_enabled' => $setting->is_enabled,
+                        'channel' => $setting->channel ?? 'email',
                         'recipient_type' => $setting->recipient_type,
                         'recipient_roles' => $setting->recipient_roles ?? [],
                         'recipient_emails' => $setting->recipient_emails ?? [],
@@ -101,6 +102,7 @@ class EmailSettingsController extends Controller
 
         $validated = $request->validate([
             'is_enabled' => 'required|boolean',
+            'channel' => 'nullable|in:email,whatsapp,both',
             'recipient_type' => 'required|in:roles,emails,user_related,mixed',
             'recipient_roles' => 'nullable|array',
             'recipient_roles.*' => 'string',
@@ -120,6 +122,7 @@ class EmailSettingsController extends Controller
         }
 
         $setting->is_enabled = $validated['is_enabled'];
+        $setting->channel = $validated['channel'] ?? 'email';
         $setting->recipient_type = $validated['recipient_type'];
         $setting->recipient_roles = $validated['recipient_roles'] ?? null;
         $setting->recipient_emails = $validated['recipient_emails'] ?? null;
@@ -361,6 +364,7 @@ class EmailSettingsController extends Controller
             'settings' => 'required|array',
             'settings.*.id' => 'required|exists:email_notification_types,id',
             'settings.*.is_enabled' => 'required|boolean',
+            'settings.*.channel' => 'nullable|in:email,whatsapp,both',
             'settings.*.recipient_type' => 'required|in:roles,emails,user_related,mixed',
             'settings.*.recipient_roles' => 'nullable|array',
             'settings.*.recipient_emails' => 'nullable|array',
@@ -379,6 +383,7 @@ class EmailSettingsController extends Controller
             }
 
             $setting->is_enabled = $settingData['is_enabled'];
+            $setting->channel = $settingData['channel'] ?? 'email';
             $setting->recipient_type = $settingData['recipient_type'];
             $setting->recipient_roles = $settingData['recipient_roles'] ?? null;
             $setting->recipient_emails = $settingData['recipient_emails'] ?? null;

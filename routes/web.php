@@ -574,6 +574,12 @@ Route::middleware('auth')->group(function () {
 // API routes for real estate leads (public, no auth required)
 Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
 
+// WhatsApp delivery-status webhook (LF-152, public — Meta signs its POSTs and we
+// verify the signature; the GET handshake echoes a verify-token challenge). CSRF
+// is excepted in bootstrap/app.php. Phase 2 inbound is out of scope here.
+Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify']);
+Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle']);
+
 Route::middleware('auth')->group(function () {
 
     // Email settings routes (CEO only)
