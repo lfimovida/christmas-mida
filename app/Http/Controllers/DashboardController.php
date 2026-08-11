@@ -15,6 +15,7 @@ use App\Models\Funding;
 use App\Models\User;
 use App\Models\PolicyPayment;
 use App\Models\SalaryPayment;
+use App\Services\Reminders\AtRiskPolicyService;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
 use Inertia\Inertia;
@@ -2087,64 +2088,53 @@ class DashboardController extends Controller
 
         return Inertia::render('Dashboard/Index', $props);
     }
-    public function charges()
+    /**
+     * Back-office roles whose Cobranças tab shows the whole company, as it
+     * always has. Everyone else sees the book the Apólices em Risco page
+     * gives them (scopeFor): own portfolio, or own + team for directors.
+     */
+    private const CHARGES_COMPANY_WIDE_ROLES = ['CEO', 'AdministrativeCoordinator', 'FinancialDirector'];
+
+    /**
+     * The Cobranças tab: the collection cycle read from the Real Vida
+     * snapshot — the same scope and queries as the Apólices em Risco page,
+     * so the two screens always agree. One design for every role; only the
+     * scope changes. This replaced the commission-table figures the old
+     * ChargesPanel showed (unscoped, and with placeholder receipt counts).
+     */
+    public function charges(AtRiskPolicyService $atRisk)
     {
-        $user_role = Auth::user()->getRoleNames()->first();
+        $user = Auth::user();
+        $user_role = $user->getRoleNames()->first();
         // Name of the page does not have spaces thus we need to remove the space from the role. I.e if the role is Diretor De Equipa the page will rbe DiretorDeEquipa
         $user_role = str_replace(' ', '', $user_role);
 
-        // Get commission statuses
-        $paidStatus = CommissionStatus::where('slug', 'paid')->first();
-        $pendingReceiptStatus = CommissionStatus::where('slug', 'pending-receipt')->first();
-        $pendingPaymentStatus = CommissionStatus::where('slug', 'pending-payment')->first();
+        // Same wall as the reminders routes (insurance.access middleware):
+        // the snapshot is insurance data, so credit-only accounts get 404.
+        abort_unless($user->can_access_insurance, 404);
 
-        // Get active and cancelled commission policies
-        $activeCommissionPolicies = CommissionPolicy::where('status', 'A')->count();
-        $cancelledCommissionPolicies = CommissionPolicy::where('status', 'C')->count();
+        if (in_array($user_role, self::CHARGES_COMPANY_WIDE_ROLES, true)) {
+            $ownerIds = null;
+        } else {
+            [$scope] = AtRiskPolicyService::scopeFor($user);
+            $ownerIds = is_array($scope) ? $scope : null;
+        }
 
-        // Get commission receipts
-        $totalReceipts = CommissionReceipt::count();
-        $paidReceipts = CommissionReceipt::whereHas('commission', function($query) use ($paidStatus) {
-            $query->where('commission_status_id', $paidStatus->id);
-        })->count();
+        $summary = $atRisk->counts($ownerIds);
 
-        // Calculate total values
-        $totalActiveAPI = CommissionPolicy::where('status', 'A')->sum('total_api');
-        $totalCancelledAPI = CommissionPolicy::where('status', 'C')->sum('total_api');
-        $totalPaidCommissions = CommissionPolicy::whereHas('commission', function($query) use ($paidStatus) {
-            $query->where('commission_status_id', $paidStatus->id);
-        })->sum('total_commission');
-
-        $resultados = [
-            'apolices_recibo_cobranca' => [
-                ['label' => 'Apólices', 'value' => (string)$activeCommissionPolicies],
-                ['label' => 'Recibos', 'value' => str_pad($totalReceipts, 2, '0', STR_PAD_LEFT)],
-                ['label' => 'Valores', 'value' => number_format($totalActiveAPI, 0, ',', '.') . '€']
+        return Inertia::render('Dashboard/Index', [
+            'role'       => $user_role,
+            'reference'  => 'charges',
+            'resultados' => [
+                'cards'      => $summary['cards'],
+                'last_sync'  => $summary['last_sync'],
+                'priorities' => $atRisk->overduePriorities($ownerIds),
+                // Shortcut to the RVS sync page for whoever finds the data
+                // stale. Gated by the same roles as the rvs.sync route —
+                // showing it to anyone else would link straight into a 403.
+                'can_sync'   => $user->hasAnyRole(AtRiskPolicyService::SEE_ALL_ROLES),
             ],
-            'apolices_anulacao' => [
-                ['label' => 'Apólices', 'value' => (string)$cancelledCommissionPolicies],
-                ['label' => 'Recibos', 'value' => str_pad($cancelledCommissionPolicies, 2, '0', STR_PAD_LEFT)],
-                ['label' => 'Valores', 'value' => number_format($totalCancelledAPI, 0, ',', '.') . '€']
-            ],
-            'recibos_cobrados' => [
-                ['label' => 'Apólices', 'value' => (string)$activeCommissionPolicies],
-                ['label' => 'Recibos', 'value' => str_pad($paidReceipts, 2, '0', STR_PAD_LEFT)],
-                ['label' => 'Valores', 'value' => number_format($totalPaidCommissions, 0, ',', '.') . '€']
-            ],
-            'recibos_anulados' => [
-                ['label' => 'Apólices', 'value' => (string)$cancelledCommissionPolicies],
-                ['label' => 'Recibos', 'value' => str_pad($cancelledCommissionPolicies, 2, '0', STR_PAD_LEFT)],
-                ['label' => 'Valores', 'value' => number_format($totalCancelledAPI, 0, ',', '.') . '€']
-            ]
-        ];
-
-        $props = [
-            'role' => $user_role,
-            'reference' => 'charges',
-            'resultados' => $resultados
-        ];
-
-        return Inertia::render('Dashboard/Index', $props);
+        ]);
     }
 
     public function credit()

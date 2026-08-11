@@ -251,7 +251,7 @@ Route::middleware('auth')->group(function () {
 
     // Reminders lists. Both are visible to every authenticated user: the
     // controller scopes each list to the viewer's portfolio
-    // (RemindersController::resolveScope — CEO/FinancialDirector see the whole
+    // (AtRiskPolicyService::scopeFor — CEO/FinancialDirector see the whole
     // company, anyone with a team sees their own book plus the team's, a
     // consultant only their own), and the pages hide the consultant columns
     // when there is no one else to tell apart.

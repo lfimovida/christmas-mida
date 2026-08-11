@@ -12,6 +12,7 @@ const CATALOG = {
     "proposal-review": { title: "Propostas", href: () => route("proposal.review") },
     processes: { title: "Processos de Crédito", href: () => route("processes") },
     leads: { title: "Leads", href: () => route("dashboard.leads") },
+    charges: { title: "Cobranças", href: () => route("dashboard.charges") },
     "at-risk": { title: "Apólices em Risco", href: () => route("reminders.at-risk") },
     anniversaries: { title: "Aniversários", href: () => route("reminders.anniversaries") },
     calendar: { title: "Calendário", href: () => route("calendar") },

@@ -49,26 +49,17 @@ class AtRiskPolicyService
         'cancelled'            => 'Recibos anulados',
     ];
 
-    /**
-     * The subset a commercial role (consultant, DE, DDJ) is shown.
-     *
-     * The page is titled "Apólices em Risco de Cancelamento" and these three are
-     * the ones that live up to it: one to collect, one to save, one already
-     * lost. The two left out are not risk at all —
-     *
-     *  - "em cobrança" is the ordinary collection cycle: every row carries
-     *    days_overdue = 0 and due dates that run into the future. It is the
-     *    biggest number on the screen and the least true one;
-     *  - "recibos cobrados" is money already in.
-     *
-     * Both stay for CEO / Direção Financeira, where the five are a mirror of the
-     * Real Vida dashboard (same order, same wording, so the screens can be read
-     * side by side) and the pair is what gives the collection rate.
-     */
-    public const RISK_CARDS = ['overdue', 'pending_cancellation', 'cancelled'];
-
-    /** Card the page opens on — inside RISK_CARDS, so it serves every role. */
+    /** Card the page opens on. */
     public const DEFAULT_CARD = 'overdue';
+
+    /**
+     * Priority levels over the "overdue" report, worst first. The bucket of a
+     * policy is decided by its most overdue receipt — see priorityBucket().
+     */
+    public const PRIORITY_LEVELS = ['very_high', 'high', 'medium', 'low'];
+
+    /** Roles that see the whole company book; everyone else sees their own. */
+    public const SEE_ALL_ROLES = ['CEO', 'FinancialDirector'];
 
     /** Consultant-filter sentinel: receipts whose policy we could not match. */
     public const UNASSIGNED = 'none';
@@ -155,13 +146,71 @@ class AtRiskPolicyService
     }
 
     /**
-     * The reports a viewer may see, given whether they see the whole company.
+     * Visible-owner scope for a viewer:
+     *   - CEO / FinancialDirector -> whole company ('all')
+     *   - DE / DDJ (has a team)    -> own book + team (subtree user ids)
+     *   - Consultant (no team)     -> own book only
      *
-     * @return string[]
+     * showOwner is true when the user sees more than just their own book, so
+     * pages show the "Consultor" column to tell whose client/policy it is.
+     *
+     * Shared by the reminders pages and the Cobranças dashboard tab — both read
+     * the same snapshot, so their numbers must come from the same scope.
+     *
+     * @return array{0: string|int[], 1: bool, 2: bool}  [scope, canSeeAll, showOwner]
      */
-    public static function reportsFor(bool $canSeeAll): array
+    public static function scopeFor(User $user): array
     {
-        return $canSeeAll ? array_keys(self::CARDS) : self::RISK_CARDS;
+        if ($user->hasAnyRole(self::SEE_ALL_ROLES)) {
+            return ['all', true, true];
+        }
+
+        $ids = $user->getTeamMembers()->pluck('id')->toArray();
+        $ids[] = $user->id;
+        $ids = array_values(array_unique($ids));
+
+        return [$ids, false, count($ids) > 1];
+    }
+
+    /**
+     * Policies of the "overdue" report bucketed by how late their worst receipt
+     * is: 30-day steps up to "very_high" past 90 days. Only that report carries
+     * a meaningful days_overdue (in_collection rows are all 0), so priority is
+     * defined over it alone.
+     *
+     * @param int[]|null $ownerUserIds  Restrict to these owners' books (null = all).
+     * @return array{very_high: int, high: int, medium: int, low: int}
+     */
+    public function overduePriorities(?array $ownerUserIds = null): array
+    {
+        $days = $this->scoped($ownerUserIds)
+            ->where('report', 'overdue')
+            ->selectRaw('policy_number, MAX(days_overdue) AS days_overdue')
+            ->groupBy('policy_number')
+            ->pluck('days_overdue');
+
+        $buckets = array_fill_keys(self::PRIORITY_LEVELS, 0);
+
+        foreach ($days as $value) {
+            $buckets[self::priorityBucket((int) $value)]++;
+        }
+
+        return $buckets;
+    }
+
+    /**
+     * 30-day steps: low 1–30, medium 31–60, high 61–90, very_high past 90.
+     * The single definition shared by the dashboard counts and the list
+     * filter, so a card always opens exactly the policies it counted.
+     */
+    public static function priorityBucket(int $daysOverdue): string
+    {
+        return match (true) {
+            $daysOverdue > 90 => 'very_high',
+            $daysOverdue > 60 => 'high',
+            $daysOverdue > 30 => 'medium',
+            default           => 'low',
+        };
     }
 
     /**
@@ -280,8 +329,13 @@ class AtRiskPolicyService
      * @param int[]|null  $ownerUserIds  Restrict to these owners' books (null = all).
      * @param string      $card          One of self::CARDS keys.
      * @param string|null $owner         User id, self::UNASSIGNED, or null for all.
+     * @param string|null $priority      One of self::PRIORITY_LEVELS; only honoured on
+     *                                   the "overdue" card, where days_overdue means
+     *                                   something. Filters the aggregated policy rows
+     *                                   (bucket of the worst receipt), matching how
+     *                                   overduePriorities() counted them.
      */
-    public function list(?array $ownerUserIds = null, string $card = self::DEFAULT_CARD, ?string $owner = null): Collection
+    public function list(?array $ownerUserIds = null, string $card = self::DEFAULT_CARD, ?string $owner = null, ?string $priority = null): Collection
     {
         if (! array_key_exists($card, self::CARDS)) {
             $card = self::DEFAULT_CARD;
@@ -294,7 +348,17 @@ class AtRiskPolicyService
             ->tap(fn ($q) => $this->orderDeterministically($q))
             ->get();
 
-        return $this->toPolicyRows($receipts);
+        $rows = $this->toPolicyRows($receipts);
+
+        // After aggregation, not before: filtering receipts by days_overdue
+        // would drop a policy's milder receipts and understate its row.
+        if ($card === 'overdue' && in_array($priority, self::PRIORITY_LEVELS, true)) {
+            $rows = $rows
+                ->filter(fn (array $row) => self::priorityBucket($row['days_overdue']) === $priority)
+                ->values();
+        }
+
+        return $rows;
     }
 
     /**
@@ -322,9 +386,7 @@ class AtRiskPolicyService
      * categoria" as "this policy is fine", when it may sit in the next card
      * over. A search answers "does this policy have a problem, and which" — so
      * it spans every report the viewer may see, and each row says which one it
-     * came from. It cannot span more than that: a search that reached into the
-     * two reports a commercial role does not get would put back on screen,
-     * one policy at a time, exactly what the cards leave out.
+     * came from.
      *
      * @param int[]|null    $ownerUserIds
      * @param string|null   $owner    User id, self::UNASSIGNED, or null for all.
