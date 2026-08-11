@@ -2040,6 +2040,20 @@ const SIM_RATE_ROWS = [
     { key: "spread", label: "Spread" },
     { key: "euribor", label: "TAN" },
 ];
+
+// FINE auto-analysis: map-column key → { label, bucket }. Backend
+// FineFieldMapper::MAP_COLUMNS produces these exact keys. "rate" columns live in
+// scenario.rates, the rest in scenario.expenses.
+const FINE_MAP_FIELDS = {
+    valorAquisicao: { label: "Valor de Aquisição", bucket: "expenses" },
+    valorEmprestimo: { label: "Valor do empréstimo", bucket: "expenses" },
+    prestacao: { label: "Mensalidade", bucket: "expenses" },
+    duracao: { label: "Duração (anos)", bucket: "expenses" },
+    seguroVida: { label: "Seguro de Vida", bucket: "expenses" },
+    multirriscos: { label: "Multirriscos", bucket: "expenses" },
+    spread: { label: "Spread", bucket: "rates" },
+    euribor: { label: "TAN", bucket: "rates" },
+};
 const SIM_VIEWS = [
     { key: "primeiroMes", label: "1º Mês", title: "Custos de escritura — a pagar no início do processo" },
     { key: "mensal", label: "Mensal", title: "Poupança Mensal" },
@@ -2204,7 +2218,7 @@ function simBlankScenario(indexForName, capital, isTransfer = false, acquisition
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "" }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", fineExtractionEnabled = false }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -2278,6 +2292,108 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         if (scenarios.length <= 1) return;
         setScenarios(prev => prev.filter((_, i) => i !== index));
         setActiveIdx(prev => (index <= prev && prev > 0 ? prev - 1 : prev));
+    };
+
+    // ---- FINE auto-analysis (Phase 1) ----
+    // Upload a FINE PDF for one bank column, get a prefill suggestion back, and
+    // let the GC review + confirm it. Nothing touches the map until the GC
+    // applies the suggestion AND then saves — never a silent overwrite.
+    const fineInputRef = useRef(null);
+    const [fineUploadBank, setFineUploadBank] = useState(null); // bank index being analysed
+    const [fineLoadingBank, setFineLoadingBank] = useState(null);
+    const [fineReview, setFineReview] = useState(null); // { bankIndex, fields:[{col,label,bucket,proposed,current,confidence,low,checked}] }
+
+    const openFinePicker = (bankIndex) => {
+        setFineUploadBank(bankIndex);
+        // Reset so re-selecting the same file re-triggers onChange.
+        if (fineInputRef.current) fineInputRef.current.value = "";
+        fineInputRef.current?.click();
+    };
+
+    const handleFineFileSelected = async (e) => {
+        const file = e.target.files?.[0];
+        const bankIndex = fineUploadBank;
+        if (!file || bankIndex == null || !proposalId) return;
+
+        setFineLoadingBank(bankIndex);
+        try {
+            const fd = new FormData();
+            fd.append('fine', file);
+            fd.append('scenario_index', String(activeIdx));
+            fd.append('bank_name', banks[bankIndex] || '');
+
+            const { data } = await axios.post(
+                route('process.analyze-fine', { id: proposalId }),
+                fd,
+                { headers: { 'Content-Type': 'multipart/form-data' } }
+            );
+
+            const mapped = data?.mapped || {};
+            const threshold = data?.low_confidence_threshold ?? 0.7;
+            const fields = Object.entries(mapped).map(([col, info]) => {
+                const meta = FINE_MAP_FIELDS[col] || { label: col, bucket: 'expenses' };
+                const current = (activeScenario[meta.bucket]?.[col]?.[bankIndex]) || '';
+                const conf = info.confidence;
+                return {
+                    col,
+                    label: meta.label,
+                    bucket: meta.bucket,
+                    proposed: info.value,
+                    current,
+                    confidence: conf,
+                    low: conf == null || conf < threshold,
+                    // Default: keep out fields that would overwrite a value the GC
+                    // already typed — those start unchecked so nothing is lost by
+                    // accident; empty cells are pre-checked for convenience.
+                    checked: current === '' || current == null,
+                };
+            });
+
+            if (fields.length === 0) {
+                handleToast({
+                    message: 'FINE analisada',
+                    description: 'Não foram encontrados campos preenchíveis nesta FINE.',
+                    type: 'info',
+                });
+            } else {
+                setFineReview({ bankIndex, fields });
+            }
+        } catch (err) {
+            handleToast({
+                message: 'Não foi possível analisar a FINE',
+                description: err?.response?.data?.message || 'Tente novamente.',
+                type: 'error',
+            });
+        } finally {
+            setFineLoadingBank(null);
+            setFineUploadBank(null);
+        }
+    };
+
+    const toggleFineField = (idx) => {
+        setFineReview(prev => prev ? {
+            ...prev,
+            fields: prev.fields.map((f, i) => i === idx ? { ...f, checked: !f.checked } : f),
+        } : prev);
+    };
+
+    const applyFineReview = () => {
+        if (!fineReview) return;
+        const { bankIndex, fields } = fineReview;
+        setActive(s => {
+            for (const f of fields) {
+                if (!f.checked) continue;
+                if (s[f.bucket] && s[f.bucket][f.col]) {
+                    s[f.bucket][f.col][bankIndex] = f.proposed;
+                }
+            }
+        });
+        setFineReview(null);
+        handleToast({
+            message: 'Valores aplicados ao mapa',
+            description: 'Reveja os campos assinalados e clique em “Guardar” para confirmar.',
+            type: 'success',
+        });
     };
 
     const handleSave = async () => {
@@ -2430,21 +2546,38 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         {banks.map((bank, index) => (
                             <div key={index} className="flex items-center justify-center">
                                 {canEdit ? (
-                                    <div className="flex items-center gap-1 w-full">
-                                        <input
-                                            type="text"
-                                            value={bank}
-                                            onChange={(e) => handleBankNameChange(index, e.target.value)}
-                                            className="rounded-lg px-2 py-1 text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full text-center"
-                                            placeholder="Banco"
-                                        />
-                                        {banks.length > 1 && (
+                                    <div className="flex flex-col items-stretch gap-1 w-full">
+                                        <div className="flex items-center gap-1 w-full">
+                                            <input
+                                                type="text"
+                                                value={bank}
+                                                onChange={(e) => handleBankNameChange(index, e.target.value)}
+                                                className="rounded-lg px-2 py-1 text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full text-center"
+                                                placeholder="Banco"
+                                            />
+                                            {banks.length > 1 && (
+                                                <button
+                                                    onClick={() => handleRemoveBank(index)}
+                                                    title="Remover banco"
+                                                    className="text-red-400 hover:text-red-600 text-base font-bold leading-none flex-shrink-0"
+                                                >
+                                                    ×
+                                                </button>
+                                            )}
+                                        </div>
+                                        {fineExtractionEnabled && proposalId && (
                                             <button
-                                                onClick={() => handleRemoveBank(index)}
-                                                title="Remover banco"
-                                                className="text-red-400 hover:text-red-600 text-base font-bold leading-none flex-shrink-0"
+                                                type="button"
+                                                onClick={() => openFinePicker(index)}
+                                                disabled={fineLoadingBank != null}
+                                                title="Carregar a FINE deste banco e preencher automaticamente"
+                                                className="flex items-center justify-center gap-1 rounded-lg px-2 py-1 text-[9px] sm:text-[10px] md:text-xs font-medium text-primary bg-primary/10 hover:bg-primary/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                                             >
-                                                ×
+                                                {fineLoadingBank === index ? (
+                                                    <><FaSpinner className="animate-spin" /> A analisar…</>
+                                                ) : (
+                                                    <><FaFile /> Analisar FINE</>
+                                                )}
                                             </button>
                                         )}
                                     </div>
@@ -2619,6 +2752,90 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                     )}
                 </button>
             </div>
+
+            {/* FINE auto-analysis: hidden file input (shared by all bank columns). */}
+            {fineExtractionEnabled && (
+                <input
+                    ref={fineInputRef}
+                    type="file"
+                    accept="application/pdf,.pdf"
+                    className="hidden"
+                    onChange={handleFineFileSelected}
+                />
+            )}
+
+            {/* FINE review modal — GC confirms the suggestion before it hits the map. */}
+            {fineReview && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" onClick={() => setFineReview(null)}>
+                    <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] overflow-y-auto p-5 sm:p-6" onClick={(e) => e.stopPropagation()}>
+                        <div className="flex items-start justify-between mb-1">
+                            <h4 className="text-primary font-extrabold text-base sm:text-lg">
+                                Análise da FINE — {banks[fineReview.bankIndex] || 'Banco'}
+                            </h4>
+                            <button onClick={() => setFineReview(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
+                        </div>
+                        <p className="text-[11px] sm:text-xs text-gray-500 mb-4">
+                            Valores extraídos automaticamente. Reveja, assinale os que quer aplicar
+                            (os campos com baixa confiança estão marcados para revisão) e clique em
+                            “Aplicar ao mapa”. Nada é guardado até confirmar com o botão “Guardar”.
+                        </p>
+
+                        <div className="space-y-2 mb-5">
+                            {fineReview.fields.map((f, idx) => (
+                                <label
+                                    key={f.col}
+                                    className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
+                                        f.low ? 'border-amber-300 bg-amber-50' : 'border-gray-200 bg-gray-50'
+                                    }`}
+                                >
+                                    <input
+                                        type="checkbox"
+                                        checked={f.checked}
+                                        onChange={() => toggleFineField(idx)}
+                                        className="mt-0.5 h-4 w-4 accent-primary flex-shrink-0"
+                                    />
+                                    <div className="flex-1 min-w-0">
+                                        <div className="flex items-center gap-2 flex-wrap">
+                                            <span className="text-xs sm:text-sm font-semibold text-gray-800">{f.label}</span>
+                                            {f.low ? (
+                                                <span className="text-[9px] sm:text-[10px] font-bold text-amber-700 bg-amber-200 rounded px-1.5 py-0.5">
+                                                    Rever{f.confidence != null ? ` · ${Math.round(f.confidence * 100)}%` : ''}
+                                                </span>
+                                            ) : (
+                                                <span className="text-[9px] sm:text-[10px] font-bold text-green-700 bg-green-100 rounded px-1.5 py-0.5">
+                                                    {f.confidence != null ? `${Math.round(f.confidence * 100)}%` : 'OK'}
+                                                </span>
+                                            )}
+                                        </div>
+                                        <div className="text-[11px] sm:text-xs text-gray-600 mt-1">
+                                            <span className="text-primary font-medium">{f.proposed}</span>
+                                            {f.current ? (
+                                                <span className="text-gray-400"> (atual: {f.current})</span>
+                                            ) : null}
+                                        </div>
+                                    </div>
+                                </label>
+                            ))}
+                        </div>
+
+                        <div className="flex justify-end gap-3">
+                            <button
+                                onClick={() => setFineReview(null)}
+                                className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                onClick={applyFineReview}
+                                disabled={!fineReview.fields.some(f => f.checked)}
+                                className="bg-accent text-black px-5 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                            >
+                                Aplicar ao mapa
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -3279,7 +3496,7 @@ function SendToBanksCard({ proposalId, bankContacts = [] }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {}, fineExtractionEnabled = false }) {
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
@@ -4668,6 +4885,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                 financingType={fundingProposal.financing_type || ""}
                                 defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
+                                fineExtractionEnabled={fineExtractionEnabled}
                             />
                         </section>
 

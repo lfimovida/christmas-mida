@@ -8,6 +8,7 @@ use App\Models\Funding;
 use App\Models\FundingProposal;
 use App\Models\FundingRequiredDocument;
 use App\Models\FundingSimulationMap;
+use App\Models\FineExtraction;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
@@ -2639,6 +2640,10 @@ class ProcessManagementController extends Controller
             'devDebug' => [
                 'remindersEnabled' => !app()->environment('production'),
             ],
+            // FINE auto-analysis (Phase 1) — the "Analisar FINE" control on the
+            // Mapa de Simulações is inert unless the flag is on. The backend
+            // route is independently gated (404 when disabled).
+            'fineExtractionEnabled' => (bool) config('services.fine.enabled'),
         ]);
     }
 
@@ -4100,6 +4105,88 @@ class ProcessManagementController extends Controller
             'success' => true,
             'message' => 'Simulation map updated successfully',
         ]);
+    }
+
+    /**
+     * FINE auto-analysis (Phase 1): accept an uploaded FINE PDF for a bank row of
+     * the Mapa de Simulações, run it through the extraction service, store the
+     * file + extracted JSON + per-field confidence + raw model response, and
+     * return the prefill suggestion. Nothing is written onto the map here — the
+     * GC reviews the suggestion, confirms it, and saves the map as usual.
+     */
+    public function analyzeFine(Request $request, $id)
+    {
+        // Feature flag — inert until FINE_EXTRACTION_ENABLED is on.
+        if (! config('services.fine.enabled')) {
+            abort(404);
+        }
+
+        $this->checkAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (! $this->canEditProposal($proposal, 'simulation_map')) {
+            abort(403, 'You do not have permission to analyse FINE documents');
+        }
+
+        $validated = $request->validate([
+            'fine' => 'required|file|mimes:pdf|max:20480', // 20 MB
+            'scenario_index' => 'nullable|integer|min:0',
+            'bank_name' => 'nullable|string|max:255',
+        ]);
+
+        $file = $request->file('fine');
+
+        // Private disk — a FINE is client financial data, never publicly served.
+        $storedPath = $file->store('fine', 'private');
+
+        $extraction = FineExtraction::create([
+            'proposal_id' => $proposal->id,
+            'scenario_index' => $validated['scenario_index'] ?? 0,
+            'bank_name' => $validated['bank_name'] ?? null,
+            'original_filename' => $file->getClientOriginalName(),
+            'stored_path' => $storedPath,
+            'status' => 'processing',
+            'created_by' => Auth::id(),
+        ]);
+
+        try {
+            $service = app(\App\Services\Fine\FineExtractionService::class);
+            $result = $service->extractFromPdf(Storage::disk('private')->path($storedPath));
+
+            $extraction->update([
+                'status' => 'completed',
+                'extracted' => $result['extracted'],
+                'confidence' => $result['confidence'],
+                'mapped' => $result['mapped'],
+                'raw_response' => $result['raw_response'],
+            ]);
+
+            return response()->json([
+                'success' => true,
+                'extraction_id' => $extraction->id,
+                'mapped' => $result['mapped'],
+                'confidence' => $result['confidence'],
+                'extracted' => $result['extracted'],
+                'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('FINE extraction failed', [
+                'proposal_id' => $proposal->id,
+                'extraction_id' => $extraction->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            $extraction->update([
+                'status' => 'failed',
+                'error_message' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage() ?: 'Não foi possível analisar a FINE.',
+            ], 422);
+        }
     }
 
     /**

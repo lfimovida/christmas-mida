@@ -75,4 +75,15 @@ return [
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
     ],
 
+    // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the
+    // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
+    // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.
+    'fine' => [
+        'enabled' => env('FINE_EXTRACTION_ENABLED', false),
+        // Confidence below this threshold flags a field for GC review in the UI.
+        'low_confidence_threshold' => (float) env('FINE_LOW_CONFIDENCE_THRESHOLD', 0.7),
+        // Path to the pdftotext binary (poppler-utils). Text extraction step.
+        'pdftotext_bin' => env('FINE_PDFTOTEXT_BIN', 'pdftotext'),
+    ],
+
 ];
