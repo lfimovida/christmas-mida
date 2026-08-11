@@ -249,14 +249,21 @@ Route::middleware('auth')->group(function () {
         Route::post('/sincronizacao', [\App\Http\Controllers\RvsSyncController::class, 'store'])->name('rvs.sync.store');
     });
 
-    // Reminders lists. Anniversaries is visible to all authenticated users (the
-    // controller scopes data to their portfolio). "Apólices em Risco" exposes
-    // client contacts of at-risk policies, so it is restricted to top financial
-    // roles only (CEO / FinancialDirector).
+    // Reminders lists. Both are visible to every authenticated user: the
+    // controller scopes each list to the viewer's portfolio
+    // (RemindersController::resolveScope — CEO/FinancialDirector see the whole
+    // company, anyone with a team sees their own book plus the team's, a
+    // consultant only their own), and the pages hide the consultant columns
+    // when there is no one else to tell apart.
+    //
+    // "Apólices em Risco" was CEO/FinancialDirector-only until the client
+    // pointed out it is the same thing the dashboard offered as "Cancelados"
+    // and "Pagamentos em Atraso" — cards a consultant sees. It is insurance
+    // data, so credit-only users stay walled off.
     Route::prefix('lembretes')->group(function () {
         Route::get('/aniversarios', [\App\Http\Controllers\RemindersController::class, 'anniversaries'])->name('reminders.anniversaries');
         Route::get('/apolices-em-risco', [\App\Http\Controllers\RemindersController::class, 'atRisk'])
-            ->middleware('role:CEO|FinancialDirector')
+            ->middleware('insurance.access')
             ->name('reminders.at-risk');
     });
 

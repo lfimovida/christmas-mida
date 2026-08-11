@@ -40,11 +40,18 @@ class RemindersController extends Controller
         [$scope, $canSeeAll, $showOwner] = $this->resolveScope($user);
         $ownerIds = is_array($scope) ? $scope : null;
 
+        // Which of the five reports this viewer gets. CEO / Direção Financeira
+        // see all of them (the screen doubles as the Real Vida mirror); everyone
+        // else sees only the three that are actually risk — see
+        // AtRiskPolicyService::RISK_CARDS. Enforced here rather than by hiding
+        // cards in the page, so ?card=paid cannot walk around it.
+        $reports = AtRiskPolicyService::reportsFor($canSeeAll);
+
         // One report at a time: the "Recibos cobrados" table alone reaches ~900
         // policies, so shipping all five would be far too much payload. The
         // frontend switches report with a partial visit (only: ['policies']).
         $card = (string) request('card', AtRiskPolicyService::DEFAULT_CARD);
-        if (! array_key_exists($card, AtRiskPolicyService::CARDS)) {
+        if (! in_array($card, $reports, true)) {
             $card = AtRiskPolicyService::DEFAULT_CARD;
         }
 
@@ -60,14 +67,14 @@ class RemindersController extends Controller
         // searching, filtering), and without the closure they were computed —
         // scanning the whole table — only for Inertia to discard them.
         $summary = null;
-        $counts = function () use (&$summary, $service, $ownerIds) {
-            return $summary ??= $service->counts($ownerIds);
+        $counts = function () use (&$summary, $service, $ownerIds, $reports) {
+            return $summary ??= $service->counts($ownerIds, $reports);
         };
 
         return Inertia::render('Reminders/AtRisk', [
             'policies'   => fn () => $this->paginate(
                 $search !== ''
-                    ? $service->search($ownerIds, $search, $owner)
+                    ? $service->search($ownerIds, $search, $owner, $reports, $showOwner)
                     : $service->list($ownerIds, $card, $owner)
             ),
             'cards'       => fn () => $counts()['cards'],
@@ -76,7 +83,7 @@ class RemindersController extends Controller
             'activeCard'  => $card,
             'search'      => $search,
             'owner'       => $owner,
-            'consultants' => fn () => $service->consultants($ownerIds, $card),
+            'consultants' => fn () => $service->consultants($ownerIds, $card, $reports),
             'canSeeAll'   => $canSeeAll,
             'showOwner'   => $showOwner,
         ]);

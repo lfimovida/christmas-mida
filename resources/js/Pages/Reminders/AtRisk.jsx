@@ -197,6 +197,12 @@ export default function AtRisk({
     const stepPage = (delta) => goToPage((requestedPage.current ?? currentPage) + delta);
 
     const activeLabel = cards[activeCard]?.label ?? "";
+
+    // Which reports this viewer gets, in the canonical order. The server decides
+    // (RemindersController: the whole company sees five, everyone else the three
+    // that are risk) and sends only those, so the page follows what it is given
+    // instead of holding a second copy of the rule.
+    const visibleCards = useMemo(() => CARD_ORDER.filter((key) => cards[key]), [cards]);
     // "Dias em atraso" e "Posição SDD" não se aplicam a recibos cobrados; numa
     // pesquisa há linhas de todos os relatórios, por isso mostram-se sempre.
     const showOverdueColumns = isSearching || activeCard !== "paid";
@@ -218,10 +224,9 @@ export default function AtRisk({
                     </p>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-5 gap-4 mb-4">
-                    {CARD_ORDER.map((key) => {
+                <div className={`grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4 ${visibleCards.length > 3 ? "xl:grid-cols-5" : ""}`}>
+                    {visibleCards.map((key) => {
                         const card = cards[key];
-                        if (!card) return null;
                         const style = CARD_STYLES[key] || {};
                         // No card is active during a search: the table spans all
                         // five reports, not the selected one.
@@ -284,17 +289,22 @@ export default function AtRisk({
                     })}
                 </div>
 
-                <p className="text-xs text-gray-500 mb-6">
-                    {/* Named for what it measures, not for the RVS card: early
-                        payments are excluded, so this is the delay among receipts
-                        collected on or after the due date. */}
-                    <span title="Média de dias entre o vencimento e a cobrança, nos recibos cobrados na data ou depois dela.">
-                        Atraso médio na cobrança:{" "}
-                        <span className="font-semibold text-gray-700">
-                            {avgDays === null ? "—" : `${fmtNumber(avgDays)} dias`}
+                {/* Only where "Recibos cobrados" is on screen: it is the average
+                    over that report, and a figure whose base is not shown cannot
+                    be checked against anything. */}
+                {cards.paid && (
+                    <p className="text-xs text-gray-500 mb-6">
+                        {/* Named for what it measures, not for the RVS card: early
+                            payments are excluded, so this is the delay among receipts
+                            collected on or after the due date. */}
+                        <span title="Média de dias entre o vencimento e a cobrança, nos recibos cobrados na data ou depois dela.">
+                            Atraso médio na cobrança:{" "}
+                            <span className="font-semibold text-gray-700">
+                                {avgDays === null ? "—" : `${fmtNumber(avgDays)} dias`}
+                            </span>
                         </span>
-                    </span>
-                </p>
+                    </p>
+                )}
 
                 <div className="flex flex-wrap justify-between items-end gap-3 mb-4">
                     <p className="text-sm text-gray-600">
@@ -347,13 +357,19 @@ export default function AtRisk({
                                     Pesquisar
                                 </label>
                             </div>
+                            {/* The placeholder offers "consultor" only where there is
+                                more than one to tell apart: to someone who sees a
+                                single book — their own — it names a way to search
+                                that answers nothing. It matches what the query
+                                actually does, since the server drops the owner-name
+                                clause in that same case. */}
                             <div className="relative mt-2">
                                 <input
                                     id="at-risk-search"
                                     type="text"
                                     value={query}
                                     onChange={(e) => setQuery(e.target.value)}
-                                    placeholder="Apólice, cliente, NIF ou consultor..."
+                                    placeholder={showOwner ? "Apólice, cliente, NIF ou consultor..." : "Apólice, cliente ou NIF..."}
                                     className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2"
                                 />
                             </div>
