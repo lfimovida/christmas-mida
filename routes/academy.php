@@ -117,7 +117,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
 });
 
 // Candidates routes (CEO, SuperAdmin, AcademyDirector = full access; supervisors = read-only)
-Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator'])->prefix('academia')->group(function () {
+Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator|TeamDirector'])->prefix('academia')->group(function () {
     // Candidates - general access
     Route::get('/candidatos', [AcademyCandidatesController::class, 'index'])->name('academy.candidates.index');
     Route::get('/candidatos/criar', [AcademyCandidatesController::class, 'create'])->name('academy.candidates.create');
