@@ -42,6 +42,7 @@ class DatabaseSeeder extends Seeder
             FundingRequiredDocumentsSeeder::class,
             NewsCategoriesSeeder::class,
             ManualArticlesSeeder::class,
+            ManualArticlesContentSeeder::class,
         ]);
     }
 }
