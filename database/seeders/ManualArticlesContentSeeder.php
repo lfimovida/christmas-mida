@@ -36,14 +36,20 @@ class ManualArticlesContentSeeder extends Seeder
                 continue; // stub not present (seeder order / renamed card)
             }
 
+            // Articles with a committed screenshot document a real, live screen
+            // and are published; those without one (features still "Em Breve",
+            // unwired cards, access-gated screens) keep their body but stay in
+            // draft until the team completes and publishes them in the editor.
+            $png = public_path("img/manual/{$slug}.png");
+            $hasImage = is_file($png);
+
             $article->update([
                 'body' => $body,
-                'status' => 'published',
+                'status' => $hasImage ? 'published' : 'draft',
             ]);
 
             // Attach the primary screenshot if it is committed.
-            $png = public_path("img/manual/{$slug}.png");
-            if (is_file($png)) {
+            if ($hasImage) {
                 $url = "/img/manual/{$slug}.png";
                 $exists = ManualImage::where('article_id', $article->id)
                     ->where('image_path', $url)->exists();
