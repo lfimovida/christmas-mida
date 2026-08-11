@@ -1,7 +1,6 @@
 import { IoDocumentTextSharp } from "react-icons/io5";
-import { FaInfoCircle } from "react-icons/fa";
 import { Link } from "@inertiajs/react";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
+import InfoTip from "@/Components/InfoTip";
 
 /**
  * @param {string} hint - Optional explanation of which statuses/stages feed this
@@ -28,23 +27,12 @@ export default function PolicyStatusCounter({
                         in the ⓘ next to it. */}
                     <span className="text-xs sm:text-sm font-medium truncate" title={status}>{status}</span>
                     {hint && (
-                        <TooltipProvider>
-                            <Tooltip>
-                                <TooltipTrigger asChild>
-                                    <button
-                                        type="button"
-                                        aria-label={`O que conta em "${status}"`}
-                                        className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
-                                        onClick={(e) => e.preventDefault()}
-                                    >
-                                        <FaInfoCircle size={12} />
-                                    </button>
-                                </TooltipTrigger>
-                                <TooltipContent className="max-w-xs text-xs leading-relaxed">
-                                    {hint}
-                                </TooltipContent>
-                            </Tooltip>
-                        </TooltipProvider>
+                        <InfoTip
+                            label={`O que conta em "${status}"`}
+                            className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                        >
+                            {hint}
+                        </InfoTip>
                     )}
                 </span>
                 <div className="flex-shrink-0">{Icon}</div>

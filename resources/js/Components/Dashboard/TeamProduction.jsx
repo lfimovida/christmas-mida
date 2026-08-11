@@ -1,7 +1,6 @@
 import UserAvatar from "../UserAvatar";
 import { IoPerson, IoPeople } from "react-icons/io5";
-import { FaInfoCircle } from "react-icons/fa";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
+import InfoTip from "@/Components/InfoTip";
 
 /**
  * The team, ordered by production — a sub-section of the counter block it lives
@@ -81,23 +80,12 @@ export default function TeamProduction({ type, resultados, periodLabel }) {
                 <span className="text-primary font-bold text-sm sm:text-base">
                     Produção por {memberSingular}
                 </span>
-                <TooltipProvider>
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <button
-                                type="button"
-                                aria-label="Como é feita esta lista"
-                                className="text-gray-400 hover:text-accent transition-colors shrink-0"
-                                onClick={(e) => e.preventDefault()}
-                            >
-                                <FaInfoCircle size={12} />
-                            </button>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-xs text-xs leading-relaxed">
-                            {hint}
-                        </TooltipContent>
-                    </Tooltip>
-                </TooltipProvider>
+                <InfoTip
+                    label="Como é feita esta lista"
+                    className="text-gray-400 hover:text-accent transition-colors shrink-0"
+                >
+                    {hint}
+                </InfoTip>
                 {scope && scopeAvailable && (
                     <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-primary shrink-0">
                         <ScopeIcon size={10} className="text-accent" />
