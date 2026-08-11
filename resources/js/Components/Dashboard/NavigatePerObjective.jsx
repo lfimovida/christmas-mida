@@ -1,48 +1,84 @@
+import { usePage } from "@inertiajs/react";
 import CardObjective from "./CardObjective";
 
-export default function NavigatePerObjective({ cards }) {
-    // Default cards if none provided
-    const defaultCards = [
-        { title: "Propostas", route: route("processes") },
-        { title: "Simular", route: route("simulate") },
-        { title: "Submeter", route: `${route("coming-soon")}?feature=${encodeURIComponent("Submeter")}` },
-    ];
-    
-    const cardsToRender = cards || defaultCards;
+// Frontend half of the feature catalog: key → how to draw the card. The keys
+// must match app/Services/FeatureUsage/FeatureCatalog.php, which holds the
+// backend half (key → route name, for counting visits). A key returned by the
+// server but missing here is skipped, so the two sides may drift one release
+// apart without breaking cards.
+const CATALOG = {
+    simulate: { title: "Simular", href: () => route("simulate") },
+    simulations: { title: "Ver Simulações", href: () => route("simulations.index") },
+    "proposal-review": { title: "Propostas", href: () => route("proposal.review") },
+    processes: { title: "Processos de Crédito", href: () => route("processes") },
+    leads: { title: "Leads", href: () => route("dashboard.leads") },
+    "at-risk": { title: "Apólices em Risco", href: () => route("reminders.at-risk") },
+    anniversaries: { title: "Aniversários", href: () => route("reminders.anniversaries") },
+    calendar: { title: "Calendário", href: () => route("calendar") },
+    documents: { title: "Documentos", href: () => route("documents") },
+    ranking: { title: "Ranking Nacional", href: () => route("ranking.index") },
+    staff: { title: "Equipa", href: () => route("staff") },
+    performance: { title: "Avaliação de Performance", href: () => route("performance.analysis.personal") },
+    commissions: { title: "Comissões", href: () => route("comissoes") },
+    "internal-payments": { title: "Pagamentos Internos", href: () => route("payments.internal") },
+    wallets: { title: "Carteiras", href: () => route("dashboard.wallets") },
+};
+
+/** Total card slots per section: fixed ones + earned-by-use ones. */
+const SLOTS = 6;
+
+/**
+ * "Navegar por objetivo" — client request (11 Aug): the cards should be the
+ * features the user actually uses. Composition of the 6 slots:
+ *
+ *   fixed     — pinned by the section, never move (its 2–3 core actions);
+ *   earned    — the user's most-visited features (objectiveShortcuts shared
+ *               prop: 90-day window, frozen per day, same list on every tab
+ *               because they are a property of the PERSON, not the section);
+ *   defaults  — fill whatever the history can't yet, so day one looks exactly
+ *               like the hand-written list this replaced.
+ *
+ * Fixed slots always come first and the order within each group is stable —
+ * only the composition changes (at most once a day), never the arrangement,
+ * so muscle memory survives.
+ */
+export default function NavigatePerObjective({ fixed = [], defaults = [], centerTitle = false }) {
+    const shortcuts = usePage().props.objectiveShortcuts;
+
+    const chosen = fixed.filter((key) => CATALOG[key]);
+    for (const key of [...(shortcuts ?? []), ...defaults]) {
+        if (chosen.length >= SLOTS) break;
+        if (!chosen.includes(key) && CATALOG[key]) chosen.push(key);
+    }
+
+    const cards = chosen.map((key) => ({ key, title: CATALOG[key].title, route: CATALOG[key].href() }));
 
     return (
         <div className="flex flex-col gap-y-3 sm:gap-y-5">
-            <span className="text-primary font-black text-lg sm:text-xl">
-                Navegar por objectivo
+            {/* centerTitle keeps the Pessoal tab looking exactly as validated;
+                the half-width placements (Equipa, Marketing) stay left-aligned. */}
+            <span className={`text-primary font-black text-lg sm:text-xl${centerTitle ? " text-center" : ""}`}>
+                Navegar por objetivo
             </span>
 
             <div className="bg-primary-light rounded-3xl w-full p-3 sm:p-5">
                 {/* Mobile: Grid layout (columns) */}
                 <div className="grid grid-cols-2 sm:hidden gap-2">
-                    {cardsToRender.map((card, index) => (
-                        <CardObjective
-                            key={index}
-                            title={card.title}
-                            route={card.route}
-                        />
+                    {cards.map((card) => (
+                        <CardObjective key={card.key} title={card.title} route={card.route} />
                     ))}
                 </div>
 
-                {/* Desktop: Horizontal scroll layout */}
-                <div className="hidden sm:flex items-center h-28">
-                    {/* Mais Button */}
-                    <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4">{`<< Mais`}</span>
-
-                    {/* Cards Container */}
-                    <div className="flex space-x-2 overflow-x-auto flex-1">
-                        {cardsToRender.map((card, index) => (
-                            <CardObjective
-                                key={index}
-                                title={card.title}
-                                route={card.route}
-                            />
-                        ))}
-                    </div>
+                {/* Desktop: one row. The old "<< Mais" label is gone — the
+                    section is capped at SLOTS cards, so there was never more
+                    to scroll to. justify-between spreads the fixed-width cards
+                    evenly across the full row (no dead space trailing the last
+                    card); when the row is too narrow it overflows into a
+                    scroll, where gap-2 becomes the minimum spacing. */}
+                <div className="hidden sm:flex items-center justify-between gap-2 overflow-x-auto h-28">
+                    {cards.map((card) => (
+                        <CardObjective key={card.key} title={card.title} route={card.route} />
+                    ))}
                 </div>
             </div>
         </div>

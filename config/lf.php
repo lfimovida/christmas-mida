@@ -18,6 +18,11 @@ return [
         'SouthCoordinator' => ''
     ],
 
+    // Seconds between counted visits to the same feature by the same user
+    // (CountFeatureVisit). Keeps an F5 burst from inflating the "Navegar por
+    // objetivo" ranking. Set to 0 locally to test without waiting.
+    'feature_visit_throttle' => env('LF_FEATURE_VISIT_THROTTLE', 600),
+
     'vp_coverages' => [
         // Mandatory coverages
         ["name" => "Morte", "mandatory" => true, 'rv_code' => 0],

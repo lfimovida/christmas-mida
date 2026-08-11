@@ -542,11 +542,19 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                 gone: per-person detail comes from picking someone in the
                 carousel, which the list only duplicated.
 
-                Held to one column's width — the cards stretch to fill whatever
-                they are given, so across the full page they drift apart and
-                stop reading as a group. */}
-            <div className="mt-8 sm:mt-10 md:mt-12 w-full lg:w-1/2">
-                <NavigatePerObjective />
+                Full width, same as the Pessoal tab — with six fixed-width
+                cards and justify-between inside the component, half a row
+                meant a scrollbar, not a tighter group. */}
+            <div className="mt-8 sm:mt-10 md:mt-12 w-full">
+                {/* Two pinned cards only: the old third, "Submeter", opened
+                    /em-breve — a dead fixed slot — and "Propostas" used to open
+                    /processos, the wrong list (fixed on the Pessoal tab by XD
+                    point 6; aligned here when the cards went dynamic). The
+                    other four slots are earned by use. */}
+                <NavigatePerObjective
+                    fixed={["proposal-review", "simulate"]}
+                    defaults={["processes", "leads", "at-risk", "calendar"]}
+                />
             </div>
         </div>
     );

@@ -18,7 +18,6 @@ import {
 import { IoIosCheckmarkCircle } from "react-icons/io";
 import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
-import CardObjective from "./CardObjective";
 import { format, startOfMonth, endOfMonth } from "date-fns";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
 
@@ -186,22 +185,13 @@ export default function PersonalDashboard({ resultados }) {
     // 100 by Math.min, so it can only ever say "full", never "past it".
     const fundingReached = maxValueFunding > 0 && currentValueFunding >= maxValueFunding;
 
-    // One list feeding both the mobile grid and the desktop rail — they were
-    // two hand-kept copies of the same cards. Order and contents follow the
-    // revised design; "Apoio ao Cliente" and "Submeter" came out of it (both
-    // pointed at the placeholder page, so nothing was lost). "Propostas" is
-    // the insurance review list and "Processos de Crédito" the credit one —
-    // they used to share /processos, which made one of them redundant.
-    const comingSoon = (feature) => `${route("coming-soon")}?feature=${encodeURIComponent(feature)}`;
-    const objectiveCards = [
-        { title: "Simular", route: route("simulate") },
-        { title: "Propostas", route: route("proposal.review") },
-        { title: "Processos de Crédito", route: route("processes") },
-        { title: "Leads", route: route("dashboard.leads") },
-        { title: "Cancelados", route: comingSoon("Cancelados") },
-        { title: "Pagamentos em Atraso", route: comingSoon("Pagamentos em Atraso") },
-        { title: "Calendário", route: route("calendar") },
-    ];
+    // "Navegar por objetivo" is the shared NavigatePerObjective now — client
+    // request of 11 Aug: the cards should follow what the user actually uses.
+    // The first three (this tab's core actions) are pinned; the other three
+    // are earned by use, and these defaults keep day one identical to the
+    // hand-written list this replaced.
+    const objectiveFixed = ["simulate", "proposal-review", "processes"];
+    const objectiveDefaults = ["leads", "at-risk", "calendar"];
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
@@ -628,31 +618,8 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                 </>
                 )}
             </div>
-            <div className="w-full pt-6 sm:pt-8 md:pt-12 h-full flex flex-col items-center">
-                <span className="text-primary pb-3 sm:pb-4 font-black text-lg sm:text-xl">
-                    Navegar por objetivo
-                </span>
-                <div className="bg-primary-light rounded-3xl w-full p-3 sm:p-5">
-                    {/* Mobile: Grid layout (columns) */}
-                    <div className="grid grid-cols-2 sm:hidden gap-2">
-                        {objectiveCards.map((card) => (
-                            <CardObjective key={card.title} title={card.title} route={card.route} />
-                        ))}
-                    </div>
-
-                    {/* Desktop: Horizontal scroll layout */}
-                    <div className="hidden sm:flex items-center h-28">
-                        {/* Mais Button */}
-                        <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4">{`<< Mais`}</span>
-
-                        {/* Cards Container */}
-                        <div className="flex space-x-2 overflow-x-auto flex-1">
-                            {objectiveCards.map((card) => (
-                                <CardObjective key={card.title} title={card.title} route={card.route} />
-                            ))}
-                        </div>
-                    </div>
-                </div>
+            <div className="w-full pt-6 sm:pt-8 md:pt-12">
+                <NavigatePerObjective fixed={objectiveFixed} defaults={objectiveDefaults} centerTitle />
             </div>
         </div>
     );

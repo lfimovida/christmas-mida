@@ -56,6 +56,13 @@ class HandleInertiaRequests extends Middleware
             'postTrainingFollowupVisible' => $user
                 && $user->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
                 && $user->withinPostTrainingWindow(),
+            // The user's most-used features (90 days, frozen per day), for the
+            // dynamic "Navegar por objetivo" cards. Only computed on dashboard
+            // routes — the only pages that render them — so the rest of the
+            // platform pays nothing. Cached until midnight per user.
+            'objectiveShortcuts' => $user && $request->routeIs('dashboard*')
+                ? app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($user)
+                : null,
         ];
     }
 }
