@@ -18,6 +18,7 @@ class Proposal extends Model
         'creator_id' => 'integer',
         'assigned_id' => 'integer',
         'credit_manager_id' => 'integer',
+        'business_partner_id' => 'integer',
         'business_sector_id' => 'integer',
         'proposal_status_id' => 'integer',
         'docs_request_sent_at' => 'datetime',
@@ -182,6 +183,16 @@ class Proposal extends Model
      */
     public function creditManager() {
         return $this->belongsTo(User::class, 'credit_manager_id');
+    }
+
+    /**
+     * Parceiro(a) de Negócio (BusinessPartner user) tied to this credit process —
+     * the external partner/referrer. NULL when no partner is associated. Drives
+     * the partner's recipient resolution in the communication channel and his
+     * visibility scoping (he only sees processes where he is the partner).
+     */
+    public function businessPartner() {
+        return $this->belongsTo(User::class, 'business_partner_id');
     }
 
     /**

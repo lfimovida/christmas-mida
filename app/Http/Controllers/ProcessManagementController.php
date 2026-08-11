@@ -123,6 +123,10 @@ class ProcessManagementController extends Controller
             'AdministrativeCoordinator',
             'OperationsDirector',
             'FinancialDirector',
+            // Parceiro(a) de Negócio: external partner. Reaches process management
+            // only for the processes he partners on — the query scoping below
+            // (getFilteredProposalsQuery) limits him to business_partner_id = his id.
+            'BusinessPartner',
         ];
 
         // Allow Trainee users - they're always in mock mode
@@ -156,12 +160,23 @@ class ProcessManagementController extends Controller
             return $baseQuery;
         }
 
+        // Parceiro(a) de Negócio: sees ONLY the processes he partners on. Strict
+        // ownership scoping (mirrors the GC's credit_manager_id scoping) so an
+        // external partner never sees another partner's — or anyone else's —
+        // processes.
+        if ($user_role === 'BusinessPartner') {
+            return $baseQuery->where('business_partner_id', $user->id);
+        }
+
         // Consultant and AdministrativeCoordinator see only their own processos
         // (created by them OR assigned to them)
         if (in_array($user_role, ['Consultant', 'AdministrativeCoordinator'])) {
             return $baseQuery->where(function ($q) use ($user) {
                 $q->where('creator_id', $user->id)
-                  ->orWhere('assigned_id', $user->id);
+                  ->orWhere('assigned_id', $user->id)
+                  // A consultant who is also named the partner on a process still
+                  // sees it (additive; never leaks others' processes).
+                  ->orWhere('business_partner_id', $user->id);
             });
         }
 
@@ -2092,6 +2107,21 @@ class ProcessManagementController extends Controller
             ];
         }
 
+        // Dedicated Parceiro(a) de Negócio card. NULL = no partner associated
+        // yet (the frontend renders "Sem parceiro associado").
+        $businessPartnerUser = $proposal->business_partner_id
+            ? User::find($proposal->business_partner_id)
+            : null;
+        $businessPartnerData = null;
+        if ($businessPartnerUser) {
+            $businessPartnerData = [
+                'id'    => $businessPartnerUser->id,
+                'name'  => $businessPartnerUser->name,
+                'email' => $businessPartnerUser->email,
+                'phone' => $businessPartnerUser->phone_number,
+            ];
+        }
+
         // Don't anonymize creator/supervisor - only anonymize account holders (titulares)
         $user_role = Auth::user()->getRoleNames()->first();
         $isCoordinator = in_array($user_role, ['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator']);
@@ -2121,6 +2151,7 @@ class ProcessManagementController extends Controller
                 'CreditManager' => ['label' => 'Super Gestora de Crédito', 'code' => 'SGC'],
                 'CreditTeamManager' => ['label' => 'Gestora de Crédito', 'code' => 'GC'],
                 'Consultant' => ['label' => 'Consultor', 'code' => 'CO'],
+                'BusinessPartner' => ['label' => 'Parceiro de Negócio', 'code' => 'PN'],
                 default => ['label' => $role ?: 'Utilizador', 'code' => mb_strtoupper(mb_substr($user?->name ?? '?', 0, 2))],
             };
         };
@@ -2129,6 +2160,12 @@ class ProcessManagementController extends Controller
             ->with('user')
             ->orderBy('created_at', 'desc')
             ->get()
+            // A Parceiro(a) de Negócio only sees the notes directed at him — never
+            // the internal thread between the credit team and the client. Everyone
+            // else sees the full thread.
+            ->when($user_role === 'BusinessPartner', function ($notes) {
+                return $notes->filter(fn ($note) => in_array('parceiro', $this->parseNoteTargets($note->assigned_to), true));
+            })
             ->map(function ($note) use ($noteRoleInfo) {
                 $info = $noteRoleInfo($note->user);
                 return [
@@ -2170,6 +2207,10 @@ class ProcessManagementController extends Controller
             // null = nobody assigned yet, rendered as "Por atribuir".
             'gcManager' => $gcManagerData,
             'credit_manager_id' => $proposal->credit_manager_id,
+            // Parceiro(a) de Negócio associated with this process (dedicated
+            // card). null = no partner associated, rendered as "Sem parceiro".
+            'businessPartner' => $businessPartnerData,
+            'business_partner_id' => $proposal->business_partner_id,
             // Audit trail of GC (re)assignments, newest first — written by
             // updateCreditManager() as ProposalStatusHistory entries. Shown to
             // whoever can assign: CEO, Super Gestor(a) and the DDJ, who needs to
@@ -2579,6 +2620,9 @@ class ProcessManagementController extends Controller
             // Atribuir Gestor(a) de Crédito (LF-148) — CEO/CreditManager
             // anywhere, DDJ inside his own structure.
             'canAssignGc' => $this->canAssignGc($proposal),
+            // Associar Parceiro(a) de Negócio — the credit team decides which
+            // partner a process is tied to.
+            'canAssignPartner' => $this->canAssignBusinessPartner(),
         ];
 
         // Assignable GCs for the "Atribuir Gestor(a) de Crédito" select. Only
@@ -2604,6 +2648,21 @@ class ProcessManagementController extends Controller
                     'name' => $super->name . ' (Super Gestor(a) de Crédito)',
                 ]);
             }
+        }
+
+        // Options for the "Associar Parceiro(a) de Negócio" select — every
+        // BusinessPartner user. Only loaded for users who can associate one.
+        $partnerOptions = [];
+        if ($permissions['canAssignPartner']) {
+            $partnerOptions = User::role('BusinessPartner')
+                ->orderBy('name')
+                ->get(['id', 'name', 'email'])
+                ->map(fn (User $u) => [
+                    'id'    => $u->id,
+                    'name'  => $u->name,
+                    'email' => $u->email,
+                ])
+                ->all();
         }
 
         // Required-document slot counts (submitted only — staging) — drives the
@@ -2633,6 +2692,7 @@ class ProcessManagementController extends Controller
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'assignableUsers' => $assignableUsers,
             'gcOptions' => $gcOptions,
+            'partnerOptions' => $partnerOptions,
             // DEV-only reminder-day simulator card. The backend route is
             // independently gated (404 in production) — this flag only
             // controls frontend visibility.
@@ -3531,16 +3591,47 @@ class ProcessManagementController extends Controller
     /**
      * Add a new process note (comment)
      */
+    /**
+     * Normalise the note's assigned_to value into a whitelisted set of recipient
+     * tokens: consultor (process handler / Gestor(a) de Crédito), cliente,
+     * parceiro (Parceiro(a) de Negócio). Accepts a comma-joined string and the
+     * legacy "ambos" value (= consultor + cliente). Unknown tokens are dropped.
+     */
+    private function parseNoteTargets(?string $assigned): array
+    {
+        if ($assigned === null || trim($assigned) === '') {
+            return [];
+        }
+
+        $tokens = collect(explode(',', $assigned))
+            ->map(fn ($t) => trim($t))
+            ->flatMap(fn ($t) => $t === 'ambos' ? ['consultor', 'cliente'] : [$t])
+            ->filter(fn ($t) => in_array($t, ['consultor', 'cliente', 'parceiro'], true))
+            ->unique()
+            ->values()
+            ->all();
+
+        return $tokens;
+    }
+
     public function addProcessNote(Request $request, $id)
     {
         $this->checkAccess();
 
         $validated = $request->validate([
             'note' => 'required|string|max:5000',
-            'assigned_to' => 'nullable|in:consultor,cliente,ambos',
+            // assigned_to is a set of recipient tokens (comma-joined). Tokens:
+            //   consultor  -> the process handler (Gestor(a) de Crédito, LF-242)
+            //   cliente    -> the account holder
+            //   parceiro   -> the Parceiro(a) de Negócio associated with the process
+            // Legacy value "ambos" is still accepted (= consultor + cliente).
+            'assigned_to' => 'nullable|string|max:64',
             'delivery_channels' => 'nullable|array',
             'delivery_channels.*' => 'in:email,site',
         ]);
+
+        // Normalise + whitelist the recipient tokens; drop anything unknown.
+        $targets = $this->parseNoteTargets($validated['assigned_to'] ?? null);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
@@ -3552,7 +3643,7 @@ class ProcessManagementController extends Controller
             'proposal_id' => $proposal->id,
             'user_id' => Auth::id(),
             'note' => $validated['note'],
-            'assigned_to' => $validated['assigned_to'] ?? null,
+            'assigned_to' => !empty($targets) ? implode(',', $targets) : null,
             'delivery_channels' => !empty($validated['delivery_channels']) ? array_values($validated['delivery_channels']) : null,
         ]);
 
@@ -3583,16 +3674,16 @@ class ProcessManagementController extends Controller
             Log::warning('Failed to send process note added notification: ' . $e->getMessage());
         }
 
-        // Alerta por email ao destinatário escolhido (consultor / cliente), quando
-        // o canal "Email" está marcado. O "Site" é in-app (a nota fica visível no
-        // processo); o "Whatsapp" fica pendente de fornecedor.
+        // Alerta por email ao(s) destinatário(s) escolhido(s) — Gestor(a) de
+        // Crédito (o responsável pelo processo) / cliente / Parceiro(a) de
+        // Negócio — quando o canal "Email" está marcado. O "Site" é in-app (a
+        // nota fica visível no processo); o "Whatsapp" fica pendente de fornecedor.
         $channels = $processNote->delivery_channels ?? [];
-        $assigned = $processNote->assigned_to;
-        if (in_array('email', $channels, true) && $assigned) {
+        if (in_array('email', $channels, true) && !empty($targets)) {
             try {
                 // proposalDetails carrega-se via método próprio (não é uma relação
                 // eager-loadable normal — loadMissing('proposalDetails...') rebenta).
-                $proposal->loadMissing('creator');
+                $proposal->loadMissing('creator', 'businessPartner');
                 $proposal->loadProposalDetails();
                 $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
 
@@ -3602,17 +3693,26 @@ class ProcessManagementController extends Controller
                     : ($authorRole === 'Consultant' ? 'Consultor' : ($authorRole ?: null));
 
                 $recipients = [];
-                if (in_array($assigned, ['consultor', 'ambos'], true)) {
+                // LF-242: the "consultor" token is the process handler. For a
+                // credit process that is the Gestor(a) de Crédito — the process
+                // creator (registos internos). Kept under the historical token.
+                if (in_array('consultor', $targets, true)) {
                     $agent = $proposal->creator;
                     if ($agent && filter_var($agent->email, FILTER_VALIDATE_EMAIL)) {
                         $recipients[] = ['email' => $agent->email, 'name' => $agent->name];
                     }
                 }
-                if (in_array($assigned, ['cliente', 'ambos'], true)) {
+                if (in_array('cliente', $targets, true)) {
                     $holders = $proposal->proposalDetails?->accountHolders;
                     $holder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
                     if ($holder && filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
                         $recipients[] = ['email' => $holder->email, 'name' => $holder->name];
+                    }
+                }
+                if (in_array('parceiro', $targets, true)) {
+                    $partner = $proposal->businessPartner;
+                    if ($partner && filter_var($partner->email, FILTER_VALIDATE_EMAIL)) {
+                        $recipients[] = ['email' => $partner->email, 'name' => $partner->name];
                     }
                 }
 
@@ -3629,15 +3729,28 @@ class ProcessManagementController extends Controller
             }
         }
 
-        // Alerta "Site" (in-app / sino) — só para o consultor (o agente do
-        // processo, que tem conta na app). O cliente não tem login, por isso o
-        // "Site" para o cliente resume-se à nota ficar visível no processo.
-        if (in_array('site', $channels, true) && in_array($assigned, ['consultor', 'ambos'], true)) {
+        // Alerta "Site" (in-app / sino) — para os destinatários que têm conta na
+        // app: o responsável pelo processo (Gestor(a) de Crédito, token
+        // "consultor") e o Parceiro(a) de Negócio associado. O cliente não tem
+        // login, por isso o "Site" para o cliente resume-se à nota ficar visível
+        // no processo.
+        if (in_array('site', $channels, true)) {
             try {
-                $proposal->loadMissing('creator');
-                $agent = $proposal->creator;
-                if ($agent && (int) $agent->id !== (int) Auth::id()) {
-                    $agent->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
+                $proposal->loadMissing('creator', 'businessPartner');
+                $siteUsers = [];
+                if (in_array('consultor', $targets, true) && $proposal->creator) {
+                    $siteUsers[] = $proposal->creator;
+                }
+                if (in_array('parceiro', $targets, true) && $proposal->businessPartner) {
+                    $siteUsers[] = $proposal->businessPartner;
+                }
+                $notified = [];
+                foreach ($siteUsers as $u) {
+                    if ((int) $u->id === (int) Auth::id() || in_array((int) $u->id, $notified, true)) {
+                        continue;
+                    }
+                    $notified[] = (int) $u->id;
+                    $u->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
                         'proposal_id' => $proposal->id,
                         'proposal_number' => $proposal->number,
                         'author_name' => $processNote->user->name,
@@ -4616,6 +4729,88 @@ class ProcessManagementController extends Controller
         }
 
         return false;
+    }
+
+    /**
+     * Who may associate / change / clear the Parceiro(a) de Negócio of a credit
+     * process. The credit team owns this decision — the same roles that send
+     * documents to the banks and edit the acquisition value.
+     */
+    private function canAssignBusinessPartner(): bool
+    {
+        return in_array(
+            Auth::user()?->getRoleNames()->first(),
+            ['CreditTeamManager', 'CreditManager', 'CEO'],
+            true
+        );
+    }
+
+    /**
+     * Associate / change / clear the Parceiro(a) de Negócio of a credit process.
+     * Mirrors updateCreditManager: audited via ProposalStatusHistory. Clearing
+     * (empty value) is allowed — a process may legitimately have no partner.
+     */
+    public function updateBusinessPartner(Request $request, $id)
+    {
+        $this->checkAccess();
+        MockModeService::ensureNotMockMode();
+
+        $validated = $request->validate([
+            'business_partner_id' => 'nullable|integer|exists:users,id',
+        ], [
+            'business_partner_id.exists' => 'O utilizador selecionado não existe.',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (!$this->canAssignBusinessPartner()) {
+            abort(403, 'Não tens permissão para associar o Parceiro de Negócio neste processo.');
+        }
+
+        $newPartner = null;
+        if (!empty($validated['business_partner_id'])) {
+            $newPartner = User::find($validated['business_partner_id']);
+            if (!$newPartner || !$newPartner->hasRole('BusinessPartner')) {
+                return back()->withErrors([
+                    'business_partner_id' => 'O utilizador selecionado não é um Parceiro de Negócio.',
+                ]);
+            }
+        }
+
+        $oldPartner = $proposal->business_partner_id ? User::find($proposal->business_partner_id) : null;
+
+        if (($oldPartner?->id ?? null) === ($newPartner?->id ?? null)) {
+            return back()->with('info', 'O processo já tem este Parceiro de Negócio associado.');
+        }
+
+        $actor = Auth::user();
+
+        $proposal->business_partner_id = $newPartner?->id;
+        $proposal->save();
+
+        try {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $actor->id,
+                'description'        => 'Parceiro de Negócio alterado de «'
+                    . ($oldPartner?->name ?: 'Sem parceiro')
+                    . '» para «' . ($newPartner?->name ?: 'Sem parceiro')
+                    . '» por ' . $actor->name . '.',
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write business partner assignment history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        return back()->with(
+            'success',
+            $newPartner
+                ? 'Parceiro de Negócio associado: ' . $newPartner->name . '.'
+                : 'Parceiro de Negócio removido do processo.'
+        );
     }
 
     /**

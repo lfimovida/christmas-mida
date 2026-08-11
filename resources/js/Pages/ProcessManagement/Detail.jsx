@@ -606,6 +606,112 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
     );
 }
 
+// Parceiro(a) de Negócio Card (LF-242)
+// Shows the external business partner associated with a credit process. When
+// none is associated it renders "Sem parceiro associado". The credit team
+// (permissions.canAssignPartner) gets a select to associate / change / clear
+// the partner; everyone else sees the current partner read-only. The channel
+// note composer can then direct a note (email + site alert) to this partner.
+function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], proposalId }) {
+    const [isEditing, setIsEditing] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
+    const [selectedId, setSelectedId] = useState(partner?.id ? String(partner.id) : "");
+
+    const handleSave = () => {
+        if (!proposalId) return;
+        setIsSaving(true);
+        router.post(route('process.update-business-partner', { id: proposalId }), {
+            // Empty string clears the association (allowed — a process may have
+            // no partner).
+            business_partner_id: selectedId ? Number(selectedId) : null,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setIsEditing(false);
+                handleToast({ message: 'Parceiro de Negócio atualizado', type: 'success' });
+            },
+            onError: (errors) => {
+                const firstError = Object.values(errors)[0];
+                handleToast({
+                    type: 'error',
+                    message: 'Não foi possível associar',
+                    description: firstError || 'Tente novamente.',
+                });
+            },
+            onFinish: () => setIsSaving(false),
+        });
+    };
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+            <div className="flex items-center justify-between gap-2 mb-4">
+                <h3 className="text-primary font-extrabold text-sm sm:text-base">Parceiro de Negócio</h3>
+                {canAssign && !isEditing && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setSelectedId(partner?.id ? String(partner.id) : "");
+                            setIsEditing(true);
+                        }}
+                        className="text-xs font-bold text-accent hover:underline whitespace-nowrap"
+                    >
+                        {partner ? 'Alterar' : 'Associar'}
+                    </button>
+                )}
+            </div>
+            {isEditing ? (
+                <div className="flex flex-col gap-2">
+                    <select
+                        value={selectedId}
+                        onChange={(e) => setSelectedId(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                    >
+                        <option value="">Sem parceiro</option>
+                        {partnerOptions.map((p) => (
+                            <option key={p.id} value={String(p.id)}>{p.name}</option>
+                        ))}
+                    </select>
+                    <div className="flex gap-2">
+                        <button
+                            type="button"
+                            onClick={handleSave}
+                            disabled={isSaving}
+                            className="bg-accent text-black px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {isSaving ? 'A guardar...' : 'Guardar'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setIsEditing(false)}
+                            disabled={isSaving}
+                            className="bg-gray-100 text-gray-700 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-gray-200 transition-colors disabled:opacity-50"
+                        >
+                            Cancelar
+                        </button>
+                    </div>
+                </div>
+            ) : (
+                <div className="flex items-start gap-3">
+                    <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
+                        <PersonIcon className="w-6 h-6 text-black" />
+                    </div>
+                    <div className="flex flex-col gap-1 min-w-0">
+                        {partner ? (
+                            <>
+                                <p className="text-black font-medium text-sm sm:text-base break-words">{partner.name}</p>
+                                <p className="text-gray-600 text-xs sm:text-sm">{partner.phone}</p>
+                                <p className="text-gray-600 text-xs sm:text-sm break-words">{partner.email}</p>
+                            </>
+                        ) : (
+                            <p className="text-black font-medium text-sm sm:text-base">Sem parceiro associado</p>
+                        )}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
 // Pending Side Card Component
 // Automatic by default — the side follows the stage (Proposal::STAGE_TO_PENDING_SIDE
 // on the backend). A manual override is always respected: clicking a side pins it
@@ -1809,13 +1915,13 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
 }
 
 // Process Notes Card Component (Comment List)
-function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false }) {
+function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, hasPartner = false }) {
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
     // Atribuição da nota + canais de entrega do alerta.
-    const [assign, setAssign] = useState({ consultor: false, cliente: false });
+    const [assign, setAssign] = useState({ consultor: false, cliente: false, parceiro: false });
     const [assignOpen, setAssignOpen] = useState(true);
     const [channels, setChannels] = useState({ email: false, site: false });
     const [channelsOpen, setChannelsOpen] = useState(true);
@@ -1825,27 +1931,37 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
         setNotes(initialNotes || []);
     }, [initialNotes]);
 
-    // O canal "Site" (sino in-app) só faz sentido quando o consultor está
-    // incluído na atribuição — o cliente não tem conta/sino. Se ficar só
-    // "Cliente" selecionado, o Site é desativado e desmarcado.
-    const siteDisabled = !assign.consultor;
+    // O canal "Site" (sino in-app) só faz sentido para destinatários com conta
+    // na app — o Gestor(a) de Crédito (token "consultor") e o Parceiro(a) de
+    // Negócio. O cliente não tem login, por isso se ficar só "Cliente"
+    // selecionado o Site é desativado e desmarcado.
+    const siteDisabled = !assign.consultor && !assign.parceiro;
     useEffect(() => {
         if (siteDisabled) {
             setChannels((c) => (c.site ? { ...c, site: false } : c));
         }
     }, [siteDisabled]);
 
+    // Sem Parceiro de Negócio associado ao processo não há para quem enviar —
+    // a opção fica desativada e desmarcada.
+    useEffect(() => {
+        if (!hasPartner && assign.parceiro) {
+            setAssign((a) => ({ ...a, parceiro: false }));
+        }
+    }, [hasPartner]);
+
     const resetForm = () => {
         setNewNote("");
-        setAssign({ consultor: false, cliente: false });
+        setAssign({ consultor: false, cliente: false, parceiro: false });
         setChannels({ email: false, site: false });
     };
 
     const assignedTo = () => {
-        if (assign.consultor && assign.cliente) return "ambos";
-        if (assign.consultor) return "consultor";
-        if (assign.cliente) return "cliente";
-        return null;
+        const tokens = [];
+        if (assign.consultor) tokens.push("consultor");
+        if (assign.cliente) tokens.push("cliente");
+        if (assign.parceiro) tokens.push("parceiro");
+        return tokens.length ? tokens.join(",") : null;
     };
     const selectedChannels = () => Object.entries(channels).filter(([, v]) => v).map(([k]) => k);
 
@@ -1898,7 +2014,17 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
 
     const CHANNEL_LABELS = { email: "Email", site: "Site" };
     const channelsSummary = (list) => (list && list.length ? list.map((c) => CHANNEL_LABELS[c] || c).join(", ") : null);
-    const assignedLabel = (a) => (a === "ambos" ? "Consultor e Cliente" : a === "consultor" ? "Consultor" : a === "cliente" ? "Cliente" : null);
+    // LF-242: for credit processes the "consultor" token targets the process
+    // handler — the Gestor(a) de Crédito — so it reads as such. "ambos" is the
+    // legacy value (= Gestor(a) de Crédito + Cliente); newer notes store a
+    // comma-joined token list.
+    const RECIPIENT_LABELS = { consultor: "Gestor(a) de Crédito", cliente: "Cliente", parceiro: "Parceiro de Negócio" };
+    const assignedLabel = (a) => {
+        if (!a) return null;
+        const tokens = a === "ambos" ? ["consultor", "cliente"] : String(a).split(",");
+        const labels = tokens.map((t) => RECIPIENT_LABELS[t?.trim()]).filter(Boolean);
+        return labels.length ? labels.join(" e ") : null;
+    };
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
@@ -1961,14 +2087,16 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
                                 </button>
                                 {assignOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                                        {/* LF-242: em processos de crédito o responsável é a
+                                            Gestor(a) de Crédito — antes lia "Consultor". */}
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Consultor
+                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Gestor(a) de Crédito
                                         </label>
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
                                             <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Cliente
                                         </label>
-                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={assign.consultor && assign.cliente} onChange={(e) => setAssign({ consultor: e.target.checked, cliente: e.target.checked })} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Ambos
+                                        <label className={`flex items-center gap-2 text-sm ${hasPartner ? "text-gray-700 cursor-pointer" : "text-gray-400 cursor-not-allowed"}`} title={hasPartner ? undefined : "Associe um Parceiro de Negócio ao processo para o poder incluir."}>
+                                            <input type="checkbox" disabled={!hasPartner} checked={hasPartner && assign.parceiro} onChange={(e) => setAssign((a) => ({ ...a, parceiro: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> Parceiro de Negócio
                                         </label>
                                     </div>
                                 )}
@@ -1982,10 +2110,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
                                 </button>
                                 {channelsOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
-                                        {[["email", "Email"], ["site", "Site (apenas consultor)"]].map(([k, lbl]) => {
+                                        {[["email", "Email"], ["site", "Site (Gestor(a) de Crédito e Parceiro)"]].map(([k, lbl]) => {
                                             const disabled = k === "site" && siteDisabled;
                                             return (
-                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? "O Site só se aplica ao consultor — inclui o consultor na atribuição para o ativar." : undefined}>
+                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? "O Site só se aplica a destinatários com conta na app (Gestor(a) de Crédito ou Parceiro de Negócio) — inclui um deles na atribuição para o ativar." : undefined}>
                                                     <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
                                                 </label>
                                             );
@@ -3279,7 +3407,7 @@ function SendToBanksCard({ proposalId, bankContacts = [] }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {} }) {
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
@@ -3335,6 +3463,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         canViewDocuments: false,
         canReassign: false,
         canAssignGc: false,
+        canAssignPartner: false,
     };
     const effectivePermissions = { ...defaultPermissions, ...permissions };
 
@@ -3627,6 +3756,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // null = nobody assigned yet, rendered as "Por atribuir".
     const gcManagerData = proposal?.gcManager || null;
     const gcAssignmentHistory = proposal?.gcAssignmentHistory || [];
+    const businessPartnerData = proposal?.businessPartner || null;
     // "GC: {nome}" badge so the Super Gestor(a) instantly spots processes
     // assigned to a Gestor(a) de Crédito (issue 291; assignment-driven since LF-148).
     const gcTeamName = proposal?.gcTeamName || null;
@@ -4033,6 +4163,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             proposalId={proposal?.id}
                                             history={gcAssignmentHistory}
                                         />
+                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
+                                            <BusinessPartnerCard
+                                                partner={businessPartnerData}
+                                                canAssign={effectivePermissions.canAssignPartner}
+                                                partnerOptions={partnerOptions}
+                                                proposalId={proposal?.id}
+                                            />
+                                        )}
                                     </div>
                                 ) : (
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
@@ -4061,6 +4199,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             proposalId={proposal?.id}
                                             history={gcAssignmentHistory}
                                         />
+                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
+                                            <BusinessPartnerCard
+                                                partner={businessPartnerData}
+                                                canAssign={effectivePermissions.canAssignPartner}
+                                                partnerOptions={partnerOptions}
+                                                proposalId={proposal?.id}
+                                            />
+                                        )}
                                         <ContactCard
                                             title="Superior Hierárquico"
                                             name={superiorData.name}
@@ -4105,6 +4251,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             proposalId={proposal?.id}
                                             history={gcAssignmentHistory}
                                         />
+                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
+                                            <BusinessPartnerCard
+                                                partner={businessPartnerData}
+                                                canAssign={effectivePermissions.canAssignPartner}
+                                                partnerOptions={partnerOptions}
+                                                proposalId={proposal?.id}
+                                            />
+                                        )}
                                     </div>
                                 ) : (
                                     <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
@@ -4133,6 +4287,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             proposalId={proposal?.id}
                                             history={gcAssignmentHistory}
                                         />
+                                        {(businessPartnerData || effectivePermissions.canAssignPartner) && (
+                                            <BusinessPartnerCard
+                                                partner={businessPartnerData}
+                                                canAssign={effectivePermissions.canAssignPartner}
+                                                partnerOptions={partnerOptions}
+                                                proposalId={proposal?.id}
+                                            />
+                                        )}
                                         <ContactCard
                                             title="Superior Hierárquico"
                                             name={superiorData.name}
@@ -4655,6 +4817,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 initialNotes={proposal?.process_notes || []}
                                 auth={auth}
                                 canAdd={effectivePermissions.canAddProcessNote}
+                                hasPartner={!!businessPartnerData}
                             />
                         </section>
 
