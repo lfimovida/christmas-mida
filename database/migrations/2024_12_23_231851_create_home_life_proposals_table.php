@@ -12,17 +12,19 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('home_life_proposals', function (Blueprint $table) {
-            $table->id();
-            $table->foreignIdFor(InsuranceProposal::class)->nullable()->constrained()->onDelete('cascade');
-            $table->foreignId('type_id')->constrained('home_life_insurance_types')->onDelete('cascade');
-            $table->string('loan_deadline');
-            $table->decimal('credit_amount', 10, 4);
-            $table->string('creditor_bank');
-            $table->text('credits_number');
-            $table->text('policies_number');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('home_life_proposals')) {
+            Schema::create('home_life_proposals', function (Blueprint $table) {
+                $table->id();
+                $table->foreignIdFor(InsuranceProposal::class)->nullable()->constrained()->onDelete('cascade');
+                $table->foreignId('type_id')->constrained('home_life_insurance_types')->onDelete('cascade');
+                $table->string('loan_deadline');
+                $table->decimal('credit_amount', 10, 4);
+                $table->string('creditor_bank');
+                $table->text('credits_number');
+                $table->text('policies_number');
+                $table->timestamps();
+            });
+        }
     }
 
     /**
