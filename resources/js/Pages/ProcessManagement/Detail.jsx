@@ -356,6 +356,256 @@ function ResponsibleCard({ responsible, isAlsoSubmitter = false, emissionDate })
     );
 }
 
+// Gestor(a) de Crédito Card (LF-148 — assignment-based model)
+// Shows the GC assigned to this process; unassigned ones render "Por atribuir"
+// and sit in the triage queue. Assigner roles (CEO/CreditManager anywhere, DDJ
+// in his structure — permissions.canAssignGc) get a select to (re)assign;
+// everyone else sees the name read-only. The assignment history (who changed
+// what, when) is collapsible under the card.
+function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalId, history = [], hasResponsible = true, canReassign = false }) {
+    const [isEditing, setIsEditing] = useState(false);
+    const [isSaving, setIsSaving] = useState(false);
+    const [historyExpanded, setHistoryExpanded] = useState(false);
+    const [selectedId, setSelectedId] = useState(gcManager?.id ? String(gcManager.id) : "");
+    // Offer to make the freshly assigned GC the process responsible too — only
+    // when nobody holds that role yet and the current user may actually set it.
+    const [offerResponsible, setOfferResponsible] = useState(null);
+    const [savingResponsible, setSavingResponsible] = useState(false);
+
+    const handleSave = () => {
+        // Bail out when nothing is picked: an empty credit_manager_id is read by
+        // the backend as "hand it back to the Super Gestor(a)", so saving the
+        // untouched placeholder would silently reassign the process instead of
+        // leaving it in the "Por atribuir" queue.
+        if (!proposalId || !selectedId) return;
+        setIsSaving(true);
+        const assignedGc = gcOptions.find((gc) => String(gc.id) === String(selectedId)) || null;
+        router.post(route('process.update-credit-manager', { id: proposalId }), {
+            credit_manager_id: selectedId ? Number(selectedId) : null,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setIsEditing(false);
+                handleToast({ message: 'Gestor(a) de Crédito atualizada', type: 'success' });
+                if (assignedGc && !hasResponsible && canReassign) {
+                    setOfferResponsible(assignedGc);
+                }
+            },
+            onError: (errors) => {
+                const firstError = Object.values(errors)[0];
+                handleToast({
+                    type: 'error',
+                    message: 'Não foi possível atribuir',
+                    description: firstError || 'Tente novamente.',
+                });
+            },
+            onFinish: () => setIsSaving(false),
+        });
+    };
+
+    const confirmResponsible = () => {
+        if (!proposalId || !offerResponsible) return;
+        setSavingResponsible(true);
+        router.patch(route('process.update-assignment', { id: proposalId }), {
+            assigned_id: offerResponsible.id,
+        }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'Responsável definido', type: 'success' }),
+            onError: () => handleToast({ type: 'error', message: 'Não foi possível definir o responsável' }),
+            onFinish: () => {
+                setSavingResponsible(false);
+                setOfferResponsible(null);
+            },
+        });
+    };
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
+            {offerResponsible && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl shadow-lg max-w-md w-full p-5 sm:p-6">
+                        <h4 className="text-primary font-extrabold text-base sm:text-lg mb-2">Definir também como responsável?</h4>
+                        <p className="text-gray-700 text-sm sm:text-base">
+                            Este processo ainda não tem responsável atribuído. Queres que <strong>{offerResponsible.name}</strong> fique também como responsável pelo acompanhamento?
+                        </p>
+                        <div className="flex justify-end gap-2 mt-5">
+                            <button
+                                type="button"
+                                onClick={() => setOfferResponsible(null)}
+                                disabled={savingResponsible}
+                                className="px-4 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+                            >
+                                Agora não
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmResponsible}
+                                disabled={savingResponsible}
+                                className="px-4 py-2 rounded-lg text-sm font-bold bg-primary text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                                {savingResponsible ? 'A guardar…' : 'Sim, definir'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+            <div className="flex items-center justify-between gap-2 mb-4">
+                <h3 className="text-primary font-extrabold text-sm sm:text-base">Gestor(a) de Crédito</h3>
+                {canAssign && !isEditing && (
+                    <button
+                        type="button"
+                        onClick={() => {
+                            setSelectedId(gcManager?.id ? String(gcManager.id) : "");
+                            setIsEditing(true);
+                        }}
+                        className="text-xs font-bold text-accent hover:underline whitespace-nowrap"
+                    >
+                        {gcManager ? 'Alterar' : 'Atribuir'}
+                    </button>
+                )}
+            </div>
+            {isEditing ? (
+                <div className="flex flex-col gap-2">
+                    <select
+                        value={selectedId}
+                        onChange={(e) => setSelectedId(e.target.value)}
+                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                    >
+                        {/* No "unassign" option: assigning is a one-way triage step, so
+                            handing a process back means picking the Super Gestor(a)
+                            explicitly — she heads the list. The placeholder is disabled
+                            and gates the save button, because posting an empty value
+                            would reassign to her silently. */}
+                        <option value="" disabled>Selecionar…</option>
+                        {gcOptions.map((gc) => (
+                            <option key={gc.id} value={String(gc.id)}>{gc.name}</option>
+                        ))}
+                    </select>
+                    <div className="flex gap-2">
+                        <button
+                            type="button"
+                            onClick={handleSave}
+                            disabled={isSaving || !selectedId}
+                            className="bg-accent text-black px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                        >
+                            {isSaving ? 'A guardar...' : 'Guardar'}
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setIsEditing(false)}
+                            disabled={isSaving}
+                            className="bg-gray-100 text-gray-700 px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-gray-200 transition-colors disabled:opacity-50"
+                        >
+                            Cancelar
+                        </button>
+                    </div>
+                </div>
+            ) : (
+                <div className="flex items-start gap-3">
+                    <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
+                        <PersonIcon className="w-6 h-6 text-black" />
+                    </div>
+                    {/* min-w-0 lets the long email wrap instead of forcing the card wider */}
+                    <div className="flex flex-col gap-1 min-w-0">
+                        {gcManager ? (
+                            <>
+                                <p className="text-black font-medium text-sm sm:text-base break-words">{gcManager.name}</p>
+                                <p className="text-gray-600 text-xs sm:text-sm">{gcManager.phone}</p>
+                                <p className="text-gray-600 text-xs sm:text-sm break-words">{gcManager.email}</p>
+                            </>
+                        ) : (
+                            /* Empty means "not triaged yet" — website submissions, plus
+                               any legacy process created before assignment-on-create. */
+                            <p className="text-black font-medium text-sm sm:text-base">Por atribuir</p>
+                        )}
+                    </div>
+                </div>
+            )}
+            {history.length > 0 && (
+                <div className="mt-4 pt-3 border-t border-gray-100">
+                    <button
+                        type="button"
+                        onClick={() => setHistoryExpanded((v) => !v)}
+                        aria-expanded={historyExpanded}
+                        className="w-full flex items-center justify-between text-left text-xs font-bold text-gray-700 hover:text-gray-900"
+                    >
+                        <span>Histórico de atribuições ({history.length})</span>
+                        <FaChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
+                    </button>
+                    {historyExpanded && (
+                        // Timeline rather than a flat list: the entries are a sequence,
+                        // and the rule keeps them readable once there are several.
+                        //
+                        // The card is shrink-to-fit, so whatever is widest inside it
+                        // sets its width. The "de X → para Y" lines are far longer than
+                        // the contact block, so before this cap opening the history
+                        // stretched the card and re-flowed the whole row. Capping the
+                        // list (not the card) keeps the collapsed card at its natural
+                        // width and wraps the history inside it. max-h scrolls a long
+                        // history instead of growing past the sibling cards.
+                        //
+                        // The cap is lg-only: below that the card is w-full and the
+                        // history should use all of it, not sit in a narrow strip.
+                        <ul className="mt-3 space-y-3 w-full lg:max-w-[240px] max-h-52 overflow-y-auto pr-1">
+                            {history.map((h, i) => (
+                                <li key={i} className="border-l-2 border-gray-200 pl-3">
+                                    {/* An automatic row is labelled "Automático" rather
+                                        than carrying a name: nobody chose this GC, so
+                                        putting a person there would read as a decision
+                                        they never made. The reason it fired is not
+                                        repeated here — an agent's default names the
+                                        creator, and a website submission names the
+                                        origin, both already on the adjacent cards. The
+                                        full sentence stays on the status-history record. */}
+                                    <p className="text-[11px] text-gray-400 leading-tight break-words">
+                                        {h.at_formatted}
+                                        {!h.automatic && h.by_name ? ` · ${h.by_name}` : ''}
+                                    </p>
+                                    {/* "Automático" was a grey suffix on the timestamp,
+                                        the same weight as the "de" line right below it.
+                                        Stacked, the eye read the origin as the label of
+                                        the entry and the badge went unnoticed — client
+                                        feedback 2026-07-29: "aparece Por atribuir, mas
+                                        devia aparecer Automático". A badge makes it a
+                                        property of the entry rather than more grey text.
+                                        Same green pill the pending-side card uses, so
+                                        "Automático" looks the same wherever it appears. */}
+                                    {h.automatic && (
+                                        <span className="inline-block mt-1 text-[11px] font-semibold px-2 py-0.5 rounded-full bg-green-100 text-green-800">
+                                            Automático
+                                        </span>
+                                    )}
+                                    {/* Origin and destination on their own lines: the
+                                        column is narrow, and an inline arrow ends up
+                                        stranded mid-wrap. Both are now labelled — the
+                                        bare arrow left the first line looking like a
+                                        state rather than where the process came from.
+                                        The destination carries the weight, it is the
+                                        part being read.
+
+                                        An empty origin says "Sem gestor(a) atribuído(a)"
+                                        and no longer "Por atribuir": that phrase is what
+                                        the card prints for the *current* state, and
+                                        seeing it inside the history is what made the
+                                        entry ambiguous in the first place. */}
+                                    <p className="mt-1 text-xs text-gray-500 leading-snug break-words">
+                                        <span className="text-gray-400">De: </span>
+                                        {h.from || 'Sem gestor(a) atribuído(a)'}
+                                    </p>
+                                    <p className="text-xs font-semibold text-gray-900 leading-snug break-words">
+                                        <span className="font-normal text-gray-400">Para: </span>
+                                        {h.to || 'Sem gestor(a) atribuído(a)'}
+                                    </p>
+                                </li>
+                            ))}
+                        </ul>
+                    )}
+                </div>
+            )}
+        </div>
+    );
+}
+
 // Pending Side Card Component
 // Automatic by default — the side follows the stage (Proposal::STAGE_TO_PENDING_SIDE
 // on the backend). A manual override is always respected: clicking a side pins it
@@ -1563,11 +1813,41 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
+    // Atribuição da nota + canais de entrega do alerta.
+    const [assign, setAssign] = useState({ consultor: false, cliente: false });
+    const [assignOpen, setAssignOpen] = useState(true);
+    const [channels, setChannels] = useState({ email: false, site: false });
+    const [channelsOpen, setChannelsOpen] = useState(true);
 
     // Update notes when initialNotes changes (after reload)
     useEffect(() => {
         setNotes(initialNotes || []);
     }, [initialNotes]);
+
+    // O canal "Site" (sino in-app) só faz sentido quando o consultor está
+    // incluído na atribuição — o cliente não tem conta/sino. Se ficar só
+    // "Cliente" selecionado, o Site é desativado e desmarcado.
+    const siteDisabled = !assign.consultor;
+    useEffect(() => {
+        if (siteDisabled) {
+            setChannels((c) => (c.site ? { ...c, site: false } : c));
+        }
+    }, [siteDisabled]);
+
+    const resetForm = () => {
+        setNewNote("");
+        setAssign({ consultor: false, cliente: false });
+        setChannels({ email: false, site: false });
+    };
+
+    const assignedTo = () => {
+        if (assign.consultor && assign.cliente) return "ambos";
+        if (assign.consultor) return "consultor";
+        if (assign.cliente) return "cliente";
+        return null;
+    };
+    const selectedChannels = () => Object.entries(channels).filter(([, v]) => v).map(([k]) => k);
 
     const handleAddNote = async () => {
         if (!proposalId || !newNote.trim()) return;
@@ -1575,12 +1855,14 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
         setIsSaving(true);
         try {
             await router.post(route('process.add-note', { id: proposalId }), {
-                note: newNote
+                note: newNote,
+                assigned_to: assignedTo(),
+                delivery_channels: selectedChannels(),
             }, {
                 preserveScroll: true,
                 preserveState: false, // Reload the page data
                 onSuccess: () => {
-                    setNewNote("");
+                    resetForm();
                     handleToast({ message: 'Nota adicionada', type: 'success' });
                 },
                 onError: (errors) => {
@@ -1604,87 +1886,127 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
         }
     };
 
-    const formatDate = (dateString) => {
+    const formatDatePt = (dateString) => {
         const date = new Date(dateString);
         const day = String(date.getDate()).padStart(2, '0');
         const month = String(date.getMonth() + 1).padStart(2, '0');
         const year = date.getFullYear();
         const hours = String(date.getHours()).padStart(2, '0');
         const minutes = String(date.getMinutes()).padStart(2, '0');
-        return `${day}-${month}-${year} ${hours}:${minutes}`;
+        return `${day}/${month}/${year} às ${hours}h${minutes}`;
     };
+
+    const CHANNEL_LABELS = { email: "Email", site: "Site" };
+    const channelsSummary = (list) => (list && list.length ? list.map((c) => CHANNEL_LABELS[c] || c).join(", ") : null);
+    const assignedLabel = (a) => (a === "ambos" ? "Consultor e Cliente" : a === "consultor" ? "Consultor" : a === "cliente" ? "Cliente" : null);
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            {/* Header: Title */}
-            <div className="mb-6">
-                <h3 className="text-primary font-extrabold text-base sm:text-lg">
-                    Notas sobre o processo
-                </h3>
-            </div>
-
-            {/* Comment List */}
-            <div className="space-y-4 mb-6 max-h-[400px] overflow-y-auto">
-                {notes.length === 0 ? (
-                    <p className="text-gray-500 text-sm text-center py-8">
-                        Ainda não há notas. Adiciona a primeira nota abaixo.
-                    </p>
-                ) : (
-                    notes.map((note) => (
-                        <div key={note.id} className="border-l-4 border-accent pl-4 py-2">
-                            <div className="flex justify-between items-start mb-2">
-                                <div className="flex items-center gap-2">
-                                    <div className="bg-accent text-black text-xs font-bold w-6 h-6 rounded-full flex items-center justify-center">
-                                        {note.user.name.charAt(0).toUpperCase()}
-                                    </div>
-                                    <span className="text-sm font-semibold text-gray-800">
-                                        {note.user.name}
-                                    </span>
-                                </div>
-                                <span className="text-xs text-gray-500">
-                                    {formatDate(note.created_at)}
-                                </span>
-                            </div>
-                            <p className="text-sm text-gray-700 whitespace-pre-wrap">
-                                {note.note}
-                            </p>
-                        </div>
-                    ))
-                )}
-            </div>
-
-            {/* Add New Note */}
-            {canAdd && (
-                <div className="border-t pt-4">
-                    <div className="mb-3">
-                        <textarea
-                            value={newNote}
-                            onChange={(e) => setNewNote(e.target.value)}
-                            placeholder="Adiciona uma nova nota..."
-                            className="w-full px-4 py-3 border border-gray-300 rounded-lg text-sm text-gray-700 bg-white min-h-[100px] resize-none focus:outline-none focus:ring-2 focus:ring-accent focus:border-transparent"
-                            rows={4}
-                        />
-                    </div>
-                    <div className="flex justify-end">
-                        <button
-                            onClick={handleAddNote}
-                            disabled={!newNote.trim() || isSaving}
-                            className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                        >
-                            {isSaving ? (
-                                <>
-                                    <FaSpinner className="animate-spin" />
-                                    <span>A guardar...</span>
-                                </>
-                            ) : (
-                                <>
-                                    <FaPlus />
-                                    <span>Adicionar Nota</span>
-                                </>
-                            )}
-                        </button>
-                    </div>
+            {/* Header */}
+            <div className="flex items-center justify-between mb-6">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">Notas sobre o processo</h3>
+                <div className="flex items-center gap-2">
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                        <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                    </button>
                 </div>
+            </div>
+
+            {!collapsed && (
+                <>
+                    {/* Lista de notas */}
+                    <div className="space-y-4 max-h-[400px] overflow-y-auto">
+                        {notes.length === 0 ? (
+                            <p className="text-gray-500 text-sm py-4">Ainda não há notas. Adiciona a primeira abaixo.</p>
+                        ) : (
+                            notes.map((note) => (
+                                <div key={note.id}>
+                                    <span className="block text-sm font-bold text-gray-900 mb-1">{note.user.role_label || note.user.name}</span>
+                                    <div className="flex items-center gap-3">
+                                        <div className="bg-accent text-black text-xs font-black w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0">
+                                            {note.user.role_code || (note.user.name?.[0] || "?").toUpperCase()}
+                                        </div>
+                                        <div className="flex-1 bg-gray-100 rounded-full px-4 py-2.5 text-sm text-gray-700 min-w-0">
+                                            <span className="whitespace-pre-wrap break-words">{note.note}</span>
+                                        </div>
+                                        <span className="text-xs text-gray-500 whitespace-nowrap">{formatDatePt(note.created_at)}</span>
+                                    </div>
+                                    {(note.assigned_to || (note.delivery_channels && note.delivery_channels.length > 0)) && (
+                                        <div className="ml-14 mt-1 text-[11px] text-gray-400">
+                                            {assignedLabel(note.assigned_to) && <span>Para: {assignedLabel(note.assigned_to)}</span>}
+                                            {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
+                                        </div>
+                                    )}
+                                </div>
+                            ))
+                        )}
+                    </div>
+
+                    {/* Nova nota */}
+                    {canAdd && (
+                        <div className="border-t border-gray-100 pt-5 mt-5 space-y-4">
+                            <textarea
+                                value={newNote}
+                                onChange={(e) => setNewNote(e.target.value)}
+                                rows={4}
+                                placeholder="Insere aqui as tuas observações…"
+                                className="w-full px-4 py-3 bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 min-h-[110px] resize-none border-0 focus:outline-none focus:ring-2 focus:ring-accent"
+                            />
+
+                            {/* Atribuição */}
+                            <div>
+                                <button type="button" onClick={() => setAssignOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600">
+                                    <span>A quem queres atribuir esta nota?</span>
+                                    <FaChevronDown className={`text-accent transition-transform ${assignOpen ? "rotate-180" : ""}`} />
+                                </button>
+                                {assignOpen && (
+                                    <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Consultor
+                                        </label>
+                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Cliente
+                                        </label>
+                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" checked={assign.consultor && assign.cliente} onChange={(e) => setAssign({ consultor: e.target.checked, cliente: e.target.checked })} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Ambos
+                                        </label>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Canais de entrega */}
+                            <div>
+                                <button type="button" onClick={() => setChannelsOpen((v) => !v)} className="w-full flex items-center justify-between bg-gray-100 rounded-xl px-4 py-3 text-sm text-gray-600 text-left gap-2">
+                                    <span>Por que via queres que seja entregue um alerta desta nota?</span>
+                                    <FaChevronDown className={`text-accent transition-transform flex-shrink-0 ${channelsOpen ? "rotate-180" : ""}`} />
+                                </button>
+                                {channelsOpen && (
+                                    <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
+                                        {[["email", "Email"], ["site", "Site (apenas consultor)"]].map(([k, lbl]) => {
+                                            const disabled = k === "site" && siteDisabled;
+                                            return (
+                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? "O Site só se aplica ao consultor — inclui o consultor na atribuição para o ativar." : undefined}>
+                                                    <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
+                                                </label>
+                                            );
+                                        })}
+                                        <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input type="checkbox" checked={channels.email && (siteDisabled || channels.site)} onChange={(e) => setChannels({ email: e.target.checked, site: siteDisabled ? false : e.target.checked })} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Todos
+                                        </label>
+                                    </div>
+                                )}
+                            </div>
+
+                            {/* Ações */}
+                            <div className="flex justify-end gap-3">
+                                <button type="button" onClick={resetForm} disabled={isSaving} className="bg-accent/80 text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent disabled:opacity-50">Anular</button>
+                                <button type="button" onClick={handleAddNote} disabled={!newNote.trim() || isSaving} className="bg-accent text-white px-8 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-50 inline-flex items-center gap-2">
+                                    {isSaving ? (<><FaSpinner className="animate-spin" /> A guardar...</>) : "Adicionar Nota"}
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </>
             )}
         </div>
     );
@@ -1696,29 +2018,44 @@ const SIM_DEFAULT_BANKS = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
 // Expense rows. kind:
 //  - 'principal' → money, unchanged across views, NOT in Despesas Totais (Valor do crédito)
 //  - 'duration'  → years, unchanged across views, NOT in Despesas Totais
-//  - 'monthly'   → money, ×12 (anual) / ×12×duração (final), counts in Despesas Totais
+//  - 'monthly'   → recurring money, ×12 (anual) / ×12×duração (final)
+//  - 'onetime'   → one-off escritura cost (Outras Obrigações / Custos da operação):
+//                  só aparece/conta na vista "1º Mês" (a escritura); zero nas restantes.
+// A prestação (Mensalidade) não é paga no 1º mês (só começa depois da escritura).
 const SIM_EXPENSE_ROWS = [
+    { key: "valorAquisicao", label: "Valor de Aquisição", kind: "principal" },
     { key: "valorEmprestimo", label: "Valor do empréstimo", kind: "principal" },
-    { key: "valorCredito", label: "Valor do crédito", kind: "principal" },
     { key: "prestacao", label: "Mensalidade", kind: "monthly" },
     { key: "duracao", label: "Duração", kind: "duration" },
     { key: "seguroVida", label: "Seguro de Vida", kind: "monthly" },
     { key: "multirriscos", label: "Multirriscos", kind: "monthly" },
-    { key: "outrasObrigacoes", label: "Outras Obrigações", kind: "monthly" },
-    { key: "custosOperacao", label: "Custos da operação", kind: "monthly" },
+    { key: "outrasObrigacoes", label: "Custos Contratuais", kind: "onetime" },
+    { key: "custosOperacao", label: "DPA (Documento particular autenticado)", kind: "onetime" },
 ];
 const SIM_EXPENSE_KEYS = SIM_EXPENSE_ROWS.map(r => r.key);
-// Rows summed into "Despesas Totais" (monthly expenses only — per the Excel).
+// Despesas mensais recorrentes (mensalidade + seguros) e custos únicos da escritura.
 const SIM_TOTAL_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "monthly").map(r => r.key);
+const SIM_ONETIME_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "onetime").map(r => r.key);
 const SIM_RATE_ROWS = [
     { key: "spread", label: "Spread" },
     { key: "euribor", label: "TAN" },
 ];
 const SIM_VIEWS = [
+    { key: "primeiroMes", label: "1º Mês", title: "Custos de escritura — a pagar no início do processo" },
     { key: "mensal", label: "Mensal", title: "Poupança Mensal" },
     { key: "anual", label: "Anual", title: "Poupança Anual" },
     { key: "final", label: "Até fim do empréstimo", title: "Poupança Até ao Fim do Empréstimo" },
 ];
+
+// Linhas de despesa visíveis em cada vista:
+//  - 1º mês  → esconde as recorrentes (Mensalidade / seguros); mostra valores, duração e os custos únicos
+//  - período → mostra tudo (os custos únicos reaparecem, "uma vez, na escritura")
+//  - mensal/anual → escondem os custos únicos da escritura
+function simRowsForView(viewKey) {
+    if (viewKey === "primeiroMes") return SIM_EXPENSE_ROWS.filter(r => r.kind !== "monthly");
+    if (viewKey === "final") return SIM_EXPENSE_ROWS;
+    return SIM_EXPENSE_ROWS.filter(r => r.kind !== "onetime");
+}
 
 // Parse a PT-formatted number ("1.234,56 €", "3", "3,5") into a float.
 function simParseNum(v) {
@@ -1745,52 +2082,89 @@ function simFmtPct(v) {
     return raw === "" ? "" : `${raw}%`;
 }
 
-// Computed value of an expense cell for a given view (monthly/annual/final).
+// Computed value of an expense cell for a given view (1º mês / mensal / anual / final).
 function simCellValue(scenario, key, kind, bankIdx, view) {
     const base = simParseNum(scenario.expenses[key][bankIdx]);
-    if (kind === "principal" || kind === "duration") return base;
+    // Principal, duração e custos únicos da escritura não escalam com a vista
+    // (o custo único é sempre o valor simples — uma vez, na escritura).
+    if (kind === "principal" || kind === "duration" || kind === "onetime") return base;
+    // Despesas mensais recorrentes (prestação + seguros):
     if (view === "anual") return base * 12;
     if (view === "final") return base * 12 * simParseNum(scenario.expenses.duracao[bankIdx]);
-    return base;
+    return base; // mensal
 }
 
+// Total das despesas recorrentes, escalado conforme a vista.
+function simRecurringTotal(scenario, bankIdx, view) {
+    const num = (k) => simParseNum(scenario.expenses[k][bankIdx]);
+    const recurring = SIM_TOTAL_KEYS.reduce((acc, k) => acc + num(k), 0);
+    if (view === "anual") return recurring * 12;
+    if (view === "final") return recurring * 12 * num("duracao");
+    return recurring; // mensal
+}
+
+// Soma dos custos únicos da escritura (uma vez — nunca ×12/duração).
+function simOnetimeTotal(scenario, bankIdx) {
+    return SIM_ONETIME_KEYS.reduce((acc, k) => acc + simParseNum(scenario.expenses[k][bankIdx]), 0);
+}
+
+// "Grand total" de uma vista (quando é preciso um único número):
+//  - 1º mês  → só custos de escritura
+//  - período → recorrentes (período completo) + custos de escritura
+//  - mensal/anual → só recorrentes
 function simTotalValue(scenario, bankIdx, view) {
-    const sum = SIM_TOTAL_KEYS.reduce((acc, k) => acc + simParseNum(scenario.expenses[k][bankIdx]), 0);
-    if (view === "anual") return sum * 12;
-    if (view === "final") return sum * 12 * simParseNum(scenario.expenses.duracao[bankIdx]);
-    return sum;
+    if (view === "primeiroMes") return simOnetimeTotal(scenario, bankIdx);
+    if (view === "final") return simRecurringTotal(scenario, bankIdx, "final") + simOnetimeTotal(scenario, bankIdx);
+    return simRecurringTotal(scenario, bankIdx, view);
 }
 
 // Build a fully-computed, string-formatted table for one view (used by the PDF).
 function simBuildView(scenario, viewKey) {
     const view = SIM_VIEWS.find(v => v.key === viewKey) || SIM_VIEWS[0];
-    const expenseRows = SIM_EXPENSE_ROWS.map(row => ({
-        label: row.label,
+    const rows = simRowsForView(viewKey);
+    const expenseRows = rows.map(row => ({
+        label: viewKey === "final" && row.kind === "onetime"
+            ? `${row.label} (uma vez, na escritura)`
+            : row.label,
         values: scenario.banks.map((_, i) => {
             const val = simCellValue(scenario, row.key, row.kind, i, viewKey);
             return row.kind === "duration" ? (val ? String(val) : "") : simFmtMoney(val);
         }),
     }));
-    const totalRow = scenario.banks.map((_, i) => simFmtMoney(simTotalValue(scenario, i, viewKey)));
+    // Total(s). No "período completo" a decomposição vem em 3 linhas.
+    const totalRows = viewKey === "final"
+        ? [
+            { label: "Despesas recorrentes (período completo)", values: scenario.banks.map((_, i) => simFmtMoney(simRecurringTotal(scenario, i, "final"))), highlight: false },
+            { label: "Custos de escritura (uma vez)", values: scenario.banks.map((_, i) => simFmtMoney(simOnetimeTotal(scenario, i))), highlight: false },
+            { label: "Custo total da operação", values: scenario.banks.map((_, i) => simFmtMoney(simTotalValue(scenario, i, "final"))), highlight: true },
+        ]
+        : [
+            { label: "Despesas Totais", values: scenario.banks.map((_, i) => simFmtMoney(simTotalValue(scenario, i, viewKey))), highlight: true },
+        ];
+    // Backward-compat: totalRow = grand-total values (última linha).
+    const totalRow = totalRows[totalRows.length - 1].values;
     const rateRows = SIM_RATE_ROWS.map(row => ({
         label: row.label,
         values: scenario.banks.map((_, i) => scenario.rates[row.key][i] || ""),
     }));
-    return { title: view.title, banks: scenario.banks, expenseRows, totalRow, rateRows };
+    return { title: view.title, banks: scenario.banks, expenseRows, totalRows, totalRow, rateRows };
 }
 
 // Map a backend scenario (simulationScenarios prop) into editor state shape.
-function simScenarioFromBackend(sc, capital) {
+function simScenarioFromBackend(sc, capital, acquisition = "") {
     const banks = (sc.banks || []).map(b => b.bank_name);
     const col = (getter) => banks.map((_, i) => getter(sc.banks[i]) || "");
+    const acqFmt = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
     return {
         name: sc.name || "",
         banks,
         expenses: {
+            // "Valor de Aquisição" por banco — pré-preenchido com o valor submetido
+            // no processo, editável pela GC.
+            valorAquisicao: col(b => (b.valor_aquisicao ?? acqFmt)),
             // "Valor do empréstimo" por banco — guardado na coluna loan_amount de
             // cada linha (pode diferir entre bancos: propostas de empréstimo diferentes).
             valorEmprestimo: col(b => (b.loan_amount ?? (sc.loan_amount || capital))),
-            valorCredito: col(b => b.valor_credito),
             prestacao: col(b => b.prestacao),
             duracao: col(b => b.duracao),
             seguroVida: col(b => b.seguro_vida),
@@ -1805,8 +2179,9 @@ function simScenarioFromBackend(sc, capital) {
     };
 }
 
-function simBlankScenario(indexForName, capital, isTransfer = false) {
+function simBlankScenario(indexForName, capital, isTransfer = false, acquisition = "") {
     const cap = capital ? simFmtMoney(simParseNum(capital)) : "";
+    const acq = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
     // Transferência: 1ª coluna "ATUAL" (situação atual do empréstimo do cliente)
     // + os bancos-opção para onde ele pode transferir.
     const banks = isTransfer ? ["ATUAL", ...SIM_DEFAULT_BANKS] : [...SIM_DEFAULT_BANKS];
@@ -1815,8 +2190,8 @@ function simBlankScenario(indexForName, capital, isTransfer = false) {
         name: `Cenário ${indexForName + 1}`,
         banks,
         expenses: {
+            valorAquisicao: Array(n).fill(acq),
             valorEmprestimo: Array(n).fill(cap),
-            valorCredito: Array(n).fill(cap),
             prestacao: Array(n).fill(""),
             duracao: Array(n).fill(""),
             seguroVida: Array(n).fill(""),
@@ -1830,29 +2205,36 @@ function simBlankScenario(indexForName, capital, isTransfer = false) {
 
 // Simulation Map Card Component
 function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", onRegisterPdf = null }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "" }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
     const [isSaving, setIsSaving] = useState(false);
-    const [view, setView] = useState("mensal");
+    const [view, setView] = useState("primeiroMes");
     const [activeIdx, setActiveIdx] = useState(0);
 
-    const buildScenarios = (scen, capital) => {
-        if (scen && scen.length > 0) return scen.map(s => simScenarioFromBackend(s, capital));
-        return [simBlankScenario(0, capital, isTransfer)];
+    const buildScenarios = (scen, capital, acquisition) => {
+        if (scen && scen.length > 0) return scen.map(s => simScenarioFromBackend(s, capital, acquisition));
+        return [simBlankScenario(0, capital, isTransfer, acquisition)];
     };
 
-    const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital));
+    const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
 
     // Reload from backend when props change (after save / navigation).
     useEffect(() => {
-        setScenarios(buildScenarios(initialScenarios, defaultLoanCapital));
+        setScenarios(buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
         setActiveIdx(0);
-    }, [initialScenarios, defaultLoanCapital]);
+    }, [initialScenarios, defaultLoanCapital, defaultAcquisition]);
 
     const activeScenario = scenarios[activeIdx] || scenarios[0];
     const banks = activeScenario.banks;
     const editableInputs = canEdit && view === "mensal";
+    // Linhas visíveis dependem da vista (1º mês esconde recorrentes; mensal/anual
+    // escondem os custos únicos; período mostra tudo). Os custos únicos editam-se
+    // na aba "1º Mês"; as restantes linhas editam-se no "Mensal".
+    const visibleExpenseRows = simRowsForView(view);
+    const rowEditable = (expense) =>
+        canEdit && (expense.kind === "onetime" ? view === "primeiroMes" : view === "mensal");
 
     // Mutate the active scenario immutably (data is tiny — clone is cheap).
     const setActive = (mutator) => {
@@ -1887,7 +2269,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
     const handleAddScenario = () => {
         setScenarios(prev => {
-            const next = [...prev, simBlankScenario(prev.length, defaultLoanCapital, isTransfer)];
+            const next = [...prev, simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition)];
             setActiveIdx(next.length - 1);
             return next;
         });
@@ -1911,8 +2293,8 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                     // Valor do empréstimo por banco (guardado na coluna loan_amount).
                     loan_amount: s.expenses.valorEmprestimo[index] || "",
                     expenses: {
+                        valorAquisicao: s.expenses.valorAquisicao[index] || "",
                         valorEmprestimo: s.expenses.valorEmprestimo[index] || "",
-                        valorCredito: s.expenses.valorCredito[index] || "",
                         prestacao: s.expenses.prestacao[index] || "",
                         duracao: s.expenses.duracao[index] || "",
                         seguroVida: s.expenses.seguroVida[index] || "",
@@ -1958,9 +2340,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
     // Use the PDF generator hook — one PDF per scenario, with the 3 views.
     const { handleDownloadPdf, getPdfBlob, isGenerating } = useSimulationMapPdfGenerator({
+    // No PDF a ordem é diferente do ecrã: Mensal primeiro, depois 1º Mês, Anual e Período.
+    const SIM_PDF_VIEW_ORDER = ["mensal", "primeiroMes", "anual", "final"];
+    const { handleDownloadPdf, isGenerating } = useSimulationMapPdfGenerator({
         processId,
         scenarioName: activeScenario.name,
-        views: SIM_VIEWS.map(v => simBuildView(activeScenario, v.key)),
+        views: SIM_PDF_VIEW_ORDER.map(key => simBuildView(activeScenario, key)),
     });
 
     // Expõe ao componente-pai a função que gera o PDF do mapa (Blob), para o
@@ -2050,7 +2435,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 <div className="min-w-[600px] sm:min-w-full">
                     {/* Table Header */}
                     <div className="grid gap-2 sm:gap-3 lg:gap-4 mb-3 pt-1" style={gridStyle}>
-                        <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Despesas</div>
+                        <div className="text-xs sm:text-sm md:text-base font-bold text-gray-700 flex items-center">Bancos</div>
                         {banks.map((bank, index) => (
                             <div key={index} className="flex items-center justify-center">
                                 {canEdit ? (
@@ -2082,13 +2467,16 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                     </div>
 
                     {/* Expense Rows */}
-                    {SIM_EXPENSE_ROWS.map((expense) => (
+                    {visibleExpenseRows.map((expense) => (
                         <div key={expense.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
-                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center">
+                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
                                 {expense.label}
+                                {view === "final" && expense.kind === "onetime" && (
+                                    <span className="text-[9px] sm:text-[10px] text-gray-400 ml-1">(uma vez, na escritura)</span>
+                                )}
                             </div>
                             {banks.map((bank, bankIndex) => (
-                                editableInputs ? (
+                                rowEditable(expense) ? (
                                     <input
                                         key={bankIndex}
                                         type="text"
@@ -2114,20 +2502,56 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         </div>
                     ))}
 
-                    {/* Total Expenses Row — computed automatically (excl. Valor do crédito e Duração) */}
-                    <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-4" style={gridStyle}>
-                        <div className="text-[10px] sm:text-xs md:text-sm font-bold text-gray-700 flex items-center">
-                            Despesas Totais
-                        </div>
-                        {banks.map((bank, bankIndex) => (
-                            <div
-                                key={bankIndex}
-                                className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black"
-                            >
-                                {simFmtMoney(simTotalValue(activeScenario, bankIndex, view))}
+                    {/* Totais. No "período completo" a decomposição vem em 3 linhas:
+                        recorrentes + custos de escritura (uma vez) = custo total da operação. */}
+                    {view === "final" ? (
+                        <>
+                            <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-4" style={gridStyle}>
+                                <div className="text-[10px] sm:text-xs md:text-sm font-semibold text-gray-600 flex items-center">
+                                    Despesas recorrentes (período completo)
+                                </div>
+                                {banks.map((bank, bankIndex) => (
+                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
+                                        {simFmtMoney(simRecurringTotal(activeScenario, bankIndex, "final"))}
+                                    </div>
+                                ))}
                             </div>
-                        ))}
-                    </div>
+                            <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-2" style={gridStyle}>
+                                <div className="text-[10px] sm:text-xs md:text-sm font-semibold text-gray-600 flex items-center">
+                                    Custos de escritura (uma vez)
+                                </div>
+                                {banks.map((bank, bankIndex) => (
+                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
+                                        {simFmtMoney(simOnetimeTotal(activeScenario, bankIndex))}
+                                    </div>
+                                ))}
+                            </div>
+                            <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-2" style={gridStyle}>
+                                <div className="text-[10px] sm:text-xs md:text-sm font-bold text-gray-700 flex items-center">
+                                    Custo total da operação
+                                </div>
+                                {banks.map((bank, bankIndex) => (
+                                    <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black">
+                                        {simFmtMoney(simTotalValue(activeScenario, bankIndex, "final"))}
+                                    </div>
+                                ))}
+                            </div>
+                        </>
+                    ) : (
+                        <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-4" style={gridStyle}>
+                            <div className="text-[10px] sm:text-xs md:text-sm font-bold text-gray-700 flex items-center">
+                                Despesas Totais
+                            </div>
+                            {banks.map((bank, bankIndex) => (
+                                <div
+                                    key={bankIndex}
+                                    className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black"
+                                >
+                                    {simFmtMoney(simTotalValue(activeScenario, bankIndex, view))}
+                                </div>
+                            ))}
+                        </div>
+                    )}
                 </div>
             </div>
 
@@ -2211,7 +2635,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 // Details Card Component
 const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal'];
 
-function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
+function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [resendModalOpen, setResendModalOpen] = useState(false);
@@ -2226,7 +2650,8 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
         financingType: details.financingType || "",
         notes: details.notes || "",
         downPayment: details.downPayment ? details.downPayment.replace('€', '').trim() : "",
-        loanCapital: details.loanCapital ? details.loanCapital.replace('€', '').trim() : ""
+        loanCapital: details.loanCapital ? details.loanCapital.replace('€', '').trim() : "",
+        acquisitionValue: details.acquisitionValue ? details.acquisitionValue.replace('€', '').trim() : ""
     });
 
     // Whether the client had already submitted (or had docs approved) for the
@@ -2290,6 +2715,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
             notes: formData.notes,
             down_payment: formatToTwoDecimals(formData.downPayment),
             loan_capital: formatToTwoDecimals(formData.loanCapital),
+            acquisition_value: formatToTwoDecimals(formData.acquisitionValue),
             log_type_change: false, // a revert/cancel is never logged
         }, {
             preserveScroll: true,
@@ -2330,6 +2756,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
                 notes: formData.notes,
                 down_payment: formatToTwoDecimals(formData.downPayment),
                 loan_capital: formatToTwoDecimals(formData.loanCapital),
+                acquisition_value: formatToTwoDecimals(formData.acquisitionValue),
                 // Log the change now only if it's final (no resend modal will follow,
                 // which would log its own entry).
                 log_type_change: typeChanged && !willPromptResend,
@@ -2435,6 +2862,43 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
                     )}
                 </div>
 
+                <div className="mb-4">
+                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                        Valor de Aquisição
+                    </label>
+                    {isEditing && canEditAcquisition ? (
+                        <input
+                            type="number"
+                            step="0.01"
+                            min="0"
+                            value={formData.acquisitionValue}
+                            onChange={(e) => {
+                                let value = e.target.value;
+                                if (value.includes('.')) {
+                                    const parts = value.split('.');
+                                    if (parts[1] && parts[1].length > 2) {
+                                        value = parts[0] + '.' + parts[1].substring(0, 2);
+                                    }
+                                }
+                                setFormData({ ...formData, acquisitionValue: value });
+                            }}
+                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-accent"
+                        />
+                    ) : (
+                        <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
+                            {details.acquisitionValue || ' '}
+                        </div>
+                    )}
+                    {isEditing && !canEditAcquisition && (
+                        <p className="text-xs text-gray-400 mt-1">Só editável pela Gestão de Crédito.</p>
+                    )}
+                    {details.acquisitionValueSubmitted && (
+                        <p className="text-xs text-gray-400 mt-1">
+                            Submetido pelo consultor: {details.acquisitionValueSubmitted}
+                        </p>
+                    )}
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     <div>
                         <label className="block text-sm font-bold text-gray-700 mb-2">
@@ -2509,7 +2973,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
                         aria-expanded={historyExpanded}
                         className="w-full flex items-center justify-between text-left text-sm font-bold text-gray-700 hover:text-gray-900"
                     >
-                        <span>Histórico de alterações do tipo ({typeChangeHistory.length})</span>
+                        <span>Histórico de alterações ({typeChangeHistory.length})</span>
                         <FaChevronDown className={`w-3 h-3 text-gray-400 transition-transform ${historyExpanded ? 'rotate-180' : ''}`} />
                     </button>
                     {historyExpanded && (
@@ -2520,6 +2984,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, docsRequest
                                         {h.at_formatted}{h.by_name ? ` · ${h.by_name}` : ''}
                                     </span>
                                     <span className="text-gray-800">
+                                        {h.label && <span className="text-xs font-semibold text-gray-500 mr-1">{h.label}:</span>}
                                         {(h.from || '—')} <span className="text-gray-400">→</span> <strong>{h.to || '—'}</strong>
                                         {h.resent && (
                                             <span className="ml-2 text-xs text-gray-400">(documentos reenviados)</span>
@@ -3044,6 +3509,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
 }
 
 export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, bankContacts = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
@@ -3098,6 +3564,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         canUploadDocuments: false,
         canViewDocuments: false,
         canReassign: false,
+        canAssignGc: false,
     };
     const effectivePermissions = { ...defaultPermissions, ...permissions };
 
@@ -3385,12 +3852,21 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         role: null
     };
 
-    // Gestor(a) de Crédito of this process's structure — rendered as its own
-    // card so she never masquerades as "Superior Hierárquico" (issue 290).
+    // Gestor(a) de Crédito ASSIGNED to this process (LF-148) — rendered as its
+    // own card so she never masquerades as "Superior Hierárquico" (issue 290).
+    // null = nobody assigned yet, rendered as "Por atribuir".
     const gcManagerData = proposal?.gcManager || null;
-    // "GC: {nome}" badge so the Super Gestor(a) instantly spots processes that
-    // belong to a Gestor(a) de Crédito's partner structure (issue 291).
+    const gcAssignmentHistory = proposal?.gcAssignmentHistory || [];
+    // "GC: {nome}" badge so the Super Gestor(a) instantly spots processes
+    // assigned to a Gestor(a) de Crédito (issue 291; assignment-driven since LF-148).
     const gcTeamName = proposal?.gcTeamName || null;
+
+    // The header used to print the `processId` prop, which is whatever the URL
+    // carried — and every link into this page is built from the id, so a
+    // perfectly numbered process still announced itself as "N° GC 262". The
+    // proposal payload already resolves number-then-id; use that. The id stays
+    // as the last resort for the insurance side, which carries no LFS number.
+    const displayNumber = proposal?.number || proposal?.processId || processId;
 
     // Check if there is an assigned responsible person
     const hasResponsible = !!proposal?.responsible;
@@ -3405,7 +3881,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         financingType: fundingProposal.financing_type || "",
         notes: fundingProposal.notes || "",
         downPayment: fundingProposal.down_payment ? `${parseFloat(fundingProposal.down_payment).toFixed(2)}€` : "",
-        loanCapital: fundingProposal.loan_capital ? `${parseFloat(fundingProposal.loan_capital).toFixed(2)}€` : ""
+        loanCapital: fundingProposal.loan_capital ? `${parseFloat(fundingProposal.loan_capital).toFixed(2)}€` : "",
+        acquisitionValue: fundingProposal.acquisition_value ? `${parseFloat(fundingProposal.acquisition_value).toFixed(2)}€` : "",
+        acquisitionValueSubmitted: fundingProposal.acquisition_value_submitted ? `${parseFloat(fundingProposal.acquisition_value_submitted).toFixed(2)}€` : "",
     };
 
     // Get account holders (first_holder can be 1/0 or "1"/"0" depending on serialization/env)
@@ -3650,6 +4128,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             case 'issuer':
                 router.visit(route('process.issuer', { issuerId: decodedFilter }));
                 break;
+            case 'gc':
+                router.visit(decodedFilter === 'por-atribuir'
+                    ? route('process.credit-manager.unassigned')
+                    : route('process.credit-manager', { gcId: decodedFilter }));
+                break;
             default:
                 router.visit(route('processes'));
         }
@@ -3686,7 +4169,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             bgColor="bg-secondary"
             user={auth.user}
         >
-            <Head title={`Processo N° GC ${processId}`} />
+            <Head title={`Processo N° GC ${displayNumber}`} />
 
             <DeleteConfirmationDialog
                 isOpen={isDeleteDialogOpen}
@@ -3721,10 +4204,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         currentStage={from === 'stage' && filter ? decodeURIComponent(filter) : null}
                         currentCompleted={from === 'completed' && filter ? decodeURIComponent(filter) : null}
                         currentIssuerId={from === 'issuer' && filter ? Number(filter) : null}
+                        currentCreditManagerId={from === 'gc' && filter && filter !== 'por-atribuir' ? Number(filter) : null}
+                        currentUnassigned={from === 'gc' && filter === 'por-atribuir'}
                         onBack={handleBack}
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
                         showIssuers={showIssuers}
+                        creditManagers={creditManagers}
+                        showCreditManagers={showCreditManagers}
+                        unassignedCount={unassignedCount}
                     />
 
                     {/* Main Content */}
@@ -3756,11 +4244,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         PROCESSO
                                     </span>
                                     <span className="font-black text-xl sm:text-2xl text-accent mt-1">
-                                        N° GC {processId}
+                                        N° GC {displayNumber}
                                     </span>
                                     {gcTeamName && (
                                         <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
-                                            Estrutura GC: {gcTeamName}
+                                            GC: {gcTeamName}
                                         </span>
                                     )}
                                 </div>
@@ -3769,6 +4257,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     <div className="grid grid-cols-1 gap-4 sm:gap-6">
                                         <ResponsibleCard responsible={proposal?.responsible} />
                                         <WebsiteSubmissionCard />
+                                        <GcManagerCard
+                                            gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
+                                            canAssign={effectivePermissions.canAssignGc}
+                                            gcOptions={gcOptions}
+                                            proposalId={proposal?.id}
+                                            history={gcAssignmentHistory}
+                                        />
                                     </div>
                                 ) : (
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
@@ -3788,14 +4285,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 emissionDate={proposal?.created_at_formatted}
                                             />
                                         )}
-                                        {gcManagerData && (
-                                            <ContactCard
-                                                title="Gestor(a) de Crédito"
-                                                name={gcManagerData.name}
-                                                phone={gcManagerData.phone}
-                                                email={gcManagerData.email}
-                                            />
-                                        )}
+                                        <GcManagerCard
+                                            gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
+                                            canAssign={effectivePermissions.canAssignGc}
+                                            gcOptions={gcOptions}
+                                            proposalId={proposal?.id}
+                                            history={gcAssignmentHistory}
+                                        />
                                         <ContactCard
                                             title="Superior Hierárquico"
                                             name={superiorData.name}
@@ -3813,22 +4311,36 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         PROCESSO
                                     </span>
                                     <span className="font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
-                                        N° GC {processId}
+                                        N° GC {displayNumber}
                                     </span>
                                     {gcTeamName && (
                                         <span className="self-start mt-2 text-xs font-bold px-3 py-1 rounded-full bg-purple-100 text-purple-700 whitespace-nowrap">
-                                            Estrutura GC: {gcTeamName}
+                                            GC: {gcTeamName}
                                         </span>
                                     )}
                                 </div>
-                                {/* Contact Cards on Desktop - aligned to end */}
+                                {/* Contact Cards on Desktop - aligned to end.
+                                    min-w-0 rather than flex-shrink-0: the latter pinned this
+                                    row at its 3-card max-content width, so between the lg
+                                    breakpoint and roughly 1300px the last card overflowed
+                                    off-screen and was unreachable. Letting the row shrink is
+                                    what allows its own flex-wrap to move cards to a 2nd line. */}
                                 {isPublicSubmission ? (
-                                    <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
+                                    <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
                                         <ResponsibleCard responsible={proposal?.responsible} />
                                         <WebsiteSubmissionCard />
+                                        <GcManagerCard
+                                            gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
+                                            canAssign={effectivePermissions.canAssignGc}
+                                            gcOptions={gcOptions}
+                                            proposalId={proposal?.id}
+                                            history={gcAssignmentHistory}
+                                        />
                                     </div>
                                 ) : (
-                                    <div className="flex flex-wrap gap-4 xl:gap-6 flex-shrink-0">
+                                    <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
                                         {hasResponsible && (
                                             <ResponsibleCard
                                                 responsible={proposal?.responsible}
@@ -3845,14 +4357,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 emissionDate={proposal?.created_at_formatted}
                                             />
                                         )}
-                                        {gcManagerData && (
-                                            <ContactCard
-                                                title="Gestor(a) de Crédito"
-                                                name={gcManagerData.name}
-                                                phone={gcManagerData.phone}
-                                                email={gcManagerData.email}
-                                            />
-                                        )}
+                                        <GcManagerCard
+                                            gcManager={gcManagerData}
+                                            hasResponsible={hasResponsible}
+                                            canReassign={effectivePermissions.canReassign}
+                                            canAssign={effectivePermissions.canAssignGc}
+                                            gcOptions={gcOptions}
+                                            proposalId={proposal?.id}
+                                            history={gcAssignmentHistory}
+                                        />
                                         <ContactCard
                                             title="Superior Hierárquico"
                                             name={superiorData.name}
@@ -3867,7 +4380,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {/* Needs-responsible banner — a process submitted through the
                             public website has no owner. Surfaced at the very top so the
                             Gestora de Crédito / CEO see it immediately, and only shown to
-                            users who can actually assign one. */}
+                            users who can actually assign one.
+                            Deliberately says nothing about a missing Gestor(a) de Crédito:
+                            unassigned is the normal state of a new process (it means "the
+                            Super Gestor(a)"), the GC card already states it, and warning on
+                            every process would just train people to ignore this banner. */}
                         {!isRgpdRejected && isPublicSubmission && !hasResponsible && effectivePermissions.canReassign && assignableUsers && assignableUsers.length > 0 && (
                             <section className="mb-6 sm:mb-8">
                                 <div className="bg-orange-50 border-l-4 border-orange-500 rounded-lg p-4 sm:p-5 shadow-sm flex items-start gap-3">
@@ -3999,6 +4516,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 onEdit={() => {}}
                                 proposalId={proposal?.id}
                                 canEdit={effectivePermissions.canEditFundingDetails}
+                                canEditAcquisition={effectivePermissions.canEditAcquisition}
                                 docsRequest={docsRequest}
                                 typeChangeHistory={proposal?.typeChangeHistory || []}
                                 currentStage={currentStage}
@@ -4397,6 +4915,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     />
                                 )}
                             </div>
+                            <SimulationMapCard
+                                processId={processId}
+                                proposalId={proposal?.id}
+                                initialScenarios={proposal?.simulationScenarios || []}
+                                canEdit={effectivePermissions.canEditSimulationMap}
+                                defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
+                                financingType={fundingProposal.financing_type || ""}
+                                defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
+                            />
                         </section>
 
                         {/* Sent Emails Registry */}

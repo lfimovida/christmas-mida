@@ -7,6 +7,7 @@ import ProposalsLayout from "@/Layouts/ProposalsLayout";
 import CheckboxInput from "@/Components/CheckboxInput";
 import TextInput from "@/Components/TextInput";
 import { FaSearch } from "react-icons/fa";
+import { matchesPersonQuery } from "@/lib/personSearch";
 
 export default function SelectCreator({ auth, users, currentUser }) {
     const [searchQuery, setSearchQuery] = useState("");
@@ -19,11 +20,7 @@ export default function SelectCreator({ auth, users, currentUser }) {
         if (!searchQuery.trim()) {
             return users;
         }
-        const query = searchQuery.toLowerCase();
-        return users.filter(user => 
-            user.name.toLowerCase().includes(query) || 
-            (user.email && user.email.toLowerCase().includes(query))
-        );
+        return users.filter(user => matchesPersonQuery(user, searchQuery));
     }, [users, searchQuery]);
 
     const handleChange = (e) => {

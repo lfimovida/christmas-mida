@@ -276,6 +276,7 @@ class RgpdConsentWithdrawalService
                 [
                     'client_name'           => $context['client_name'] ?? null,
                     'proposal_id'           => $consent->proposal_id,
+                    'proposal_number'       => $proposal?->number,
                     'reason'                => 'client_withdrew_post_acceptance',
                     'had_bank_simulations'  => (bool) ($context['had_bank_simulations'] ?? false),
                 ],
@@ -296,12 +297,13 @@ class RgpdConsentWithdrawalService
             EmailNotificationService::send(
                 'rgpd_consent_expired',
                 [
-                    'client_name'  => $context['client_name'] ?? null,
-                    'client_email' => $context['client_email'] ?? null,
-                    'proposal_id'  => $consent->proposal_id,
-                    'sent_at'      => $context['sent_at'] ?? null,
-                    'rejected_at'  => optional($consent->fresh()->rejected_at)->format('Y-m-d H:i'),
-                    'reason'       => 'client_withdrew_post_acceptance',
+                    'client_name'     => $context['client_name'] ?? null,
+                    'client_email'    => $context['client_email'] ?? null,
+                    'proposal_id'     => $consent->proposal_id,
+                    'proposal_number' => $proposal?->number,
+                    'sent_at'         => $context['sent_at'] ?? null,
+                    'rejected_at'     => optional($consent->fresh()->rejected_at)->format('Y-m-d H:i'),
+                    'reason'          => 'client_withdrew_post_acceptance',
                 ],
                 $proposal
             );

@@ -9,6 +9,11 @@ import { FaSpinner } from 'react-icons/fa';
 const styles = StyleSheet.create({
   page: {
     padding: 0,
+    // Reserve the bottom band for the fixed disclaimer footer — without this,
+    // a table ending near the page bottom is drawn under the footer instead of
+    // wrapping to the next page. Must stay taller than the rendered footer
+    // block (two 8pt lines at bottom:18 ≈ 40pt top edge).
+    paddingBottom: 60,
     backgroundColor: '#2A2A2A',
     color: 'white',
     fontFamily: 'Helvetica',
@@ -34,20 +39,24 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     justifyContent: 'space-between',
   },
+  // Metrics sized so the tallest table (Até fim do empréstimo: 13 data rows,
+  // several multi-line labels, + Spread/TAN) fits one landscape page above the
+  // footer band — the tables are wrap={false}, so an oversized table cannot
+  // paginate and would overflow into the footer.
   tableContainer: {
-    marginTop: 20,
-    marginBottom: 20,
+    marginTop: 12,
+    marginBottom: 12,
   },
   tableTitle: {
-    fontSize: 18,
+    fontSize: 16,
     fontWeight: 'bold',
-    marginBottom: 15,
+    marginBottom: 10,
     color: '#FFB100',
   },
   tableHeader: {
     flexDirection: 'row',
     backgroundColor: '#FFB100',
-    padding: 10,
+    padding: 7,
     marginBottom: 2,
   },
   tableHeaderText: {
@@ -60,7 +69,7 @@ const styles = StyleSheet.create({
     flexDirection: 'row',
     borderBottomWidth: 1,
     borderBottomColor: '#444',
-    padding: 8,
+    padding: 5,
     backgroundColor: '#333',
   },
   tableRowText: {
@@ -77,8 +86,8 @@ const styles = StyleSheet.create({
   tableTotalRow: {
     flexDirection: 'row',
     backgroundColor: '#1E3A8A',
-    padding: 10,
-    marginTop: 5,
+    padding: 7,
+    marginTop: 4,
   },
   tableTotalText: {
     fontSize: 11,
@@ -97,11 +106,12 @@ const styles = StyleSheet.create({
   colBank: { width: '13.33%' },
   footer: {
     position: 'absolute',
-    bottom: 30,
-    left: 0,
-    right: 0,
+    bottom: 18,
+    left: 40,
+    right: 40,
     textAlign: 'center',
-    fontSize: 10,
+    fontSize: 8,
+    lineHeight: 1.3,
     color: '#888',
   },
   dateSection: {
@@ -166,7 +176,7 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
 
               {/* Cabeçalho da tabela */}
               <View style={styles.tableHeader}>
-                <Text style={[styles.tableHeaderText, styles.colLabel]}>Despesas</Text>
+                <Text style={[styles.tableHeaderText, styles.colLabel]}>Bancos</Text>
                 {view.banks.map((bank, index) => (
                   <Text key={index} style={[styles.tableHeaderText, colBank]}>
                     {bank}
@@ -186,15 +196,20 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
                 </View>
               ))}
 
-              {/* Linha de Total */}
-              <View style={styles.tableTotalRow}>
-                <Text style={[styles.tableTotalLabel, styles.colLabel]}>Despesas Totais</Text>
-                {view.totalRow.map((val, bankIndex) => (
-                  <Text key={bankIndex} style={[styles.tableTotalText, colBank]}>
-                    {val || '-'}
+              {/* Linha(s) de Total. No período completo vêm 3 linhas
+                  (recorrentes + escritura = custo total da operação, esta em destaque). */}
+              {(view.totalRows || [{ label: 'Despesas Totais', values: view.totalRow, highlight: true }]).map((trow, tIndex) => (
+                <View key={`total-${tIndex}`} style={trow.highlight ? styles.tableTotalRow : styles.tableRow}>
+                  <Text style={[trow.highlight ? styles.tableTotalLabel : styles.tableRowLabel, styles.colLabel]}>
+                    {trow.label}
                   </Text>
-                ))}
-              </View>
+                  {trow.values.map((val, bankIndex) => (
+                    <Text key={bankIndex} style={[trow.highlight ? styles.tableTotalText : styles.tableRowText, colBank]}>
+                      {val || '-'}
+                    </Text>
+                  ))}
+                </View>
+              ))}
 
               {/* Taxas (Spread / TAN) */}
               {view.rateRows.map((row, rowIndex) => (
@@ -210,10 +225,15 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
             </View>
           ))}
 
-          {/* Rodapé */}
-          <Text style={styles.footer} fixed>
-            Documento gerado em {formatarData()} - GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA
-          </Text>
+        </View>
+
+        {/* Rodapé — TEM de ser filho direto de <Page>: position absolute no
+            react-pdf é relativo ao contentor pai, e dentro do wrapper de
+            conteúdo o "bottom" media a partir do fim do conteúdo — era isso
+            que o desenhava em cima das últimas linhas da tabela. */}
+        <View style={styles.footer} fixed>
+          <Text>Este Mapa de Simulações apresenta valores meramente ilustrativos e não substitui a informação oficial constante nas FINE emitidas pelos bancos.</Text>
+          <Text>{`Documento gerado em ${formatarData()} - GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA`}</Text>
         </View>
       </Page>
     </Document>

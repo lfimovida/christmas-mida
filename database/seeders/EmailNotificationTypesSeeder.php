@@ -441,6 +441,83 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'assigned_id',
                 ],
             ],
+            // LF-148 — assignment-based Gestor(a) de Crédito model. Both types
+            // ship DISABLED by default: the prod toggles in
+            // /admin/definicoes-email are the real switches.
+            [
+                'key' => 'gc_process_assigned',
+                'name' => 'Processo Atribuído à Gestor(a) de Crédito',
+                'description' => 'Quando um processo de crédito é atribuído (ou reatribuído) a uma Gestor(a) de Crédito, notifica a GC atribuída.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    // On by default: a GC who is not told a process was handed to her
+                    // has no way of knowing she owns it. The CM copy below stays off —
+                    // it is an opt-in for the Super Gestor(a).
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'credit_manager_id',
+                ],
+            ],
+            [
+                'key' => 'gc_process_assigned_cm_copy',
+                'name' => 'Processo Atribuído à GC (Cópia Super Gestora)',
+                'description' => 'Cópia para a Super Gestor(a) de Crédito (CreditManager) quando um processo de crédito é atribuído a uma Gestor(a) de Crédito. Ativável independentemente da notificação à GC.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CreditManager'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                'key' => 'gc_process_unassigned',
+                'name' => 'Processo sem Gestor(a) de Crédito',
+                'description' => 'Avisa quem pode atribuir — CEO, Super Gestor(a) e o Diretor(a) de Distrito Júnior da estrutura — quando entra um processo de crédito sem Gestor(a) de Crédito atribuída.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    // On by default, and addressed to everyone who can act on it. The
+                    // roles cover the CEO and the Super Gestor(a); the user_related
+                    // field resolves the DDJ of that particular structure through the
+                    // Proposal::structure_ddj_id accessor, which climbs the supervisor
+                    // chain. "mixed" merges both, and the service de-duplicates by
+                    // email, so nobody is written to twice.
+                    //
+                    // Note this is a second message for the CEO and the Super Gestor(a),
+                    // who already get new_funding_proposal on every new process — but
+                    // that one fires whether or not a gestora was assigned and says
+                    // nothing about it. This one fires only when there is a decision to
+                    // make, which is the part they act on.
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CEO', 'CreditManager'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'structure_ddj_id',
+                ],
+            ],
+            [
+                'key' => 'gc_process_assigned_agent',
+                'name' => 'Processo Atribuído a GC (Aviso ao Agente)',
+                'description' => 'Avisa o agente associado ao processo (criador) de que o seu processo de crédito já tem Gestor(a) de Crédito, ou de que ela mudou.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    // On by default: a process created outside the credit roles starts
+                    // unassigned, so without this the agent never learns who picked it
+                    // up. Recipient is the creator — the agent associated with it.
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
 
             // Policies
             [
@@ -553,12 +630,16 @@ class EmailNotificationTypesSeeder extends Seeder
                 'description' => 'Quando a função de um utilizador é alterada',
                 'category' => 'system',
                 'is_active' => true,
+                // O envio (StaffController) passa o próprio User afetado como
+                // related model. "mixed" + user_related_field='id' faz chegar ao
+                // utilizador afetado E ao OperationsDirector (antes: 'user_related'
+                // + 'user_id' resolvia 0 destinatários — o User não tem user_id).
                 'default_setting' => [
                     'is_enabled' => true,
-                    'recipient_type' => 'user_related',
+                    'recipient_type' => 'mixed',
                     'recipient_roles' => ['OperationsDirector'],
                     'recipient_emails' => [],
-                    'user_related_field' => 'user_id',
+                    'user_related_field' => 'id',
                 ],
             ],
 

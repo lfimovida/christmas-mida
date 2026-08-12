@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\CommissionSetting;
 use App\Models\CommissionType;
 use App\Models\Supervision;
 use App\Models\User;
@@ -16,6 +17,7 @@ use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Auth;
 use App\Models\AcademyTrainee;
+use App\Services\ProcessAssignmentService;
 use App\Services\UserPasswordService;
 use App\Models\RoleHistory;
 use App\Models\WalletThresholdHistory;
@@ -178,6 +180,116 @@ class StaffController extends Controller
             }
         });
         return $members;
+    }
+
+    /**
+     * Valid targets for the default-GC field (registos internos): every
+     * Gestor(a) de Crédito plus the Super Gestor(a). Same target set as
+     * ProcessAssignmentService::isValidCreditManagerTarget().
+     */
+    private function getPossibleCreditManagers()
+    {
+        return $this->getMembersFromRoles(['CreditTeamManager', 'CreditManager']);
+    }
+
+    /**
+     * Decimal fraction (0.0025) to the percentage string the form shows ("0,25").
+     * Up to 3 decimals so rates like 0,225% survive the round trip.
+     */
+    private function rateToPercentString(float $rate): string
+    {
+        return str_replace('.', ',', rtrim(rtrim(number_format($rate * 100, 3, '.', ''), '0'), '.'));
+    }
+
+    /**
+     * Save the Gestor(a) de Crédito per-process fee exception submitted from her
+     * staff profile. Empty clears the exception (she falls back to the general
+     * rate); absent leaves it untouched, so partial submits never wipe it.
+     *
+     * update() returns early on several role branches, so this is called from
+     * each branch that is allowed to manage it.
+     */
+    private function applyCreditGcProcessFeeException(User $user, Request $request): void
+    {
+        if (!$request->has('credit_gc_process_fee')) {
+            return;
+        }
+
+        if (!Auth::user()->hasAnyRole(['CEO', 'SuperAdmin', 'FinancialDirector']) || !$user->hasRole('CreditTeamManager')) {
+            return;
+        }
+
+        $raw = trim((string) $request->input('credit_gc_process_fee'));
+        if ($raw === '') {
+            CommissionSetting::setCreditGcProcessFeeException($user, null, Auth::id(), 'Alterado na ficha do utilizador');
+            return;
+        }
+
+        $percent = (float) str_replace(',', '.', $raw);
+        if ($percent < 0 || $percent > 100) {
+            return;
+        }
+
+        CommissionSetting::setCreditGcProcessFeeException(
+            $user,
+            rtrim(rtrim(number_format($percent / 100, 6, '.', ''), '0'), '.'),
+            Auth::id(),
+            'Alterado na ficha do utilizador'
+        );
+    }
+
+    /**
+     * The chosen default GC must actually be able to hold a process — guards
+     * against stale dropdowns and hand-crafted requests alike.
+     */
+    private function defaultCreditManagerRule(): \Closure
+    {
+        return function (string $attribute, $value, \Closure $fail) {
+            if (!$value) {
+                return;
+            }
+            $target = User::find($value);
+            if (!$target || !ProcessAssignmentService::isValidCreditManagerTarget($target)) {
+                $fail('O utilizador selecionado não pode ser Gestor(a) de Crédito predefinida.');
+            }
+        };
+    }
+
+    /**
+     * Close the open supervision period and open a new one — but only when the
+     * supervisor actually changes.
+     *
+     * The staff form always posts the current supervisor, so an unrelated save
+     * (toggling "Acesso a seguros", fixing an IBAN) used to end the open period
+     * and immediately open an identical one. That left the supervision history
+     * full of same-day "Anterior" rows that record no real change and explain
+     * nothing to whoever reads them afterwards.
+     */
+    private function recordSupervisionChange(User $user, $supervisorId): void
+    {
+        if (!$supervisorId) {
+            return;
+        }
+
+        $existingSupervision = Supervision::where('user_id', $user->id)
+            ->whereNull('end_date')
+            ->first();
+
+        // Same supervisor as the open period → nothing changed, leave it alone.
+        if ($existingSupervision && (int) $existingSupervision->supervisor_id === (int) $supervisorId) {
+            return;
+        }
+
+        if ($existingSupervision) {
+            $existingSupervision->update(['end_date' => Carbon::now()]);
+        }
+
+        Supervision::create([
+            'user_id' => $user->id,
+            'supervisor_id' => $supervisorId,
+            'start_date' => Carbon::now(),
+            'end_date' => null,
+        ]);
     }
 
     private function getAllowedSupervisors()
@@ -437,7 +549,7 @@ class StaffController extends Controller
      */
     public function create()
     {
-        return Inertia::render("Staff/Create", ['roles' => $this->getAllRegistrableRolesWithDisabled(), 'commissionTypes' => CommissionType::all(), 'possibleSupervisors' => $this->getAllowedSupervisors(), 'possibleResponsiblePersons' => $this->getAllowedResponsiblePersons()]);
+        return Inertia::render("Staff/Create", ['roles' => $this->getAllRegistrableRolesWithDisabled(), 'commissionTypes' => CommissionType::all(), 'possibleSupervisors' => $this->getAllowedSupervisors(), 'possibleResponsiblePersons' => $this->getAllowedResponsiblePersons(), 'possibleCreditManagers' => $this->getPossibleCreditManagers()]);
     }
 
     /**
@@ -451,6 +563,7 @@ class StaffController extends Controller
         $request->merge([
             'supervisor' => $request->supervisor === '' ? null : $request->supervisor,
             'responsible_person' => $request->responsible_person === '' ? null : $request->responsible_person,
+            'default_credit_manager' => $request->default_credit_manager === '' ? null : $request->default_credit_manager,
             'agent_code' => $request->agent_code === '' ? null : $request->agent_code,
             'email' => $request->email ? Str::lower($request->email) : '',
         ]);
@@ -467,6 +580,7 @@ class StaffController extends Controller
             'agent_code' => 'nullable|string|max:50|unique:users,agent_code',
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
+            'default_credit_manager' => ['nullable', 'string', 'exists:users,id', $this->defaultCreditManagerRule()],
             'is_interno' => 'nullable|boolean',
             'can_access_insurance' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
@@ -497,6 +611,7 @@ class StaffController extends Controller
             // Defaults to true so insurance access is unchanged unless the admin
             // explicitly creates a credit-only user (e.g. under a Gestor de Crédito).
             'can_access_insurance' => $request->has('can_access_insurance') ? (bool) $request->can_access_insurance : true,
+            'default_credit_manager_id' => $request->default_credit_manager ?: null,
             'morada' => $request->morada,
             'photo' => $photoPath,
         ];
@@ -619,6 +734,19 @@ class StaffController extends Controller
 
         $authUser = Auth::user();
         $canOverrideWallet = $authUser->hasAnyRole(['CEO', 'FinancialDirector']);
+
+        // Per-process fee exception for a Gestor(a) de Crédito. The general rate
+        // stays in Definições de Comissões; this is only the exception for her.
+        $canOverrideCreditGcFee = $authUser->hasAnyRole(['CEO', 'SuperAdmin', 'FinancialDirector']);
+        $creditGcProcessFee = null;
+        if ($user->hasRole('CreditTeamManager')) {
+            $exception = CommissionSetting::getCreditGcProcessFeeException($user);
+            $creditGcProcessFee = [
+                'default' => $this->rateToPercentString(CommissionSetting::getCreditGcProcessFeeRate()),
+                'exception' => $exception !== null ? $this->rateToPercentString($exception) : '',
+            ];
+        }
+
         $canEditAgentCode = $authUser->hasAnyRole([
             'AdministrativeCoordinator',
             'NationalCoordinator',
@@ -667,10 +795,14 @@ class StaffController extends Controller
             'allowedRoleNames' => $this->allowedRoleNamesForCurrentUser(),
             'possibleSupervisors' => $possibleSupervisors,
             'possibleResponsiblePersons' => $possibleResponsiblePersons,
+            'possibleCreditManagers' => $this->getPossibleCreditManagers()
+                ->filter(fn($gc) => (int) $gc->id !== $userId)->values(),
             'roleHistory' => $roleHistory,
             'thresholdHistory' => $thresholdHistory,
             'supervisionHistory' => $supervisionHistory,
             'canOverrideWallet' => $canOverrideWallet,
+            'canOverrideCreditGcFee' => $canOverrideCreditGcFee,
+            'creditGcProcessFee' => $creditGcProcessFee,
             'canEditAgentCode' => $canEditAgentCode,
             'canViewProfessional' => $canViewProfessional,
             'canEditRole' => $canEditRole,
@@ -790,8 +922,10 @@ class StaffController extends Controller
                 }
             }
 
+            $this->applyCreditGcProcessFeeException($user, $request);
+
             $user->save();
-            return redirect()->route('staff.edit', $user->id)->with('success', 'Carteira atualizada!');
+            return redirect()->route('staff.edit', $user->id)->with('success', 'Alterações guardadas!');
         }
 
         // Lightweight save from the supervisor-confirmation popup (CEO/SuperAdmin only).
@@ -814,22 +948,7 @@ class StaffController extends Controller
             }
 
             // Record the supervision change when a supervisor is set.
-            if ($request->supervisor) {
-                $existingSupervision = Supervision::where('user_id', $user->id)
-                    ->whereNull('end_date')
-                    ->first();
-
-                if ($existingSupervision) {
-                    $existingSupervision->update(['end_date' => Carbon::now()]);
-                }
-
-                Supervision::create([
-                    'user_id' => $user->id,
-                    'supervisor_id' => $request->supervisor,
-                    'start_date' => Carbon::now(),
-                    'end_date' => null,
-                ]);
-            }
+            $this->recordSupervisionChange($user, $request->supervisor);
 
             $user->supervisor_id = $request->supervisor;
             $user->save();
@@ -885,6 +1004,7 @@ class StaffController extends Controller
             'register_date' => 'required|date',
             'supervisor' => 'nullable|string|exists:users,id',
             'responsible_person' => 'nullable|string|exists:users,id',
+            'default_credit_manager' => ['nullable', 'string', 'exists:users,id', $this->defaultCreditManagerRule()],
             'is_interno' => 'nullable|boolean',
             'can_access_insurance' => 'nullable|boolean',
             'morada' => 'nullable|string|max:500',
@@ -920,6 +1040,13 @@ class StaffController extends Controller
             'morada' => $request->morada,
         ];
 
+        // Creation-time default only — never touches existing processes. Left
+        // out of $data when absent so partial submits (e.g. the role+supervisor
+        // confirmation flow) don't silently wipe it.
+        if ($request->has('default_credit_manager')) {
+            $data['default_credit_manager_id'] = $request->default_credit_manager ?: null;
+        }
+
         // Add photo to data if uploaded
         if ($request->hasFile('photo')) {
             $data['photo'] = $request->file('photo')->store('photos', 'public');
@@ -954,6 +1081,8 @@ class StaffController extends Controller
             }
         }
 
+        $this->applyCreditGcProcessFeeException($user, $request);
+
         // Handle wallet force unlock override (only for CEO and FinancialDirector)
         if (Auth::user()->hasAnyRole(['CEO', 'FinancialDirector']) && $request->has('wallet_force_unlocked')) {
             $newForceUnlocked = (bool) $request->wallet_force_unlocked;
@@ -976,22 +1105,7 @@ class StaffController extends Controller
         $user->update($data);
 
         // Update supervision if supervisor changed
-        if ($request->supervisor) {
-            $existingSupervision = Supervision::where('user_id', $user->id)
-                ->whereNull('end_date')
-                ->first();
-
-            if ($existingSupervision) {
-                $existingSupervision->update(['end_date' => Carbon::now()]);
-            }
-
-            Supervision::create([
-                'user_id' => $user->id,
-                'supervisor_id' => $request->supervisor,
-                'start_date' => Carbon::now(),
-                'end_date' => null,
-            ]);
-        }
+        $this->recordSupervisionChange($user, $request->supervisor);
 
         // Update role if changed
         $oldRole = $user->getRoleNames()->first();

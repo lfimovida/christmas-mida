@@ -350,7 +350,15 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                 </p>
                 {consultant.gcTeam && (
                     <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 mb-3 whitespace-nowrap">
-                        Estrutura GC: {consultant.gcTeam}
+                        GC: {consultant.gcTeam}
+                    </span>
+                )}
+                {/* Counterpart of the badge above, in the amber that already means
+                    "needs a gestora" in the banner and side menu. Without it, a card
+                    with no badge reads as missing data rather than pending work. */}
+                {consultant.gcUnassigned && (
+                    <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-warning/15 text-warning mb-3 whitespace-nowrap">
+                        Sem gestora
                     </span>
                 )}
 
@@ -377,15 +385,15 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                         </>
                     ) : (
                         <>
-                            <span className="font-medium">Submetido por </span>
-                            <span>{consultant.submittedBy}</span>
+                            <span className="font-medium">{consultant.submittedBy ? 'Submetido por ' : 'Submetido '}</span>
+                            <span>{consultant.submittedBy || 'pelo próprio cliente, através do website'}</span>
                         </>
                     )}
                 </div>
                 {consultant.responsibleBy && consultant.submittedBy !== consultant.responsibleBy && (
                     <div className="text-sm text-black">
-                        <span className="font-medium">Submetido por </span>
-                        <span>{consultant.submittedBy}</span>
+                        <span className="font-medium">{consultant.submittedBy ? 'Submetido por ' : 'Submetido '}</span>
+                        <span>{consultant.submittedBy || 'pelo próprio cliente, através do website'}</span>
                     </div>
                 )}
             </div>
@@ -401,7 +409,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     );
 }
 
-export default function Issuer({ auth, issuer = null, proposals = [], stages = [], issuers = [], showIssuers = true, canUseDragAndDrop = false }) {
+export default function Issuer({ auth, issuer = null, proposals = [], stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, canUseDragAndDrop = false }) {
     const issuerName = issuer?.name ?? "Unknown";
     const issuerId = issuer?.id ?? null;
 
@@ -412,6 +420,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
         clientName: proposal.clientName,
         gcNumber: proposal.gcNumber,
         gcTeam: proposal.gcTeam,
+        gcUnassigned: proposal.gcUnassigned,
         submittedBy: proposal.submittedBy,
         submittedById: proposal.submittedById,
         responsibleBy: proposal.responsibleBy,
@@ -431,6 +440,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
             clientName: proposal.clientName,
             gcNumber: proposal.gcNumber,
         gcTeam: proposal.gcTeam,
+        gcUnassigned: proposal.gcUnassigned,
             submittedBy: proposal.submittedBy,
         submittedById: proposal.submittedById,
             responsibleBy: proposal.responsibleBy,
@@ -581,11 +591,11 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
             user={auth.user}
             header={
                 <h2 className="font-semibold text-xl text-gray-800 leading-tight">
-                    Emissor: {issuerName}
+                    Consultor: {issuerName}
                 </h2>
             }
         >
-            <Head title={`Emissor: ${issuerName}`} />
+            <Head title={`Consultor: ${issuerName}`} />
             <div className="pt-6 sm:pt-8 md:pt-12 bg-lf-gray min-h-screen">
                 <div className="flex flex-col lg:flex-row gap-6 lg:gap-8 px-2 sm:px-6 md:px-12 lg:px-6 xl:px-12">
                     {/* Side Menu */}
@@ -596,6 +606,9 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
                         showIssuers={showIssuers}
+                        creditManagers={creditManagers}
+                        showCreditManagers={showCreditManagers}
+                        unassignedCount={unassignedCount}
                     />
 
                     {/* Main Content */}
@@ -625,7 +638,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
                                     {/* Issuer Title */}
                                     <div className="flex flex-col">
                                         <span className="uppercase font-black text-2xl sm:text-3xl text-primary">
-                                            EMISSOR
+                                            CONSULTOR
                                         </span>
                                         <span className="uppercase font-black text-xl sm:text-2xl text-accent mt-1">
                                             {(issuerName).toUpperCase()}
@@ -642,7 +655,7 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
                                 <div className="hidden lg:flex flex-row justify-between items-start gap-4">
                                     <div className="flex flex-col">
                                         <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary">
-                                            EMISSOR
+                                            CONSULTOR
                                         </span>
                                         <span className="uppercase font-black text-xl sm:text-2xl md:text-3xl lg:text-4xl text-accent mt-1">
                                             {(issuerName).toUpperCase()}
@@ -689,10 +702,12 @@ export default function Issuer({ auth, issuer = null, proposals = [], stages = [
                                     <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-below max-w-md w-full text-center">
                                         <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-gray-300 mx-auto mb-4 sm:mb-6" />
                                         <h3 className="text-primary font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
-                                            Nenhum cliente encontrado
+                                            {searchQuery ? 'Sem resultados' : 'Nenhum cliente encontrado'}
                                         </h3>
                                         <p className="text-gray-600 text-sm sm:text-base">
-                                            Não há clientes do emissor "{issuerName}" no momento.
+                                            {searchQuery
+                                                ? `Nenhum processo desta lista corresponde a «${searchQuery}».`
+                                                : <>Não há processos de {issuerName} no momento.</>}
                                         </p>
                                     </div>
                                 </div>

@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\CommissionSetting;
 use App\Models\CommissionSettingAudit;
 use App\Models\InsuranceType;
+use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\DB;
@@ -26,18 +27,21 @@ class CommissionSettingsController extends Controller
     {
         $this->checkAccess();
 
-        $settings = CommissionSetting::all()->groupBy('category')->map(function ($items) {
+        $settings = CommissionSetting::with('user:id,name')->get()->groupBy('category')->map(function ($items) {
             return $items->map(function ($item) {
                 return [
                     'id' => $item->id,
                     'category' => $item->category,
                     'role' => $item->role,
+                    // Only set on per-user exception rows; null = general setting.
+                    'user_id' => $item->user_id,
+                    'user_name' => $item->user?->name,
                     'insurance_type_slug' => $item->insurance_type_slug,
                     'setting_key' => $item->setting_key,
                     'setting_value' => $item->setting_value,
                     'value_type' => $item->value_type,
                 ];
-            });
+            })->values();
         });
 
         $insuranceTypes = InsuranceType::all(['id', 'name', 'slug', 'acronym']);
@@ -51,6 +55,10 @@ class CommissionSettingsController extends Controller
             'settings' => $settings,
             'insuranceTypes' => $insuranceTypes,
             'commissionRoles' => $commissionRoles,
+            // Candidates for a per-process fee exception.
+            'creditManagers' => User::role('CreditTeamManager')
+                ->orderBy('name')
+                ->get(['id', 'name']),
         ]);
     }
 
@@ -58,7 +66,7 @@ class CommissionSettingsController extends Controller
     {
         $this->checkAccess();
 
-        $query = CommissionSettingAudit::with(['setting', 'user'])
+        $query = CommissionSettingAudit::with(['setting.user:id,name', 'user'])
             ->orderBy('created_at', 'desc');
 
         if ($category = $request->query('category')) {
@@ -78,6 +86,8 @@ class CommissionSettingsController extends Controller
                 'user_name' => $audit->user?->name ?? 'Sistema',
                 'category' => $audit->setting?->category,
                 'role' => $audit->setting?->role,
+                // Present when the audited row is a per-user exception.
+                'target_user_name' => $audit->setting?->user?->name,
                 'insurance_type_slug' => $audit->setting?->insurance_type_slug,
                 'setting_key' => $audit->setting?->setting_key,
                 'old_value' => $audit->old_value,
@@ -102,7 +112,11 @@ class CommissionSettingsController extends Controller
         $request->validate([
             'changes' => 'required|array',
             'changes.*.id' => 'required|integer|exists:commission_settings,id',
-            'changes.*.setting_value' => 'required|string',
+            // "present|nullable" and not "required": an empty value is how a
+            // per-user exception is cleared without deleting the row (and its
+            // audits). ConvertEmptyStringsToNull turns that "" into null before
+            // validation runs, hence nullable.
+            'changes.*.setting_value' => 'present|nullable|string',
             'change_reason' => 'nullable|string|max:500',
         ]);
 
@@ -115,9 +129,15 @@ class CommissionSettingsController extends Controller
             foreach ($request->input('changes') as $change) {
                 $setting = CommissionSetting::findOrFail($change['id']);
                 $oldValue = $setting->setting_value;
-                $newValue = $change['setting_value'];
+                $newValue = $change['setting_value'] ?? '';
 
                 if ($oldValue === $newValue) {
+                    continue;
+                }
+
+                // Only per-user exception rows may be emptied — a blank general
+                // setting would silently zero the rate for the whole role.
+                if (trim($newValue) === '' && $setting->user_id === null) {
                     continue;
                 }
 
@@ -146,5 +166,36 @@ class CommissionSettingsController extends Controller
             Log::error('Failed to update commission settings: ' . $e->getMessage());
             return back()->with('error', 'Erro ao atualizar configurações.');
         }
+    }
+
+    /**
+     * Create (or re-activate) a per-GC exception to the credit_gc_process_fee
+     * rate. Editing and clearing an existing exception go through update()
+     * like any other setting.
+     */
+    public function storeCreditGcException(Request $request)
+    {
+        $this->checkAccess();
+
+        $validated = $request->validate([
+            'user_id' => 'required|integer|exists:users,id',
+            // Decimal fraction, e.g. "0.004" for 0,4%.
+            'percentage' => 'required|numeric|min:0|max:1',
+            'change_reason' => 'nullable|string|max:500',
+        ]);
+
+        $user = User::findOrFail($validated['user_id']);
+        if (!$user->hasRole('CreditTeamManager')) {
+            return back()->with('error', 'Só é possível definir exceções para Gestoras de Crédito.');
+        }
+
+        CommissionSetting::setCreditGcProcessFeeException(
+            $user,
+            (string) $validated['percentage'],
+            Auth::id(),
+            $validated['change_reason'] ?? null
+        );
+
+        return back()->with('success', "Exceção definida para {$user->name}.");
     }
 }

@@ -6,6 +6,7 @@ import TextInput from "@/Components/TextInput";
 import DateInput from "@/Components/DateInput";
 import InputError from "@/Components/InputError";
 import { useState, useMemo } from "react";
+import { matchesPersonQuery } from "@/lib/personSearch";
 
 export default function Create({ auth, users = [], canCreateProcesso = false }) {
     const [searchQuery, setSearchQuery] = useState("");
@@ -20,6 +21,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
         priority: "media",
         financing_type: "",
         down_payment: "",
+        acquisition_value: "",
         notes: "",
         has_second_holder: false,
         second_holder_name: "",
@@ -36,11 +38,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
         if (!searchQuery.trim()) {
             return users;
         }
-        const query = searchQuery.toLowerCase();
-        return users.filter(user => 
-            user.name.toLowerCase().includes(query) || 
-            (user.email && user.email.toLowerCase().includes(query))
-        );
+        return users.filter(user => matchesPersonQuery(user, searchQuery));
     }, [users, searchQuery]);
 
     const submit = (e) => {
@@ -87,8 +85,11 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                 <p className="mt-1">{errors.error || errors.general}</p>
                             </div>
                         )}
-                        {/* Agent Association Section - Only for users who can create processes */}
-                        {canCreateProcesso && (
+                        {/* Agent Association Section — only for users who can create
+                            processes AND who actually have agents to pick from. An empty
+                            picker ("Não há agentes disponíveis") is noise: the process is
+                            simply created in their own name. */}
+                        {canCreateProcesso && users.length > 0 && (
                             <div>
                                 <h3 className="text-primary font-bold text-lg mb-4">Associar Agente</h3>
                                 <p className="text-sm text-gray-600 mb-4">
@@ -310,6 +311,31 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                         className="w-full"
                                     />
                                     <InputError message={errors.down_payment} />
+                                </div>
+
+                                <div>
+                                    <label className="block text-sm font-bold text-gray-700 mb-2">
+                                        Valor de Aquisição (€)
+                                    </label>
+                                    <TextInput
+                                        type="number"
+                                        step="0.01"
+                                        min="0"
+                                        value={data.acquisition_value}
+                                        onChange={(e) => {
+                                            let value = e.target.value;
+                                            // Limit to 2 decimal places
+                                            if (value.includes('.')) {
+                                                const parts = value.split('.');
+                                                if (parts[1] && parts[1].length > 2) {
+                                                    value = parts[0] + '.' + parts[1].substring(0, 2);
+                                                }
+                                            }
+                                            setData('acquisition_value', value);
+                                        }}
+                                        className="w-full"
+                                    />
+                                    <InputError message={errors.acquisition_value} />
                                 </div>
 
                                 <div>

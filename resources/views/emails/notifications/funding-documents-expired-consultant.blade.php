@@ -44,8 +44,7 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
                 <tr>
                     <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
-                        @if(!empty($data['proposal_number']))<strong>Processo:</strong> {{ $data['proposal_number'] }}<br>@endif
-                        @if(!empty($data['proposal_id']))<strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}<br>@endif
+                        @if(!empty($data['proposal_number']) || !empty($data['proposal_id']))<strong>Processo:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>@endif
                         @include('emails.partials.consultant-info')
                         @if(!empty($data['financing_type']))<strong>Tipo de financiamento:</strong> {{ $data['financing_type'] }}<br>@endif
                         @if(!empty($data['requested_at']))<strong>Documentos pedidos em:</strong> {{ $data['requested_at'] }}@endif

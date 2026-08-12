@@ -37,14 +37,18 @@ return new class extends Migration
             "SHOW INDEX FROM funding_simulation_maps WHERE Key_name = ?", [$name]
         ));
 
-        if ($indexExists('funding_simulation_maps_proposal_id_bank_name_unique')) {
-            Schema::table('funding_simulation_maps', function (Blueprint $table) {
-                $table->dropUnique(['proposal_id', 'bank_name']);
-            });
-        }
+        // Create the NEW unique before dropping the old one: on a fresh install
+        // the proposal_id FK is backed by the old composite unique, and MariaDB
+        // refuses to drop an FK's only backing index (errno 1553). The new
+        // unique also starts with proposal_id, so it takes over as backing index.
         if (!$indexExists('fsm_proposal_scenario_bank_unique')) {
             Schema::table('funding_simulation_maps', function (Blueprint $table) {
                 $table->unique(['proposal_id', 'scenario_index', 'bank_name'], 'fsm_proposal_scenario_bank_unique');
+            });
+        }
+        if ($indexExists('funding_simulation_maps_proposal_id_bank_name_unique')) {
+            Schema::table('funding_simulation_maps', function (Blueprint $table) {
+                $table->dropUnique(['proposal_id', 'bank_name']);
             });
         }
     }

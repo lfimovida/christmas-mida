@@ -1,5 +1,5 @@
 import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
-import { useForm } from "@inertiajs/react";
+import { Link, useForm } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import TextInput from "@/Components/TextInput";
@@ -140,6 +140,13 @@ export default function FirstHolder({ auth, stepData, previousRoute }) {
                     >
                         Guardar Rascunho
                     </SecondaryButton>
+                    {/* The drafts list is only linked from the sector chooser, which
+                        credit-only users never see — give them a way to reach it. */}
+                    <Link href={route('proposal.drafts')} className="ml-2">
+                        <SecondaryButton type="button">
+                            Ver Rascunhos
+                        </SecondaryButton>
+                    </Link>
                     <PrimaryButton disabled={processing} className="ml-2">
                         Seguinte
                     </PrimaryButton>

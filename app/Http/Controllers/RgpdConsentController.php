@@ -260,9 +260,10 @@ class RgpdConsentController extends Controller
                 EmailNotificationService::send(
                     'rgpd_consent_rejected',
                     [
-                        'client_name' => $consent->client_name,
-                        'proposal_id' => $consent->proposal_id,
-                        'reason'      => 'client_explicit',
+                        'client_name'     => $consent->client_name,
+                        'proposal_id'     => $consent->proposal_id,
+                        'proposal_number' => $consent->proposal?->number,
+                        'reason'          => 'client_explicit',
                     ],
                     $consent->proposal,
                     $consent->client_email
@@ -281,12 +282,13 @@ class RgpdConsentController extends Controller
                 EmailNotificationService::send(
                     'rgpd_consent_expired',
                     [
-                        'client_name'  => $consent->client_name,
-                        'client_email' => $consent->client_email,
-                        'proposal_id'  => $consent->proposal_id,
-                        'sent_at'      => optional($consent->sent_at)->format('Y-m-d H:i'),
-                        'rejected_at'  => optional($consent->fresh()->rejected_at)->format('Y-m-d H:i'),
-                        'reason'       => 'client_explicit',
+                        'client_name'     => $consent->client_name,
+                        'client_email'    => $consent->client_email,
+                        'proposal_id'     => $consent->proposal_id,
+                        'proposal_number' => $consent->proposal?->number,
+                        'sent_at'         => optional($consent->sent_at)->format('Y-m-d H:i'),
+                        'rejected_at'     => optional($consent->fresh()->rejected_at)->format('Y-m-d H:i'),
+                        'reason'          => 'client_explicit',
                     ],
                     $consent->proposal
                 );

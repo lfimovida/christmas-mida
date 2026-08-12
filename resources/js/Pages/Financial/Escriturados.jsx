@@ -16,6 +16,9 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
     const [rowOverrides, setRowOverrides] = useState({});
     const [isProcessing, setIsProcessing] = useState(false);
     const [openMonths, setOpenMonths] = useState(new Set());
+    const [confirmOpen, setConfirmOpen] = useState(false);
+    // proposal id → producer user id, or '' for "ninguém recebe".
+    const [producerSelections, setProducerSelections] = useState({});
 
     const todayIso = new Date().toISOString().split('T')[0];
 
@@ -86,16 +89,25 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
         }));
     };
 
+    // Opens the confirmation step rather than deeding straight away. Who earns
+    // the production is decided here and frozen into the funding — afterwards
+    // there is no screen or command that can change it, so it has to be visible
+    // (and correctable) before the write, not reported after it.
     const handleBulkUpdate = () => {
         if (selectedIds.size === 0) {
-            alert('Por favor, selecione pelo menos uma proposta');
+            handleToast({ message: 'Selecione pelo menos uma proposta', type: 'error' });
             return;
         }
 
-        if (!confirm(`Tem certeza que deseja marcar ${selectedIds.size} proposta(s) como prontas para comissões? Isso as tornará disponíveis para cálculo de comissões.`)) {
-            return;
-        }
+        const seeded = {};
+        proposals
+            .filter(p => selectedIds.has(p.id))
+            .forEach(p => { seeded[p.id] = p.producer_id ?? ''; });
+        setProducerSelections(seeded);
+        setConfirmOpen(true);
+    };
 
+    const submitBulkUpdate = () => {
         setIsProcessing(true);
 
         const proposals_payload = Array.from(selectedIds).map(id => {
@@ -103,6 +115,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
             // Commission month defaults to the deed date's month unless explicitly set.
             const cmStr = ov.commission_month || (ov.deed_date || todayIso).slice(0, 7);
             const [cYear, cMonth] = cmStr.split('-');
+            const producer = producerSelections[id];
             return {
                 proposal_id: id,
                 requested_capital: ov.requested_capital !== '' ? ov.requested_capital : undefined,
@@ -110,6 +123,9 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                 deed_date: ov.deed_date || undefined,
                 commission_month: cMonth ? parseInt(cMonth, 10) : undefined,
                 commission_year: cYear ? parseInt(cYear, 10) : undefined,
+                // Always sent, including as null: null is a deliberate "ninguém
+                // recebe", not an omission, and the backend re-validates it.
+                producer_id: producer === '' || producer === undefined ? null : parseInt(producer, 10),
             };
         });
 
@@ -120,6 +136,8 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
             onSuccess: () => {
                 setSelectedIds(new Set());
                 setRowOverrides({});
+                setProducerSelections({});
+                setConfirmOpen(false);
                 setIsProcessing(false);
             },
             onError: (errors) => {
@@ -156,6 +174,92 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
             }
         >
             <Head title="Financiamentos Escriturados" />
+
+            {confirmOpen && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4" role="dialog" aria-modal="true">
+                    <div className="bg-white rounded-2xl shadow-lg w-full max-w-3xl max-h-[85vh] flex flex-col">
+                        <div className="p-5 sm:p-6 border-b border-gray-200">
+                            <h3 className="text-primary font-extrabold text-lg">
+                                Marcar {selectedIds.size} proposta(s) como prontas para comissões
+                            </h3>
+                            <p className="text-gray-600 text-sm mt-1">
+                                Confirma quem recebe a produção de cada processo. Depois de criado o
+                                financiamento, esta atribuição não pode ser alterada.
+                            </p>
+                        </div>
+
+                        <div className="overflow-y-auto p-5 sm:p-6 flex flex-col gap-3">
+                            {proposals.filter(p => selectedIds.has(p.id)).map(p => {
+                                const choices = p.producer_choices || {};
+                                const selected = producerSelections[p.id] ?? '';
+                                const nobody = selected === '';
+                                return (
+                                    <div key={p.id} className={`rounded-lg border p-3 ${nobody ? 'border-amber-300 bg-amber-50' : 'border-gray-200'}`}>
+                                        <div className="flex flex-wrap items-center justify-between gap-2">
+                                            <div className="min-w-0">
+                                                <p className="font-semibold text-sm text-gray-900 truncate">
+                                                    {p.number || `Processo #${p.id}`}
+                                                </p>
+                                                <p className="text-xs text-gray-500">
+                                                    {formatCurrency(
+                                                        (rowOverrides[p.id]?.loan_capital ?? p.proposal_details?.loan_capital)
+                                                        || p.proposal_details?.requested_capital
+                                                    )}
+                                                </p>
+                                            </div>
+                                            <div className="flex flex-col items-end gap-1">
+                                                <label className="text-[11px] uppercase font-bold text-gray-500">
+                                                    Produção para
+                                                </label>
+                                                <select
+                                                    value={selected}
+                                                    onChange={(e) => setProducerSelections(prev => ({ ...prev, [p.id]: e.target.value }))}
+                                                    className="border border-gray-300 rounded-lg text-sm px-3 py-1.5 bg-white min-w-[220px]"
+                                                >
+                                                    {/* Only people already attached to this process, so a
+                                                        correction stays a correction. "Ninguém" is a real
+                                                        choice — house production is legitimate. */}
+                                                    <option value="">Ninguém recebe</option>
+                                                    {Object.entries(choices).map(([id, name]) => (
+                                                        <option key={id} value={id}>{name}</option>
+                                                    ))}
+                                                </select>
+                                            </div>
+                                        </div>
+                                        {nobody && (
+                                            <p className="text-xs text-amber-800 mt-2">
+                                                Ninguém recebe comissão de produção por este processo.
+                                                {Object.keys(choices).length === 0
+                                                    ? ' Não há no processo nenhuma pessoa elegível — define um responsável antes de escriturar, se quiseres que alguém receba.'
+                                                    : ''}
+                                            </p>
+                                        )}
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        <div className="flex justify-end gap-2 p-5 sm:p-6 border-t border-gray-200">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmOpen(false)}
+                                disabled={isProcessing}
+                                className="px-4 py-2 rounded-lg text-sm font-medium text-gray-700 hover:bg-gray-100 disabled:opacity-50"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={submitBulkUpdate}
+                                disabled={isProcessing}
+                                className="px-4 py-2 rounded-lg text-sm font-bold bg-primary text-white hover:opacity-90 disabled:opacity-50"
+                            >
+                                {isProcessing ? 'A processar…' : 'Confirmar'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             <div className="py-12">
                 <div className="max-w-7xl mx-auto sm:px-6 lg:px-8">
@@ -209,7 +313,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                     <tr>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider"></th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Número</th>
-                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Consultor</th>
+                                                        <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produção para</th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado Atual</th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Capital Solicitado</th>
                                                         <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Capital Empréstimo</th>
@@ -235,8 +339,12 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                 <td className="px-4 py-3 whitespace-nowrap text-sm font-medium text-gray-900">
                                                                     {proposal.number || 'N/A'}
                                                                 </td>
+                                                                {/* Who gets the production — the same person the
+                                                                    confirmation dialog proposes. Showing the creator
+                                                                    here meant a reassigned process listed one name in
+                                                                    the table and another in the dialog. */}
                                                                 <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
-                                                                    {proposal.creator?.name || 'N/A'}
+                                                                    {proposal.producer_name || <span className="text-amber-700">Ninguém</span>}
                                                                 </td>
                                                                 <td className="px-4 py-3 whitespace-nowrap text-sm text-gray-500">
                                                                     {proposal.status?.name || 'N/A'}
@@ -351,7 +459,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                             <thead className="bg-gray-50">
                                                                 <tr>
                                                                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Número</th>
-                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Consultor</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produção para</th>
                                                                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Escritura</th>
                                                                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Montante</th>
                                                                 </tr>

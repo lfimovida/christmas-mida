@@ -8,6 +8,7 @@ import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExcla
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import DropZone from "@/Components/ProcessManagement/DropZone";
 import SortSelect, { sortConsultants } from "@/Components/ProcessManagement/SortSelect";
+import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
 import { handleToast } from "@/Components/toast";
 
 // Priority Icon Components for Cards
@@ -350,7 +351,15 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                 </p>
                 {consultant.gcTeam && (
                     <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 mb-3 whitespace-nowrap">
-                        Estrutura GC: {consultant.gcTeam}
+                        GC: {consultant.gcTeam}
+                    </span>
+                )}
+                {/* Counterpart of the badge above, in the amber that already means
+                    "needs a gestora" in the banner and side menu. Without it, a card
+                    with no badge reads as missing data rather than pending work. */}
+                {consultant.gcUnassigned && (
+                    <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-warning/15 text-warning mb-3 whitespace-nowrap">
+                        Sem gestora
                     </span>
                 )}
 
@@ -377,15 +386,15 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                         </>
                     ) : (
                         <>
-                            <span className="font-medium">Submetido por </span>
-                            <span>{consultant.submittedBy}</span>
+                            <span className="font-medium">{consultant.submittedBy ? 'Submetido por ' : 'Submetido '}</span>
+                            <span>{consultant.submittedBy || 'pelo próprio cliente, através do website'}</span>
                         </>
                     )}
                 </div>
                 {consultant.responsibleBy && consultant.submittedBy !== consultant.responsibleBy && (
                     <div className="text-sm text-black">
-                        <span className="font-medium">Submetido por </span>
-                        <span>{consultant.submittedBy}</span>
+                        <span className="font-medium">{consultant.submittedBy ? 'Submetido por ' : 'Submetido '}</span>
+                        <span>{consultant.submittedBy || 'pelo próprio cliente, através do website'}</span>
                     </div>
                 )}
             </div>
@@ -401,7 +410,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     );
 }
 
-export default function Stage({ auth, stage = "Novo", proposals = [], stages = [], issuers = [], showIssuers = true, canUseDragAndDrop = false }) {
+export default function Stage({ auth, stage = "Novo", proposals = [], stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, canUseDragAndDrop = false, activeFilters = {} }) {
     // Decode the stage name from URL (handles spaces and special characters)
     const decodedStage = decodeURIComponent(stage);
 
@@ -412,6 +421,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
         clientName: proposal.clientName,
         gcNumber: proposal.gcNumber,
         gcTeam: proposal.gcTeam,
+        gcUnassigned: proposal.gcUnassigned,
         submittedBy: proposal.submittedBy,
         responsibleBy: proposal.responsibleBy,
         stage: proposal.stage,
@@ -430,6 +440,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
             clientName: proposal.clientName,
             gcNumber: proposal.gcNumber,
         gcTeam: proposal.gcTeam,
+        gcUnassigned: proposal.gcUnassigned,
             submittedBy: proposal.submittedBy,
             responsibleBy: proposal.responsibleBy,
             stage: proposal.stage,
@@ -595,6 +606,9 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
                         showIssuers={showIssuers}
+                        creditManagers={creditManagers}
+                        showCreditManagers={showCreditManagers}
+                        unassignedCount={unassignedCount}
                     />
 
                     {/* Main Content */}
@@ -634,6 +648,7 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
                                     <div className="w-full flex flex-col gap-3">
                                         <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
                                         <SortSelect value={sortBy} onChange={setSortBy} className="self-start" />
+                                        <ActiveListFilters filters={activeFilters} />
                                     </div>
                                 </div>
 
@@ -647,9 +662,17 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
                                             {decodedStage.toUpperCase()}
                                         </span>
                                     </div>
-                                    <div className="flex items-center gap-3">
-                                        <SortSelect value={sortBy} onChange={setSortBy} />
-                                        <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
+                                    {/* The chips go BELOW the controls, never between
+                                        them: they are a sentence of variable length
+                                        ("3 diretores de equipa" + the teams note), and
+                                        inline they pushed the search box around and read
+                                        as a third input. Same shape as Completed.jsx. */}
+                                    <div className="flex flex-col items-end gap-3">
+                                        <div className="flex items-center gap-3">
+                                            <SortSelect value={sortBy} onChange={setSortBy} />
+                                            <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
+                                        </div>
+                                        <ActiveListFilters filters={activeFilters} />
                                     </div>
                                 </div>
                             </div>
@@ -688,10 +711,12 @@ export default function Stage({ auth, stage = "Novo", proposals = [], stages = [
                                     <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-below max-w-md w-full text-center">
                                         <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-gray-300 mx-auto mb-4 sm:mb-6" />
                                         <h3 className="text-primary font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
-                                            Nenhum cliente encontrado
+                                            {searchQuery ? 'Sem resultados' : 'Nenhum cliente encontrado'}
                                         </h3>
                                         <p className="text-gray-600 text-sm sm:text-base">
-                                            Não há clientes na etapa "{decodedStage}" no momento.
+                                            {searchQuery
+                                                ? `Nenhum processo desta lista corresponde a «${searchQuery}».`
+                                                : <>Não há clientes na etapa "{decodedStage}" no momento.</>}
                                         </p>
                                     </div>
                                 </div>

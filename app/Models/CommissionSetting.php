@@ -16,6 +16,7 @@ class CommissionSetting extends Model
     protected $fillable = [
         'category',
         'role',
+        'user_id',
         'insurance_type_slug',
         'setting_key',
         'setting_value',
@@ -28,6 +29,14 @@ class CommissionSetting extends Model
         return $this->belongsTo(User::class, 'updated_by');
     }
 
+    /**
+     * Only set on per-user exception rows. NULL = general setting for the role.
+     */
+    public function user()
+    {
+        return $this->belongsTo(User::class, 'user_id');
+    }
+
     public function audits()
     {
         return $this->hasMany(CommissionSettingAudit::class);
@@ -36,8 +45,10 @@ class CommissionSetting extends Model
     // -------------------------------------------------------
     // Core query — returns raw setting_value or null
     // When $date is provided, reconstructs historical value from audit trail
+    // $userId targets a per-user exception row; null (the default) means the
+    // general setting for the role, so every existing caller is unaffected.
     // -------------------------------------------------------
-    public static function getRate(?string $category, ?string $role, ?string $slug, string $key, ?Carbon $date = null): ?string
+    public static function getRate(?string $category, ?string $role, ?string $slug, string $key, ?Carbon $date = null, ?int $userId = null): ?string
     {
         $query = self::where('setting_key', $key);
 
@@ -48,6 +59,11 @@ class CommissionSetting extends Model
             $query->where('role', $role);
         } else {
             $query->whereNull('role');
+        }
+        if ($userId !== null) {
+            $query->where('user_id', $userId);
+        } else {
+            $query->whereNull('user_id');
         }
         if ($slug !== null) {
             $query->where('insurance_type_slug', $slug);
@@ -213,12 +229,32 @@ class CommissionSetting extends Model
             return (int) $user->wallet_personal_unlock_threshold;
         }
 
+        // A row holding "0" means the threshold has not been decided for this role
+        // yet: zero API would unlock a wallet with no production, so it is never a
+        // real target. Until someone types a value on the settings screen, the
+        // previous behaviour (config, then 20000) stands.
         $value = self::getRate('wallet_unlock', $role, null, 'api_threshold', $date);
-        if ($value !== null) {
+        if ($value !== null && (int) $value > 0) {
             return (int) $value;
         }
 
         return (int) config("commissions.insurances.api_for_wallet_unlock.{$role}", 20000);
+    }
+
+    // -------------------------------------------------------
+    // Annual funding target (deed_amount) for the personal dashboard bar
+    // -------------------------------------------------------
+    public static function getFundingAnnualTarget(string $role, ?Carbon $date = null): float
+    {
+        $value = self::getRate('funding_target', $role, null, 'annual_amount', $date);
+        if ($value !== null) {
+            return (float) $value;
+        }
+
+        return (float) config(
+            "commissions.fundings.annual_target.{$role}",
+            config('commissions.fundings.annual_target.default', 375000)
+        );
     }
 
     // -------------------------------------------------------
@@ -273,5 +309,101 @@ class CommissionSetting extends Model
         }
 
         return (float) config("commissions.fundings.credit_team_override.{$role}", 0.00225);
+    }
+
+    // -------------------------------------------------------
+    // Gestor(a) de Crédito per-process fee (LF-148)
+    // Flat fee on the deed amount of every credit process assigned to the GC
+    // (proposals.credit_manager_id) escriturado in the month. Defaults to
+    // 0.0025 (0,25%). Replaces the structure-based credit_team_override.
+    //
+    // The rate is global for the role, but a specific GC may have an exception
+    // row (same category, user_id = her). An exception with an empty value means
+    // "exception removed" — the row is kept so the audit trail (and therefore
+    // the historical reconstruction of past months) survives.
+    // -------------------------------------------------------
+    public static function getCreditGcProcessFeeRate(string $role = 'CreditTeamManager', ?Carbon $date = null, ?User $user = null): float
+    {
+        if ($user) {
+            $override = self::getRate('credit_gc_process_fee', $role, null, 'percentage', $date, $user->id);
+            if ($override !== null && trim($override) !== '') {
+                return (float) $override;
+            }
+        }
+
+        $value = self::getRate('credit_gc_process_fee', $role, null, 'percentage', $date);
+        if ($value !== null && trim($value) !== '') {
+            return (float) $value;
+        }
+
+        return (float) config("commissions.fundings.credit_gc_process_fee.{$role}", 0.0025);
+    }
+
+    /**
+     * Current per-GC exception rate as a decimal fraction, or null when she has
+     * none. Used by the edit screens — the calculator goes through
+     * getCreditGcProcessFeeRate() so it also gets the fallback chain.
+     */
+    public static function getCreditGcProcessFeeException(User $user, string $role = 'CreditTeamManager'): ?float
+    {
+        $value = self::getRate('credit_gc_process_fee', $role, null, 'percentage', null, $user->id);
+
+        return ($value !== null && trim($value) !== '') ? (float) $value : null;
+    }
+
+    /**
+     * Create/update/clear a GC's per-process fee exception, always through the
+     * audit trail. $rate is a decimal fraction ("0.004"); null or "" clears the
+     * exception without destroying the row — a hard delete would cascade the
+     * audits away and silently drop the rate from past-month regenerations.
+     *
+     * Returns true when something actually changed.
+     */
+    public static function setCreditGcProcessFeeException(
+        User $user,
+        ?string $rate,
+        int $changedBy,
+        ?string $reason = null,
+        string $role = 'CreditTeamManager'
+    ): bool {
+        $newValue = ($rate === null || trim($rate) === '') ? '' : trim($rate);
+
+        $setting = self::firstOrNew([
+            'category' => 'credit_gc_process_fee',
+            'role' => $role,
+            'user_id' => $user->id,
+            'insurance_type_slug' => null,
+            'setting_key' => 'percentage',
+        ]);
+
+        // Nothing to do when clearing an exception that never existed.
+        if (!$setting->exists && $newValue === '') {
+            return false;
+        }
+
+        // "" and not null as the old value of a brand-new row: getRate() ignores
+        // a null old_value and falls back to the current value, which would leak
+        // the exception into regenerations of months before it existed.
+        $oldValue = $setting->exists ? $setting->setting_value : '';
+        if ($oldValue === $newValue) {
+            return false;
+        }
+
+        $setting->fill([
+            'setting_value' => $newValue,
+            'value_type' => 'decimal',
+            'updated_by' => $changedBy,
+        ])->save();
+
+        CommissionSettingAudit::create([
+            'commission_setting_id' => $setting->id,
+            'old_value' => $oldValue,
+            'new_value' => $newValue,
+            'changed_by' => $changedBy,
+            'change_reason' => $reason,
+            'created_at' => now(),
+        ]);
+
+        return true;
     }
 }

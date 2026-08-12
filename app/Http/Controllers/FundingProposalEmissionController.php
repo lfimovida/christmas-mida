@@ -8,6 +8,8 @@ use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
+use App\Models\User;
+use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Http\Request;
 use Inertia\Inertia;
@@ -27,6 +29,18 @@ use App\Services\MockModeService;
 
 class FundingProposalEmissionController extends Controller
 {
+    /**
+     * The wizard steps that actually hold an account holder's data.
+     *
+     * Matching these by substring ("does the key contain 'holder'?") also picks
+     * up the insurance steps 'proposal.policyholder-question' and
+     * 'proposal.policyholder', which survive in the session when a user starts
+     * an insurance proposal, goes back to the sector chooser and emits a funding
+     * one instead. The question step carries no name/email/phone at all, so the
+     * submission blew up with `Undefined array key "name"`.
+     */
+    private const HOLDER_STEPS = ['proposal.first-holder', 'proposal.second-holder'];
+
     private function getStepStoredData()
     {
         $proposal = session()->get('proposal');
@@ -86,7 +100,12 @@ class FundingProposalEmissionController extends Controller
     public function firstHolder(): Response
     {
         $proposal = session()->get('proposal');
-        $proposal['previous_route'] = 'proposal.business-sector';
+        // Entered through the funding shortcut? Then the sector step never
+        // happened and going "back" to it would drop the user on the very
+        // screen the shortcut exists to skip.
+        $proposal['previous_route'] = !empty($proposal['skipped_sector'])
+            ? 'homepage'
+            : 'proposal.business-sector';
         $proposal['current_route'] = Route::currentRouteName();
         session()->put('proposal', $proposal);
 
@@ -207,6 +226,7 @@ class FundingProposalEmissionController extends Controller
             'requested_capital' => ['required', 'numeric', 'min:0.01', 'max:999999999999.99'],
             'financing_type' => ['nullable', 'string', 'max:255'],
             'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99'],
+            'acquisition_value' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99'],
             'notes' => ['nullable', 'string'],
         ], [
             'requested_capital.required' => 'O capital solicitado é obrigatório.',
@@ -217,6 +237,7 @@ class FundingProposalEmissionController extends Controller
 
         $validated['financing_type'] = !empty($validated['financing_type']) ? $validated['financing_type'] : null;
         $validated['down_payment'] = isset($validated['down_payment']) && $validated['down_payment'] !== '' ? (float) $validated['down_payment'] : null;
+        $validated['acquisition_value'] = isset($validated['acquisition_value']) && $validated['acquisition_value'] !== '' ? (float) $validated['acquisition_value'] : null;
         $validated['notes'] = !empty(trim($validated['notes'] ?? '')) ? trim($validated['notes']) : null;
 
         $proposal = session()->get('proposal');
@@ -267,7 +288,7 @@ class FundingProposalEmissionController extends Controller
             $missingDocs = [];
 
             foreach ($steps as $stepKey => $step) {
-                if (strpos($stepKey, 'holder') === false) continue;
+                if (!in_array($stepKey, self::HOLDER_STEPS, true)) continue;
 
                 $titularType = 'account_holder';
                 $titularIndex = $stepKey === 'proposal.first-holder' ? 0 : 1;
@@ -320,6 +341,19 @@ class FundingProposalEmissionController extends Controller
             $proposalDB->business_sector_id = $steps['proposal.business-sector']['business_sector'];
             // Use creator_id from session if set (for Coordinator creating on behalf), otherwise use current user
             $proposalDB->creator_id = session()->get('proposal.creator_id', Auth::user()->id);
+            // Credit only (LF-148) — this wizard also emits proposals for other
+            // business sectors, and those keep their previous behaviour untouched.
+            // Same two rules as ProcessManagementController::store(), the other
+            // in-app entry point for creating a credit process:
+            //  - the responsible follows the associated agent;
+            //  - only a credit manager keeps the process she creates; everyone
+            //    else leaves it unassigned for someone to triage.
+            if ((int) $proposalDB->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT) {
+                $proposalDB->assigned_id = $proposalDB->creator_id;
+                $proposalDB->credit_manager_id = ProcessAssignmentService::creditManagerOnCreate(
+                    User::find($proposalDB->creator_id)
+                );
+            }
             $proposalDB->proposal_status_id = ProposalStatus::where('business_sector_id', $proposalDB->business_sector_id)->where('slug', 'funding-pending-validation')->first()->id;
             $proposalDB->save();
             $proposalDB->proposalStatusHistory()->save(ProposalStatusHistory::make([
@@ -335,6 +369,7 @@ class FundingProposalEmissionController extends Controller
                     'requested_capital' => $firstHolder['requested_capital'] ?? null,
                     'financing_type' => $firstHolder['financing_type'] ?? null,
                     'down_payment' => $firstHolder['down_payment'] ?? null,
+                    'acquisition_value' => $firstHolder['acquisition_value'] ?? null,
                     'notes' => $firstHolder['notes'] ?? null,
                 ];
             }
@@ -342,18 +377,25 @@ class FundingProposalEmissionController extends Controller
             $downPayment = isset($fundingDetails['down_payment']) && $fundingDetails['down_payment'] !== '' && $fundingDetails['down_payment'] !== null
                 ? (float) $fundingDetails['down_payment']
                 : 0;
+            $acquisitionValue = isset($fundingDetails['acquisition_value']) && $fundingDetails['acquisition_value'] !== '' && $fundingDetails['acquisition_value'] !== null
+                ? (float) $fundingDetails['acquisition_value']
+                : null;
 
             $fundingProposal = new FundingProposal();
             $fundingProposal->requested_capital = $requestedCapital;
             $fundingProposal->financing_type = $fundingDetails['financing_type'] ?? null;
             $fundingProposal->down_payment = $downPayment > 0 ? $downPayment : null;
+            // Valor de Aquisição — guarda tanto o valor atual como o valor submetido
+            // (imutável), tal como na criação de processo.
+            $fundingProposal->acquisition_value = $acquisitionValue;
+            $fundingProposal->acquisition_value_submitted = $acquisitionValue;
             $fundingProposal->notes = $fundingDetails['notes'] ?? null;
             $fundingProposal->loan_capital = max(0, $requestedCapital - $downPayment);
             $proposalDB->proposalDetails()->save($fundingProposal);
 
 
             foreach ($steps as $key => $step) {
-                if (strpos($key, 'holder') !== false) {
+                if (in_array($key, self::HOLDER_STEPS, true)) {
                     $person = $this->createAccountHolderObject($steps[$key]);
                     if ($key == 'proposal.first-holder') {
                         $person->first_holder = true;
@@ -377,6 +419,7 @@ class FundingProposalEmissionController extends Controller
                     'new_funding_proposal',
                     [
                         'proposal_id' => $proposalDB->id,
+                        'proposal_number' => $proposalDB->number,
                         'client_name' => $firstHolderName,
                         'requested_capital' => $requestedCapital,
                         // Name of whoever submitted the process (may be a consultant or
@@ -387,9 +430,34 @@ class FundingProposalEmissionController extends Controller
                     null,
                     Auth::id()
                 );
+
+                // Nobody was assigned on creation → tell everyone who can assign one:
+                // CEO, Super Gestor(a) and the DDJ of this structure. Recipients that
+                // do not resolve (e.g. no DDJ above it) are simply skipped.
+                if (!$proposalDB->credit_manager_id) {
+                    EmailNotificationService::send(
+                        'gc_process_unassigned',
+                        [
+                            'proposal_id' => $proposalDB->id,
+                            'proposal_number' => $proposalDB->number,
+                            'client_name' => $firstHolderName,
+                            'submitted_by_name' => $proposalDB->creator?->name,
+                            'detail_url' => url("/processos/detalhe/{$proposalDB->id}"),
+                        ],
+                        $proposalDB->fresh(),
+                        null,
+                        Auth::id()
+                    );
+                }
             } catch (\Exception $e) {
                 Log::warning('Failed to send new funding proposal notification: ' . $e->getMessage());
             }
+
+            // Assigned on creation through the creator's default-GC field →
+            // audit it and tell the GC. No-op when unassigned or self-kept
+            // (and for the non-credit sectors this wizard also serves, where
+            // credit_manager_id is never set).
+            ProcessAssignmentService::recordDefaultGcAssignment($proposalDB, $firstHolderName ?? null);
 
             // RGPD consent request — one per account holder. Each data subject
             // must give their own consent (Art. 6/7 RGPD). Centralised in the
@@ -449,6 +517,7 @@ class FundingProposalEmissionController extends Controller
                 'requested_capital' => $firstHolder['requested_capital'] ?? null,
                 'financing_type' => $firstHolder['financing_type'] ?? null,
                 'down_payment' => $firstHolder['down_payment'] ?? null,
+                'acquisition_value' => $firstHolder['acquisition_value'] ?? null,
                 'notes' => $firstHolder['notes'] ?? null,
             ];
         }
@@ -456,6 +525,9 @@ class FundingProposalEmissionController extends Controller
         $downPayment = isset($fundingDetails['down_payment']) && $fundingDetails['down_payment'] !== '' && $fundingDetails['down_payment'] !== null
             ? (float) $fundingDetails['down_payment']
             : 0;
+        $acquisitionValue = isset($fundingDetails['acquisition_value']) && $fundingDetails['acquisition_value'] !== '' && $fundingDetails['acquisition_value'] !== null
+            ? (float) $fundingDetails['acquisition_value']
+            : null;
         $loanCapital = max(0, $requestedCapital - $downPayment);
 
         // Build mock proposal structure
@@ -468,6 +540,8 @@ class FundingProposalEmissionController extends Controller
                 'requested_capital' => $requestedCapital ?: null,
                 'financing_type' => $fundingDetails['financing_type'] ?? null,
                 'down_payment' => $downPayment > 0 ? $downPayment : null,
+                'acquisition_value' => $acquisitionValue,
+                'acquisition_value_submitted' => $acquisitionValue,
                 'loan_capital' => $loanCapital,
                 'notes' => $fundingDetails['notes'] ?? null,
                 'account_holders' => [],
@@ -476,7 +550,7 @@ class FundingProposalEmissionController extends Controller
 
         // Add account holders
         foreach ($steps as $key => $step) {
-            if (strpos($key, 'holder') !== false) {
+            if (in_array($key, self::HOLDER_STEPS, true)) {
                 $holder = $step;
                 if ($key == 'proposal.first-holder') {
                     $holder['first_holder'] = true;

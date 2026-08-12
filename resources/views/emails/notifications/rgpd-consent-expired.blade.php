@@ -50,7 +50,7 @@
                 <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
                     <tr>
                         <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
-                            @if(!empty($data['proposal_id']))<strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}<br>@endif
+                            @if(!empty($data['proposal_number']) || !empty($data['proposal_id']))<strong>Processo:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>@endif
                             @if(!empty($data['sent_at']))<strong>Pedido enviado em:</strong> {{ $data['sent_at'] }}<br>@endif
                             @if(!empty($data['rejected_at']))<strong>{{ $isExplicit ? 'Recusada em:' : 'Expirada em:' }}</strong> {{ $data['rejected_at'] }}@endif
                         </td>

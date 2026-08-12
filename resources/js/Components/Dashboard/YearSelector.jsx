@@ -52,7 +52,7 @@ const YearSelector = ({ onYearSelect, initialYear, className = "" }) => {
                 <div className="text-xs sm:text-sm truncate">
                     {selectedYear}
                 </div>
-                <IoMdArrowDropdown color="#00A4DF" className="ml-1 flex-shrink-0"></IoMdArrowDropdown>
+                <IoMdArrowDropdown color="#333333" className="ml-1 flex-shrink-0"></IoMdArrowDropdown>
             </div>
 
             {show && (
@@ -61,8 +61,8 @@ const YearSelector = ({ onYearSelect, initialYear, className = "" }) => {
                         <div
                             key={year}
                             onClick={() => handleSelect(year)}
-                            className={`cursor-pointer px-4 py-2 text-sm hover:bg-lf-light-blue ${
-                                selectedYear === year ? 'bg-lf-blue text-white' : 'text-gray-700'
+                            className={`cursor-pointer px-4 py-2 text-sm hover:bg-secondary ${
+                                selectedYear === year ? 'bg-accent text-white' : 'text-gray-700'
                             }`}
                         >
                             {year}

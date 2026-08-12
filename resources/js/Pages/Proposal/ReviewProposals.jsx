@@ -6,8 +6,26 @@ import EntityDisplay from "@/Components/EntityDisplay";
 import SimpleDropdown from "@/Components/SimpleDropdown";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import { Link } from "@inertiajs/react";
-import { format } from "date-fns";
+import { format, startOfMonth, endOfMonth } from "date-fns";
+
+/**
+ * "Pendentes" is a group of six statuses rather than one of them, so the
+ * filter carries this sentinel and the backend expands it (see
+ * ProposalStatus::PENDING_FILTER_VALUE — the two must stay in step).
+ */
+const PENDING_OPTION = "pending";
 import { IoGrid, IoList } from "react-icons/io5";
+
+/** "A, B e C" — and a tail count once the list would run long. */
+function formatNameList(names, max = 6) {
+    const shown = names.slice(0, max);
+    const rest = names.length - shown.length;
+    const joined = shown.length > 1
+        ? `${shown.slice(0, -1).join(", ")} e ${shown[shown.length - 1]}`
+        : shown[0];
+
+    return rest > 0 ? `${shown.join(", ")} e mais ${rest}` : joined;
+}
 
 // Tab System Component for Propostas and Apólices
 function ViewModeTabs({ currentMode, onModeChange }) {
@@ -47,6 +65,9 @@ export default function ReviewProposals({
     policyStatuses = [],
     selectedStatusId,
     selectedUserId,
+    selectedUserIds = null,
+    selectedTeamRoots = null,
+    teamFilter = null,
     selectedPolicyStatusId,
     startDate,
     endDate,
@@ -55,9 +76,10 @@ export default function ReviewProposals({
     view,
     policyUsers = [],
     hiddenPoliciesCount = 0,
-    earliestPolicyDate = null,
     oldPendingProposalsGroups = [],
     isDefaultDateRange = true,
+    isCurrentMonthRange = true,
+    policyDateColumn = "start_date",
     search = "",
 }) {
     const title = businessSector?.slug === "insurances" ? "Produção" : "Revisão de<br>Financiamentos";
@@ -65,6 +87,16 @@ export default function ReviewProposals({
     // Drive viewMode from the URL (via the `view` prop) instead of local state,
     // so the tab visually reflects what the backend is actually filtering on.
     const viewMode = view === 'policies' ? 'policies' : 'proposals';
+
+    // On "Pendentes" over the default range the list is every open proposal,
+    // whatever month it was opened in — the range genuinely filters nothing.
+    // Leaving the chip reading "01/08/2026 - 31/08/2026" made the page's most
+    // visible control contradict the February and June rows below it, and left
+    // the banner to explain the contradiction instead of there being none.
+    // Same fix, and same word, as the dashboard's "Desde sempre". Declared up
+    // here because the date handlers below it change behaviour on this flag.
+    const pendingSpansAllMonths =
+        viewMode === "proposals" && selectedStatusId === PENDING_OPTION && isDefaultDateRange;
     const [searchQuery, setSearchQuery] = useState(search || "");
     const [currentPage, setCurrentPage] = useState(1);
     const itemsPerPage = 10;
@@ -107,7 +139,11 @@ export default function ReviewProposals({
     };
 
     const buildFilterParams = (newFilters) => {
-        const params = { ...newFilters };
+        // A team narrowing arrives from a dashboard counter and has to survive
+        // every filter change here — otherwise touching the status dropdown would
+        // silently widen the list back to the whole structure. Picking a single
+        // consultant replaces it: that call passes user_ids: null on purpose.
+        const params = { user_ids: selectedUserIds, team_roots: selectedTeamRoots, ...newFilters };
         
         // Remove empty/null values
         Object.keys(params).forEach((key) => {
@@ -172,8 +208,15 @@ export default function ReviewProposals({
     };
 
     const handleUserFilter = (userId) => {
+        // Picking the team entry is picking what is already applied.
+        if (userId === TEAM_OPTION) return;
+
         const params = buildFilterParams({
             status_id: selectedStatusId,
+            // Choosing a person replaces the team narrowing rather than stacking
+            // with it, so the dropdown always says what the list shows.
+            user_ids: null,
+            team_roots: null,
             user_id: userId && userId !== 0 ? userId : null,
             policy_status_id: selectedPolicyStatusId,
             ...currentDateParams,
@@ -233,11 +276,24 @@ export default function ReviewProposals({
         });
     };
 
+    // Dropping the dates normally IS going back to the current month. On
+    // "Pendentes" it is the opposite: no dates is what makes the list span
+    // every month, so the current month has to be spelled out or the button
+    // would land on the state it was offered from and appear to do nothing.
     const handleResetDateRange = () => {
+        const today = new Date();
+        const monthParams = pendingSpansAllMonths
+            ? {
+                  start_date: format(startOfMonth(today), "yyyy-MM-dd"),
+                  end_date: format(endOfMonth(today), "yyyy-MM-dd"),
+              }
+            : {};
+
         const params = buildFilterParams({
             status_id: selectedStatusId,
             user_id: selectedUserId,
             policy_status_id: selectedPolicyStatusId,
+            ...monthParams,
             search: searchQuery || null,
             view: viewMode === 'policies' ? 'policies' : null,
         });
@@ -247,13 +303,18 @@ export default function ReviewProposals({
         });
     };
 
+    // "Mostrar todas" has to mean all of them. Closing the range on today left
+    // future-dated policies out — a policy can start next month — so the banner
+    // came back saying 2 were still hidden and clicking again changed nothing.
+    // Same unbounded range the dashboard links carry; DateRangePicker recognises
+    // it and writes "Desde sempre" rather than "01/01/2000 - 31/12/2100".
     const handleShowAllPolicies = () => {
         const params = buildFilterParams({
             status_id: selectedStatusId,
             user_id: selectedUserId,
             policy_status_id: selectedPolicyStatusId,
-            start_date: earliestPolicyDate ? earliestPolicyDate.split('T')[0] : '2000-01-01',
-            end_date: format(new Date(), "yyyy-MM-dd"),
+            start_date: '2000-01-01',
+            end_date: '2100-12-31',
             view: 'policies',
         });
         router.get(route("proposal.review"), params, {
@@ -262,9 +323,13 @@ export default function ReviewProposals({
         });
     };
 
-    // Format options for dropdowns
+    // Format options for dropdowns. "Pendentes" sits right below "Todos"
+    // because it is the widest real choice, and it is what the dashboard's
+    // "Pendentes" counter links to — without it the dropdown would read
+    // "Todos" while the list showed only the open ones.
     const statusOptions = [
         { id: 0, name: "Todos" },
+        { id: PENDING_OPTION, name: "Pendentes" },
         ...statuses.map((status) => ({
             id: status.id,
             name: status.name,
@@ -272,8 +337,14 @@ export default function ReviewProposals({
     ];
 
     const activeUsers = viewMode === 'policies' ? policyUsers : users;
+    // A narrowing to several people at once (arriving from a team counter) is
+    // shown AS the dropdown's selection. Putting it in a chip beside a control
+    // still reading "Todos os Consultores" made the page contradict itself.
+    const TEAM_OPTION = "__team__";
+
     const userOptions = [
         { id: 0, name: "Todos os Consultores" },
+        ...(teamFilter ? [{ id: TEAM_OPTION, name: teamFilter.label }] : []),
         ...activeUsers.map((user) => ({
             id: user.id,
             name: user.name,
@@ -311,11 +382,29 @@ export default function ReviewProposals({
         );
     });
 
+    // A policy is cancelled when it carries a cancel_date, whatever policyStatus
+    // says. Only the manual cancellation screen writes that status; the monthly
+    // Real Vida import writes cancel_date alone, so most cancelled policies still
+    // read "Ativa". Same rule as the dashboard counters and the commission engine
+    // — without it the "Cancelada" filter listed policies painted green.
+    // Shown whenever the period is measuring cancellations, so each row carries
+    // the date that put it in the list.
+    const showCancelDate = viewMode === "policies" && policyDateColumn === "cancel_date";
+
+    const effectivePolicyStatus = (policy) => {
+        if (policy.cancel_date) {
+            return { slug: 'cancelled', name: 'Cancelada' };
+        }
+
+        const status = policy.policyStatus || policy.policy_status;
+        return { slug: status?.slug?.toLowerCase() || '', name: status?.name || '—' };
+    };
+
     // Get color based on status
     const getStatusColor = (item, isPolicy = false) => {
         if (isPolicy) {
             // For policies: green for active, red for cancelled, yellow/orange for others
-            const statusSlug = item.policyStatus?.slug?.toLowerCase() || item.policy_status?.slug?.toLowerCase() || '';
+            const statusSlug = effectivePolicyStatus(item).slug;
             if (statusSlug === 'active') {
                 return 'bg-success'; // Green
             } else if (statusSlug === 'cancelled' || statusSlug === 'canceled') {
@@ -365,7 +454,9 @@ export default function ReviewProposals({
     // Combine and sort items for display (for proper chronological ordering in "all" view)
     const allItems = [
         ...displayProposals.map(item => ({ type: 'proposal', data: item, date: item.created_at || item.updated_at })),
-        ...displayPolicies.map(item => ({ type: 'policy', data: item, date: item.start_date || item.created_at || item.updated_at }))
+        // Ordered by the date the period is measuring, otherwise this client-side
+        // sort undoes the ordering the query just applied.
+        ...displayPolicies.map(item => ({ type: 'policy', data: item, date: (showCancelDate ? item.cancel_date : item.start_date) || item.created_at || item.updated_at }))
     ].sort((a, b) => {
         // Sort by date descending (newest first)
         const dateA = new Date(a.date);
@@ -435,12 +526,28 @@ export default function ReviewProposals({
 
                         {/* Secondary row: filters */}
                         <div className="mt-3 flex flex-wrap gap-3 items-center">
+                            {/* The initial dates are withheld on purpose while
+                                "Desde sempre" is showing: DateRangePicker only
+                                honours overrideLabel when it has no range of
+                                its own. The calendar still opens on the current
+                                month, so only the wording changes. */}
                             <DateRangePicker
                                 onRangeSelect={handleDateRangeChange}
-                                initialStartDate={startDate}
-                                initialEndDate={endDate}
+                                initialStartDate={pendingSpansAllMonths ? null : startDate}
+                                initialEndDate={pendingSpansAllMonths ? null : endDate}
+                                overrideLabel={pendingSpansAllMonths ? "Desde sempre" : null}
                             />
-                            {!isDefaultDateRange && (
+                            {/* Offered on the range shown, not on how the page was
+                                reached. A dashboard counter links here with the
+                                current month spelled out, and "Repor mês atual"
+                                sitting next to a picker already reading
+                                "01/08/2026 - 31/08/2026" said something was
+                                narrowed when nothing was. By the same rule it
+                                IS offered next to "Desde sempre": the backend
+                                still calls that range the current month, but
+                                the chip says otherwise and the button follows
+                                the chip. */}
+                            {(!isCurrentMonthRange || pendingSpansAllMonths) && (
                                 <button
                                     type="button"
                                     onClick={handleResetDateRange}
@@ -450,12 +557,20 @@ export default function ReviewProposals({
                                     Repor mês atual
                                 </button>
                             )}
+                            {/* The period changes meaning with the status, so it
+                                says which date it is measuring. Same words as the
+                                dashboard's ⓘ on the counter that links here. */}
+                            {viewMode === "policies" && policyDateColumn === "cancel_date" && (
+                                <span className="text-sm text-gray-500">
+                                    Período pela data de cancelamento
+                                </span>
+                            )}
                             {showUserFilter && (
                                 <SimpleDropdown
                                     text="Consultor"
                                     options={userOptions}
                                     optionSelectCallback={handleUserFilter}
-                                    selectedValue={selectedUserId || 0}
+                                    selectedValue={teamFilter ? TEAM_OPTION : (selectedUserId || 0)}
                                     searchable
                                     searchPlaceholder="Pesquisar consultor..."
                                     emptyMessage="Nenhum consultor encontrado"
@@ -499,8 +614,39 @@ export default function ReviewProposals({
                     </div>
                 </section>
 
-                {/* Old pending proposals banner — only shown on default date range, only on proposals tab */}
-                {viewMode === "proposals" && oldPendingProposalsGroups.length > 0 && (
+                {/* Arriving from a team counter narrows this list to several people
+                    at once. The dropdown above names them as a group so the control
+                    row cannot contradict itself; this says who they are and offers
+                    the way out, in the same idiom as the banners below. */}
+                {teamFilter && (
+                    <div className="mt-4 bg-gray-50 border border-gray-200 rounded-xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <p className="text-sm text-gray-700">
+                            A mostrar apenas <span className="font-semibold">{teamFilter.label}</span>
+                            {teamFilter.names.length > 0 && <> — {formatNameList(teamFilter.names)}</>}.
+                            {teamFilter.note && <span className="text-gray-500"> {teamFilter.note}</span>}
+                        </p>
+                        {/* "Mostrar todos" read as "mostrar todos os diretores de
+                            equipa" — que já estão todos aqui. O botão diz o que faz;
+                            o que aparece a seguir depende do que o cargo pode ver.
+                            Também evita ficar ao lado do "Mostrar todas" das datas. */}
+                        <button
+                            onClick={() => handleUserFilter(0)}
+                            title="Mostra a lista sem esta limitação"
+                            className="px-4 py-2 bg-primary text-white text-sm font-semibold rounded-lg hover:bg-accent transition-colors whitespace-nowrap self-start sm:self-auto"
+                        >
+                            Remover filtro
+                        </button>
+                    </div>
+                )}
+
+                {/* Old pending proposals banner — only shown on default date
+                    range, only on proposals tab, and never while the chip reads
+                    "Desde sempre". This banner is corrective: it justifies rows
+                    that appear DESPITE a chip naming a single month. Once the
+                    chip says the scope is every month there is no exception
+                    left to justify, and "estão incluídas automaticamente" reads
+                    as an answer to a question nobody asked. */}
+                {viewMode === "proposals" && !pendingSpansAllMonths && oldPendingProposalsGroups.length > 0 && (
                     <div className="mt-4 bg-blue-50 border border-blue-200 rounded-xl p-4 flex items-start gap-3">
                         <span className="text-blue-400 text-xl leading-none mt-0.5">ℹ</span>
                         <div>
@@ -554,6 +700,13 @@ export default function ReviewProposals({
                                             <th className="px-4 py-3 text-left">Nº Apólice</th>
                                             <th className="px-4 py-3 text-left">Tipo</th>
                                             <th className="px-4 py-3 text-left">Data Início</th>
+                                            {/* Without this the filter says "cancelled
+                                                in August" while every row shows a start
+                                                date from January, and each line looks
+                                                like it does not belong in the list. */}
+                                            {showCancelDate && (
+                                                <th className="px-4 py-3 text-left">Data Cancelamento</th>
+                                            )}
                                             <th className="px-4 py-3 text-left">Estado</th>
                                             <th className="px-4 py-3 text-right">API Base</th>
                                             <th className="px-4 py-3 text-right">API Comp.</th>
@@ -563,9 +716,9 @@ export default function ReviewProposals({
                                     </thead>
                                     <tbody className="divide-y divide-gray-100">
                                         {paginatedPolicies.map((policy) => {
-                                            const pStatus = policy.policyStatus || policy.policy_status;
-                                            const statusSlug = pStatus?.slug?.toLowerCase() || '';
-                                            const statusName = pStatus?.name || '—';
+                                            const pStatus = effectivePolicyStatus(policy);
+                                            const statusSlug = pStatus.slug;
+                                            const statusName = pStatus.name;
                                             const statusBg = statusSlug === 'active' ? 'bg-green-100 text-green-800' : statusSlug === 'cancelled' ? 'bg-red-100 text-red-800' : 'bg-yellow-100 text-yellow-800';
                                             const totalApi = (parseFloat(policy.base_api) || 0) + (parseFloat(policy.complementary_api) || 0);
                                             return (
@@ -578,6 +731,9 @@ export default function ReviewProposals({
                                                     <td className="px-4 py-3 font-medium text-gray-900">{policy.number}</td>
                                                     <td className="px-4 py-3 text-gray-600">{policy.insuranceType?.acronym || policy.insurance_type?.acronym || '—'}</td>
                                                     <td className="px-4 py-3 text-gray-600">{formatDate(policy.start_date)}</td>
+                                                    {showCancelDate && (
+                                                        <td className="px-4 py-3 text-gray-600">{formatDate(policy.cancel_date)}</td>
+                                                    )}
                                                     <td className="px-4 py-3">
                                                         <span className={`px-2 py-1 rounded-full text-xs font-medium ${statusBg}`}>
                                                             {statusName}

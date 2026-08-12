@@ -14,6 +14,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
         requested_capital: stepData?.requested_capital || "",
         financing_type: stepData?.financing_type || "",
         down_payment: stepData?.down_payment || "",
+        acquisition_value: stepData?.acquisition_value || "",
         notes: stepData?.notes || "",
     });
 
@@ -95,6 +96,15 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                         value={data.down_payment}
                         onChange={(e) => setData("down_payment", e.target.value)}
                         errorMessage={errors.down_payment && "Valor de entrada inválido"}
+                    />
+
+                    <MonetaryInput
+                        id="acquisition_value"
+                        name="acquisition_value"
+                        title="Valor de Aquisição"
+                        value={data.acquisition_value}
+                        onChange={(e) => setData("acquisition_value", e.target.value)}
+                        errorMessage={errors.acquisition_value && "Valor de aquisição inválido"}
                     />
 
                     <div>

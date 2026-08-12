@@ -249,14 +249,21 @@ Route::middleware('auth')->group(function () {
         Route::post('/sincronizacao', [\App\Http\Controllers\RvsSyncController::class, 'store'])->name('rvs.sync.store');
     });
 
-    // Reminders lists. Anniversaries is visible to all authenticated users (the
-    // controller scopes data to their portfolio). "Apólices em Risco" exposes
-    // client contacts of at-risk policies, so it is restricted to top financial
-    // roles only (CEO / FinancialDirector).
+    // Reminders lists. Both are visible to every authenticated user: the
+    // controller scopes each list to the viewer's portfolio
+    // (AtRiskPolicyService::scopeFor — CEO/FinancialDirector see the whole
+    // company, anyone with a team sees their own book plus the team's, a
+    // consultant only their own), and the pages hide the consultant columns
+    // when there is no one else to tell apart.
+    //
+    // "Apólices em Risco" was CEO/FinancialDirector-only until the client
+    // pointed out it is the same thing the dashboard offered as "Cancelados"
+    // and "Pagamentos em Atraso" — cards a consultant sees. It is insurance
+    // data, so credit-only users stay walled off.
     Route::prefix('lembretes')->group(function () {
         Route::get('/aniversarios', [\App\Http\Controllers\RemindersController::class, 'anniversaries'])->name('reminders.anniversaries');
         Route::get('/apolices-em-risco', [\App\Http\Controllers\RemindersController::class, 'atRisk'])
-            ->middleware('role:CEO|FinancialDirector')
+            ->middleware('insurance.access')
             ->name('reminders.at-risk');
     });
 
@@ -308,6 +315,18 @@ Route::middleware('auth')->group(function () {
         Route::get('/emissor/{issuerId}', [\App\Http\Controllers\ProcessManagementController::class, 'showByIssuer'])
             ->whereNumber('issuerId')
             ->name('process.issuer');
+
+        // Credit processes still awaiting a Gestor(a) de Crédito — the triage
+        // queue. Declared before the {gcId} route below; the numeric constraint
+        // there keeps the two from ever colliding.
+        Route::get('/gestor-credito/por-atribuir', [\App\Http\Controllers\ProcessManagementController::class, 'showUnassigned'])
+            ->name('process.credit-manager.unassigned');
+
+        // Processes assigned to one Gestor(a) de Crédito (LF-148). Authorization
+        // lives in the controller, like its sibling listing routes.
+        Route::get('/gestor-credito/{gcId}', [\App\Http\Controllers\ProcessManagementController::class, 'showByCreditManager'])
+            ->whereNumber('gcId')
+            ->name('process.credit-manager');
 
         Route::get('/detalhe/{processId}', [\App\Http\Controllers\ProcessManagementController::class, 'showDetail'])
             ->name('process.detail');
@@ -389,6 +408,13 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/atribuir', [\App\Http\Controllers\ProcessManagementController::class, 'updateAssignment'])
             ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.update-assignment');
+
+        // LF-148 — assign/reassign/clear the Gestor(a) de Crédito of a credit
+        // process. CEO/CreditManager anywhere; DDJ only inside his own
+        // structure (checked in the controller).
+        Route::post('/{id}/gestora-credito', [\App\Http\Controllers\ProcessManagementController::class, 'updateCreditManager'])
+            ->middleware('role:CreditManager,CEO,JuniorDistrictDirector')
+            ->name('process.update-credit-manager');
 
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
             ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
@@ -607,6 +633,7 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'admin/definicoes-comissoes'], function () {
         Route::get('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'index'])->name('admin.commission-settings.index');
         Route::post('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'update'])->name('admin.commission-settings.update');
+        Route::post('/excecao-gc', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'storeCreditGcException'])->name('admin.commission-settings.credit-gc-exception');
         Route::get('/historico', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'history'])->name('admin.commission-settings.history');
     });
 

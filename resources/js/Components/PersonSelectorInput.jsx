@@ -9,6 +9,13 @@ export default forwardRef(function PersonSelectorInput(
         isFocused = false,
         optional = false,
         errorMessage = null,
+        // The "nobody" option used to render as a blank line, indistinguishable
+        // from a rendering glitch — client feedback 2026-07-29 on the default-GC
+        // selector. Every caller names what empty means for that field, because
+        // "Sem Supervisor(a) atribuído(a)" and "Sem Gestor(a) de Crédito
+        // atribuído(a)" are not interchangeable. The default is only a floor for
+        // a caller that forgets; it should not be relied on.
+        emptyLabel = "Sem atribuição",
         ...props
     },
     ref
@@ -31,7 +38,7 @@ export default forwardRef(function PersonSelectorInput(
                 ref={input}
                 className="border-none focus:ring-0 rounded-3xl h-full mt-1 block w-full bg-primary-light text-black "
             >
-                <option value=""></option>
+                <option value="">{emptyLabel}</option>
                 {people.map((person, i) => (
                     <option key={i} value={person.id}>
                         {person.name}

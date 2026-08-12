@@ -760,6 +760,18 @@ class CCDocumentController extends Controller
             return;
         }
 
+        // Gestor(a) de Crédito manages her assigned processes end-to-end —
+        // identity documents included (same assignment-based scoping as the GC
+        // branches in ProcessManagementController, LF-148). Outside her
+        // assignments she falls back to the generic internal/external rule.
+        if ($userRole === 'CreditTeamManager') {
+            if ((int) $proposal->credit_manager_id === (int) $user->id
+                || (int) $proposal->creator_id === (int) $user->id
+                || ($proposal->assigned_id && (int) $proposal->assigned_id === (int) $user->id)) {
+                return;
+            }
+        }
+
         if (!$user->is_interno) {
             abort(403);
         }

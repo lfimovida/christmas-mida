@@ -8,6 +8,8 @@ import { FaBars, FaArrowsAlt, FaArrowLeft, FaEllipsisV, FaStar, FaTimes, FaExcla
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import DropZone from "@/Components/ProcessManagement/DropZone";
 import SortSelect, { sortConsultants } from "@/Components/ProcessManagement/SortSelect";
+import StatusSelect from "@/Components/ProcessManagement/StatusSelect";
+import ActiveListFilters from "@/Components/ProcessManagement/ActiveListFilters";
 import { handleToast } from "@/Components/toast";
 
 const MONTH_NAMES = [
@@ -363,7 +365,15 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                 </p>
                 {consultant.gcTeam && (
                     <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-purple-100 text-purple-700 mb-3 whitespace-nowrap">
-                        Estrutura GC: {consultant.gcTeam}
+                        GC: {consultant.gcTeam}
+                    </span>
+                )}
+                {/* Counterpart of the badge above, in the amber that already means
+                    "needs a gestora" in the banner and side menu. Without it, a card
+                    with no badge reads as missing data rather than pending work. */}
+                {consultant.gcUnassigned && (
+                    <span className="inline-block self-start text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-warning/15 text-warning mb-3 whitespace-nowrap">
+                        Sem gestora
                     </span>
                 )}
 
@@ -383,8 +393,8 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
                 </div>
 
                 <div className="text-sm text-black">
-                    <span className="font-medium">Submetido por </span>
-                    <span>{consultant.submittedBy}</span>
+                    <span className="font-medium">{consultant.submittedBy ? 'Submetido por ' : 'Submetido '}</span>
+                    <span>{consultant.submittedBy || 'pelo próprio cliente, através do website'}</span>
                 </div>
             </div>
 
@@ -399,7 +409,7 @@ function ConsultantCard({ consultant, onDragStart, onDragEnd, onMove, availableZ
     );
 }
 
-export default function Completed({ auth, status = "escriturados", proposals = [], stages = [], issuers = [], showIssuers = true, canUseDragAndDrop = false }) {
+export default function Completed({ auth, status = "escriturados", proposals = [], stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, canUseDragAndDrop = false, activeFilters = {} }) {
     // Status labels mapping
     const statusLabels = {
         "escriturados": "Escriturados",
@@ -410,6 +420,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
 
     const statusLabel = statusLabels[status] || status;
 
+
     // Transform proposals from backend to consultant format
     const toConsultant = (proposal) => ({
         id: proposal.id,
@@ -417,6 +428,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
         clientName: proposal.clientName,
         gcNumber: proposal.gcNumber,
         gcTeam: proposal.gcTeam,
+        gcUnassigned: proposal.gcUnassigned,
         submittedBy: proposal.submittedBy,
         status: statusLabel,
         priority: proposal.priority,
@@ -446,9 +458,21 @@ export default function Completed({ auth, status = "escriturados", proposals = [
         });
     };
 
+    const [searchQuery, setSearchQuery] = useState("");
+    const [sortBy, setSortBy] = useState("");
+    const [draggedOverZone, setDraggedOverZone] = useState(null);
+    const [draggedCard, setDraggedCard] = useState(null);
+    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
+    const [showAllCards, setShowAllCards] = useState(false);
+
     const monthFolders = useMemo(() => {
         const map = new Map();
-        consultants.forEach((c) => {
+        // Agrupa a partir da lista JA ORDENADA: as pastas mantem-se do mes mais
+        // recente para o mais antigo (sao um arquivo, nao um criterio de ordem),
+        // e a ordenacao escolhida aplica-se aos cartoes dentro de cada pasta.
+        // Antes agrupava a partir de `consultants` em bruto, por isso a
+        // dropdown "Ordenar por..." nao tinha qualquer efeito neste ecra.
+        sortConsultants(consultants, sortBy).forEach((c) => {
             let key = 'sem-data';
             if (c.escrituradoDate) {
                 const d = new Date(c.escrituradoDate);
@@ -474,13 +498,7 @@ export default function Completed({ auth, status = "escriturados", proposals = [
             }
             return { key, label, items: map.get(key) };
         });
-    }, [consultants]);
-    const [searchQuery, setSearchQuery] = useState("");
-    const [sortBy, setSortBy] = useState("");
-    const [draggedOverZone, setDraggedOverZone] = useState(null);
-    const [draggedCard, setDraggedCard] = useState(null);
-    const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
-    const [showAllCards, setShowAllCards] = useState(false);
+    }, [consultants, sortBy]);
 
     // Get stage counts and issuers from backend
     const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
@@ -643,6 +661,9 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                         isMobileMenuOpen={isMobileMenuOpen}
                         setIsMobileMenuOpen={setIsMobileMenuOpen}
                         showIssuers={showIssuers}
+                        creditManagers={creditManagers}
+                        showCreditManagers={showCreditManagers}
+                        unassignedCount={unassignedCount}
                     />
 
                     {/* Main Content */}
@@ -681,7 +702,11 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                     {/* Search Bar + Sort Below */}
                                     <div className="w-full flex flex-col gap-3">
                                         <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
-                                        <SortSelect value={sortBy} onChange={setSortBy} className="self-start" />
+                                        <div className="flex flex-wrap gap-2">
+                                            <SortSelect value={sortBy} onChange={setSortBy} />
+                                            <StatusSelect value={status} />
+                                        </div>
+                                        <ActiveListFilters filters={activeFilters} />
                                     </div>
                                 </div>
 
@@ -695,9 +720,13 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                             {statusLabel.toUpperCase()}
                                         </span>
                                     </div>
-                                    <div className="flex items-center gap-3">
-                                        <SortSelect value={sortBy} onChange={setSortBy} />
-                                        <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
+                                    <div className="flex flex-col items-end gap-3">
+                                        <div className="flex items-center gap-3">
+                                            <StatusSelect value={status} />
+                                            <SortSelect value={sortBy} onChange={setSortBy} />
+                                            <SearchInput placeholder="Nome do cliente ou GC..." onSearch={handleSearch} />
+                                        </div>
+                                        <ActiveListFilters filters={activeFilters} />
                                     </div>
                                 </div>
                             </div>
@@ -753,10 +782,12 @@ export default function Completed({ auth, status = "escriturados", proposals = [
                                     <div className="bg-white rounded-2xl p-8 sm:p-10 md:p-12 shadow-below max-w-md w-full text-center">
                                         <PersonIcon className="w-16 h-16 sm:w-20 sm:h-20 md:w-24 md:h-24 text-gray-300 mx-auto mb-4 sm:mb-6" />
                                         <h3 className="text-primary font-bold text-lg sm:text-xl md:text-2xl mb-2 sm:mb-3">
-                                            Nenhum cliente encontrado
+                                            {searchQuery ? 'Sem resultados' : 'Nenhum cliente encontrado'}
                                         </h3>
                                         <p className="text-gray-600 text-sm sm:text-base">
-                                            Não há clientes com status "{statusLabel}" no momento.
+                                            {searchQuery
+                                                ? `Nenhum processo desta lista corresponde a «${searchQuery}».`
+                                                : <>Não há clientes com status "{statusLabel}" no momento.</>}
                                         </p>
                                     </div>
                                 </div>

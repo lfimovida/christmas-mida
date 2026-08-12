@@ -1,5 +1,6 @@
 import React, { useState, useRef, useEffect } from "react";
 import { BiChevronDown } from "react-icons/bi";
+import { matchesPersonQuery } from "@/lib/personSearch";
 
 export default function SearchableUserSelect({
     options,
@@ -29,7 +30,7 @@ export default function SearchableUserSelect({
     }, []);
 
     const filteredOptions = options.filter((option) =>
-        option.name.toLowerCase().includes(searchTerm.toLowerCase())
+        matchesPersonQuery(option, searchTerm)
     );
 
     const selectedOption = options.find((opt) => String(opt.id) === String(value));

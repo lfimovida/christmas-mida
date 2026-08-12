@@ -71,23 +71,23 @@ const MonthYearSelector = ({ onMonthYearSelect, initialMonth, initialYear, class
                 <div className="text-xs sm:text-sm truncate">
                     {selectedMonthLabel} {selectedYear}
                 </div>
-                <IoMdArrowDropdown color="#00A4DF" className="ml-1 flex-shrink-0"></IoMdArrowDropdown>
+                <IoMdArrowDropdown color="#333333" className="ml-1 flex-shrink-0"></IoMdArrowDropdown>
             </div>
 
             {show && (
                 <div className="absolute z-50 top-full mt-2 left-0 bg-white rounded-lg shadow-xl overflow-hidden min-w-full max-h-96 overflow-y-auto">
                     {years.map((year) => (
                         <div key={year} className="border-b border-gray-200 last:border-b-0">
-                            <div className="px-4 py-2 text-xs font-bold text-primary bg-lf-light-blue">
+                            <div className="px-4 py-2 text-xs font-bold text-primary bg-secondary">
                                 {year}
                             </div>
                             {months.map((month) => (
                                 <div
                                     key={`${year}-${month.value}`}
                                     onClick={() => handleSelect(month.value, year)}
-                                    className={`cursor-pointer px-4 py-2 text-sm hover:bg-lf-light-blue ${
+                                    className={`cursor-pointer px-4 py-2 text-sm hover:bg-secondary ${
                                         selectedMonth === month.value && selectedYear === year
-                                            ? 'bg-lf-blue text-white' 
+                                            ? 'bg-accent text-white' 
                                             : 'text-gray-700'
                                     }`}
                                 >

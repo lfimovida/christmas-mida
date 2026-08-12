@@ -2,10 +2,26 @@ import { useState } from "react";
 import { IoChevronDown, IoChevronUp } from "react-icons/io5";
 
 const SOURCE_LABELS = {
-    import: "Importação RVS",
-    manual: "Manual",
-    api: "API",
+    "carteira_import": "Importação Carteira",
+    "rvs_import": "Importação RVS",
+    "company_sheet_import": "Importação Folha da Empresa",
+    "manual-edit": "Edição Manual",
+    "original": "Original",
+    // legado / retrocompatibilidade
+    "import": "Importação RVS",
+    "manual": "Manual",
+    "api": "API",
 };
+
+// Fallback legível para fontes não mapeadas: substitui _ e - por espaços e
+// capitaliza cada palavra (nunca mostra a chave técnica em cru).
+function sourceLabel(source) {
+    if (!source) return "—";
+    if (SOURCE_LABELS[source]) return SOURCE_LABELS[source];
+    return String(source)
+        .replace(/[_-]+/g, " ")
+        .replace(/\b\w/g, (c) => c.toUpperCase());
+}
 
 function fmt(value) {
     if (value === null || value === undefined) return "—";
@@ -70,7 +86,7 @@ export default function PolicyPriceHistory({ priceHistory }) {
                                         <td className="px-4 py-2 text-right font-mono">{fmt(comp)}</td>
                                         <td className="px-4 py-2 text-right font-mono font-semibold">{fmt(base + comp)}</td>
                                         <td className="px-4 py-2 text-gray-500 text-xs">
-                                            {SOURCE_LABELS[entry.source] || entry.source || "—"}
+                                            {sourceLabel(entry.source)}
                                         </td>
                                     </tr>
                                 );

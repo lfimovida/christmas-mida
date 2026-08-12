@@ -52,6 +52,15 @@ class AtRiskPolicyService
     /** Card the page opens on. */
     public const DEFAULT_CARD = 'overdue';
 
+    /**
+     * Priority levels over the "overdue" report, worst first. The bucket of a
+     * policy is decided by its most overdue receipt — see priorityBucket().
+     */
+    public const PRIORITY_LEVELS = ['very_high', 'high', 'medium', 'low'];
+
+    /** Roles that see the whole company book; everyone else sees their own. */
+    public const SEE_ALL_ROLES = ['CEO', 'FinancialDirector'];
+
     /** Consultant-filter sentinel: receipts whose policy we could not match. */
     public const UNASSIGNED = 'none';
 
@@ -59,10 +68,11 @@ class AtRiskPolicyService
      * Per-card figures: apólices / recibos / valores, plus when each report was
      * last synced and the average collection delay.
      *
-     * @param int[]|null $ownerUserIds  Restrict to these owners' books (null = all).
+     * @param int[]|null    $ownerUserIds  Restrict to these owners' books (null = all).
+     * @param string[]|null $reports       Restrict to these reports (null = all five).
      * @return array{cards: array<string,array>, last_sync: string|null, average_collection_days: float|null}
      */
-    public function counts(?array $ownerUserIds = null): array
+    public function counts(?array $ownerUserIds = null, ?array $reports = null): array
     {
         $rows = $this->scoped($ownerUserIds)
             ->selectRaw('report')
@@ -83,7 +93,7 @@ class AtRiskPolicyService
         $cards = [];
         $lastSync = null;
 
-        foreach (self::CARDS as $report => $label) {
+        foreach ($this->visibleCards($reports) as $report => $label) {
             $row = $rows->get($report);
 
             // MAX() inside a selectRaw escapes the model casts and would reach the
@@ -109,10 +119,98 @@ class AtRiskPolicyService
         }
 
         return [
-            'cards'                   => $cards,
-            'last_sync'               => $lastSync,
-            'average_collection_days' => $this->averageCollectionDays($ownerUserIds),
+            'cards'     => $cards,
+            'last_sync' => $lastSync,
+            // Derived from the "cobrados" report: without that card on screen
+            // the average has no visible base, so it is not shown either.
+            'average_collection_days' => array_key_exists('paid', $cards)
+                ? $this->averageCollectionDays($ownerUserIds)
+                : null,
         ];
+    }
+
+    /**
+     * CARDS narrowed to the reports the caller may see, keeping the canonical
+     * order. Null means the whole set.
+     *
+     * @param string[]|null $reports
+     * @return array<string,string>
+     */
+    private function visibleCards(?array $reports): array
+    {
+        if ($reports === null) {
+            return self::CARDS;
+        }
+
+        return array_intersect_key(self::CARDS, array_flip($reports));
+    }
+
+    /**
+     * Visible-owner scope for a viewer:
+     *   - CEO / FinancialDirector -> whole company ('all')
+     *   - DE / DDJ (has a team)    -> own book + team (subtree user ids)
+     *   - Consultant (no team)     -> own book only
+     *
+     * showOwner is true when the user sees more than just their own book, so
+     * pages show the "Consultor" column to tell whose client/policy it is.
+     *
+     * Shared by the reminders pages and the Cobranças dashboard tab — both read
+     * the same snapshot, so their numbers must come from the same scope.
+     *
+     * @return array{0: string|int[], 1: bool, 2: bool}  [scope, canSeeAll, showOwner]
+     */
+    public static function scopeFor(User $user): array
+    {
+        if ($user->hasAnyRole(self::SEE_ALL_ROLES)) {
+            return ['all', true, true];
+        }
+
+        $ids = $user->getTeamMembers()->pluck('id')->toArray();
+        $ids[] = $user->id;
+        $ids = array_values(array_unique($ids));
+
+        return [$ids, false, count($ids) > 1];
+    }
+
+    /**
+     * Policies of the "overdue" report bucketed by how late their worst receipt
+     * is: 30-day steps up to "very_high" past 90 days. Only that report carries
+     * a meaningful days_overdue (in_collection rows are all 0), so priority is
+     * defined over it alone.
+     *
+     * @param int[]|null $ownerUserIds  Restrict to these owners' books (null = all).
+     * @return array{very_high: int, high: int, medium: int, low: int}
+     */
+    public function overduePriorities(?array $ownerUserIds = null): array
+    {
+        $days = $this->scoped($ownerUserIds)
+            ->where('report', 'overdue')
+            ->selectRaw('policy_number, MAX(days_overdue) AS days_overdue')
+            ->groupBy('policy_number')
+            ->pluck('days_overdue');
+
+        $buckets = array_fill_keys(self::PRIORITY_LEVELS, 0);
+
+        foreach ($days as $value) {
+            $buckets[self::priorityBucket((int) $value)]++;
+        }
+
+        return $buckets;
+    }
+
+    /**
+     * 30-day steps: low 1–30, medium 31–60, high 61–90, very_high past 90.
+     * The single definition shared by the dashboard counts and the list
+     * filter, so a card always opens exactly the policies it counted.
+     */
+    public static function priorityBucket(int $daysOverdue): string
+    {
+        return match (true) {
+            $daysOverdue > 90 => 'very_high',
+            $daysOverdue > 60 => 'high',
+            $daysOverdue > 30 => 'medium',
+            default           => 'low',
+        };
     }
 
     /**
@@ -160,16 +258,20 @@ class AtRiskPolicyService
      * single consultant in it. Zeros are kept so an absent consultant is
      * visibly clean in this quadro rather than merely missing from the list.
      *
-     * @param int[]|null $ownerUserIds
+     * @param int[]|null    $ownerUserIds
+     * @param string[]|null $reports  Restrict to these reports (null = all five),
+     *                                so the cross-report total cannot exceed what
+     *                                the cards on screen add up to.
      * @return array<int,array{id: string, name: string, policies: int, total: int}>
      */
-    public function consultants(?array $ownerUserIds = null, string $card = self::DEFAULT_CARD): array
+    public function consultants(?array $ownerUserIds = null, string $card = self::DEFAULT_CARD, ?array $reports = null): array
     {
         if (! array_key_exists($card, self::CARDS)) {
             $card = self::DEFAULT_CARD;
         }
 
         $rows = $this->scoped($ownerUserIds)
+            ->when($reports !== null, fn ($q) => $q->whereIn('report', $reports))
             ->selectRaw('owner_user_id')
             ->selectRaw('COUNT(DISTINCT policy_number) AS total')
             ->selectRaw('COUNT(DISTINCT CASE WHEN report = ? THEN policy_number END) AS policies', [$card])
@@ -227,8 +329,13 @@ class AtRiskPolicyService
      * @param int[]|null  $ownerUserIds  Restrict to these owners' books (null = all).
      * @param string      $card          One of self::CARDS keys.
      * @param string|null $owner         User id, self::UNASSIGNED, or null for all.
+     * @param string|null $priority      One of self::PRIORITY_LEVELS; only honoured on
+     *                                   the "overdue" card, where days_overdue means
+     *                                   something. Filters the aggregated policy rows
+     *                                   (bucket of the worst receipt), matching how
+     *                                   overduePriorities() counted them.
      */
-    public function list(?array $ownerUserIds = null, string $card = self::DEFAULT_CARD, ?string $owner = null): Collection
+    public function list(?array $ownerUserIds = null, string $card = self::DEFAULT_CARD, ?string $owner = null, ?string $priority = null): Collection
     {
         if (! array_key_exists($card, self::CARDS)) {
             $card = self::DEFAULT_CARD;
@@ -241,7 +348,17 @@ class AtRiskPolicyService
             ->tap(fn ($q) => $this->orderDeterministically($q))
             ->get();
 
-        return $this->toPolicyRows($receipts);
+        $rows = $this->toPolicyRows($receipts);
+
+        // After aggregation, not before: filtering receipts by days_overdue
+        // would drop a policy's milder receipts and understate its row.
+        if ($card === 'overdue' && in_array($priority, self::PRIORITY_LEVELS, true)) {
+            $rows = $rows
+                ->filter(fn (array $row) => self::priorityBucket($row['days_overdue']) === $priority)
+                ->values();
+        }
+
+        return $rows;
     }
 
     /**
@@ -268,13 +385,24 @@ class AtRiskPolicyService
      * a policy number they know nothing about would read "sem apólices nesta
      * categoria" as "this policy is fine", when it may sit in the next card
      * over. A search answers "does this policy have a problem, and which" — so
-     * it spans all five reports and each row says which one it came from.
+     * it spans every report the viewer may see, and each row says which one it
+     * came from.
      *
-     * @param int[]|null  $ownerUserIds
-     * @param string|null $owner  User id, self::UNASSIGNED, or null for all.
+     * @param int[]|null    $ownerUserIds
+     * @param string|null   $owner    User id, self::UNASSIGNED, or null for all.
+     * @param string[]|null $reports  Restrict to these reports (null = all five).
+     * @param bool $byOwnerName  Match the consultant's name too. False for whoever
+     *                           only sees their own book: the sole name that could
+     *                           match is their own, and the page does not offer
+     *                           consultant as something to search by.
      */
-    public function search(?array $ownerUserIds, string $term, ?string $owner = null): Collection
-    {
+    public function search(
+        ?array $ownerUserIds,
+        string $term,
+        ?string $owner = null,
+        ?array $reports = null,
+        bool $byOwnerName = true,
+    ): Collection {
         $term = trim($term);
         if ($term === '') {
             return collect();
@@ -283,13 +411,14 @@ class AtRiskPolicyService
         $like = '%' . str_replace(['%', '_'], ['\%', '\_'], $term) . '%';
 
         $receipts = $this->scoped($ownerUserIds)
+            ->when($reports !== null, fn ($q) => $q->whereIn('report', $reports))
             ->tap(fn ($q) => $this->applyOwner($q, $owner))
             ->with('owner:id,name,phone_number')
-            ->where(function ($q) use ($like) {
+            ->where(function ($q) use ($like, $byOwnerName) {
                 $q->where('policy_number', 'like', $like)
                     ->orWhere('holder_name', 'like', $like)
                     ->orWhere('taxpayer_number', 'like', $like)
-                    ->orWhereHas('owner', fn ($o) => $o->where('name', 'like', $like));
+                    ->when($byOwnerName, fn ($w) => $w->orWhereHas('owner', fn ($o) => $o->where('name', 'like', $like)));
             })
             ->tap(fn ($q) => $this->orderDeterministically($q))
             ->get();

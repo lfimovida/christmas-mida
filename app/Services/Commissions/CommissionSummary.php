@@ -150,6 +150,9 @@ class InsuranceCommissionDetail
 {
     protected Collection $active_policies;
     protected Collection $cancelled_policies;
+    // Reversal ('R') rows: a first-year devolution that was previously clawed
+    // back ('C') and is now credited back because the policy was reactivated.
+    protected Collection $reversal_policies;
 
     public float $active_api = 0.0;
     public float $active_charged = 0.0;
@@ -159,11 +162,15 @@ class InsuranceCommissionDetail
     public float $cancelled_charged = 0.0;
     public float $commission_refund = 0.0;
     public float $bonus_refund = 0.0;
+    // Positive mirrors of commission_refund / bonus_refund — added to gross.
+    public float $commission_reversal = 0.0;
+    public float $bonus_reversal = 0.0;
 
     public function __construct()
     {
         $this->active_policies = collect();
         $this->cancelled_policies = collect();
+        $this->reversal_policies = collect();
     }
 
     public function addActivePolicy($policy): void
@@ -186,6 +193,16 @@ class InsuranceCommissionDetail
         return $this->cancelled_policies->count();
     }
 
+    public function addReversalPolicy($policy): void
+    {
+        $this->reversal_policies->push($policy);
+    }
+
+    public function nrReversalPolicies(): int
+    {
+        return $this->reversal_policies->count();
+    }
+
     public function getActivePolicies(): Collection
     {
         return $this->active_policies;
@@ -196,9 +213,15 @@ class InsuranceCommissionDetail
         return $this->cancelled_policies;
     }
 
+    public function getReversalPolicies(): Collection
+    {
+        return $this->reversal_policies;
+    }
+
     public function isEmpty(): bool
     {
         return $this->nrActivePolicies() === 0 &&
-            $this->nrCancelledPolicies() === 0;
+            $this->nrCancelledPolicies() === 0 &&
+            $this->nrReversalPolicies() === 0;
     }
 }

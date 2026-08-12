@@ -2,6 +2,7 @@ import { useState, useEffect, useRef } from "react";
 import { router, usePage } from "@inertiajs/react";
 import { FaSpinner } from "react-icons/fa";
 import { BiChevronDown } from "react-icons/bi";
+import { matchesPersonQuery } from "@/lib/personSearch";
 import { handleToast } from "@/Components/toast";
 
 /**
@@ -48,20 +49,18 @@ export default function AssignmentCard({
         return () => document.removeEventListener("mousedown", handleClickOutside);
     }, []);
 
-    // Filter by name OR email — two distinct users can legitimately share a name,
-    // so searching by email is what lets the GC tell them apart.
-    const term = searchTerm.trim().toLowerCase();
-    const filteredUsers = term
-        ? assignableUsers.filter((user) =>
-            (user.name || "").toLowerCase().includes(term) ||
-            (user.email || "").toLowerCase().includes(term)
-        )
-        : assignableUsers;
+    // Every whitespace-separated token must appear in the name or the email, in
+    // any order — "Tiago Teixeira" has to find "Tiago João Ribeiro Teixeira",
+    // which a contiguous substring match never did.
+    const filteredUsers = assignableUsers.filter((user) => matchesPersonQuery(user, searchTerm));
 
     const selectedUser = assignableUsers.find((u) => String(u.id) === String(selectedUserId));
 
+    // Role included on purpose: two people can share a name (there are two
+    // "Liliana Maio Meireles" and two "Mara de Sousa Fernandes"), and picking
+    // the wrong one hands over the process and, later, the production commission.
     const labelFor = (user) =>
-        `${user.name}${user.id === authUserId ? ' (eu)' : ''} (${user.email})`;
+        `${user.name}${user.id === authUserId ? ' (eu)' : ''}${user.role ? ` — ${user.role}` : ''} (${user.email})`;
 
     const handleSelect = (userId) => {
         setSelectedUserId(String(userId));

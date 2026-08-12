@@ -3,7 +3,7 @@ import AnalyseDashboard from "./Analyze";
 import TeamDashboard from "./Team";
 import LeadsDashboard from "./Leads";
 import ContractsDashboard from "./Contracts";
-import ChargesPanel from "./ChargesPanel";
+import CollectionsPanel from "./CollectionsPanel";
 
 export default function AdministrativeCoordinatorDashboard({
     role,
@@ -51,7 +51,7 @@ export default function AdministrativeCoordinatorDashboard({
                 <ContractsDashboard resultados={resultados} />
             )}
             {reference === "charges" && (
-                <ChargesPanel resultados={resultados} />
+                <CollectionsPanel resultados={resultados} />
             )}
         </>
     );
