@@ -13,6 +13,8 @@ import { maybeCompressImage } from "@/lib/compressImage";
 import { processZipFile, processFolderFiles } from "@/lib/zipProcessor";
 import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
+import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
+import AssignmentCard from "@/Components/AssignmentCard";
 import axios from "axios";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -2204,8 +2206,7 @@ function simBlankScenario(indexForName, capital, isTransfer = false, acquisition
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", onRegisterPdf = null }) {
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "" }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -2338,11 +2339,10 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         }
     };
 
-    // Use the PDF generator hook — one PDF per scenario, with the 3 views.
-    const { handleDownloadPdf, getPdfBlob, isGenerating } = useSimulationMapPdfGenerator({
     // No PDF a ordem é diferente do ecrã: Mensal primeiro, depois 1º Mês, Anual e Período.
     const SIM_PDF_VIEW_ORDER = ["mensal", "primeiroMes", "anual", "final"];
-    const { handleDownloadPdf, isGenerating } = useSimulationMapPdfGenerator({
+    // Use the PDF generator hook — one PDF per scenario, with the 3 views.
+    const { handleDownloadPdf, getPdfBlob, isGenerating } = useSimulationMapPdfGenerator({
         processId,
         scenarioName: activeScenario.name,
         views: SIM_PDF_VIEW_ORDER.map(key => simBuildView(activeScenario, key)),
@@ -3044,9 +3044,6 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
     );
 }
 
-import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
-import AssignmentCard from "@/Components/AssignmentCard";
-
 // Registry of every email sent for this process (requests, reminders,
 // rejections, approvals — client-facing and internal). Fed by the
 // proposal_email_logs ledger; newest first.
@@ -3508,8 +3505,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, permissions = {}, bankContacts = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], devDebug = {} }) {
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
