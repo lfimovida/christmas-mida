@@ -22,8 +22,9 @@ return new class extends Migration
             });
         }
 
-        // Insert default settings
-        DB::table('general_settings')->insert([
+        // Insert default settings (insertOrIgnore: idempotent on replay after
+        // dump/restore drift — the unique `key` column detects existing rows)
+        DB::table('general_settings')->insertOrIgnore([
             [
                 'key' => 'cc_upload_mandatory',
                 'value' => 'true',
