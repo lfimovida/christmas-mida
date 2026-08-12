@@ -244,6 +244,11 @@ Route::middleware('auth')->group(function () {
         Route::put('/{id}', [\App\Http\Controllers\LeadController::class, 'update'])->whereNumber('id')->name('leads.update');
         Route::patch('/{id}/mover', [\App\Http\Controllers\LeadController::class, 'move'])->whereNumber('id')->name('leads.move');
         Route::patch('/{id}/atribuir', [\App\Http\Controllers\LeadController::class, 'assign'])->whereNumber('id')->name('leads.assign');
+        Route::patch('/{id}/sinalizar', [\App\Http\Controllers\LeadController::class, 'updateFlags'])->whereNumber('id')->name('leads.flags');
+        Route::post('/{id}/apanhar', [\App\Http\Controllers\LeadController::class, 'claim'])->whereNumber('id')->name('leads.claim');
+        Route::post('/{id}/distribuir', [\App\Http\Controllers\LeadController::class, 'distribute'])->whereNumber('id')->name('leads.distribute');
+        Route::post('/{id}/tentativa', [\App\Http\Controllers\LeadController::class, 'recordAttempt'])->whereNumber('id')->name('leads.attempt');
+        Route::post('/{id}/resgatar', [\App\Http\Controllers\LeadController::class, 'rescue'])->whereNumber('id')->name('leads.rescue');
         Route::post('/{id}/nota', [\App\Http\Controllers\LeadController::class, 'addNote'])->whereNumber('id')->name('leads.note');
         Route::post('/{id}/converter', [\App\Http\Controllers\LeadController::class, 'convertToProposal'])->whereNumber('id')->name('leads.convert');
     });

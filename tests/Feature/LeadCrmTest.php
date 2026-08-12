@@ -154,7 +154,9 @@ class LeadCrmTest extends TestCase
 
         $leads = Lead::where('real_estate_lead_id', $rel->id)->get();
         $this->assertCount(1, $leads);
-        $this->assertSame('imobiliario', $leads->first()->source);
+        // Real-estate origin normalises into the XD taxonomy (Pessoais).
+        $this->assertSame('pessoal', $leads->first()->source);
+        $this->assertSame('imobiliario', $leads->first()->interest);
     }
 
     // --- Part B.6: convert to proposal ----------------------------------

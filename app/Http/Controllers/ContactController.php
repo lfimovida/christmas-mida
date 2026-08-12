@@ -43,7 +43,7 @@ class ContactController extends Controller
             // CRM capture: a website contact is a lead too (de-duped by
             // phone/email). Best-effort — never block the contact form on it.
             \App\Services\LeadCaptureService::capture([
-                'source' => 'site_simulador',
+                'source' => 'microsite',
                 'interest' => 'seguro',
                 'name' => $validated['name'],
                 'email' => $validated['email'],

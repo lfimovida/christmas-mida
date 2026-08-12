@@ -28,7 +28,8 @@ class LeadCaptureService
     public static function capture(array $data): ?Lead
     {
         try {
-            $source = in_array($data['source'] ?? null, Lead::SOURCES, true) ? $data['source'] : 'manual';
+            // Accept legacy origins too and normalise into the XD taxonomy.
+            $source = Lead::normaliseSource($data['source'] ?? null);
             $interest = in_array($data['interest'] ?? null, Lead::INTERESTS, true) ? $data['interest'] : 'seguro';
             $name = trim((string) ($data['name'] ?? '')) ?: 'Sem nome';
             $email = ! empty($data['email']) ? Str::lower(trim($data['email'])) : null;
@@ -144,11 +145,6 @@ class LeadCaptureService
 
     private static function sourceLabel(string $source): string
     {
-        return match ($source) {
-            'site_simulador' => 'Site / Simulador',
-            'imobiliario' => 'Imobiliário',
-            'indicacao' => 'Indicação',
-            default => 'Manual',
-        };
+        return Lead::sourceLabel($source);
     }
 }

@@ -150,7 +150,7 @@ class FinanciamentoController extends Controller
             // pipeline (de-duped by phone/email) and link it to the proposal we
             // just created, so the commercial team sees it on the board.
             \App\Services\LeadCaptureService::capture([
-                'source' => 'site_simulador',
+                'source' => 'microsite',
                 'interest' => 'financiamento',
                 'name' => $validated['client_name'],
                 'email' => $validated['client_email'],
