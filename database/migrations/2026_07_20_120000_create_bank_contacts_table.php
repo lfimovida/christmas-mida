@@ -14,12 +14,14 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('bank_contacts', function (Blueprint $table) {
-            $table->id();
-            $table->string('bank_name')->unique();
-            $table->string('email')->nullable();
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('bank_contacts')) {
+            Schema::create('bank_contacts', function (Blueprint $table) {
+                $table->id();
+                $table->string('bank_name')->unique();
+                $table->string('email')->nullable();
+                $table->timestamps();
+            });
+        }
 
         $now = now();
         $defaults = ['CGD', 'BPI', 'SANTANDER', 'UCI', 'CA', 'BANKINTER'];

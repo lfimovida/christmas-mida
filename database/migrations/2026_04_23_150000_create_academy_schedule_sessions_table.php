@@ -9,16 +9,18 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('academy_schedule_sessions', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('schedule_id')->constrained('academy_schedules')->onDelete('cascade');
-            $table->dateTime('start_time');
-            $table->dateTime('end_time')->nullable();
-            $table->unsignedInteger('ordem')->default(0);
-            $table->timestamps();
+        if (! Schema::hasTable('academy_schedule_sessions')) {
+            Schema::create('academy_schedule_sessions', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('schedule_id')->constrained('academy_schedules')->onDelete('cascade');
+                $table->dateTime('start_time');
+                $table->dateTime('end_time')->nullable();
+                $table->unsignedInteger('ordem')->default(0);
+                $table->timestamps();
 
-            $table->index(['schedule_id', 'start_time']);
-        });
+                $table->index(['schedule_id', 'start_time']);
+            });
+        }
 
         // Backfill: every existing schedule becomes a schedule with 1 session
         // carrying its original start_time/end_time.

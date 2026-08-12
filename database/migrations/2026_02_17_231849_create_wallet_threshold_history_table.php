@@ -11,16 +11,18 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('wallet_threshold_history', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
-            $table->integer('old_value')->nullable();
-            $table->integer('new_value')->nullable();
-            $table->foreignId('changed_by_user_id')->nullable()->constrained('users')->onDelete('set null');
-            $table->timestamp('created_at')->useCurrent();
+        if (! Schema::hasTable('wallet_threshold_history')) {
+            Schema::create('wallet_threshold_history', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
+                $table->integer('old_value')->nullable();
+                $table->integer('new_value')->nullable();
+                $table->foreignId('changed_by_user_id')->nullable()->constrained('users')->onDelete('set null');
+                $table->timestamp('created_at')->useCurrent();
             
-            $table->index(['user_id', 'created_at']);
-        });
+                $table->index(['user_id', 'created_at']);
+            });
+        }
     }
 
     /**
