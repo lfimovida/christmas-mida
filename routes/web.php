@@ -238,6 +238,7 @@ Route::middleware('auth')->group(function () {
     // other authenticated tooling.
     Route::group(['prefix' => 'leads', 'middleware' => ['verified']], function () {
         Route::get('/', [\App\Http\Controllers\LeadController::class, 'index'])->name('leads.index');
+        Route::get('/relatorio', [\App\Http\Controllers\LeadController::class, 'report'])->name('leads.report');
         Route::post('/', [\App\Http\Controllers\LeadController::class, 'store'])->name('leads.store');
         Route::get('/{id}', [\App\Http\Controllers\LeadController::class, 'show'])->whereNumber('id')->name('leads.show');
         Route::put('/{id}', [\App\Http\Controllers\LeadController::class, 'update'])->whereNumber('id')->name('leads.update');

@@ -21,13 +21,18 @@ class RealEstateLeadController extends Controller
                 'source' => 'nullable|string|max:255',
             ]);
 
-            RealEstateLead::create([
+            $realEstateLead = RealEstateLead::create([
                 'house_id' => $validated['house_id'],
                 'agent_id' => $validated['agent_id'] ?? null,
                 'source' => $validated['source'] ?? 'whatsapp_contact',
                 'ip_address' => $request->ip(),
                 'user_agent' => $request->userAgent(),
             ]);
+
+            // Reconcile into the general CRM pipeline (de-duped by the
+            // real-estate link so a re-tracked interest never double-creates).
+            // Best-effort — the tracker endpoint must always return 201.
+            \App\Services\LeadCaptureService::captureFromRealEstate($realEstateLead);
 
             return response()->json(['success' => true], 201);
         } catch (\Exception $e) {

@@ -40,6 +40,17 @@ class ContactController extends Controller
             // Use the new notification service
             EmailNotificationService::send('contact_form_submitted', $validated);
 
+            // CRM capture: a website contact is a lead too (de-duped by
+            // phone/email). Best-effort — never block the contact form on it.
+            \App\Services\LeadCaptureService::capture([
+                'source' => 'site_simulador',
+                'interest' => 'seguro',
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'phone' => $validated['phone'],
+                'notes' => $validated['message'] ?? null,
+            ]);
+
             return redirect()->route('about')->with('success', 'A sua mensagem foi enviada com sucesso! Entraremos em contacto em breve.');
         } catch (\Exception $e) {
             Log::error('Error sending contact email: ' . $e->getMessage());

@@ -2,10 +2,19 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\AccountHolder;
+use App\Models\FundingProposal;
 use App\Models\Lead;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\ProposalStatusHistory;
 use App\Models\User;
+use App\Services\ProcessAssignmentService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 
@@ -24,6 +33,35 @@ class LeadController extends Controller
         'FinancialDirector',
         'MarketingDirector',
         'CreditManager',
+    ];
+
+    /**
+     * Roles a lead may be assigned to — the commercial/registrable staff, minus
+     * the "Inactive" role (an archived collaborator is never a valid owner). Kept
+     * in sync with StaffController::REGISTRABLE_ROLE_NAMES so the "Atribuir a"
+     * dropdown lists exactly the people who can actually work a lead, not the
+     * full user table (which also holds clients and companies).
+     */
+    private const ASSIGNABLE_STAFF_ROLES = [
+        'JuniorDistrictDirector',
+        'TeamDirector',
+        'Consultant',
+        'Coordinator',
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'FinancialDirector',
+        'AdministrativeCoordinator',
+        'MarketingDirector',
+        'AcademyDirector',
+        'CreditManager',
+        'CreditTeamManager',
+        'NorthCoordinator',
+        'SouthCoordinator',
+        'Trainer',
+        'Trainee',
+        'RealEstateManager',
+        'RealEstateAgent',
     ];
 
     /**
@@ -62,23 +100,69 @@ class LeadController extends Controller
         });
     }
 
-    /** Users the viewer may assign leads to (self + structure). */
+    /**
+     * Users the viewer may assign leads to: assignable STAFF only (Consultant +
+     * manager roles, active — i.e. not the "Inactive" role), scoped to the
+     * viewer's structure. Company-wide roles see all active staff; everyone else
+     * sees the active staff inside their own scope (self + subordinates).
+     */
     private function assignableUsers(User $user, ?array $scopeIds)
     {
-        if ($scopeIds === null) {
-            return User::role(['Consultant', 'TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager', 'RealEstateAgent'])
-                ->orderBy('name')
-                ->get(['id', 'name']);
+        $query = User::role(self::ASSIGNABLE_STAFF_ROLES)->orderBy('name');
+
+        if ($scopeIds !== null) {
+            $query->whereIn('id', $scopeIds);
         }
 
-        return User::whereIn('id', $scopeIds)
-            ->orderBy('name')
-            ->get(['id', 'name']);
+        return $query->get(['id', 'name']);
+    }
+
+    /** The set of user ids the viewer may legitimately assign a lead to. */
+    private function assignableUserIds(User $user, ?array $scopeIds): array
+    {
+        return $this->assignableUsers($user, $scopeIds)->pluck('id')->all();
+    }
+
+    /**
+     * Guard an incoming assignee id: it must be one the viewer may actually
+     * assign to. Returns a validated int or null. Aborts 422 on a bad id so a
+     * consultant cannot hand a lead to someone outside their structure.
+     */
+    private function validateAssignee($value, User $user, ?array $scopeIds): ?int
+    {
+        if (empty($value)) {
+            return null;
+        }
+
+        $id = (int) $value;
+        if (! in_array($id, $this->assignableUserIds($user, $scopeIds), true)) {
+            abort(422, 'Só pode atribuir a lead a um colaborador da sua estrutura.');
+        }
+
+        return $id;
     }
 
     private function currentRole(User $user): string
     {
         return $user->getRoleNames()->first() ?? '';
+    }
+
+    /**
+     * Log a status change with a human-readable description (finding: timeline
+     * entries were empty). Note reads e.g. "Estado: Novo → Contactado".
+     */
+    private function logStatusChange(Lead $lead, User $user, string $from, string $to): void
+    {
+        $lead->logActivity('status_changed', $user->id, sprintf(
+            'Estado: %s → %s',
+            Lead::statusLabel($from),
+            Lead::statusLabel($to)
+        ), [
+            'from' => $from,
+            'to' => $to,
+            'from_label' => Lead::statusLabel($from),
+            'to_label' => Lead::statusLabel($to),
+        ]);
     }
 
     /** Load a lead and 403 if it is outside the viewer's scope. */
@@ -222,6 +306,14 @@ class LeadController extends Controller
             return back()->withErrors(['phone' => 'Indique pelo menos um contacto (telefone ou email).']);
         }
 
+        // The assignee must be a valid staff member inside the creator's scope.
+        $scopeIds = $this->scopeIds($user, $this->currentRole($user));
+        $validated['assigned_consultant_id'] = $this->validateAssignee(
+            $validated['assigned_consultant_id'] ?? null,
+            $user,
+            $scopeIds
+        );
+
         $lead = new Lead($validated);
         $lead->status = $validated['status'] ?? 'novo';
         $lead->owner_id = $user->id;
@@ -274,12 +366,7 @@ class LeadController extends Controller
         $lead->save();
 
         if ($previousStatus !== $lead->status) {
-            $lead->logActivity('status_changed', $user->id, null, [
-                'from' => $previousStatus,
-                'to' => $lead->status,
-                'from_label' => Lead::statusLabel($previousStatus),
-                'to_label' => Lead::statusLabel($lead->status),
-            ]);
+            $this->logStatusChange($lead, $user, $previousStatus, $lead->status);
         }
 
         return back()->with('success', 'Lead atualizada.');
@@ -311,12 +398,7 @@ class LeadController extends Controller
         }
         $lead->save();
 
-        $lead->logActivity('status_changed', $user->id, null, [
-            'from' => $previousStatus,
-            'to' => $lead->status,
-            'from_label' => Lead::statusLabel($previousStatus),
-            'to_label' => Lead::statusLabel($lead->status),
-        ]);
+        $this->logStatusChange($lead, $user, $previousStatus, $lead->status);
 
         return back()->with('success', 'Lead movida para ' . Lead::statusLabel($lead->status) . '.');
     }
@@ -329,12 +411,15 @@ class LeadController extends Controller
         $role = $this->currentRole($user);
         $lead = $this->findScopedLead((int) $id, $user, $role);
 
-        $validated = $request->validate([
+        $request->validate([
             'assigned_consultant_id' => 'nullable|exists:users,id',
         ]);
 
+        $scopeIds = $this->scopeIds($user, $role);
+        $assigneeId = $this->validateAssignee($request->input('assigned_consultant_id'), $user, $scopeIds);
+
         $previous = $lead->assigned_consultant_id;
-        $lead->assigned_consultant_id = $validated['assigned_consultant_id'] ?: null;
+        $lead->assigned_consultant_id = $assigneeId;
         $lead->save();
 
         if ($previous !== $lead->assigned_consultant_id) {
@@ -377,14 +462,16 @@ class LeadController extends Controller
     }
 
     /**
-     * "Converter em proposta" — Phase 1 STUB.
+     * "Converter em proposta" — real conversion (Phase 2).
      *
-     * Moves the lead to the "proposta" stage, records a converted activity, and
-     * stashes a prefill payload in the session that the simulation/proposal flow
-     * can later read. It does NOT yet create the Proposal record end to end —
-     * that wiring (mapping interest → business sector, creating the Person and
-     * the proposal draft) is deferred to Phase 2. For now it hands the user off
-     * to the simulator with the lead's contact data pre-filled via flash.
+     * Credit interests (financiamento / imobiliário → business sector 2) get a
+     * real Proposal DRAFT created and linked to the lead (leads.proposal_id),
+     * prefilled with the lead's contact data (a first AccountHolder), the lead
+     * moves to "proposta" and the user lands on the credit process detail to
+     * finish it. Insurance (seguro → sector 1) is a session-driven emission
+     * wizard that builds its own proposal, so there we hand off to the simulator
+     * with the lead data pre-filled rather than persist a hollow shell. Both
+     * paths are idempotent: a lead already carrying a proposal just reopens it.
      */
     public function convertToProposal(Request $request, $id)
     {
@@ -392,31 +479,186 @@ class LeadController extends Controller
         $role = $this->currentRole($user);
         $lead = $this->findScopedLead((int) $id, $user, $role);
 
-        if ($lead->status !== 'proposta' && $lead->status !== 'ganho') {
-            $previous = $lead->status;
-            $lead->status = 'proposta';
-            $lead->save();
-            $lead->logActivity('status_changed', $user->id, null, [
-                'from' => $previous,
-                'to' => 'proposta',
-                'from_label' => Lead::statusLabel($previous),
-                'to_label' => Lead::statusLabel('proposta'),
-            ]);
+        // Already converted → reopen the existing proposal instead of duplicating.
+        if ($lead->proposal_id) {
+            return redirect()->route('process.detail', $lead->proposal_id)
+                ->with('success', 'Esta lead já tem uma proposta associada.');
         }
 
-        $lead->logActivity('converted', $user->id, 'Iniciada conversão em proposta.');
+        if (! $lead->phone && ! $lead->email) {
+            return back()->withErrors(['convert' => 'A lead precisa de pelo menos um contacto (telefone ou email) para gerar uma proposta.']);
+        }
 
-        // Prefill payload for the simulator/proposal flow (Phase 2 consumes it).
-        session()->flash('lead_prefill', [
-            'lead_id' => $lead->id,
-            'name' => $lead->name,
-            'email' => $lead->email,
-            'phone' => $lead->phone,
-            'interest' => $lead->interest,
+        // Insurance: hand off to the emission wizard (it creates its own proposal).
+        if ($lead->interest === 'seguro') {
+            $this->moveToProposta($lead, $user);
+            $lead->logActivity('converted', $user->id, 'Conversão em proposta de seguro — encaminhado para o simulador.');
+
+            session()->flash('lead_prefill', [
+                'lead_id' => $lead->id,
+                'name' => $lead->name,
+                'email' => $lead->email,
+                'phone' => $lead->phone,
+                'interest' => $lead->interest,
+            ]);
+
+            return redirect()->route('simulate')
+                ->with('success', 'Lead pronta para conversão. Complete a simulação para gerar a proposta de seguro.');
+        }
+
+        // Credit (financiamento / imobiliário) → real funding proposal draft.
+        try {
+            $proposal = DB::transaction(function () use ($lead, $user) {
+                // The responsible follows the lead: whoever the lead was assigned
+                // to, else its owner, else the acting user.
+                $responsibleId = $lead->assigned_consultant_id ?: ($lead->owner_id ?: $user->id);
+                $responsible = User::find($responsibleId) ?: $user;
+
+                $status = ProposalStatus::where('business_sector_id', 2)
+                    ->where('slug', 'funding-pending-validation')
+                    ->first();
+                if (! $status) {
+                    throw new \RuntimeException('Estado de proposta de financiamento não encontrado.');
+                }
+
+                $proposal = new Proposal();
+                $proposal->business_sector_id = 2; // Financiamentos
+                $proposal->creator_id = $responsible->id;
+                $proposal->assigned_id = $responsible->id;
+                $proposal->credit_manager_id = ProcessAssignmentService::creditManagerOnCreate($responsible);
+                $proposal->proposal_status_id = $status->id;
+                $proposal->stage = 'Novo';
+                $proposal->priority = 'media';
+                $proposal->pending_side = 'Cliente';
+                $proposal->save();
+
+                $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id' => $user->id,
+                    'description' => 'Processo criado a partir da lead #' . $lead->id,
+                ]));
+
+                $funding = new FundingProposal();
+                $funding->requested_capital = 0; // column is NOT NULL; filled in the detail flow
+                $funding->loan_capital = 0;
+                $funding->notes = $lead->notes;
+                $proposal->proposalDetails()->save($funding);
+
+                $holder = new AccountHolder();
+                $holder->name = $lead->name;
+                $holder->email = $lead->email;
+                $holder->phone_number = $lead->phone;
+                $holder->first_holder = true;
+                $funding->accountHolders()->save($holder);
+
+                return $proposal;
+            });
+        } catch (\Throwable $e) {
+            Log::error('Lead convert-to-proposal failed for lead ' . $lead->id . ': ' . $e->getMessage());
+
+            return back()->withErrors(['convert' => 'Não foi possível gerar a proposta. Tente novamente.']);
+        }
+
+        $this->moveToProposta($lead, $user);
+        $lead->proposal_id = $proposal->id;
+        $lead->save();
+        $lead->logActivity('converted', $user->id, 'Convertida em proposta ' . ($proposal->number ?: ('#' . $proposal->id)) . '.', [
+            'proposal_id' => $proposal->id,
+            'proposal_number' => $proposal->number,
         ]);
 
-        return redirect()->route('simulate')
-            ->with('success', 'Lead pronta para conversão. Complete a simulação para gerar a proposta.');
+        return redirect()->route('process.detail', $proposal->id)
+            ->with('success', 'Proposta ' . ($proposal->number ?: ('#' . $proposal->id)) . ' criada a partir da lead.');
+    }
+
+    /** Move a lead into "proposta" (idempotent) and log the change. */
+    private function moveToProposta(Lead $lead, User $user): void
+    {
+        if ($lead->status === 'proposta' || $lead->status === 'ganho') {
+            return;
+        }
+        $previous = $lead->status;
+        $lead->status = 'proposta';
+        if ($previous === 'novo' && ! $lead->last_contacted_at) {
+            $lead->last_contacted_at = now();
+        }
+        $lead->save();
+        $this->logStatusChange($lead, $user, $previous, 'proposta');
+    }
+
+    // Report: funnel + analytics -----------------------------------------
+
+    /**
+     * CRM funnel/analytics, scoped exactly like the board: a consultant sees
+     * their own + structure, managers see their structure, company-wide roles
+     * see everything. Counts per stage, conversion rate, breakdown by consultant
+     * and by period (this month / last 30 days).
+     */
+    public function report(Request $request)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $scopeIds = $this->scopeIds($user, $role);
+
+        $scoped = fn () => $this->applyScope(Lead::query(), $scopeIds);
+
+        // Per-stage counts (full pipeline, always all six columns).
+        $rawStage = $scoped()->selectRaw('status, count(*) as c')->groupBy('status')->pluck('c', 'status');
+        $stageCounts = collect(Lead::STATUSES)->map(fn ($s) => [
+            'status' => $s,
+            'label' => Lead::statusLabel($s),
+            'count' => (int) ($rawStage[$s] ?? 0),
+        ])->values();
+
+        $total = (int) $scoped()->count();
+        $ganho = (int) $scoped()->where('status', 'ganho')->count();
+        $perdido = (int) $scoped()->where('status', 'perdido')->count();
+        $conversionRate = $total > 0 ? round($ganho / $total * 100, 1) : 0.0;
+
+        $monthStart = Carbon::now()->startOfMonth();
+        $last30 = Carbon::now()->subDays(30);
+
+        $period = [
+            'this_month' => [
+                'label' => 'Este mês',
+                'total' => (int) $scoped()->where('created_at', '>=', $monthStart)->count(),
+                'ganho' => (int) $scoped()->where('created_at', '>=', $monthStart)->where('status', 'ganho')->count(),
+            ],
+            'last_30' => [
+                'label' => 'Últimos 30 dias',
+                'total' => (int) $scoped()->where('created_at', '>=', $last30)->count(),
+                'ganho' => (int) $scoped()->where('created_at', '>=', $last30)->where('status', 'ganho')->count(),
+            ],
+        ];
+
+        // Breakdown by consultant (assignee). Unassigned bucketed under id 0.
+        $rows = $scoped()
+            ->selectRaw("coalesce(assigned_consultant_id, 0) as uid, count(*) as total, sum(case when status = 'ganho' then 1 else 0 end) as ganho")
+            ->groupBy('uid')
+            ->get();
+
+        $names = User::whereIn('id', $rows->pluck('uid')->filter()->all())->pluck('name', 'id');
+        $byConsultant = $rows->map(fn ($r) => [
+            'id' => (int) $r->uid,
+            'name' => $r->uid ? ($names[$r->uid] ?? ('#' . $r->uid)) : 'Sem atribuição',
+            'total' => (int) $r->total,
+            'ganho' => (int) $r->ganho,
+            'rate' => $r->total > 0 ? round($r->ganho / $r->total * 100, 1) : 0.0,
+        ])->sortByDesc('total')->values();
+
+        return Inertia::render('Leads/Report', [
+            'stageCounts' => $stageCounts,
+            'summary' => [
+                'total' => $total,
+                'ganho' => $ganho,
+                'perdido' => $perdido,
+                'em_curso' => $total - $ganho - $perdido,
+                'conversion_rate' => $conversionRate,
+            ],
+            'period' => $period,
+            'byConsultant' => $byConsultant,
+            'can' => ['seeAll' => $scopeIds === null],
+        ]);
     }
 
     // Transform / option helpers ------------------------------------------

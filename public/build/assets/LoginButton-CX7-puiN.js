@@ -1,1 +1,0 @@
-import{j as s}from"./app-e0tIf3qc.js";import{S as n}from"./SecondaryButton-B497c4a6.js";function a({disabled:t,children:o,...r}){return s.jsx(n,{...r,type:"submit",className:"!px-20 !py-3",disabled:t,children:o})}export{a as L};

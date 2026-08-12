@@ -126,7 +126,11 @@ class RealEstateAgentController extends Controller
         $validated['agent_id'] = $user->id;
         $validated['status'] = $validated['status'] ?? 'interested';
 
-        RealEstateLead::create($validated);
+        $realEstateLead = RealEstateLead::create($validated);
+
+        // Reconcile into the general CRM pipeline (de-duped by the real-estate
+        // link, then phone/email). Best-effort — never block the agent flow.
+        \App\Services\LeadCaptureService::captureFromRealEstate($realEstateLead);
 
         return redirect()->back()->with('success', 'Lead criado com sucesso.');
     }

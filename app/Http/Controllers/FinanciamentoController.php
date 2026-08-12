@@ -146,6 +146,18 @@ class FinanciamentoController extends Controller
                 ]);
             }
 
+            // CRM capture: mirror this public funding request into the leads
+            // pipeline (de-duped by phone/email) and link it to the proposal we
+            // just created, so the commercial team sees it on the board.
+            \App\Services\LeadCaptureService::capture([
+                'source' => 'site_simulador',
+                'interest' => 'financiamento',
+                'name' => $validated['client_name'],
+                'email' => $validated['client_email'],
+                'phone' => $validated['client_phone'],
+                'proposal_id' => $proposal->id,
+            ]);
+
             return back()->with('success', 'O seu pedido de financiamento foi enviado com sucesso! Entraremos em contacto em breve.');
         } catch (\Exception $e) {
             DB::rollBack();
