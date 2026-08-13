@@ -571,7 +571,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                         </div>
 
                                         {/* Actions */}
-                                        <div className="flex flex-col sm:flex-row gap-2 mt-4">
+                                        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 mt-4">
                                             <ViewMoreCommission
                                                 commissionId={commission.id}
                                                 month={commission.month}
