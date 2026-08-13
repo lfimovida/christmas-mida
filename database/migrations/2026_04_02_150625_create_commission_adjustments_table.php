@@ -11,16 +11,18 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('commission_adjustments', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('commission_id')->constrained('commissions')->onDelete('cascade');
-            $table->string('description');
-            $table->decimal('amount', 15, 2);
-            $table->enum('category', ['correction', 'bonus', 'penalty', 'other'])->default('other');
-            $table->foreignId('created_by')->constrained('users');
-            $table->foreignId('updated_by')->nullable()->constrained('users');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('commission_adjustments')) {
+            Schema::create('commission_adjustments', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('commission_id')->constrained('commissions')->onDelete('cascade');
+                $table->string('description');
+                $table->decimal('amount', 15, 2);
+                $table->enum('category', ['correction', 'bonus', 'penalty', 'other'])->default('other');
+                $table->foreignId('created_by')->constrained('users');
+                $table->foreignId('updated_by')->nullable()->constrained('users');
+                $table->timestamps();
+            });
+        }
     }
 
     /**

@@ -114,10 +114,9 @@ class CancellationDebtTest extends TestCase
 
     public function test_consultant_cannot_access_summary(): void
     {
-        // RoleMiddleware redirects unauthorized roles rather than returning 403
         $this->actingAs($this->agent)
             ->getJson(route('cancellation-debt.summary', $this->agent))
-            ->assertRedirect();
+            ->assertForbidden();
     }
 
     public function test_ceo_can_access_summary(): void
@@ -166,10 +165,9 @@ class CancellationDebtTest extends TestCase
 
     public function test_consultant_cannot_recover(): void
     {
-        // RoleMiddleware redirects unauthorized roles rather than returning 403
         $this->actingAs($this->agent)
             ->postJson(route('cancellation-debt.recover', $this->agent), ['amount' => 10])
-            ->assertRedirect();
+            ->assertForbidden();
     }
 
     public function test_recover_requires_amount(): void

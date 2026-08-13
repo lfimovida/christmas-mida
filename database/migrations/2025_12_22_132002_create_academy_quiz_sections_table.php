@@ -11,16 +11,18 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('academy_quiz_sections', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('quiz_id')->constrained('academy_quizzes')->onDelete('cascade');
-            $table->string('titulo')->nullable(); // Section title (optional, can be blank for "page break")
-            $table->text('descricao')->nullable(); // Optional description
-            $table->integer('ordem')->default(0); // Order of sections within the quiz
-            $table->timestamps();
+        if (! Schema::hasTable('academy_quiz_sections')) {
+            Schema::create('academy_quiz_sections', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('quiz_id')->constrained('academy_quizzes')->onDelete('cascade');
+                $table->string('titulo')->nullable(); // Section title (optional, can be blank for "page break")
+                $table->text('descricao')->nullable(); // Optional description
+                $table->integer('ordem')->default(0); // Order of sections within the quiz
+                $table->timestamps();
             
-            $table->index(['quiz_id', 'ordem']);
-        });
+                $table->index(['quiz_id', 'ordem']);
+            });
+        }
     }
 
     /**

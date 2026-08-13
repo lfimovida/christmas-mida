@@ -11,10 +11,12 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('months', function (Blueprint $table) {
-            $table->id();
-            $table->string('name')->unique();
-        });
+        if (! Schema::hasTable('months')) {
+            Schema::create('months', function (Blueprint $table) {
+                $table->id();
+                $table->string('name')->unique();
+            });
+        }
     }
 
     /**

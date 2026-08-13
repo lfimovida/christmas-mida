@@ -11,12 +11,14 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('real_estate_settings', function (Blueprint $table) {
-            $table->id();
-            $table->boolean('is_simplified_mode')->default(true);
-            $table->text('hero_text')->default('O Grupo L&F é o teu aliado');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('real_estate_settings')) {
+            Schema::create('real_estate_settings', function (Blueprint $table) {
+                $table->id();
+                $table->boolean('is_simplified_mode')->default(true);
+                $table->text('hero_text')->default('O Grupo L&F é o teu aliado');
+                $table->timestamps();
+            });
+        }
     }
 
     /**
