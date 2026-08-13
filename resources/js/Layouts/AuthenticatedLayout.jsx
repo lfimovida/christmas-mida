@@ -135,7 +135,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                 </div>
             </header>
 
-            <main className="overflow-x-hidden">{children}</main>
+            <main className="overflow-x-clip">{children}</main>
 
             <br /><br />
         </div>

@@ -1,0 +1,1 @@
+import{j as a}from"./app-Brzu4PLV.js";import{O as o}from"./AuthenticatedLayout-CXxsDeqR.js";import{R as i}from"./ResponsibilityCard-BZy2iPsn.js";function s({...r}){return a.jsx(i,{Icon:o,title:"Organograma",onClick:r.onClick||route("organograma.index"),...r})}export{s as O};
