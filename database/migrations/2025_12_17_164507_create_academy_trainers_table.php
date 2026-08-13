@@ -12,15 +12,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('academy_trainers', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
-            $table->string('specialization')->nullable();
-            $table->boolean('is_active')->default(true);
-            $table->timestamps();
+        if (! Schema::hasTable('academy_trainers')) {
+            Schema::create('academy_trainers', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
+                $table->string('specialization')->nullable();
+                $table->boolean('is_active')->default(true);
+                $table->timestamps();
             
-            $table->unique('user_id');
-        });
+                $table->unique('user_id');
+            });
+        }
     }
 
     /**

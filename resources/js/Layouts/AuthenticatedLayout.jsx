@@ -31,7 +31,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
 
     return (
-        <div className={`outline w-full min-h-screen ${bgColor}`}>
+        <div className={`w-full min-h-screen ${bgColor}`}>
             <SeoHead noindex={true} />
             <header
                 style={{
@@ -135,7 +135,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                 </div>
             </header>
 
-            <main>{children}</main>
+            <main className="overflow-x-clip">{children}</main>
 
             <br /><br />
         </div>

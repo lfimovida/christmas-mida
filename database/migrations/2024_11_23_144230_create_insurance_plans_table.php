@@ -12,11 +12,13 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('insurance_plans', function (Blueprint $table) {
-            $table->id();
-            $table->string('name');
-            $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
-        });
+        if (! Schema::hasTable('insurance_plans')) {
+            Schema::create('insurance_plans', function (Blueprint $table) {
+                $table->id();
+                $table->string('name');
+                $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
+            });
+        }
     }
 
     /**

@@ -13,15 +13,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('post_training_notes', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('submission_id')->constrained('post_training_form_submissions')->onDelete('cascade');
-            $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
-            $table->text('note');
-            $table->timestamps();
+        if (! Schema::hasTable('post_training_notes')) {
+            Schema::create('post_training_notes', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('submission_id')->constrained('post_training_form_submissions')->onDelete('cascade');
+                $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
+                $table->text('note');
+                $table->timestamps();
             
-            $table->index('submission_id');
-        });
+                $table->index('submission_id');
+            });
+        }
 
         // Ensure table uses InnoDB engine
         try {

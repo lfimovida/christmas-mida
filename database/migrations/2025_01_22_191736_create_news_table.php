@@ -11,15 +11,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('news', function (Blueprint $table) {
-            $table->id();
-            $table->text("title");
-            $table->integer('comments')->default(0);
-            $table->integer('likes')->default(0);
-            $table->integer('views')->default(0);
-            $table->string("url")->nullable();
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('news')) {
+            Schema::create('news', function (Blueprint $table) {
+                $table->id();
+                $table->text("title");
+                $table->integer('comments')->default(0);
+                $table->integer('likes')->default(0);
+                $table->integer('views')->default(0);
+                $table->string("url")->nullable();
+                $table->timestamps();
+            });
+        }
     }
 
     /**

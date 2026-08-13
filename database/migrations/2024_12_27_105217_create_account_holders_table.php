@@ -12,16 +12,18 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('account_holders', function (Blueprint $table) {
-            $table->id();
-            $table->string("name");
-            $table->string("birth_date");
-            $table->string("email");
-            $table->string("phone_number");
-            $table->foreignIdFor(FundingProposal::class)->constrained()->onDelete('cascade');
-            $table->boolean('first_holder')->default(false);
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('account_holders')) {
+            Schema::create('account_holders', function (Blueprint $table) {
+                $table->id();
+                $table->string("name");
+                $table->string("birth_date");
+                $table->string("email");
+                $table->string("phone_number");
+                $table->foreignIdFor(FundingProposal::class)->constrained()->onDelete('cascade');
+                $table->boolean('first_holder')->default(false);
+                $table->timestamps();
+            });
+        }
     }
 
     /**
