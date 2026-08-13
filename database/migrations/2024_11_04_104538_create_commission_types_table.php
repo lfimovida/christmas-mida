@@ -11,10 +11,12 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('commission_types', function (Blueprint $table) {
-            $table->id();
-            $table->string('name')->unique();
-        });
+        if (! Schema::hasTable('commission_types')) {
+            Schema::create('commission_types', function (Blueprint $table) {
+                $table->id();
+                $table->string('name')->unique();
+            });
+        }
     }
 
     /**

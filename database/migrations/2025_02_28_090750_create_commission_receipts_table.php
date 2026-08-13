@@ -13,15 +13,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('commission_receipts', function (Blueprint $table) {
-            $table->id();
-            $table->foreignIdFor(Commission::class)->constrained()->onDelete('cascade');
-            $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
-            $table->string('file_name');
-            $table->string('path');
-            $table->string('bucket');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('commission_receipts')) {
+            Schema::create('commission_receipts', function (Blueprint $table) {
+                $table->id();
+                $table->foreignIdFor(Commission::class)->constrained()->onDelete('cascade');
+                $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
+                $table->string('file_name');
+                $table->string('path');
+                $table->string('bucket');
+                $table->timestamps();
+            });
+        }
     }
 
     /**

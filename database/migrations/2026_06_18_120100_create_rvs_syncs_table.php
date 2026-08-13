@@ -13,21 +13,23 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('rvs_syncs', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
-            $table->unsignedTinyInteger('month');
-            $table->unsignedSmallInteger('year');
-            $table->json('files')->nullable();          // list of uploaded file labels
-            $table->json('stats')->nullable();          // aggregated importer stats
-            $table->unsignedInteger('policies_matched')->default(0);
-            $table->unsignedInteger('payments_written')->default(0);
-            $table->unsignedInteger('unmatched_count')->default(0);
-            $table->unsignedInteger('at_risk_notified')->default(0);
-            $table->timestamps();
+        if (! Schema::hasTable('rvs_syncs')) {
+            Schema::create('rvs_syncs', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('user_id')->nullable()->constrained()->nullOnDelete();
+                $table->unsignedTinyInteger('month');
+                $table->unsignedSmallInteger('year');
+                $table->json('files')->nullable();          // list of uploaded file labels
+                $table->json('stats')->nullable();          // aggregated importer stats
+                $table->unsignedInteger('policies_matched')->default(0);
+                $table->unsignedInteger('payments_written')->default(0);
+                $table->unsignedInteger('unmatched_count')->default(0);
+                $table->unsignedInteger('at_risk_notified')->default(0);
+                $table->timestamps();
 
-            $table->index(['year', 'month']);
-        });
+                $table->index(['year', 'month']);
+            });
+        }
     }
 
     public function down(): void

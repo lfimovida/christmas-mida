@@ -11,16 +11,18 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('academy_modules', function (Blueprint $table) {
-            $table->id();
-            $table->string('nome');
-            $table->text('descricao')->nullable();
-            $table->integer('ordem')->default(0);
-            $table->boolean('is_active')->default(true);
-            $table->timestamps();
+        if (! Schema::hasTable('academy_modules')) {
+            Schema::create('academy_modules', function (Blueprint $table) {
+                $table->id();
+                $table->string('nome');
+                $table->text('descricao')->nullable();
+                $table->integer('ordem')->default(0);
+                $table->boolean('is_active')->default(true);
+                $table->timestamps();
             
-            $table->index('ordem');
-        });
+                $table->index('ordem');
+            });
+        }
     }
 
     /**
