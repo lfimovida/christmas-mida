@@ -3167,7 +3167,7 @@ function DevReminderDebugCard({ proposalId }) {
                     <select
                         value={window_}
                         onChange={(e) => setWindow(e.target.value)}
-                        className="block mt-1 rounded-lg border-amber-300 text-sm"
+                        className="block mt-1 w-full max-w-full rounded-lg border-amber-300 text-sm"
                     >
                         <option value="rgpd">RGPD (7 dias — lembretes 2, 4, 6, 7; expira ≥ 8)</option>
                         <option value="docs">Documentos (30 dias — lembretes 5,10,15,20,25 + 26–30; cancela ≥ 31)</option>
