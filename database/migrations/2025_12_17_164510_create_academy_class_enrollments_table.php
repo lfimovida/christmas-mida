@@ -11,19 +11,21 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('academy_class_enrollments', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('class_id')->constrained('academy_classes')->onDelete('cascade');
-            $table->foreignId('trainee_id')->constrained('academy_trainees')->onDelete('cascade');
-            $table->date('enrollment_date');
-            $table->integer('attendance_count')->default(0);
-            $table->integer('absences_count')->default(0);
-            $table->enum('status', ['enrolled', 'completed', 'dropped'])->default('enrolled');
-            $table->timestamps();
+        if (! Schema::hasTable('academy_class_enrollments')) {
+            Schema::create('academy_class_enrollments', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('class_id')->constrained('academy_classes')->onDelete('cascade');
+                $table->foreignId('trainee_id')->constrained('academy_trainees')->onDelete('cascade');
+                $table->date('enrollment_date');
+                $table->integer('attendance_count')->default(0);
+                $table->integer('absences_count')->default(0);
+                $table->enum('status', ['enrolled', 'completed', 'dropped'])->default('enrolled');
+                $table->timestamps();
             
-            $table->unique(['class_id', 'trainee_id']);
-            $table->index('status');
-        });
+                $table->unique(['class_id', 'trainee_id']);
+                $table->index('status');
+            });
+        }
     }
 
     /**

@@ -13,20 +13,22 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('post_training_form_submissions', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('question_set_version_id')->constrained('post_training_question_set_versions')->onDelete('cascade');
-            $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
-            $table->foreignId('sent_by')->constrained('users')->onDelete('cascade');
-            $table->timestamp('sent_at');
-            $table->enum('status', ['sent', 'in_progress', 'submitted', 'reviewed'])->default('sent');
-            $table->timestamp('submitted_at')->nullable();
-            $table->timestamp('reviewed_at')->nullable();
-            $table->timestamps();
+        if (! Schema::hasTable('post_training_form_submissions')) {
+            Schema::create('post_training_form_submissions', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('question_set_version_id')->constrained('post_training_question_set_versions')->onDelete('cascade');
+                $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
+                $table->foreignId('sent_by')->constrained('users')->onDelete('cascade');
+                $table->timestamp('sent_at');
+                $table->enum('status', ['sent', 'in_progress', 'submitted', 'reviewed'])->default('sent');
+                $table->timestamp('submitted_at')->nullable();
+                $table->timestamp('reviewed_at')->nullable();
+                $table->timestamps();
             
-            $table->index(['user_id', 'status']);
-            $table->index(['question_set_version_id']);
-        });
+                $table->index(['user_id', 'status']);
+                $table->index(['question_set_version_id']);
+            });
+        }
 
         // Ensure table uses InnoDB engine
         try {

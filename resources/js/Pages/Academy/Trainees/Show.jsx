@@ -16,7 +16,7 @@ const roleLabels = {
     'JuniorDistrictDirector': 'Diretor(a) de Distrito Júnior',
 };
 
-export default function Show({ auth, trainee, canComplete, nextAgentCode }) {
+export default function Show({ auth, trainee, canComplete, nextAgentCode, videoProgress = [] }) {
     const { errors } = usePage().props;
     const [showCompleteModal, setShowCompleteModal] = useState(false);
     const [targetRole, setTargetRole] = useState('');
@@ -406,6 +406,50 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode }) {
                                 <p className="text-gray-500">Nenhuma avaliação disponível</p>
                             );
                         })()}
+                    </div>
+
+                    {/* Progresso de Vídeos (por módulo) */}
+                    <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mt-6">
+                        <h3 className="text-lg font-semibold mb-4">Progresso de Vídeos</h3>
+                        {videoProgress.length === 0 ? (
+                            <p className="text-gray-500">Não há módulos com vídeos para o perfil deste formando.</p>
+                        ) : (
+                            <div className="space-y-4">
+                                {videoProgress.map((mod) => {
+                                    const pct = mod.total_videos > 0 ? Math.round((mod.completed_videos / mod.total_videos) * 100) : 0;
+                                    return (
+                                        <div key={mod.id} className="border border-gray-100 rounded-lg p-4">
+                                            <div className="flex items-center justify-between gap-3 mb-2">
+                                                <span className="font-medium text-gray-800">{mod.nome}</span>
+                                                {mod.is_completed ? (
+                                                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-green-100 text-green-800">Concluído</span>
+                                                ) : (
+                                                    <span className="px-2.5 py-1 rounded-full text-xs font-semibold bg-amber-100 text-amber-800">Em curso</span>
+                                                )}
+                                            </div>
+                                            <div className="flex justify-between text-xs font-medium text-gray-500 mb-1">
+                                                <span>{mod.completed_videos}/{mod.total_videos} vídeos concluídos</span>
+                                                <span>{pct}%</span>
+                                            </div>
+                                            <div className="w-full h-2 rounded-full bg-gray-100 overflow-hidden mb-3">
+                                                <div className={`h-full rounded-full ${mod.is_completed ? 'bg-green-500' : 'bg-amber-400'}`} style={{ width: `${pct}%` }} />
+                                            </div>
+                                            <ul className="space-y-1">
+                                                {mod.videos.map((v) => (
+                                                    <li key={v.id} className="flex items-center gap-2 text-sm text-gray-600">
+                                                        <span className={`w-2 h-2 rounded-full ${v.completed ? 'bg-green-500' : 'bg-gray-300'}`} />
+                                                        <span className="flex-1">{v.titulo}</span>
+                                                        <span className={v.completed ? 'text-green-600 text-xs font-semibold' : 'text-gray-400 text-xs'}>
+                                                            {v.completed ? 'Concluído' : 'Pendente'}
+                                                        </span>
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        </div>
+                                    );
+                                })}
+                            </div>
+                        )}
                     </div>
                 </div>
             </div>

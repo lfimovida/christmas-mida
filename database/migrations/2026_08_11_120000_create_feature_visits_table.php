@@ -17,18 +17,20 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('feature_visits', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('user_id')->constrained()->cascadeOnDelete();
-            // Keys come from FeatureCatalog::FEATURES (e.g. "proposal-review").
-            $table->string('feature_key', 40);
-            $table->date('day');
-            $table->unsignedInteger('visits')->default(0);
+        if (! Schema::hasTable('feature_visits')) {
+            Schema::create('feature_visits', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('user_id')->constrained()->cascadeOnDelete();
+                // Keys come from FeatureCatalog::FEATURES (e.g. "proposal-review").
+                $table->string('feature_key', 40);
+                $table->date('day');
+                $table->unsignedInteger('visits')->default(0);
 
-            $table->unique(['user_id', 'feature_key', 'day']);
-            // Scoring reads one user's last 90 days; covered by the unique
-            // index prefix (user_id), so no extra index needed.
-        });
+                $table->unique(['user_id', 'feature_key', 'day']);
+                // Scoring reads one user's last 90 days; covered by the unique
+                // index prefix (user_id), so no extra index needed.
+            });
+        }
     }
 
     public function down(): void

@@ -14,16 +14,20 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('bank_contacts', function (Blueprint $table) {
-            $table->id();
-            $table->string('bank_name')->unique();
-            $table->string('email')->nullable();
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('bank_contacts')) {
+            Schema::create('bank_contacts', function (Blueprint $table) {
+                $table->id();
+                $table->string('bank_name')->unique();
+                $table->string('email')->nullable();
+                $table->timestamps();
+            });
+        }
 
         $now = now();
         $defaults = ['CGD', 'BPI', 'SANTANDER', 'UCI', 'CA', 'BANKINTER'];
-        DB::table('bank_contacts')->insert(array_map(fn ($name) => [
+        // insertOrIgnore: idempotent on replay after dump/restore drift —
+        // the unique `bank_name` column detects existing rows
+        DB::table('bank_contacts')->insertOrIgnore(array_map(fn ($name) => [
             'bank_name'  => $name,
             'email'      => null,
             'created_at' => $now,

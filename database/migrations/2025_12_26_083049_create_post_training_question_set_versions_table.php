@@ -13,16 +13,18 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('post_training_question_set_versions', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('question_set_id')->constrained('post_training_question_sets')->onDelete('cascade');
-            $table->integer('version_number');
-            $table->boolean('is_active')->default(false);
-            $table->foreignId('created_by')->constrained('users')->onDelete('cascade');
-            $table->timestamps();
+        if (! Schema::hasTable('post_training_question_set_versions')) {
+            Schema::create('post_training_question_set_versions', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('question_set_id')->constrained('post_training_question_sets')->onDelete('cascade');
+                $table->integer('version_number');
+                $table->boolean('is_active')->default(false);
+                $table->foreignId('created_by')->constrained('users')->onDelete('cascade');
+                $table->timestamps();
             
-            $table->index(['question_set_id', 'is_active'], 'pt_question_set_versions_set_active_idx');
-        });
+                $table->index(['question_set_id', 'is_active'], 'pt_question_set_versions_set_active_idx');
+            });
+        }
 
         // Ensure table uses InnoDB engine
         try {
