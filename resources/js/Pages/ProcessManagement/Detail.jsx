@@ -1207,6 +1207,7 @@ function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposa
 // Holder Card Component
 function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false }) {
     const [isEditing, setIsEditing] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
@@ -1572,23 +1573,30 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">
                     Nome do {holderNumber}° Titular
                 </h3>
-                {canEdit && (
-                    <button
-                        onClick={() => {
-                            if (isEditing) {
-                                handleSave();
-                            } else {
-                                setIsEditing(true);
-                            }
-                        }}
-                        disabled={isSaving}
-                        className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
-                    >
-                        {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                <div className="flex items-center gap-2">
+                    {canEdit && (
+                        <button
+                            onClick={() => {
+                                if (isEditing) {
+                                    handleSave();
+                                } else {
+                                    setIsEditing(true);
+                                }
+                            }}
+                            disabled={isSaving}
+                            className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
+                        >
+                            {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                        </button>
+                    )}
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                        <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
-                )}
+                </div>
             </div>
 
+            {/* Conteúdo colapsável */}
+            <div className={collapsed ? 'hidden' : ''}>
             {/* Contact Information */}
             <div className="mb-6 space-y-4">
                 {/* Name Field */}
@@ -1800,6 +1808,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 </div>
             </div>
             )}
+            </div>
 
             <ZipProcessingModal
                 isOpen={isProcessingZip}
@@ -2211,6 +2220,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
     const [isSaving, setIsSaving] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const [view, setView] = useState("primeiroMes");
     const [activeIdx, setActiveIdx] = useState(0);
 
@@ -2360,10 +2370,16 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     return (
         <div className="p-4 sm:p-6">
             {/* Title */}
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
-                Mapa de simulações
-            </h3>
+            <div className="flex justify-between items-center mb-4">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                    Mapa de simulações
+                </h3>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                </button>
+            </div>
 
+            <div className={collapsed ? 'hidden' : ''}>
             {/* Scenario tabs ("multiopções") — só em Transferência */}
             {isTransfer && (
             <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -2628,6 +2644,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                     )}
                 </button>
             </div>
+            </div>
         </div>
     );
 }
@@ -2638,6 +2655,7 @@ const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferê
 function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const [resendModalOpen, setResendModalOpen] = useState(false);
     const [isResending, setIsResending] = useState(false);
     const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -2801,18 +2819,23 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below relative">
             <div className="flex justify-between items-center mb-6">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">Detalhes</h3>
-                {canEdit && (
-                    <button
-                        onClick={isEditing ? handleSave : handleEdit}
-                        disabled={isSaving}
-                        className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
-                    >
-                        {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                <div className="flex items-center gap-2">
+                    {canEdit && (
+                        <button
+                            onClick={isEditing ? handleSave : handleEdit}
+                            disabled={isSaving}
+                            className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
+                        >
+                            {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                        </button>
+                    )}
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                        <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
-                )}
+                </div>
             </div>
 
-            <div className="space-y-4">
+            <div className={`space-y-4 ${collapsed ? 'hidden' : ''}`}>
                 <div>
                     <label className="block text-sm font-bold text-gray-700 mb-2">
                         Tipo de Financiamento
@@ -3049,14 +3072,18 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
 // proposal_email_logs ledger; newest first.
 function EmailLogCard({ logs = [] }) {
     const [expanded, setExpanded] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const visibleLogs = expanded ? logs : logs.slice(0, 5);
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
-                Emails enviados
-            </h3>
-            {logs.length === 0 ? (
+            <div className="flex items-center justify-between mb-4">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">Emails enviados</h3>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                </button>
+            </div>
+            {!collapsed && (logs.length === 0 ? (
                 <p className="text-sm text-gray-500">
                     Ainda não foi registado o envio de emails neste processo. (O registo abrange apenas emails enviados após a ativação desta funcionalidade.)
                 </p>
@@ -3090,7 +3117,7 @@ function EmailLogCard({ logs = [] }) {
                         </button>
                     )}
                 </>
-            )}
+            ))}
         </div>
     );
 }
@@ -3351,6 +3378,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     const [body, setBody] = useState(clientReport?.body || "");
     const [busy, setBusy] = useState(false);
     const [uploading, setUploading] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const fileRef = useRef(null);
 
     const ordered = [...banks].sort((a, b) => {
@@ -3403,6 +3431,14 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
 
     return (
         <div className="p-4 sm:p-6 border-t border-gray-100">
+            <div className="flex justify-between items-center mb-4">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">Bancos Mutuantes</h3>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                </button>
+            </div>
+
+            <div className={collapsed ? 'hidden' : ''}>
             {/* Dados do Gestor Responsável — matriz por banco (colunas = Mapa de Simulações) */}
             <div className="overflow-x-auto">
                 <table className="w-full border-collapse">
@@ -3478,6 +3514,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                     )}
                 </div>
             )}
+            </div>
 
             {/* Editor do relatório (modal) */}
             {showReport && (
@@ -3523,6 +3560,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const handlePendingSideSelect = (side) => updatePendingSide(side, 'Pendência definida manualmente.');
     const handlePendingSideAuto = () => updatePendingSide('Auto', 'Pendência automática (segue a etapa).');
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
+    const [ccDocsCollapsed, setCcDocsCollapsed] = useState(false);
+    const [docsRequestCollapsed, setDocsRequestCollapsed] = useState(false);
     // Keep the stage indicator in sync with the server after a partial reload
     // (e.g. a docs resend that reopens the process), since useState only seeds
     // the initial value. Fires only when the server-confirmed stage changes, so
@@ -4638,6 +4677,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             <h3 className="text-primary font-extrabold text-base sm:text-lg mb-2">
                                                 Documentos do cliente
                                             </h3>
+                                            <div className={docsRequestCollapsed ? 'hidden' : ''}>
                                             {docsRequest.approved_at_formatted ? (
                                                 <p className="text-green-700 text-sm">
                                                     ✅ Documentação aprovada em <strong>{docsRequest.approved_at_formatted}</strong>
@@ -4683,12 +4723,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                     A aguardar submissão do cliente.
                                                 </p>
                                             )}
+                                            </div>
                                             {/* The URL itself is deliberately not rendered: it's
                                                 a sensitive credential and should only live in
                                                 the client's inbox. If the client loses access,
                                                 use "Reenviar pedido" to dispatch a fresh email. */}
                                         </div>
-                                        <div className="flex gap-2">
+                                        <div className="flex gap-2 items-start">
                                             {!docsRequest.submitted_at_formatted && !docsRequest.approved_at_formatted && (
                                                 <button
                                                     type="button"
@@ -4718,6 +4759,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                     </button>
                                                 </>
                                             )}
+                                            <button type="button" onClick={() => setDocsRequestCollapsed((v) => !v)} className="text-accent p-2" title={docsRequestCollapsed ? "Expandir" : "Recolher"}>
+                                                <FaChevronDown className={`transition-transform ${docsRequestCollapsed ? "-rotate-90" : ""}`} />
+                                            </button>
                                         </div>
                                     </div>
 
@@ -4725,7 +4769,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         first, so the gestor vê todas as notas e não só a última.
                                         Mantém-se visível mesmo após aprovação para preservar o registo. */}
                                     {(docsRequest.rejection_history?.length > 0) && (
-                                        <div className="mt-3">
+                                        <div className={`mt-3 ${docsRequestCollapsed ? 'hidden' : ''}`}>
                                             <p className="text-xs font-bold text-gray-700 mb-2">
                                                 Histórico de devoluções ({docsRequest.rejection_history.length})
                                             </p>
@@ -4856,10 +4900,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {ccDocuments && effectivePermissions.canViewDocuments && (
                             <section className="mb-6 sm:mb-8">
                                 <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-                                    <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
-                                        Documentos de Identificação
-                                    </h3>
-                                    <div className="space-y-4">
+                                    <div className="flex justify-between items-center mb-6">
+                                        <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                                            Documentos de Identificação
+                                        </h3>
+                                        <button type="button" onClick={() => setCcDocsCollapsed((v) => !v)} className="text-accent p-1" title={ccDocsCollapsed ? "Expandir" : "Recolher"}>
+                                            <FaChevronDown className={`transition-transform ${ccDocsCollapsed ? "-rotate-90" : ""}`} />
+                                        </button>
+                                    </div>
+                                    <div className={`space-y-4 ${ccDocsCollapsed ? 'hidden' : ''}`}>
                                         {ccDocuments.map((ccDocGroup, index) => (
                                             <CCDocumentDisplay
                                                 key={index}
@@ -4898,6 +4947,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     canEdit={effectivePermissions.canEditSimulationMap}
                                     defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                     financingType={fundingProposal.financing_type || ""}
+                                    defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
                                     onRegisterPdf={(fn) => { mapPdfBlobRef.current = fn; }}
                                 />
                                 {effectivePermissions.canSendToBanks && (
@@ -4911,15 +4961,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     />
                                 )}
                             </div>
-                            <SimulationMapCard
-                                processId={processId}
-                                proposalId={proposal?.id}
-                                initialScenarios={proposal?.simulationScenarios || []}
-                                canEdit={effectivePermissions.canEditSimulationMap}
-                                defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
-                                financingType={fundingProposal.financing_type || ""}
-                                defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
-                            />
                         </section>
 
                         {/* Sent Emails Registry */}

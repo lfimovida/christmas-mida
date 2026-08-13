@@ -2498,10 +2498,20 @@ class ProcessManagementController extends Controller
                     ->get();
                 $typeNames = \App\Models\EmailNotificationType::whereIn('key', $logs->pluck('email_type_key')->unique())
                     ->pluck('name', 'key');
+                // Alguns emails são registados diretamente (não via
+                // email_notification_types), logo não têm nome nessa tabela.
+                // Damos-lhes um rótulo legível; qualquer outra key desconhecida
+                // é humanizada para nunca aparecer em snake_case cru.
+                $fallbackNames = [
+                    'documents_sent_to_bank' => 'Documentação enviada ao banco',
+                    'client_report_sent'     => 'Relatório enviado ao cliente',
+                ];
                 return $logs->map(fn ($log) => [
                     'id'                => $log->id,
                     'type_key'          => $log->email_type_key,
-                    'type_name'         => $typeNames[$log->email_type_key] ?? $log->email_type_key,
+                    'type_name'         => $typeNames[$log->email_type_key]
+                        ?? $fallbackNames[$log->email_type_key]
+                        ?? \Illuminate\Support\Str::headline($log->email_type_key),
                     'recipient_email'   => $log->recipient_email,
                     'recipient_name'    => $log->recipient_name,
                     'subject'           => $log->subject,
