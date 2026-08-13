@@ -386,7 +386,7 @@ export default function GenerateCommissions({ auth, publishedMonths = [] }) {
 
             <form
                 onSubmit={handleSubmit}
-                className="mt-10 py-12 px-20 bg-white rounded-3xl rounded-tr-none relative"
+                className="mt-10 py-8 lg:py-12 px-4 sm:px-8 lg:px-20 bg-white rounded-3xl rounded-tr-none relative"
             >
                 {/* Loading Overlay */}
                 {isProcessing && (

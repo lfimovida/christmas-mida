@@ -277,7 +277,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                     </div>
                                 ) : (
                                     <>
-                                        <div className="flex justify-between items-center mb-4">
+                                        <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
                                             <div className="flex items-center gap-4">
                                                 <label className="flex items-center cursor-pointer">
                                                     <input
