@@ -3614,6 +3614,11 @@ class ProcessManagementController extends Controller
         // processo); o "Whatsapp" fica pendente de fornecedor.
         $channels = $processNote->delivery_channels ?? [];
         $assigned = $processNote->assigned_to;
+        // O slot "consultor" é o interlocutor interno e depende de quem escreve:
+        // Consultor → Gestora de Crédito (credit_manager_id); Gestora/CEO →
+        // Consultor (criador da proposta).
+        $authorRole = Auth::user()?->getRoleNames()->first();
+        $authorIsConsultant = $authorRole === 'Consultant';
         if (in_array('email', $channels, true) && $assigned) {
             try {
                 // proposalDetails carrega-se via método próprio (não é uma relação
@@ -3622,16 +3627,17 @@ class ProcessManagementController extends Controller
                 $proposal->loadProposalDetails();
                 $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
 
-                $authorRole = Auth::user()?->getRoleNames()->first();
                 $authorLabel = in_array($authorRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)
                     ? 'Gestora de Crédito'
                     : ($authorRole === 'Consultant' ? 'Consultor' : ($authorRole ?: null));
 
                 $recipients = [];
                 if (in_array($assigned, ['consultor', 'ambos'], true)) {
-                    $agent = $proposal->creator;
-                    if ($agent && filter_var($agent->email, FILTER_VALIDATE_EMAIL)) {
-                        $recipients[] = ['email' => $agent->email, 'name' => $agent->name];
+                    // Interlocutor interno: Consultor → Gestora de Crédito;
+                    // Gestora/CEO → Consultor (criador da proposta).
+                    $internal = $authorIsConsultant ? $proposal->creditManager()->first() : $proposal->creator;
+                    if ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
+                        $recipients[] = ['email' => $internal->email, 'name' => $internal->name];
                     }
                 }
                 if (in_array($assigned, ['cliente', 'ambos'], true)) {
@@ -3655,15 +3661,16 @@ class ProcessManagementController extends Controller
             }
         }
 
-        // Alerta "Site" (in-app / sino) — só para o consultor (o agente do
-        // processo, que tem conta na app). O cliente não tem login, por isso o
-        // "Site" para o cliente resume-se à nota ficar visível no processo.
+        // Alerta "Site" (in-app / sino) — para o interlocutor interno, que tem
+        // conta na app (Consultor → Gestora de Crédito; Gestora/CEO →
+        // Consultor). O cliente não tem login, por isso o "Site" para o cliente
+        // resume-se à nota ficar visível no processo.
         if (in_array('site', $channels, true) && in_array($assigned, ['consultor', 'ambos'], true)) {
             try {
                 $proposal->loadMissing('creator');
-                $agent = $proposal->creator;
-                if ($agent && (int) $agent->id !== (int) Auth::id()) {
-                    $agent->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
+                $internal = $authorIsConsultant ? $proposal->creditManager()->first() : $proposal->creator;
+                if ($internal && (int) $internal->id !== (int) Auth::id()) {
+                    $internal->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
                         'proposal_id' => $proposal->id,
                         'proposal_number' => $proposal->number,
                         'author_name' => $processNote->user->name,

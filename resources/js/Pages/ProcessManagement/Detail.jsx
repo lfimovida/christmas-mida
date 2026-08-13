@@ -1831,6 +1831,14 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
     const [channels, setChannels] = useState({ email: false, site: false });
     const [channelsOpen, setChannelsOpen] = useState(true);
 
+    // O "outro" interlocutor interno depende de quem escreve a nota: se o autor
+    // é o Consultor, o destinatário interno é a Gestora de Crédito; se é a
+    // Gestora/CEO, é o Consultor. O valor gravado mantém-se "consultor" (o slot
+    // do interlocutor interno); só muda o rótulo e, no backend, o encaminhamento.
+    const authorRoleNames = (auth?.user?.roles || []).map((r) => (typeof r === 'string' ? r : r?.name));
+    const authorIsConsultant = authorRoleNames.includes('Consultant');
+    const counterpartLabel = authorIsConsultant ? 'Gestora de Crédito' : 'Consultor';
+
     // Update notes when initialNotes changes (after reload)
     useEffect(() => {
         setNotes(initialNotes || []);
@@ -1909,7 +1917,16 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
 
     const CHANNEL_LABELS = { email: "Email", site: "Site" };
     const channelsSummary = (list) => (list && list.length ? list.map((c) => CHANNEL_LABELS[c] || c).join(", ") : null);
-    const assignedLabel = (a) => (a === "ambos" ? "Consultor e Cliente" : a === "consultor" ? "Consultor" : a === "cliente" ? "Cliente" : null);
+    const assignedLabel = (a, noteUser = null) => {
+        // O slot "consultor" representa o interlocutor interno: se o autor da
+        // nota é o Consultor (role_code "CO"), esse interlocutor é a Gestora de
+        // Crédito; caso contrário, é o Consultor.
+        const cp = noteUser?.role_code === "CO" ? "Gestora de Crédito" : "Consultor";
+        if (a === "ambos") return `${cp} e Cliente`;
+        if (a === "consultor") return cp;
+        if (a === "cliente") return "Cliente";
+        return null;
+    };
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
@@ -1944,8 +1961,8 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
                                     </div>
                                     {(note.assigned_to || (note.delivery_channels && note.delivery_channels.length > 0)) && (
                                         <div className="ml-14 mt-1 text-[11px] text-gray-400">
-                                            {assignedLabel(note.assigned_to) && <span>Para: {assignedLabel(note.assigned_to)}</span>}
-                                            {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
+                                            {assignedLabel(note.assigned_to, note.user) && <span>Para: {assignedLabel(note.assigned_to, note.user)}</span>}
+                                            {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to, note.user) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
                                         </div>
                                     )}
                                 </div>
@@ -1973,7 +1990,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
                                 {assignOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Consultor
+                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> {counterpartLabel}
                                         </label>
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
                                             <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Cliente
@@ -1993,10 +2010,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
                                 </button>
                                 {channelsOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
-                                        {[["email", "Email"], ["site", "Site (apenas consultor)"]].map(([k, lbl]) => {
+                                        {[["email", "Email"], ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`]].map(([k, lbl]) => {
                                             const disabled = k === "site" && siteDisabled;
                                             return (
-                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? "O Site só se aplica ao consultor — inclui o consultor na atribuição para o ativar." : undefined}>
+                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.` : undefined}>
                                                     <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
                                                 </label>
                                             );
