@@ -3937,28 +3937,23 @@ class ProcessManagementController extends Controller
             }
         }
 
-        // Além do cliente (1º titular), o relatório segue SEMPRE (em cópia oculta,
-        // para não expor emails internos ao cliente) para o(s) CEO e para o
-        // responsável hierárquico do processo — o superior do consultor criador,
-        // subindo a cadeia e saltando a Gestora de Crédito (CreditTeamManager),
-        // que tem o seu próprio cartão. Mesma lógica do cartão "Superior
-        // Hierárquico" do detalhe do processo.
+        // Além do cliente (1º titular), o relatório segue em cópia oculta (Bcc,
+        // para não expor emails internos ao cliente) para quem estiver definido
+        // na página de Configurações de Emails no tipo "client_report_sent" — por
+        // defeito o(s) CEO (função) e o responsável hierárquico (include_supervisor).
+        // Um admin pode adicionar/remover funções, emails ou o superior por lá,
+        // sem mexer no código. O envio mantém-se direto por causa dos anexos.
         $internalCopies = [];
-        foreach (User::role('CEO')->get() as $ceo) {
-            if (filter_var($ceo->email, FILTER_VALIDATE_EMAIL)) {
-                $internalCopies[strtolower($ceo->email)] = $ceo->name;
+        $reportSetting = \App\Models\EmailNotificationType::where('key', 'client_report_sent')
+            ->first()?->setting;
+        if ($reportSetting && $reportSetting->is_enabled) {
+            foreach (\App\Services\EmailNotificationService::getRecipients($reportSetting, $proposal) as $rec) {
+                $email = $rec instanceof User ? $rec->email : (is_string($rec) ? $rec : null);
+                $name = $rec instanceof User ? $rec->name : $email;
+                if ($email && filter_var($email, FILTER_VALIDATE_EMAIL)) {
+                    $internalCopies[strtolower($email)] = $name;
+                }
             }
-        }
-        $superior = $proposal->creator?->supervisor;
-        $climbVisited = [];
-        while ($superior
-            && $superior->getRoleNames()->first() === 'CreditTeamManager'
-            && !in_array($superior->id, $climbVisited, true)) {
-            $climbVisited[] = $superior->id;
-            $superior = $superior->supervisor_id ? User::find($superior->supervisor_id) : null;
-        }
-        if ($superior && filter_var($superior->email, FILTER_VALIDATE_EMAIL)) {
-            $internalCopies[strtolower($superior->email)] = $superior->name;
         }
         // Nunca duplicar o próprio cliente na cópia.
         unset($internalCopies[strtolower($firstHolder->email)]);
