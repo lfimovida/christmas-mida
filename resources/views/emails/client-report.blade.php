@@ -62,7 +62,7 @@
     {{-- ============ DESPEDIDA ============ --}}
     <tr>
         <td style="padding: 20px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
-            <p style="margin: 0;">Com os melhores cumprimentos,<br><strong>Gestão de Crédito — Grupo L&amp;F</strong></p>
+            <p style="margin: 0;">Com os melhores cumprimentos,<br><strong>Grupo L&amp;F</strong></p>
         </td>
     </tr>
 @endsection
