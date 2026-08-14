@@ -10,9 +10,11 @@ use Illuminate\Mail\Mailables\Envelope;
 use Illuminate\Queue\SerializesModels;
 
 /**
- * The report the Gestora de Crédito writes and sends to the client for a credit
- * process. Free-text body, sent synchronously. Part of Gestão dos Bancos
- * Mutuantes — Fase 3.
+ * O relatório que a Gestora de Crédito escreve e envia para um processo de
+ * crédito. Vai em emails individuais: o cliente (1º titular) recebe o relatório
+ * do "seu" processo; o consultor / superior / CEO recebem o MESMO relatório mas
+ * com a saudação adaptada (é uma cópia do que foi enviado ao cliente). O que
+ * distingue o texto é o par $recipientName + $audience.
  */
 class ClientReportMail extends Mailable
 {
@@ -20,19 +22,24 @@ class ClientReportMail extends Mailable
 
     /**
      * @param array<int, array{path: string, name?: string, mime?: string}> $attachmentFiles
+     * @param string $audience 'client' (o titular) ou 'internal' (consultor/superior/CEO)
      */
     public function __construct(
         public string $bodyText,
         public string $processNumber,
         public ?string $clientName = null,
         public array $attachmentFiles = [],
+        public ?string $recipientName = null,
+        public string $audience = 'client',
     ) {}
 
     public function envelope(): Envelope
     {
-        return new Envelope(
-            subject: "Relatório do seu processo de crédito {$this->processNumber}",
-        );
+        $subject = $this->audience === 'internal'
+            ? "Relatório do processo de crédito {$this->processNumber} enviado ao cliente"
+            : "Relatório do seu processo de crédito {$this->processNumber}";
+
+        return new Envelope(subject: $subject);
     }
 
     public function content(): Content
@@ -43,6 +50,8 @@ class ClientReportMail extends Mailable
                 'bodyText' => $this->bodyText,
                 'processNumber' => $this->processNumber,
                 'clientName' => $this->clientName,
+                'recipientName' => $this->recipientName,
+                'audience' => $this->audience,
             ],
         );
     }

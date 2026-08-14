@@ -3937,39 +3937,48 @@ class ProcessManagementController extends Controller
             }
         }
 
-        // Além do cliente (1º titular), o relatório segue em cópia oculta (Bcc,
-        // para não expor emails internos ao cliente) para quem estiver definido
-        // na página de Configurações de Emails no tipo "client_report_sent" — por
-        // defeito o(s) CEO (função) e o responsável hierárquico (include_supervisor).
-        // Um admin pode adicionar/remover funções, emails ou o superior por lá,
-        // sem mexer no código. O envio mantém-se direto por causa dos anexos.
-        $internalCopies = [];
+        // Destinatários: o cliente (1º titular) recebe o relatório do "seu"
+        // processo; e, em emails INDIVIDUAIS (cada um o seu, não em Bcc), as
+        // cópias internas configuradas na página de Configurações de Emails
+        // (tipo "client_report_sent" — por defeito CEO, consultor e superior).
+        // Todos recebem o mesmo relatório + anexos, mas com a saudação adaptada
+        // (cliente vs interno). Um admin altera os destinatários pela página.
+        $recipients = [
+            strtolower($firstHolder->email) => [
+                'email' => $firstHolder->email,
+                'name' => $firstHolder->name,
+                'audience' => 'client',
+            ],
+        ];
         $reportSetting = \App\Models\EmailNotificationType::where('key', 'client_report_sent')
             ->first()?->setting;
         if ($reportSetting && $reportSetting->is_enabled) {
             foreach (\App\Services\EmailNotificationService::getRecipients($reportSetting, $proposal) as $rec) {
                 $email = $rec instanceof User ? $rec->email : (is_string($rec) ? $rec : null);
                 $name = $rec instanceof User ? $rec->name : $email;
-                if ($email && filter_var($email, FILTER_VALIDATE_EMAIL)) {
-                    $internalCopies[strtolower($email)] = $name;
+                $key = $email ? strtolower($email) : null;
+                // Não duplicar quem já está na lista (ex.: o próprio cliente).
+                if ($key && filter_var($email, FILTER_VALIDATE_EMAIL) && !isset($recipients[$key])) {
+                    $recipients[$key] = ['email' => $email, 'name' => $name, 'audience' => 'internal'];
                 }
             }
         }
-        // Nunca duplicar o próprio cliente na cópia.
-        unset($internalCopies[strtolower($firstHolder->email)]);
-        $bccList = array_keys($internalCopies);
+        $internalCopies = array_values(array_map(
+            fn ($r) => $r['name'],
+            array_filter($recipients, fn ($r) => $r['audience'] === 'internal')
+        ));
 
         try {
-            $mailer = \Illuminate\Support\Facades\Mail::to($firstHolder->email);
-            if (!empty($bccList)) {
-                $mailer->bcc($bccList);
+            foreach ($recipients as $r) {
+                \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ClientReportMail(
+                    bodyText: $report->body,
+                    processNumber: $processNumber,
+                    clientName: $firstHolder->name,
+                    attachmentFiles: $attachments,
+                    recipientName: $r['name'],
+                    audience: $r['audience'],
+                ));
             }
-            $mailer->send(new \App\Mail\ClientReportMail(
-                bodyText: $report->body,
-                processNumber: $processNumber,
-                clientName: $firstHolder->name,
-                attachmentFiles: $attachments,
-            ));
         } catch (\Throwable $e) {
             if ($tempMapPath) {
                 Storage::disk('local')->delete($tempMapPath);
