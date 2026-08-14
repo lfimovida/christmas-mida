@@ -2634,6 +2634,23 @@ class ProcessManagementController extends Controller
             'permissions' => $permissions,
             'bankContacts' => \App\Models\BankContact::orderBy('bank_name')
                 ->get(['id', 'bank_name', 'gestor_nome', 'gestor_contacto', 'email', 'logo']),
+            // Dados do Gestor Responsável POR PROCESSO (preenchidos à mão na secção
+            // por baixo do mapa de simulações). As colunas/ordem vêm da lista de
+            // bancos; os valores são deste processo — vazios se ainda não foram
+            // preenchidos. NÃO usa nem altera o cadastro global do banco.
+            'processBankManagers' => (function () use ($proposal) {
+                $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+                    ->get()->keyBy('bank_name');
+                return \App\Models\BankContact::orderBy('bank_name')
+                    ->get(['id', 'bank_name'])
+                    ->map(fn ($bc) => [
+                        'id' => $bc->id,
+                        'bank_name' => $bc->bank_name,
+                        'gestor_nome' => $pm[$bc->bank_name]->gestor_nome ?? '',
+                        'email' => $pm[$bc->bank_name]->email ?? '',
+                        'gestor_contacto' => $pm[$bc->bank_name]->gestor_contacto ?? '',
+                    ])->values();
+            })(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
                 ->orderBy('created_at')
                 ->get(['id', 'bank_contact_id', 'bank_name', 'original_name', 'path', 'created_at'])
@@ -3701,6 +3718,38 @@ class ProcessManagementController extends Controller
                 'created_at' => $processNote->created_at,
             ],
         ]);
+    }
+
+    /**
+     * Guardar os "Dados do Gestor Responsável" de um banco NESTE processo
+     * (secção por baixo do mapa de simulações). É por processo — não toca no
+     * cadastro global do banco (bank_contacts). Um campo por chamada (onBlur).
+     */
+    public function updateBankManager(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'bank_name' => ['required', 'string', 'max:255'],
+            'gestor_nome' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'gestor_contacto' => ['sometimes', 'nullable', 'string', 'max:255'],
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        $fields = array_intersect_key($data, array_flip(['gestor_nome', 'email', 'gestor_contacto']));
+
+        \App\Models\ProposalBankManager::updateOrCreate(
+            ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
+            $fields
+        );
+
+        return redirect()->back()->with('success', 'Gestor do processo atualizado.');
     }
 
     /**

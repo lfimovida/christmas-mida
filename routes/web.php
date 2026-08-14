@@ -388,6 +388,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
             ->name('process.send-documents-to-banks');
 
+        // Dados do Gestor Responsável por banco, POR PROCESSO (secção do mapa).
+        Route::patch('/{id}/gestor-banco', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManager'])
+            ->name('process.update-bank-manager');
+
         // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
         Route::post('/{id}/fines', [\App\Http\Controllers\ProcessManagementController::class, 'uploadFine'])
             ->name('process.fines.upload');
