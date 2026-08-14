@@ -3983,15 +3983,23 @@ class ProcessManagementController extends Controller
         $reportSetting = \App\Models\EmailNotificationType::where('key', 'client_report_sent')
             ->first()?->setting;
         if ($reportSetting && $reportSetting->is_enabled) {
-            // O superior hierárquico é resolvido de forma ROBUSTA mais abaixo
-            // (sobe a cadeia a partir do consultor responsável, saltando a Gestora
-            // de Crédito) — igual ao cartão "Superior Hierárquico" do detalhe. Por
-            // isso desligamos o "superior direto" genérico do serviço APENAS nesta
-            // chamada (em memória; não é gravado na config).
+            // O consultor responsável E o superior hierárquico são resolvidos de
+            // forma ROBUSTA a partir do RESPONSÁVEL (atribuído → criador), para
+            // funcionarem em processos vindos do site (sem criador) e reatribuídos,
+            // e com o superior acima de uma Gestora de Crédito. Por isso desligamos
+            // as versões genéricas do serviço (superior direto do criador;
+            // user_related = criador) APENAS nesta chamada (em memória; não é
+            // gravado na config) e ficamos só com funções + emails específicos.
             $wantSuperior = (bool) $reportSetting->include_supervisor;
+            $wantConsultant = !empty($reportSetting->user_related_field)
+                && $reportSetting->user_related_field !== 'form_email';
+            $origSupervisor = $reportSetting->include_supervisor;
+            $origField = $reportSetting->user_related_field;
             $reportSetting->include_supervisor = false;
+            $reportSetting->user_related_field = null;
             $configRecipients = \App\Services\EmailNotificationService::getRecipients($reportSetting, $proposal);
-            $reportSetting->include_supervisor = $wantSuperior;
+            $reportSetting->include_supervisor = $origSupervisor;
+            $reportSetting->user_related_field = $origField;
 
             foreach ($configRecipients as $rec) {
                 $email = $rec instanceof User ? $rec->email : (is_string($rec) ? $rec : null);
@@ -4003,11 +4011,22 @@ class ProcessManagementController extends Controller
                 }
             }
 
+            // Consultor responsável (se o "Utilizador Relacionado" estiver definido
+            // na config): o atribuído → senão o criador. Garante que em processos
+            // do site (sem criador) o responsável atribuído também recebe.
+            if ($wantConsultant) {
+                $consultant = $proposal->responsibleConsultant();
+                if ($consultant && filter_var($consultant->email, FILTER_VALIDATE_EMAIL)) {
+                    $key = strtolower($consultant->email);
+                    if (!isset($recipients[$key])) {
+                        $recipients[$key] = ['email' => $consultant->email, 'name' => $consultant->name, 'audience' => 'internal'];
+                    }
+                }
+            }
+
             // Responsável hierárquico (se ligado na config): superior do consultor
             // responsável (atribuído → criador), subindo a cadeia e saltando a
-            // Gestora de Crédito. Corrige o caso em que o processo foi atribuído a
-            // outro consultor (ex.: veio do site, sem criador) ou em que o superior
-            // está acima de uma GC.
+            // Gestora de Crédito.
             if ($wantSuperior) {
                 $superior = $this->resolveReportSuperior($proposal);
                 if ($superior && filter_var($superior->email, FILTER_VALIDATE_EMAIL)) {
