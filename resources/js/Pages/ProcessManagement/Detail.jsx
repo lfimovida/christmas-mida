@@ -3903,6 +3903,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         email: "N/A",
         role: null
     };
+    // Há superior hierárquico resolvido? (backend só o devolve quando existe na
+    // cadeia). Usado para mostrar o cartão também em processos vindos do site,
+    // depois de terem um responsável atribuído.
+    const hasSuperior = !!proposal?.supervisor?.name;
 
     // Gestor(a) de Crédito ASSIGNED to this process (LF-148) — rendered as its
     // own card so she never masquerades as "Superior Hierárquico" (issue 290).
@@ -4318,6 +4322,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             proposalId={proposal?.id}
                                             history={gcAssignmentHistory}
                                         />
+                                        {hasSuperior && (
+                                            <ContactCard
+                                                title="Superior Hierárquico"
+                                                name={superiorData.name}
+                                                phone={superiorData.phone}
+                                                email={superiorData.email}
+                                            />
+                                        )}
                                     </div>
                                 ) : (
                                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
@@ -4390,6 +4402,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             proposalId={proposal?.id}
                                             history={gcAssignmentHistory}
                                         />
+                                        {hasSuperior && (
+                                            <ContactCard
+                                                title="Superior Hierárquico"
+                                                name={superiorData.name}
+                                                phone={superiorData.phone}
+                                                email={superiorData.email}
+                                            />
+                                        )}
                                     </div>
                                 ) : (
                                     <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">

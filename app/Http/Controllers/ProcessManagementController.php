@@ -2045,7 +2045,13 @@ class ProcessManagementController extends Controller
         // directly under the GC, the supervisor card climbs past her and shows
         // her own superior (client decision 2026-07-06, replacing the initial
         // N/A behaviour).
-        $creatorUser = $proposal->creator;
+        //
+        // Base = consultor RESPONSÁVEL (o atribuído; senão o criador). Assim,
+        // quando o processo não tem consultor (ex.: veio do formulário do site)
+        // mas foi atribuído a alguém, o Superior Hierárquico segue a cadeia do
+        // responsável ATUAL, em vez de ficar vazio (cliente 2026-08-14: ao pôr o
+        // Paulo Reis como responsável, o João Marques deve ficar superior).
+        $creatorUser = $proposal->assignee ?? $proposal->creator;
         $directSupervisor = $creatorUser?->supervisor;
 
         // Assignment-driven (LF-148): the GC card shows the Gestor(a) de
@@ -3870,6 +3876,30 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Superior hierárquico de um processo para o relatório ao cliente: parte do
+     * consultor responsável (atribuído → criador) e sobe a cadeia, saltando a
+     * Gestora de Crédito (CreditTeamManager), que tem o seu próprio papel. Igual
+     * ao cartão "Superior Hierárquico" do detalhe, mas a partir do responsável
+     * (não só do criador) para funcionar em processos reatribuídos, sem consultor
+     * (vindos do site) ou quando o superior está acima de uma GC. NULL quando não
+     * há superior na cadeia.
+     */
+    private function resolveReportSuperior(Proposal $proposal): ?User
+    {
+        $base = $proposal->responsibleConsultant(); // atribuído ?? criador
+        $superior = $base?->supervisor;
+        $visited = [];
+        while ($superior
+            && $superior->getRoleNames()->first() === 'CreditTeamManager'
+            && !in_array($superior->id, $visited, true)) {
+            $visited[] = $superior->id;
+            $superior = $superior->supervisor_id ? User::find($superior->supervisor_id) : null;
+        }
+
+        return $superior;
+    }
+
+    /**
      * Save (draft) or send the client report for this process. When action is
      * "send" the report is emailed to the process's first account holder.
      */
@@ -3953,13 +3983,38 @@ class ProcessManagementController extends Controller
         $reportSetting = \App\Models\EmailNotificationType::where('key', 'client_report_sent')
             ->first()?->setting;
         if ($reportSetting && $reportSetting->is_enabled) {
-            foreach (\App\Services\EmailNotificationService::getRecipients($reportSetting, $proposal) as $rec) {
+            // O superior hierárquico é resolvido de forma ROBUSTA mais abaixo
+            // (sobe a cadeia a partir do consultor responsável, saltando a Gestora
+            // de Crédito) — igual ao cartão "Superior Hierárquico" do detalhe. Por
+            // isso desligamos o "superior direto" genérico do serviço APENAS nesta
+            // chamada (em memória; não é gravado na config).
+            $wantSuperior = (bool) $reportSetting->include_supervisor;
+            $reportSetting->include_supervisor = false;
+            $configRecipients = \App\Services\EmailNotificationService::getRecipients($reportSetting, $proposal);
+            $reportSetting->include_supervisor = $wantSuperior;
+
+            foreach ($configRecipients as $rec) {
                 $email = $rec instanceof User ? $rec->email : (is_string($rec) ? $rec : null);
                 $name = $rec instanceof User ? $rec->name : $email;
                 $key = $email ? strtolower($email) : null;
                 // Não duplicar quem já está na lista (ex.: o próprio cliente).
                 if ($key && filter_var($email, FILTER_VALIDATE_EMAIL) && !isset($recipients[$key])) {
                     $recipients[$key] = ['email' => $email, 'name' => $name, 'audience' => 'internal'];
+                }
+            }
+
+            // Responsável hierárquico (se ligado na config): superior do consultor
+            // responsável (atribuído → criador), subindo a cadeia e saltando a
+            // Gestora de Crédito. Corrige o caso em que o processo foi atribuído a
+            // outro consultor (ex.: veio do site, sem criador) ou em que o superior
+            // está acima de uma GC.
+            if ($wantSuperior) {
+                $superior = $this->resolveReportSuperior($proposal);
+                if ($superior && filter_var($superior->email, FILTER_VALIDATE_EMAIL)) {
+                    $key = strtolower($superior->email);
+                    if (!isset($recipients[$key])) {
+                        $recipients[$key] = ['email' => $superior->email, 'name' => $superior->name, 'audience' => 'internal'];
+                    }
                 }
             }
         }
