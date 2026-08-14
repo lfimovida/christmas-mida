@@ -3937,8 +3937,39 @@ class ProcessManagementController extends Controller
             }
         }
 
+        // Além do cliente (1º titular), o relatório segue SEMPRE (em cópia oculta,
+        // para não expor emails internos ao cliente) para o(s) CEO e para o
+        // responsável hierárquico do processo — o superior do consultor criador,
+        // subindo a cadeia e saltando a Gestora de Crédito (CreditTeamManager),
+        // que tem o seu próprio cartão. Mesma lógica do cartão "Superior
+        // Hierárquico" do detalhe do processo.
+        $internalCopies = [];
+        foreach (User::role('CEO')->get() as $ceo) {
+            if (filter_var($ceo->email, FILTER_VALIDATE_EMAIL)) {
+                $internalCopies[strtolower($ceo->email)] = $ceo->name;
+            }
+        }
+        $superior = $proposal->creator?->supervisor;
+        $climbVisited = [];
+        while ($superior
+            && $superior->getRoleNames()->first() === 'CreditTeamManager'
+            && !in_array($superior->id, $climbVisited, true)) {
+            $climbVisited[] = $superior->id;
+            $superior = $superior->supervisor_id ? User::find($superior->supervisor_id) : null;
+        }
+        if ($superior && filter_var($superior->email, FILTER_VALIDATE_EMAIL)) {
+            $internalCopies[strtolower($superior->email)] = $superior->name;
+        }
+        // Nunca duplicar o próprio cliente na cópia.
+        unset($internalCopies[strtolower($firstHolder->email)]);
+        $bccList = array_keys($internalCopies);
+
         try {
-            \Illuminate\Support\Facades\Mail::to($firstHolder->email)->send(new \App\Mail\ClientReportMail(
+            $mailer = \Illuminate\Support\Facades\Mail::to($firstHolder->email);
+            if (!empty($bccList)) {
+                $mailer->bcc($bccList);
+            }
+            $mailer->send(new \App\Mail\ClientReportMail(
                 bodyText: $report->body,
                 processNumber: $processNumber,
                 clientName: $firstHolder->name,
@@ -3970,7 +4001,7 @@ class ProcessManagementController extends Controller
                 'recipient_email' => $firstHolder->email,
                 'recipient_name'  => $firstHolder->name,
                 'subject'         => "Relatório do seu processo de crédito {$processNumber}",
-                'context'         => json_encode([]),
+                'context'         => json_encode(['internal_copies' => array_values($internalCopies)]),
                 'sent_at'         => now(),
                 'created_at'      => now(),
                 'updated_at'      => now(),

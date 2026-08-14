@@ -1,31 +1,67 @@
-<!DOCTYPE html>
-<html lang="pt">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Processo de crédito {{ $processNumber }}</title>
-</head>
-<body style="margin:0;padding:0;background:#f4f4f5;font-family:Arial,Helvetica,sans-serif;color:#1f2937;">
-    <div style="max-width:600px;margin:0 auto;padding:24px;">
-        <div style="background:#ffffff;border-radius:12px;padding:28px;">
-            <h1 style="font-size:18px;color:#0b1f3a;margin:0 0 4px;">Grupo L&amp;F — Gestão de Crédito</h1>
-            <p style="font-size:13px;color:#6b7280;margin:0 0 20px;">
-                Processo de crédito <strong>{{ $processNumber }}</strong>@if($clientName) · Cliente: <strong>{{ $clientName }}</strong>@endif
-            </p>
+@extends('emails.layouts.gold-email')
 
-            <p style="font-size:14px;margin:0 0 12px;">Exmos. Senhores ({{ $bankName }}),</p>
+@section('title', 'Processo de crédito ' . $processNumber . ' — Documentação')
+@section('preheader', 'Documentação do processo de crédito ' . $processNumber . ' para análise')
 
-            <div style="font-size:14px;line-height:1.6;white-space:pre-wrap;background:#f9fafb;border:1px solid #eef0f2;border-radius:8px;padding:16px;margin:0 0 20px;">{{ $noteText }}</div>
+@section('content')
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Gestão de Crédito</span></p>
+            <p style="margin: 0; color: #000000; font-size: 20px; font-weight: 900;">Documentação do Processo</p>
+        </td>
+    </tr>
 
-            <p style="font-size:14px;line-height:1.6;margin:0 0 20px;">
-                Em anexo seguem os documentos do processo para análise.
-            </p>
+    {{-- ============ CARD DE INTRO (número do processo + cliente) ============ --}}
+    <tr>
+        <td style="padding: 22px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 22px 28px;">
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            Processo de crédito <strong>{{ $processNumber }}</strong>{!! $clientName ? '<br>Cliente: <strong>'.e($clientName).'</strong>' : '' !!}
+                        </p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-            <hr style="border:none;border-top:1px solid #eef0f2;margin:24px 0;">
-            <p style="font-size:12px;color:#9ca3af;margin:0;">
-                GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA
-            </p>
-        </div>
-    </div>
-</body>
-</html>
+    {{-- ============ SAUDAÇÃO ============ --}}
+    <tr>
+        <td style="padding: 22px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
+            <p style="margin: 0 0 12px;">Exmos. Senhores <strong>({{ $bankName }})</strong>,</p>
+        </td>
+    </tr>
+
+    {{-- ============ NOTA DA GESTORA ============ --}}
+    <tr>
+        <td style="padding: 4px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px; background-color: #F7F7F7;">
+                <tr>
+                    <td style="padding: 16px 20px; color: #000000; font-size: 14px; line-height: 1.7; white-space: pre-wrap;">{{ $noteText }}</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+
+    {{-- ============ ANEXOS ============ --}}
+    <tr>
+        <td style="padding: 18px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FCF3DA; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 14px 20px; color: #7A5B00; font-size: 13px; line-height: 1.6;">
+                        <span style="font-weight: 900;">📎 Em anexo:</span> os documentos do processo para análise.
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+
+    {{-- ============ DESPEDIDA ============ --}}
+    <tr>
+        <td style="padding: 20px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
+            <p style="margin: 0;">Com os melhores cumprimentos,<br><strong>Gestão de Crédito — Grupo L&amp;F</strong></p>
+        </td>
+    </tr>
+@endsection
