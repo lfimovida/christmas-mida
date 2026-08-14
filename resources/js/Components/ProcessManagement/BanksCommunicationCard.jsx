@@ -1,0 +1,358 @@
+// BanksCommunicationCard.jsx
+//
+// "Comunicação com os Bancos" — a etapa em que a Gestora de Crédito comunica
+// com os bancos (pedido de simulações) antes de enviar as FINEs ao cliente.
+// Tem duas abas:
+//   • "Lembrete Automático": reforça o pedido; mostra o próximo lembrete
+//     agendado (se existir) e permite dispará-lo já ou reagendar.
+//   • "Personalizar Email": escreve um email à medida e envia já ou agenda.
+// A grelha de bancos vem auto-preenchida (bank_contacts: gestor/email/contacto),
+// sempre editável. O botão "Todos os bancos responderam" fecha o canal — a box
+// passa a mostrar apenas o histórico de emails com os bancos.
+import React, { useMemo, useState } from 'react';
+import { router } from '@inertiajs/react';
+import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaFileAlt, FaPhoneAlt, FaExclamationTriangle } from 'react-icons/fa';
+import { handleToast } from '@/Components/toast';
+
+// Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
+const SHORT = {
+    'Banco BPI': 'BPI',
+    'Caixa Geral de Depósitos': 'CGD',
+    'Crédito Agrícola': 'CA',
+    'Santander': 'Santander',
+    'Bankinter': 'Bankinter',
+    'UCI': 'UCI',
+};
+
+// Texto pré-definido do lembrete automático (a aba "Personalizar Email" permite
+// escrever um à medida).
+const DEFAULT_REMINDER =
+    'Reforçamos o pedido de simulação enviado anteriormente para este processo. ' +
+    'Agradecemos que nos enviem a vossa proposta logo que possível.';
+
+export default function BanksCommunicationCard({
+    proposalId,
+    bankContacts = [],
+    scheduledBankSends = [],
+    bankEmailLogs = [],
+    banksRespondedAt = null,
+    banksRespondedByName = null,
+    canManage = false,
+}) {
+    const [collapsed, setCollapsed] = useState(false);
+    const [tab, setTab] = useState('lembrete'); // lembrete | personalizar
+    const [busy, setBusy] = useState(false);
+
+    // Próximo lembrete agendado (o mais próximo por sair).
+    const nextScheduled = useMemo(() => {
+        const pend = (scheduledBankSends || []).filter((s) => s.status === 'pending');
+        return pend.length ? pend[0] : null;
+    }, [scheduledBankSends]);
+
+    const initialBanks = useMemo(() => (bankContacts || []).map((b) => ({
+        bank_name: b.bank_name,
+        label: SHORT[b.bank_name] || b.bank_name,
+        gestor_nome: b.gestor_nome || '',
+        email: b.email || '',
+        gestor_contacto: b.gestor_contacto || '',
+        include: true,
+    })), [bankContacts]);
+
+    const [banks, setBanks] = useState(initialBanks);
+    const [note, setNote] = useState('');
+    const [reschedule, setReschedule] = useState(false);
+    const [date, setDate] = useState('');
+    const [time, setTime] = useState('');
+
+    const setBank = (idx, patch) => setBanks((prev) => prev.map((b, i) => (i === idx ? { ...b, ...patch } : b)));
+
+    const recipients = () => banks
+        .filter((b) => b.include && b.email.trim())
+        .map((b) => ({
+            bank_name: b.bank_name,
+            email: b.email.trim(),
+            gestor_nome: b.gestor_nome.trim() || null,
+            gestor_contacto: b.gestor_contacto.trim() || null,
+        }));
+
+    const scheduledAt = () => (date && time ? `${date} ${time}:00` : null);
+
+    const post = (routeName, payload, successMsg) => {
+        setBusy(true);
+        router.post(route(routeName, { id: proposalId }), payload, {
+            preserveScroll: true,
+            onSuccess: () => { handleToast({ message: successMsg, type: 'success' }); },
+            onError: (e) => handleToast({ message: 'Não foi possível concluir', description: Object.values(e)[0], type: 'error' }),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const validateBanks = () => {
+        if (recipients().length === 0) {
+            handleToast({ message: 'Seleciona pelo menos um banco com email.', type: 'error' });
+            return false;
+        }
+        return true;
+    };
+
+    // Aba "Lembrete Automático": dispara já o lembrete (texto pré-definido).
+    const handleSendReminderNow = () => {
+        if (!validateBanks()) return;
+        post('process.send-documents-to-banks', { note: DEFAULT_REMINDER, recipients: recipients(), document_ids: [] }, 'Lembrete enviado aos bancos.');
+    };
+
+    // Reagendar o lembrete automático.
+    const handleReschedule = () => {
+        if (!validateBanks()) return;
+        if (!scheduledAt()) return handleToast({ message: 'Escolhe a data e a hora do lembrete.', type: 'error' });
+        post('process.schedule-bank-send', { note: DEFAULT_REMINDER, recipients: recipients(), document_ids: [], scheduled_at: scheduledAt() }, 'Lembrete reagendado.');
+    };
+
+    // Aba "Personalizar Email": enviar já.
+    const handleSendCustomNow = () => {
+        if (!note.trim()) return handleToast({ message: 'Escreve o email para o banco.', type: 'error' });
+        if (!validateBanks()) return;
+        post('process.send-documents-to-banks', { note, recipients: recipients(), document_ids: [] }, 'Email enviado aos bancos.');
+    };
+
+    // Aba "Personalizar Email": agendar.
+    const handleScheduleCustom = () => {
+        if (!note.trim()) return handleToast({ message: 'Escreve o email para o banco.', type: 'error' });
+        if (!validateBanks()) return;
+        if (!scheduledAt()) return handleToast({ message: 'Escolhe a data e a hora do envio.', type: 'error' });
+        post('process.schedule-bank-send', { note, recipients: recipients(), document_ids: [], scheduled_at: scheduledAt() }, 'Envio agendado.');
+    };
+
+    const handleMarkResponded = () => {
+        if (!window.confirm('Marcar que todos os bancos já responderam? O canal de comunicação com os bancos fecha e a box passa a mostrar apenas o histórico.')) return;
+        post('process.mark-banks-responded', { responded: true }, 'Marcado: todos os bancos responderam.');
+    };
+
+    const handleReopen = () => {
+        if (!window.confirm('Reabrir o canal de comunicação com os bancos?')) return;
+        post('process.mark-banks-responded', { responded: false }, 'Canal reaberto.');
+    };
+
+    const responded = !!banksRespondedAt;
+
+    // ————— Sub-componentes —————
+    const History = () => (
+        <div>
+            <h4 className="text-primary font-extrabold text-base sm:text-lg mb-3">Histórico de Emails com os Bancos</h4>
+            {(!bankEmailLogs || bankEmailLogs.length === 0) ? (
+                <p className="text-sm text-gray-500">Ainda não foram enviados emails aos bancos neste processo.</p>
+            ) : (
+                <div className="space-y-2 max-h-[320px] overflow-y-auto">
+                    {bankEmailLogs.map((log, i) => (
+                        <div key={i} className="flex items-center gap-3 bg-gray-50 rounded-lg px-3 py-2">
+                            <div className="bg-accent text-black text-xs font-black w-9 h-9 rounded-full flex items-center justify-center shrink-0">
+                                {(SHORT[log.bank_name] || log.bank_name || '?').slice(0, 3).toUpperCase()}
+                            </div>
+                            <div className="flex-1 min-w-0">
+                                <p className="text-sm font-semibold text-gray-800 truncate">{SHORT[log.bank_name] || log.bank_name}</p>
+                                <p className="text-xs text-gray-500 truncate">{log.recipient_email}</p>
+                            </div>
+                            <span className="text-xs text-gray-500 whitespace-nowrap">{log.sent_at_formatted}</span>
+                        </div>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+
+    const BankGrid = () => (
+        <div className="space-y-2 mb-5">
+            {banks.map((b, idx) => (
+                <div key={b.bank_name} className="flex flex-col sm:flex-row sm:items-center gap-2">
+                    <label className="flex items-center gap-2 sm:w-28 shrink-0 cursor-pointer">
+                        <input
+                            type="checkbox"
+                            checked={b.include}
+                            onChange={(e) => setBank(idx, { include: e.target.checked })}
+                            className="w-5 h-5 rounded accent-[#EAB849] cursor-pointer shrink-0"
+                        />
+                        <span className="font-bold text-sm text-gray-800">{b.label}</span>
+                    </label>
+                    <input
+                        type="text"
+                        value={b.gestor_nome}
+                        onChange={(e) => setBank(idx, { gestor_nome: e.target.value })}
+                        placeholder="Nome do Gestor Responsável"
+                        className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`}
+                    />
+                    <input
+                        type="email"
+                        value={b.email}
+                        onChange={(e) => setBank(idx, { email: e.target.value })}
+                        placeholder="Email"
+                        className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`}
+                    />
+                    <input
+                        type="text"
+                        value={b.gestor_contacto}
+                        onChange={(e) => setBank(idx, { gestor_contacto: e.target.value })}
+                        placeholder="Contacto"
+                        className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`}
+                    />
+                </div>
+            ))}
+        </div>
+    );
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            {/* Header */}
+            <div className="flex items-center justify-between mb-4">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">Comunicação com os Bancos</h3>
+                <div className="flex items-center gap-2">
+                    <span className="text-accent"><FaFileAlt /></span>
+                    <span className="text-accent"><FaPhoneAlt /></span>
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? 'Expandir' : 'Recolher'}>
+                        <FaChevronDown className={`transition-transform ${collapsed ? '-rotate-90' : ''}`} />
+                    </button>
+                </div>
+            </div>
+
+            {!collapsed && (
+                <>
+                    {responded ? (
+                        <>
+                            {/* Canal fechado: só histórico */}
+                            <div className="flex items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-4 py-3 mb-5">
+                                <span className="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" />
+                                <p className="text-sm text-green-800">
+                                    Todos os bancos responderam{banksRespondedAt ? <> em <strong>{banksRespondedAt}</strong></> : null}
+                                    {banksRespondedByName ? <> (por {banksRespondedByName})</> : null}. O próximo passo é o envio das simulações ao cliente.
+                                </p>
+                                {canManage && (
+                                    <button type="button" onClick={handleReopen} disabled={busy} className="ml-auto text-xs font-semibold text-green-700 hover:underline shrink-0">
+                                        Reabrir canal
+                                    </button>
+                                )}
+                            </div>
+                            <History />
+                        </>
+                    ) : (
+                        <>
+                            {/* Abas */}
+                            <div className="flex flex-wrap gap-2 mb-4">
+                                <button type="button" onClick={() => setTab('lembrete')}
+                                    className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${tab === 'lembrete' ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                                    Disparar Lembrete Automático
+                                </button>
+                                <button type="button" onClick={() => setTab('personalizar')}
+                                    className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${tab === 'personalizar' ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                                    Personalizar Email
+                                </button>
+                            </div>
+
+                            {tab === 'lembrete' ? (
+                                <>
+                                    {/* Banner do próximo lembrete agendado */}
+                                    {nextScheduled ? (
+                                        <div className="flex flex-wrap items-center gap-2 bg-accent/90 text-black rounded-xl px-4 py-3 mb-4">
+                                            <FaExclamationTriangle className="shrink-0" />
+                                            <p className="text-sm">
+                                                O próximo lembrete está agendado para sair no dia{' '}
+                                                <strong>{String(nextScheduled.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
+                                                às <strong>{String(nextScheduled.scheduled_at).slice(11, 19)}</strong>.
+                                            </p>
+                                            {canManage && (
+                                                <button type="button" onClick={() => setReschedule((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">
+                                                    Alterar horário
+                                                </button>
+                                            )}
+                                        </div>
+                                    ) : (
+                                        <p className="text-sm text-gray-500 mb-4">Não há lembrete agendado. Podes disparar já um lembrete ou agendar um.</p>
+                                    )}
+
+                                    {(reschedule || !nextScheduled) && (
+                                        <div className="flex flex-wrap gap-3 mb-4">
+                                            <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
+                                                <FaRegCalendarAlt className="text-accent" />
+                                                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
+                                            </label>
+                                            <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
+                                                <FaRegClock className="text-accent" />
+                                                <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
+                                            </label>
+                                            <button type="button" onClick={handleReschedule} disabled={busy || !canManage}
+                                                className="bg-primary text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
+                                                Agendar lembrete
+                                            </button>
+                                        </div>
+                                    )}
+
+                                    <p className="text-sm text-gray-600 mb-3">Edita a seleção de Bancos que receberá este lembrete:</p>
+                                    <BankGrid />
+
+                                    <div className="flex flex-wrap items-center justify-end gap-3">
+                                        {canManage && (
+                                            <button type="button" onClick={handleMarkResponded} disabled={busy}
+                                                className="bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
+                                                Todos os bancos responderam
+                                            </button>
+                                        )}
+                                        <button type="button" onClick={handleSendReminderNow} disabled={busy || !canManage}
+                                            className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                            {busy ? <FaSpinner className="animate-spin" /> : null} Dispara o email agora
+                                        </button>
+                                    </div>
+                                </>
+                            ) : (
+                                <>
+                                    <p className="text-sm text-gray-600 mb-2 font-semibold">Envia um email personalizado ao Banco</p>
+                                    <textarea
+                                        value={note}
+                                        onChange={(e) => setNote(e.target.value)}
+                                        rows={4}
+                                        placeholder="Insere aqui as tuas observações…"
+                                        className="w-full bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 p-4 border-0 focus:outline-none focus:ring-2 focus:ring-accent mb-4 resize-none"
+                                    />
+
+                                    <p className="text-sm text-gray-600 mb-2 font-semibold">Agenda a data e hora em que o email será enviado</p>
+                                    <div className="flex flex-wrap items-center gap-3 mb-4">
+                                        <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
+                                            <FaRegCalendarAlt className="text-accent" />
+                                            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
+                                        </label>
+                                        <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
+                                            <FaRegClock className="text-accent" />
+                                            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
+                                        </label>
+                                        <button type="button" onClick={handleSendCustomNow} disabled={busy || !canManage}
+                                            className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60">
+                                            Enviar Agora
+                                        </button>
+                                    </div>
+
+                                    <p className="text-sm text-gray-600 mb-3 font-semibold">Escolhe os Bancos que receberão este email</p>
+                                    <BankGrid />
+
+                                    <div className="flex flex-wrap items-center justify-end gap-3">
+                                        {canManage && (
+                                            <button type="button" onClick={handleMarkResponded} disabled={busy}
+                                                className="bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
+                                                Todos os bancos responderam
+                                            </button>
+                                        )}
+                                        <button type="button" onClick={handleScheduleCustom} disabled={busy || !canManage}
+                                            className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                            {busy ? <FaSpinner className="animate-spin" /> : null} Agendar
+                                        </button>
+                                    </div>
+                                </>
+                            )}
+
+                            {/* Histórico sempre visível por baixo */}
+                            <div className="border-t border-gray-100 mt-6 pt-5">
+                                <History />
+                            </div>
+                        </>
+                    )}
+                </>
+            )}
+        </div>
+    );
+}

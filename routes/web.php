@@ -391,6 +391,8 @@ Route::middleware('auth')->group(function () {
             ->name('process.schedule-bank-send');
         Route::post('/{id}/enviar-aos-bancos/rascunho', [\App\Http\Controllers\ProcessManagementController::class, 'saveBankSendDraft'])
             ->name('process.bank-send-draft');
+        Route::post('/{id}/bancos-responderam', [\App\Http\Controllers\ProcessManagementController::class, 'markBanksResponded'])
+            ->name('process.mark-banks-responded');
 
         Route::patch('/{id}/funding-details', [\App\Http\Controllers\ProcessManagementController::class, 'updateFundingDetails'])
             ->name('process.update-funding-details');

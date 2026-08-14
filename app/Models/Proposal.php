@@ -27,6 +27,8 @@ class Proposal extends Model
         'docs_request_send_failed' => 'boolean',
         'pending_side_manual' => 'boolean',
         'escriturado_at' => 'datetime',
+        'banks_responded_at' => 'datetime',
+        'banks_responded_by' => 'integer',
     ];
 
     /**

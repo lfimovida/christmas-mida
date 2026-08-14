@@ -2654,12 +2654,30 @@ class ProcessManagementController extends Controller
             'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'permissions' => $permissions,
-            'bankContacts' => \App\Models\BankContact::orderBy('bank_name')->get(['bank_name', 'email']),
+            'bankContacts' => \App\Models\BankContact::orderBy('bank_name')
+                ->get(['bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial']),
             'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
             'scheduledBankSends' => \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
                 ->where('status', 'pending')
                 ->orderBy('scheduled_at')
                 ->get(),
+            // Histórico de emails enviados aos bancos (para a box "Comunicação com
+            // os Bancos"). Newest first.
+            'bankEmailLogs' => \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+                ->where('email_type_key', 'documents_sent_to_bank')
+                ->orderByDesc('sent_at')
+                ->get(['recipient_name', 'recipient_email', 'subject', 'context', 'sent_at'])
+                ->map(fn ($l) => [
+                    'bank_name' => $l->recipient_name,
+                    'recipient_email' => $l->recipient_email,
+                    'subject' => $l->subject,
+                    'sent_at_formatted' => $l->sent_at?->format('d-m-Y H:i'),
+                ])->values(),
+            // Estado "Todos os bancos responderam" (fecha o canal → só histórico).
+            'banksRespondedAt' => $proposal->banks_responded_at?->format('d-m-Y H:i'),
+            'banksRespondedByName' => $proposal->banks_responded_by
+                ? \App\Models\User::find($proposal->banks_responded_by)?->name
+                : null,
             'ccDocuments' => $ccDocuments,
             'sharedRequiredDocuments' => $sharedChecklist,
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
@@ -3667,6 +3685,8 @@ class ProcessManagementController extends Controller
             'recipients' => 'required|array|min:1',
             'recipients.*.bank_name' => 'required|string|max:255',
             'recipients.*.email' => 'required|email|max:255',
+            'recipients.*.gestor_nome' => 'nullable|string|max:255',
+            'recipients.*.gestor_contacto' => 'nullable|string|max:255',
             'document_ids' => 'nullable|array',
             'document_ids.*' => 'integer',
         ], [
@@ -3706,11 +3726,16 @@ class ProcessManagementController extends Controller
      */
     public function dispatchBankDocuments(Proposal $proposal, string $note, array $recipients, ?array $documentIds = null): array
     {
-        // Persist bank emails so they are reused next time.
+        // Persist bank contacts (email + dados do gestor) so they are reused next
+        // time. Não sobrescreve com null: só atualiza os campos que vieram.
         foreach ($recipients as $r) {
             \App\Models\BankContact::updateOrCreate(
                 ['bank_name' => $r['bank_name']],
-                ['email' => $r['email']]
+                array_filter([
+                    'email' => $r['email'],
+                    'gestor_nome' => $r['gestor_nome'] ?? null,
+                    'gestor_contacto' => $r['gestor_contacto'] ?? null,
+                ], fn ($v) => $v !== null && $v !== '')
             );
         }
 
@@ -3825,6 +3850,8 @@ class ProcessManagementController extends Controller
             'recipients' => 'required|array|min:1',
             'recipients.*.bank_name' => 'required|string|max:255',
             'recipients.*.email' => 'required|email|max:255',
+            'recipients.*.gestor_nome' => 'nullable|string|max:255',
+            'recipients.*.gestor_contacto' => 'nullable|string|max:255',
             'document_ids' => 'nullable|array',
             'document_ids.*' => 'integer',
             'scheduled_at' => 'required|date|after:now',
@@ -3835,9 +3862,16 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
-        // Guarda os emails para reutilização futura.
+        // Guarda os contactos (email + dados do gestor) para reutilização futura.
         foreach ($data['recipients'] as $r) {
-            \App\Models\BankContact::updateOrCreate(['bank_name' => $r['bank_name']], ['email' => $r['email']]);
+            \App\Models\BankContact::updateOrCreate(
+                ['bank_name' => $r['bank_name']],
+                array_filter([
+                    'email' => $r['email'],
+                    'gestor_nome' => $r['gestor_nome'] ?? null,
+                    'gestor_contacto' => $r['gestor_contacto'] ?? null,
+                ], fn ($v) => $v !== null && $v !== '')
+            );
         }
 
         \App\Models\ScheduledBankSend::create([
@@ -3854,6 +3888,49 @@ class ProcessManagementController extends Controller
         \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
 
         return redirect()->back()->with('success', 'Envio agendado com sucesso.');
+    }
+
+    /**
+     * Marcar "Todos os bancos responderam": fecha o canal de comunicação com os
+     * bancos (a box passa a mostrar apenas o histórico de emails). A partir daqui
+     * segue-se o envio das simulações ao cliente. Cancela também os envios
+     * agendados pendentes, já que não faz sentido continuarem a sair lembretes.
+     * Gestora de Crédito / Super Gestora / CEO apenas.
+     */
+    public function markBanksResponded(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'responded' => 'nullable|boolean',
+        ]);
+        $responded = $data['responded'] ?? true;
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if ($responded) {
+            $proposal->banks_responded_at = now();
+            $proposal->banks_responded_by = Auth::id();
+            $proposal->save();
+
+            // Já não faz sentido continuarem a sair lembretes agendados.
+            \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+                ->where('status', 'pending')
+                ->update(['status' => 'cancelled']);
+
+            return redirect()->back()->with('success', 'Marcado: todos os bancos responderam.');
+        }
+
+        // Reabrir o canal (desfazer, em caso de engano).
+        $proposal->banks_responded_at = null;
+        $proposal->banks_responded_by = null;
+        $proposal->save();
+
+        return redirect()->back()->with('success', 'Canal de comunicação com os bancos reaberto.');
     }
 
     /**

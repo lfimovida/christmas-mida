@@ -15,6 +15,7 @@ import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModa
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
+import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import axios from "axios";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -3281,7 +3282,7 @@ function SendToBanksCard({ proposalId, bankContacts = [] }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], banksRespondedAt = null, banksRespondedByName = null, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -4517,6 +4518,23 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     existingDocuments={otherDocuments}
                                     canUpload={effectivePermissions.canUploadDocuments && !docsApproved}
                                     canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
+                                />
+                            </section>
+                        )}
+
+                        {/* Comunicação com os Bancos — a GC comunica com os bancos
+                            (pedido de simulações) depois de os documentos estarem
+                            aprovados, antes de enviar as FINEs ao cliente. */}
+                        {effectivePermissions.canViewDocuments && docsApproved && (
+                            <section className="mb-6 sm:mb-8">
+                                <BanksCommunicationCard
+                                    proposalId={proposal?.id}
+                                    bankContacts={bankContacts}
+                                    scheduledBankSends={scheduledBankSends}
+                                    bankEmailLogs={bankEmailLogs}
+                                    banksRespondedAt={banksRespondedAt}
+                                    banksRespondedByName={banksRespondedByName}
+                                    canManage={effectivePermissions.canSendToBanks}
                                 />
                             </section>
                         )}
