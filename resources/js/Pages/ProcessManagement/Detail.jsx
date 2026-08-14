@@ -4390,7 +4390,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     off-screen and was unreachable. Letting the row shrink is
                                     what allows its own flex-wrap to move cards to a 2nd line. */}
                                 {isPublicSubmission ? (
-                                    <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
+                                    // Com o Superior Hierárquico são 4 cartões: passam a ocupar
+                                    // uma linha própria em grelha (4 colunas em ecrã largo, 2×2
+                                    // em médio) para não haver um cartão a "cair" para baixo.
+                                    <div className={hasSuperior
+                                        ? "basis-full grid grid-cols-2 xl:grid-cols-4 gap-4 xl:gap-6"
+                                        : "flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0"}>
                                         <ResponsibleCard responsible={proposal?.responsible} />
                                         <WebsiteSubmissionCard />
                                         <GcManagerCard
