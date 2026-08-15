@@ -121,6 +121,40 @@ return Application::configure(basePath: dirname(__DIR__))
             return response()->view('errors.419', [], 419);
         });
 
+        // LF-100061 — a POST bigger than PHP's post_max_size dies in global
+        // middleware (ValidatePostSize → PostTooLargeException, HTTP 413)
+        // BEFORE Laravel validation or even the session start, so the user
+        // used to get a crash page. Turn it into a friendly PT response.
+        // NOTE: must stay registered before the generic Throwable callback
+        // below, whose HttpExceptionInterface branch would otherwise claim it.
+        $exceptions->render(function (\Illuminate\Http\Exceptions\PostTooLargeException $e, \Illuminate\Http\Request $request) {
+            $limitMb = \App\Support\UploadLimit::effectiveVideoUploadMb();
+            $message = "O ficheiro é demasiado grande para este ambiente (limite atual: {$limitMb} MB).";
+
+            // Inertia request: 303 back to the referring page. The session is
+            // NOT started at this point (the exception fires in global
+            // middleware), so flash/withErrors would be silently lost — the
+            // error travels as an `upload_error` query flag instead, which the
+            // upload pages (Academy module Create/Edit) render as a banner.
+            if ($request->header('X-Inertia')) {
+                $previous = url()->previous(); // falls back to the Referer header
+                if (!str_contains($previous, 'upload_error=')) {
+                    $previous .= (str_contains($previous, '?') ? '&' : '?') . 'upload_error=' . $limitMb;
+                }
+                return redirect()->to($previous, 303);
+            }
+
+            if ($request->expectsJson() || $request->is('api/*')) {
+                return response()->json(['message' => $message], 413);
+            }
+
+            return response()->view('errors.generic', [
+                'status' => 413,
+                'title' => 'Ficheiro Demasiado Grande',
+                'message' => $message,
+            ], 413);
+        });
+
         // Handle database and other exceptions in production
         $exceptions->render(function (\Throwable $e, \Illuminate\Http\Request $request) {
             // Skip ValidationException - Laravel handles this properly (returns 422)

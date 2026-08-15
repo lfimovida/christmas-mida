@@ -1,0 +1,111 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AcademyModule;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-100061 — Academia module video uploads.
+ *
+ * The per-file limit is config-driven (academy.video_max_upload_mb) and
+ * bounded by PHP's own limits; a POST bigger than post_max_size must fail
+ * gracefully (redirect back with an upload_error flag for Inertia, a friendly
+ * 413 page otherwise) instead of a crash page.
+ */
+class AcademyVideoUploadLimitTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $director;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        Role::findOrCreate('AcademyDirector', 'web');
+        $this->director = User::factory()->create();
+        $this->director->assignRole('AcademyDirector');
+
+        Storage::fake('public');
+    }
+
+    public function test_video_over_configured_limit_is_rejected_with_limit_in_message(): void
+    {
+        config(['academy.video_max_upload_mb' => 1]);
+
+        $response = $this->actingAs($this->director)
+            ->from(route('academy.modules.create'))
+            ->post(route('academy.modules.store'), [
+                'nome' => 'Módulo de teste',
+                'tipo' => 'consultor',
+                'ordem' => 0,
+                'videos' => [
+                    ['titulo' => 'Grande demais', 'file' => UploadedFile::fake()->create('video.mp4', 2048, 'video/mp4')],
+                ],
+            ]);
+
+        $response->assertRedirect(route('academy.modules.create'));
+        $response->assertSessionHasErrors([
+            'videos.0.file' => 'O vídeo excede o limite de 1 MB.',
+        ]);
+        $this->assertDatabaseCount('academy_modules', 0);
+    }
+
+    public function test_video_under_configured_limit_is_accepted(): void
+    {
+        config(['academy.video_max_upload_mb' => 1]);
+
+        $response = $this->actingAs($this->director)
+            ->post(route('academy.modules.store'), [
+                'nome' => 'Módulo de teste',
+                'tipo' => 'consultor',
+                'ordem' => 0,
+                'videos' => [
+                    ['titulo' => 'Pequeno', 'file' => UploadedFile::fake()->create('video.mp4', 512, 'video/mp4')],
+                ],
+            ]);
+
+        $response->assertRedirect(route('academy.modules.index'));
+        $response->assertSessionHasNoErrors();
+
+        $module = AcademyModule::first();
+        $this->assertNotNull($module);
+        $this->assertCount(1, $module->videos);
+    }
+
+    public function test_post_over_php_limit_redirects_back_with_upload_error_flag_for_inertia(): void
+    {
+        // ValidatePostSize (global middleware) throws PostTooLargeException
+        // from CONTENT_LENGTH alone, before auth/session run — exactly what
+        // happens in production when a POST exceeds post_max_size.
+        $referer = 'http://localhost/academia/modulos/criar';
+
+        $response = $this->call('POST', route('academy.modules.store'), [], [], [], [
+            'HTTP_X_INERTIA' => 'true',
+            'HTTP_REFERER' => $referer,
+            'CONTENT_LENGTH' => 99999999999,
+        ]);
+
+        $response->assertStatus(303);
+        $location = $response->headers->get('Location');
+        $this->assertStringStartsWith($referer, $location);
+        $this->assertStringContainsString('upload_error=', $location);
+    }
+
+    public function test_post_over_php_limit_renders_friendly_413_for_plain_requests(): void
+    {
+        $response = $this->call('POST', route('academy.modules.store'), [], [], [], [
+            'CONTENT_LENGTH' => 99999999999,
+        ]);
+
+        $response->assertStatus(413);
+        $response->assertSee('demasiado grande', false);
+        $response->assertSee('limite atual', false);
+    }
+}
