@@ -129,27 +129,37 @@ export default function LeadsDashboard({ resultados }) {
                 </div>
             </div>
 
-            {/* KPIs — same figures as /leads/relatorio, narrowed to this tab's
-                interest + period filters. */}
-            <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 sm:gap-4">
-                <CardSingle title="Total" value={String(kpis.total ?? 0)} />
-                <CardSingle title="Em curso" value={String(kpis.em_curso ?? 0)} />
-                <CardSingle
-                    title="Ganhas"
-                    value={String(kpis.ganho ?? 0)}
-                    backgroundColor="bg-green-50"
-                    textColor="text-green-700"
-                />
-                <CardSingle
-                    title="Perdidas"
-                    value={String(kpis.perdido ?? 0)}
-                    backgroundColor="bg-red-50"
-                    textColor="text-red-600"
-                />
-                <CardSingle
-                    title="Taxa de conversão"
-                    value={`${kpis.conversion_rate ?? 0}%`}
-                />
+            {/* KPIs Principais — the XD's four cards (Consultor - Dashboard
+                Nova – 2, LEADS tab), mirroring /leads/relatorio and narrowed to
+                this tab's interest + period filters. The four buckets are
+                disjoint: Novas + Em Tratamento + Convertidas + Perdidas (no
+                card; see the funnel) = Total. Taxa de conversão lives in the
+                explainer below to keep the row at exactly four cards. */}
+            <div>
+                <h3 className="text-primary font-bold text-sm sm:text-base uppercase mb-3">
+                    KPIs Principais
+                </h3>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                    <CardSingle title="Total de Leads" value={String(kpis.total ?? 0)} />
+                    <CardSingle
+                        title="Leads Novas (sem 1º contacto)"
+                        value={String(kpis.novas ?? 0)}
+                        backgroundColor="bg-blue-50"
+                        textColor="text-blue-600"
+                    />
+                    <CardSingle
+                        title="Leads em Tratamento"
+                        value={String(kpis.tratamento ?? 0)}
+                        backgroundColor="bg-yellow-50"
+                        textColor="text-yellow-700"
+                    />
+                    <CardSingle
+                        title="Leads Convertidas"
+                        value={String(kpis.convertidas ?? 0)}
+                        backgroundColor="bg-green-50"
+                        textColor="text-green-700"
+                    />
+                </div>
             </div>
 
             {/* Pipeline funnel by stage. */}
@@ -195,12 +205,20 @@ export default function LeadsDashboard({ resultados }) {
                 <p>
                     Cada etapa conta as leads pelo estado atual no pipeline, filtradas
                     por <strong>{interestLabel.toLowerCase()}</strong> e pela data de
-                    criação ({periodLabel.toLowerCase()}). Ao contrário das etapas,
-                    os KPIs no topo são o total dessas leads.
+                    criação ({periodLabel.toLowerCase()}).
                 </p>
                 <p>
-                    A <strong>Taxa de conversão</strong> é Ganhas ÷ Total. Para a lista
-                    completa e o detalhe de cada lead, abre o Centro de Leads.
+                    Nos KPIs, <strong>Leads Novas</strong> são as leads no estado Novo
+                    ainda sem 1ª tentativa de contacto; <strong>Leads em Tratamento</strong>{" "}
+                    são as que estão a ser trabalhadas — Contactado, Qualificado ou
+                    Proposta, mais as Novas que já tiveram uma tentativa de contacto;{" "}
+                    <strong>Leads Convertidas</strong> são as Ganhas. Novas + Em
+                    Tratamento + Convertidas + Perdidas (no funil) = Total de Leads.
+                </p>
+                <p>
+                    A <strong>Taxa de conversão</strong> — Convertidas ÷ Total — é de{" "}
+                    <strong>{kpis.conversion_rate ?? 0}%</strong>. Para a lista completa
+                    e o detalhe de cada lead, abre o Centro de Leads.
                 </p>
             </div>
 

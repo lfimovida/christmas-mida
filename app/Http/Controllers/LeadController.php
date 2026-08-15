@@ -835,7 +835,21 @@ class LeadController extends Controller
             'count' => (int) ($rawStage[$s] ?? 0),
         ])->values();
 
+        // KPI buckets — same disjoint definitions as the dashboard Leads tab
+        // (DashboardController::leads()): Novas = `novo` without a first contact
+        // attempt; Em Tratamento = contactado/qualificado/proposta plus `novo`
+        // that already has an attempt; Convertidas = ganho. They always sum with
+        // Perdidas to Total.
         $total = (int) $scoped()->count();
+        $novas = (int) $scoped()->where('status', 'novo')
+            ->whereNull('first_attempt_at')
+            ->where('attempt_count', 0)
+            ->count();
+        $tratamento = (int) $scoped()->where(function ($q) {
+            $q->whereIn('status', ['contactado', 'qualificado', 'proposta'])
+                ->orWhere(fn ($w) => $w->where('status', 'novo')
+                    ->where(fn ($x) => $x->whereNotNull('first_attempt_at')->orWhere('attempt_count', '>', 0)));
+        })->count();
         $ganho = (int) $scoped()->where('status', 'ganho')->count();
         $perdido = (int) $scoped()->where('status', 'perdido')->count();
         $conversionRate = $total > 0 ? round($ganho / $total * 100, 1) : 0.0;
@@ -875,9 +889,10 @@ class LeadController extends Controller
             'stageCounts' => $stageCounts,
             'summary' => [
                 'total' => $total,
+                'novas' => $novas,
+                'tratamento' => $tratamento,
                 'ganho' => $ganho,
                 'perdido' => $perdido,
-                'em_curso' => $total - $ganho - $perdido,
                 'conversion_rate' => $conversionRate,
             ],
             'period' => $period,

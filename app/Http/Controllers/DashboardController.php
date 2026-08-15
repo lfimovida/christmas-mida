@@ -830,15 +830,39 @@ class DashboardController extends Controller
             'value' => (string) ($rawStage[$status] ?? 0),
         ], Lead::STATUSES);
 
-        // KPIs — same definitions as /leads/relatorio (LeadController::report),
-        // additionally narrowed to the interest + period filters of this tab.
+        // KPIs — the XD "KPIs Principais" row (Consultor - Dashboard Nova – 2,
+        // LEADS tab): four cards, mirrored by /leads/relatorio
+        // (LeadController::report) and additionally narrowed to the interest +
+        // period filters of this tab. The buckets are DISJOINT and complete:
+        //
+        //   Novas       = status `novo` with no first contact yet
+        //                 (first_attempt_at IS NULL AND attempt_count = 0)
+        //   Tratamento  = in-flight: status contactado / qualificado / proposta,
+        //                 PLUS status `novo` that already has a first attempt
+        //                 (first_attempt_at set OR attempt_count > 0) — the
+        //                 complement of Novas inside `novo`, so the two buckets
+        //                 never double-count
+        //   Convertidas = status `ganho`
+        //   Perdidas    = status `perdido` (funnel card + explainer, not a KPI card)
+        //
+        // Invariant: Novas + Tratamento + Convertidas + Perdidas = Total.
         $total = (int) $leads()->count();
+        $novas = (int) $leads()->where('status', 'novo')
+            ->whereNull('first_attempt_at')
+            ->where('attempt_count', 0)
+            ->count();
+        $tratamento = (int) $leads()->where(function ($q) {
+            $q->whereIn('status', ['contactado', 'qualificado', 'proposta'])
+                ->orWhere(fn ($w) => $w->where('status', 'novo')
+                    ->where(fn ($x) => $x->whereNotNull('first_attempt_at')->orWhere('attempt_count', '>', 0)));
+        })->count();
         $ganho = (int) $leads()->where('status', 'ganho')->count();
         $perdido = (int) $leads()->where('status', 'perdido')->count();
         $kpis = [
             'total' => $total,
-            'em_curso' => $total - $ganho - $perdido,
-            'ganho' => $ganho,
+            'novas' => $novas,
+            'tratamento' => $tratamento,
+            'convertidas' => $ganho,
             'perdido' => $perdido,
             'conversion_rate' => $total > 0 ? round($ganho / $total * 100, 1) : 0.0,
         ];
