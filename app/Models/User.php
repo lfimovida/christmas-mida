@@ -27,6 +27,45 @@ class User extends Authenticatable
     protected $guarded = [];
 
     /**
+     * Roles whose holders get a public lead-generation microsite
+     * (/consultor/{slug}) — the commercial structure that actually sells
+     * (Leads Fase 2, LF-100053). Kept deliberately narrower than
+     * LeadController::ASSIGNABLE_STAFF_ROLES: back-office/support roles can
+     * still be assigned leads but do not need a personal public page.
+     */
+    public const MICROSITE_ROLES = [
+        'Consultant',
+        'TeamDirector',
+        'JuniorDistrictDirector',
+        'Coordinator',
+        'NorthCoordinator',
+        'SouthCoordinator',
+        'NationalCoordinator',
+        'CEO',
+    ];
+
+    /**
+     * Slug for /consultor/{slug} derived from a name: "João Silva" →
+     * "joao-silva"; a taken slug gets a numeric suffix ("joao-silva-2").
+     * $ignoreId lets a user keep their own slug on regeneration.
+     */
+    public static function generateUniqueMicrositeSlug(string $name, ?int $ignoreId = null): string
+    {
+        $base = \Illuminate\Support\Str::slug($name) ?: 'consultor';
+        $slug = $base;
+        $suffix = 2;
+
+        while (static::query()
+            ->where('microsite_slug', $slug)
+            ->when($ignoreId !== null, fn ($q) => $q->where('id', '!=', $ignoreId))
+            ->exists()) {
+            $slug = $base . '-' . $suffix++;
+        }
+
+        return $slug;
+    }
+
+    /**
      * The attributes that should be hidden for serialization.
      *
      * @var array<int, string>

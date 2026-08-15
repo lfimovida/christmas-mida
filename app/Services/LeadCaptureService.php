@@ -22,7 +22,8 @@ class LeadCaptureService
      *
      * @param array{
      *   source:string, interest:string, name:?string, email:?string, phone:?string,
-     *   notes:?string, assigned_consultant_id:?int, real_estate_lead_id:?int, proposal_id:?int
+     *   notes:?string, owner_id:?int, assigned_consultant_id:?int,
+     *   real_estate_lead_id:?int, proposal_id:?int
      * } $data
      */
     public static function capture(array $data): ?Lead
@@ -55,10 +56,27 @@ class LeadCaptureService
                     $existing->proposal_id = $data['proposal_id'];
                     $dirty = true;
                 }
+                // Ownerless lead reached via an agent's microsite: the agent
+                // takes it. A lead that already belongs to someone keeps its
+                // owner — the fresh touch is recorded on the timeline instead.
+                if (! $existing->owner_id && ! empty($data['owner_id'])) {
+                    $existing->owner_id = $data['owner_id'];
+                    $dirty = true;
+                }
+                if (! $existing->assigned_consultant_id && ! empty($data['assigned_consultant_id'])) {
+                    $existing->assigned_consultant_id = $data['assigned_consultant_id'];
+                    $dirty = true;
+                }
                 if ($dirty) {
                     $existing->save();
                 }
-                $existing->logActivity('note', null, 'Novo contacto via ' . self::sourceLabel($source) . '.', [
+                // Keep the fresh submission's content: the message would be
+                // lost otherwise because the card's own notes are not touched.
+                $touchNote = 'Novo contacto via ' . self::sourceLabel($source) . '.';
+                if (! empty($data['notes'])) {
+                    $touchNote .= "\n" . $data['notes'];
+                }
+                $existing->logActivity('note', null, $touchNote, [
                     'source' => $source,
                 ]);
 
@@ -72,6 +90,7 @@ class LeadCaptureService
                 'interest' => $interest,
                 'status' => 'novo',
                 'notes' => $data['notes'] ?? null,
+                'owner_id' => $data['owner_id'] ?? null,
                 'assigned_consultant_id' => $data['assigned_consultant_id'] ?? null,
                 'real_estate_lead_id' => $data['real_estate_lead_id'] ?? null,
                 'proposal_id' => $data['proposal_id'] ?? null,

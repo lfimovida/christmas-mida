@@ -1,0 +1,199 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\Lead;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * Leads Fase 2 (LF-100053) — per-agent public microsite (/consultor/{slug}):
+ * slug generation, page rendering / 404s, and lead capture wiring (source =
+ * microsite, owner = the slug's agent, interest mapped from the product card).
+ */
+class MicrositeTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'Consultant', 'TeamDirector', 'Inactive'] as $roleName) {
+            Role::findOrCreate($roleName, 'web');
+        }
+    }
+
+    private function makeAgent(string $name = 'João Silva', string $role = 'Consultant'): User
+    {
+        $agent = User::factory()->create(['name' => $name]);
+        $agent->assignRole($role);
+        $agent->microsite_slug = User::generateUniqueMicrositeSlug($agent->name, $agent->id);
+        $agent->save();
+
+        return $agent;
+    }
+
+    private function validPayload(array $overrides = []): array
+    {
+        return array_merge([
+            'name' => 'Maria Cliente',
+            'phone' => '912 111 222',
+            'email' => 'maria@example.com',
+            'product' => 'saude',
+            'message' => 'Gostava de saber mais.',
+            'rgpd' => true,
+        ], $overrides);
+    }
+
+    // --- Slug generation -------------------------------------------------
+
+    public function test_slug_is_generated_from_name_and_collisions_get_a_suffix(): void
+    {
+        $first = $this->makeAgent('João Silva');
+        $second = $this->makeAgent('Joao Silva');
+
+        $this->assertSame('joao-silva', $first->microsite_slug);
+        $this->assertSame('joao-silva-2', $second->microsite_slug);
+    }
+
+    public function test_command_backfills_only_sellers_without_a_slug(): void
+    {
+        $consultant = User::factory()->create(['name' => 'Ana Costa']);
+        $consultant->assignRole('Consultant');
+
+        $director = User::factory()->create(['name' => 'Rui Marques']);
+        $director->assignRole('TeamDirector');
+
+        // A client (no role) must never get a public microsite.
+        $client = User::factory()->create(['name' => 'Cliente Final']);
+
+        // An agent that already has a slug keeps it (links are shared publicly).
+        $existing = $this->makeAgent('Pedro Nunes');
+        $originalSlug = $existing->microsite_slug;
+
+        $this->artisan('microsite:generate-slugs')->assertExitCode(0);
+
+        $this->assertSame('ana-costa', $consultant->fresh()->microsite_slug);
+        $this->assertSame('rui-marques', $director->fresh()->microsite_slug);
+        $this->assertNull($client->fresh()->microsite_slug);
+        $this->assertSame($originalSlug, $existing->fresh()->microsite_slug);
+    }
+
+    // --- Page rendering --------------------------------------------------
+
+    public function test_microsite_renders_for_a_valid_slug(): void
+    {
+        $agent = $this->makeAgent('João Silva');
+
+        $this->get('/consultor/' . $agent->microsite_slug)
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Public/Microsite')
+                ->where('agent.name', 'João Silva')
+                ->where('agent.slug', 'joao-silva'));
+    }
+
+    public function test_unknown_slug_returns_404(): void
+    {
+        $this->get('/consultor/nao-existe')->assertNotFound();
+    }
+
+    public function test_inactive_agent_slug_returns_404(): void
+    {
+        $agent = $this->makeAgent('Ex Colaborador');
+        $agent->syncRoles(['Inactive']);
+
+        $this->get('/consultor/' . $agent->microsite_slug)->assertNotFound();
+        $this->post('/consultor/' . $agent->microsite_slug . '/contacto', $this->validPayload())
+            ->assertNotFound();
+    }
+
+    // --- Lead capture ----------------------------------------------------
+
+    public function test_submission_creates_lead_owned_by_the_agent_with_source_microsite(): void
+    {
+        $agent = $this->makeAgent();
+
+        $response = $this->post(
+            '/consultor/' . $agent->microsite_slug . '/contacto',
+            $this->validPayload()
+        );
+
+        $response->assertRedirect()->assertSessionHas('success');
+
+        $lead = Lead::firstOrFail();
+        $this->assertSame('microsite', $lead->source);
+        $this->assertSame($agent->id, $lead->owner_id);
+        $this->assertSame($agent->id, $lead->assigned_consultant_id);
+        $this->assertSame('seguro', $lead->interest); // saude → seguro
+        $this->assertSame('novo', $lead->status);
+        $this->assertSame('+351912111222', $lead->phone);
+        $this->assertStringContainsString('Seguro Saúde', $lead->notes);
+        $this->assertStringContainsString('Gostava de saber mais.', $lead->notes);
+    }
+
+    public function test_credito_habitacao_cards_map_to_financiamento(): void
+    {
+        $agent = $this->makeAgent();
+
+        $this->post('/consultor/' . $agent->microsite_slug . '/contacto', $this->validPayload([
+            'product' => 'intermediacao_credito',
+            'email' => 'credito@example.com',
+            'phone' => '913 000 001',
+        ]))->assertSessionHas('success');
+
+        $this->post('/consultor/' . $agent->microsite_slug . '/contacto', $this->validPayload([
+            'product' => 'seguro_credito_habitacao',
+            'email' => 'sch@example.com',
+            'phone' => '913 000 002',
+        ]))->assertSessionHas('success');
+
+        $this->assertSame(
+            ['financiamento', 'financiamento'],
+            Lead::orderBy('id')->pluck('interest')->all()
+        );
+    }
+
+    public function test_rgpd_consent_is_mandatory(): void
+    {
+        $agent = $this->makeAgent();
+
+        $this->post(
+            '/consultor/' . $agent->microsite_slug . '/contacto',
+            $this->validPayload(['rgpd' => false])
+        )->assertSessionHasErrors('rgpd');
+
+        $this->assertSame(0, Lead::count());
+    }
+
+    public function test_duplicate_submission_reuses_the_existing_lead(): void
+    {
+        $agent = $this->makeAgent();
+
+        $this->post('/consultor/' . $agent->microsite_slug . '/contacto', $this->validPayload());
+        $this->post('/consultor/' . $agent->microsite_slug . '/contacto', $this->validPayload([
+            'message' => 'Segunda tentativa.',
+        ]));
+
+        $this->assertSame(1, Lead::count());
+        $this->assertSame(
+            1,
+            Lead::firstOrFail()->activities()->where('event', 'note')->count()
+        );
+    }
+
+    public function test_invalid_product_is_rejected(): void
+    {
+        $agent = $this->makeAgent();
+
+        $this->post(
+            '/consultor/' . $agent->microsite_slug . '/contacto',
+            $this->validPayload(['product' => 'criptomoedas'])
+        )->assertSessionHasErrors('product');
+
+        $this->assertSame(0, Lead::count());
+    }
+}
