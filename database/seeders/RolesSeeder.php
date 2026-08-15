@@ -41,11 +41,6 @@ class RolesSeeder extends Seeder
                 'SouthCoordinator' => 'Coordenador(a) Sul',
                 'RealEstateManager' => 'Gestor(a) de Imobiliário',
                 'RealEstateAgent' => 'Agente Imobiliário',
-                // Parceiro(a) de Negócio: external partner/referrer tied to a
-                // credit process. Sees only the processes he partners on and the
-                // channel communication directed at him; not part of the internal
-                // hierarchy.
-                'BusinessPartner' => 'Parceiro(a) de Negócio',
             ]
         );
 

@@ -606,25 +606,39 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
     );
 }
 
-// Parceiro(a) de Negócio Card (LF-242)
-// Shows the external business partner associated with a credit process. When
-// none is associated it renders "Sem parceiro associado". The credit team
-// (permissions.canAssignPartner) gets a select to associate / change / clear
-// the partner; everyone else sees the current partner read-only. The channel
-// note composer can then direct a note (email + site alert) to this partner.
+// Parceiro(a) de Negócio Card (LF-242 / decisão de 13/08)
+// The partner is a reusable CONTACT (memória de contactos, como os bancos) —
+// not a platform user. When none is associated the card renders "Sem parceiro
+// associado". The credit team (permissions.canAssignPartner) can pick an
+// existing contact from the memory OR add a new one inline (nome/email/
+// telefone); everyone else sees the current partner read-only. The channel note
+// composer can then direct a note (email) to this partner.
 function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], proposalId }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [selectedId, setSelectedId] = useState(partner?.id ? String(partner.id) : "");
+    // "Novo contacto" inline mode — mirrors the bank contacts flow: the new
+    // partner is persisted in the contacts memory (updateOrCreate by email) so
+    // it can be reused on other processes.
+    const [isNew, setIsNew] = useState(false);
+    const [newPartner, setNewPartner] = useState({ name: "", email: "", phone: "" });
+
+    const startEditing = () => {
+        setSelectedId(partner?.id ? String(partner.id) : "");
+        setIsNew(false);
+        setNewPartner({ name: "", email: "", phone: "" });
+        setIsEditing(true);
+    };
 
     const handleSave = () => {
         if (!proposalId) return;
-        setIsSaving(true);
-        router.post(route('process.update-business-partner', { id: proposalId }), {
+        const payload = isNew
+            ? { new_partner: { name: newPartner.name.trim(), email: newPartner.email.trim(), phone: newPartner.phone.trim() || null } }
             // Empty string clears the association (allowed — a process may have
             // no partner).
-            business_partner_id: selectedId ? Number(selectedId) : null,
-        }, {
+            : { business_partner_id: selectedId ? Number(selectedId) : null };
+        setIsSaving(true);
+        router.post(route('process.update-business-partner', { id: proposalId }), payload, {
             preserveScroll: true,
             onSuccess: () => {
                 setIsEditing(false);
@@ -642,6 +656,8 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
         });
     };
 
+    const newInvalid = isNew && (!newPartner.name.trim() || !newPartner.email.trim());
+
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below w-full lg:w-auto lg:min-w-[200px] xl:min-w-[240px]">
             <div className="flex items-center justify-between gap-2 mb-4">
@@ -649,10 +665,7 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                 {canAssign && !isEditing && (
                     <button
                         type="button"
-                        onClick={() => {
-                            setSelectedId(partner?.id ? String(partner.id) : "");
-                            setIsEditing(true);
-                        }}
+                        onClick={startEditing}
                         className="text-xs font-bold text-accent hover:underline whitespace-nowrap"
                     >
                         {partner ? 'Alterar' : 'Associar'}
@@ -661,21 +674,63 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
             </div>
             {isEditing ? (
                 <div className="flex flex-col gap-2">
-                    <select
-                        value={selectedId}
-                        onChange={(e) => setSelectedId(e.target.value)}
-                        className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
-                    >
-                        <option value="">Sem parceiro</option>
-                        {partnerOptions.map((p) => (
-                            <option key={p.id} value={String(p.id)}>{p.name}</option>
-                        ))}
-                    </select>
+                    {isNew ? (
+                        <>
+                            <input
+                                type="text"
+                                value={newPartner.name}
+                                onChange={(e) => setNewPartner((p) => ({ ...p, name: e.target.value }))}
+                                placeholder="Nome"
+                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                            />
+                            <input
+                                type="email"
+                                value={newPartner.email}
+                                onChange={(e) => setNewPartner((p) => ({ ...p, email: e.target.value }))}
+                                placeholder="Email"
+                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                            />
+                            <input
+                                type="tel"
+                                value={newPartner.phone}
+                                onChange={(e) => setNewPartner((p) => ({ ...p, phone: e.target.value }))}
+                                placeholder="Telefone (opcional)"
+                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                            />
+                            <button
+                                type="button"
+                                onClick={() => setIsNew(false)}
+                                className="text-xs font-bold text-accent hover:underline self-start"
+                            >
+                                Escolher contacto existente
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            <select
+                                value={selectedId}
+                                onChange={(e) => setSelectedId(e.target.value)}
+                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                            >
+                                <option value="">Sem parceiro</option>
+                                {partnerOptions.map((p) => (
+                                    <option key={p.id} value={String(p.id)}>{p.name}{p.email ? ` — ${p.email}` : ''}</option>
+                                ))}
+                            </select>
+                            <button
+                                type="button"
+                                onClick={() => setIsNew(true)}
+                                className="text-xs font-bold text-accent hover:underline self-start"
+                            >
+                                + Novo contacto
+                            </button>
+                        </>
+                    )}
                     <div className="flex gap-2">
                         <button
                             type="button"
                             onClick={handleSave}
-                            disabled={isSaving}
+                            disabled={isSaving || newInvalid}
                             className="bg-accent text-black px-3 py-1.5 rounded-lg text-xs font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                         >
                             {isSaving ? 'A guardar...' : 'Guardar'}
@@ -1932,10 +1987,11 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     }, [initialNotes]);
 
     // O canal "Site" (sino in-app) só faz sentido para destinatários com conta
-    // na app — o Gestor(a) de Crédito (token "consultor") e o Parceiro(a) de
-    // Negócio. O cliente não tem login, por isso se ficar só "Cliente"
-    // selecionado o Site é desativado e desmarcado.
-    const siteDisabled = !assign.consultor && !assign.parceiro;
+    // na app — o Gestor(a) de Crédito (token "consultor"). Nem o cliente nem o
+    // Parceiro de Negócio têm login (o parceiro é um contacto, não um
+    // utilizador), por isso sem o Gestor(a) de Crédito na atribuição o Site é
+    // desativado e desmarcado.
+    const siteDisabled = !assign.consultor;
     useEffect(() => {
         if (siteDisabled) {
             setChannels((c) => (c.site ? { ...c, site: false } : c));
@@ -2110,10 +2166,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                 </button>
                                 {channelsOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
-                                        {[["email", "Email"], ["site", "Site (Gestor(a) de Crédito e Parceiro)"]].map(([k, lbl]) => {
+                                        {[["email", "Email"], ["site", "Site (apenas Gestor(a) de Crédito)"]].map(([k, lbl]) => {
                                             const disabled = k === "site" && siteDisabled;
                                             return (
-                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? "O Site só se aplica a destinatários com conta na app (Gestor(a) de Crédito ou Parceiro de Negócio) — inclui um deles na atribuição para o ativar." : undefined}>
+                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? "O Site só se aplica ao Gestor(a) de Crédito — inclui-o na atribuição para o ativar." : undefined}>
                                                     <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
                                                 </label>
                                             );

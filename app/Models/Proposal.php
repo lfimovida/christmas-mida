@@ -186,13 +186,14 @@ class Proposal extends Model
     }
 
     /**
-     * Parceiro(a) de Negócio (BusinessPartner user) tied to this credit process —
-     * the external partner/referrer. NULL when no partner is associated. Drives
-     * the partner's recipient resolution in the communication channel and his
-     * visibility scoping (he only sees processes where he is the partner).
+     * Parceiro(a) de Negócio associado a este processo de crédito — um CONTACTO
+     * reutilizável (business_partners), não um utilizador (decisão da reunião
+     * de 13/08: o parceiro não tem login). NULL = sem parceiro. Serve de
+     * destinatário (email) das mensagens do canal do processo; o mesmo contacto
+     * pode estar associado a vários processos.
      */
     public function businessPartner() {
-        return $this->belongsTo(User::class, 'business_partner_id');
+        return $this->belongsTo(BusinessPartner::class, 'business_partner_id');
     }
 
     /**

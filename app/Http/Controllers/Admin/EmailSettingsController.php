@@ -78,10 +78,6 @@ class EmailSettingsController extends Controller
             // backoffice renders the stored credit_manager_id as "no field chosen",
             // and any edit silently drops the recipient.
             'credit_manager_id' => 'Gestor(a) de Crédito Atribuída',
-            // Parceiro(a) de Negócio associado ao processo (nullable FK em
-            // proposals). Resolve-se como o utilizador BusinessPartner ligado ao
-            // processo, tal como o credit_manager_id.
-            'business_partner_id' => 'Parceiro(a) de Negócio Associado',
             // LF-148: recipient of the "process waiting for a GC" notice. Not a
             // column — an accessor on Proposal that climbs the supervisor chain.
             'structure_ddj_id' => 'DDJ da Estrutura',

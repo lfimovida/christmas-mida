@@ -50,10 +50,6 @@ class StaffController extends Controller
         'TeamDirector' => 7,
         'Consultant' => 9,
         'RealEstateAgent' => 9,
-        // Parceiro(a) de Negócio: external partner, outside the internal
-        // hierarchy — ranked at the bottom (with the field roles) so only
-        // CEO/SuperAdmin and senior roles can register/assign him.
-        'BusinessPartner' => 9,
         'Trainee' => 10,
         'Inactive' => 99,
     ];
@@ -338,7 +334,6 @@ class StaffController extends Controller
         'Trainee',
         'RealEstateManager',
         'RealEstateAgent',
-        'BusinessPartner',
     ];
 
     private function getAllowedRolesToRegister()
