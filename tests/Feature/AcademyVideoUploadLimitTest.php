@@ -7,6 +7,7 @@ use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Storage;
+use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -81,6 +82,8 @@ class AcademyVideoUploadLimitTest extends TestCase
 
     public function test_post_over_php_limit_redirects_back_with_upload_error_flag_for_inertia(): void
     {
+        config(['academy.video_max_upload_mb' => 64]);
+
         // ValidatePostSize (global middleware) throws PostTooLargeException
         // from CONTENT_LENGTH alone, before auth/session run — exactly what
         // happens in production when a POST exceeds post_max_size.
@@ -96,6 +99,32 @@ class AcademyVideoUploadLimitTest extends TestCase
         $location = $response->headers->get('Location');
         $this->assertStringStartsWith($referer, $location);
         $this->assertStringContainsString('upload_error=', $location);
+
+        // Regression guard: follow the redirect and assert the Create page
+        // actually receives uploadTooLarge=true. Previously the controller read
+        // the flag with ->boolean(), and filter_var("64", FILTER_VALIDATE_BOOLEAN)
+        // is false — so the red banner silently never rendered.
+        $follow = $this->actingAs($this->director)->get($location);
+
+        // maxUploadMb itself is min(config, PHP ini) and so depends on the
+        // runner's ini — the load-bearing assertion is that the flag arrives true.
+        $follow->assertInertia(fn (Assert $page) => $page
+            ->component('Academy/Modules/Create')
+            ->where('uploadTooLarge', true)
+        );
+    }
+
+    public function test_non_academy_oversized_upload_gets_generic_message_without_academy_number(): void
+    {
+        // An app-wide handler must not quote the academy limit on unrelated
+        // routes (documents/avatar/microsite/leads).
+        $response = $this->call('POST', '/some/other/upload', [], [], [], [
+            'CONTENT_LENGTH' => 99999999999,
+        ]);
+
+        $response->assertStatus(413);
+        $response->assertSee('demasiado grande', false);
+        $response->assertDontSee('limite atual', false);
     }
 
     public function test_post_over_php_limit_renders_friendly_413_for_plain_requests(): void

@@ -49,7 +49,10 @@ class AcademyModulesController extends Controller
             // Set by the PostTooLargeException handler (bootstrap/app.php)
             // when a POST blows past PHP's post_max_size — the session isn't
             // available at that point, so the error travels as a query flag.
-            'uploadTooLarge' => $request->boolean('upload_error'),
+            // The flag carries the numeric limit (e.g. upload_error=64), so it
+            // must be detected by presence, NOT ->boolean(): filter_var("64",
+            // FILTER_VALIDATE_BOOLEAN) is false and would hide the banner.
+            'uploadTooLarge' => $request->filled('upload_error'),
         ]);
     }
 
@@ -91,7 +94,9 @@ class AcademyModulesController extends Controller
         return Inertia::render('Academy/Modules/Edit', [
             'module' => $module,
             'maxUploadMb' => UploadLimit::effectiveVideoUploadMb(),
-            'uploadTooLarge' => $request->boolean('upload_error'),
+            // Presence check, not ->boolean() — the flag carries the numeric
+            // limit (upload_error=64), which filter_var()'s BOOLEAN reads as false.
+            'uploadTooLarge' => $request->filled('upload_error'),
         ]);
     }
 
