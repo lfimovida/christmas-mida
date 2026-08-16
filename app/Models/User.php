@@ -17,7 +17,10 @@ use App\Models\Supervision;
 
 class User extends Authenticatable
 {
-    use HasFactory, Notifiable, HasRoles;
+    use HasFactory, Notifiable, HasRoles {
+        HasRoles::assignRole as protected spatieAssignRole;
+        HasRoles::syncRoles as protected spatieSyncRoles;
+    }
 
     /**
      * The attributes that are mass assignable.
@@ -48,10 +51,21 @@ class User extends Authenticatable
      * Slug for /consultor/{slug} derived from a name: "João Silva" →
      * "joao-silva"; a taken slug gets a numeric suffix ("joao-silva-2").
      * $ignoreId lets a user keep their own slug on regeneration.
+     *
+     * Names that slugify to nothing usable — empty (emoji/symbol-only) or
+     * digits-only (a user literally named "298" produced slug "298", which
+     * collides with the numeric-suffix dedupe space and reads like an id) —
+     * fall back to "consultor-{id}" so every agent still gets a stable,
+     * human-shareable link.
      */
     public static function generateUniqueMicrositeSlug(string $name, ?int $ignoreId = null): string
     {
-        $base = \Illuminate\Support\Str::slug($name) ?: 'consultor';
+        $base = \Illuminate\Support\Str::slug($name);
+
+        if ($base === '' || ctype_digit($base)) {
+            $base = $ignoreId !== null ? 'consultor-' . $ignoreId : 'consultor';
+        }
+
         $slug = $base;
         $suffix = 2;
 
@@ -63,6 +77,59 @@ class User extends Authenticatable
         }
 
         return $slug;
+    }
+
+    /**
+     * Spatie's assignRole/syncRoles, wrapped so that the moment a user gains a
+     * commercial role (registration, promotion, academy graduation — every
+     * call site in the codebase goes through these two methods) they are
+     * guaranteed a microsite slug. Existing slugs are never touched: they are
+     * shared publicly, regenerating would break live links.
+     */
+    public function assignRole(...$roles)
+    {
+        $result = $this->spatieAssignRole(...$roles);
+        $this->ensureMicrositeSlug();
+
+        return $result;
+    }
+
+    public function syncRoles(...$roles)
+    {
+        $result = $this->spatieSyncRoles(...$roles);
+        $this->ensureMicrositeSlug();
+
+        return $result;
+    }
+
+    /**
+     * Give this user a microsite slug if they belong to the selling structure
+     * and do not have one yet. Idempotent and safe to call from anywhere.
+     * Writes the column directly (no model events) so it cannot interfere
+     * with whatever save cycle triggered it.
+     */
+    public function ensureMicrositeSlug(): void
+    {
+        if (! $this->exists || $this->microsite_slug !== null) {
+            return;
+        }
+
+        // Legacy migrations/seeders may assign roles before the
+        // microsite_slug column exists — don't blow up mid-migrate.
+        if (! \Illuminate\Support\Facades\Schema::hasColumn('users', 'microsite_slug')) {
+            return;
+        }
+
+        if (! $this->hasAnyRole(self::MICROSITE_ROLES)) {
+            return;
+        }
+
+        $slug = static::generateUniqueMicrositeSlug((string) $this->name, $this->id);
+
+        static::query()->whereKey($this->id)->update(['microsite_slug' => $slug]);
+
+        $this->microsite_slug = $slug;
+        $this->syncOriginalAttribute('microsite_slug');
     }
 
     /**

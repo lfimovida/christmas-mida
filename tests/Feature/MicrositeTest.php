@@ -59,6 +59,92 @@ class MicrositeTest extends TestCase
         $this->assertSame('joao-silva-2', $second->microsite_slug);
     }
 
+    public function test_numeric_only_name_falls_back_to_consultor_id(): void
+    {
+        $agent = User::factory()->create(['name' => '298']);
+        $agent->assignRole('Consultant');
+
+        $this->assertSame('consultor-' . $agent->id, $agent->fresh()->microsite_slug);
+    }
+
+    public function test_name_that_slugifies_to_nothing_falls_back_to_consultor_id(): void
+    {
+        $agent = User::factory()->create(['name' => '***']);
+        $agent->assignRole('Consultant');
+
+        $this->assertSame('consultor-' . $agent->id, $agent->fresh()->microsite_slug);
+    }
+
+    public function test_slug_is_generated_automatically_when_a_commercial_role_is_assigned(): void
+    {
+        $agent = User::factory()->create(['name' => 'Carla Mendes']);
+
+        $this->assertNull($agent->microsite_slug);
+
+        $agent->assignRole('Consultant');
+
+        $this->assertSame('carla-mendes', $agent->fresh()->microsite_slug);
+    }
+
+    public function test_slug_is_generated_when_a_user_is_promoted_into_the_selling_structure(): void
+    {
+        $user = User::factory()->create(['name' => 'Bruno Faria']);
+        $user->assignRole('Inactive');
+
+        $this->assertNull($user->fresh()->microsite_slug);
+
+        $user->syncRoles(['TeamDirector']);
+
+        $this->assertSame('bruno-faria', $user->fresh()->microsite_slug);
+    }
+
+    public function test_non_commercial_roles_do_not_get_a_slug(): void
+    {
+        $user = User::factory()->create(['name' => 'Sem Microsite']);
+        $user->assignRole('Inactive');
+
+        $this->assertNull($user->fresh()->microsite_slug);
+    }
+
+    public function test_existing_slug_is_never_regenerated_on_role_changes(): void
+    {
+        $agent = $this->makeAgent('Rita Lopes');
+        $original = $agent->microsite_slug;
+
+        $agent->update(['name' => 'Rita Lopes Casada']);
+        $agent->syncRoles(['TeamDirector']);
+
+        $this->assertSame($original, $agent->fresh()->microsite_slug);
+    }
+
+    public function test_command_repairs_numeric_only_slugs(): void
+    {
+        $bad = User::factory()->create(['name' => '298']);
+        $bad->assignRole('Consultant');
+        // Simulate a row persisted by the pre-fallback generator.
+        User::whereKey($bad->id)->update(['microsite_slug' => '298']);
+
+        $good = $this->makeAgent('Pedro Bom');
+        $goodSlug = $good->microsite_slug;
+
+        $this->artisan('microsite:generate-slugs')->assertExitCode(0);
+
+        $this->assertSame('consultor-' . $bad->id, $bad->fresh()->microsite_slug);
+        $this->assertSame($goodSlug, $good->fresh()->microsite_slug);
+    }
+
+    public function test_profile_page_exposes_the_agents_microsite_slug(): void
+    {
+        $agent = $this->makeAgent('Sofia Prado');
+
+        $this->actingAs($agent)
+            ->get('/perfil')
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->component('Profile/Edit')
+                ->where('auth.user.microsite_slug', $agent->microsite_slug));
+    }
+
     public function test_command_backfills_only_sellers_without_a_slug(): void
     {
         $consultant = User::factory()->create(['name' => 'Ana Costa']);
@@ -66,6 +152,10 @@ class MicrositeTest extends TestCase
 
         $director = User::factory()->create(['name' => 'Rui Marques']);
         $director->assignRole('TeamDirector');
+
+        // Wipe the auto-generated slugs so the command's backfill pass is
+        // actually exercised (mimics rows created before Fase 2 shipped).
+        User::whereKey([$consultant->id, $director->id])->update(['microsite_slug' => null]);
 
         // A client (no role) must never get a public microsite.
         $client = User::factory()->create(['name' => 'Cliente Final']);

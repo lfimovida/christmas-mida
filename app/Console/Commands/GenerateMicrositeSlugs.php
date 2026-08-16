@@ -11,9 +11,13 @@ use Spatie\Permission\Models\Role;
  * the selling structure (User::MICROSITE_ROLES) that does not have one yet.
  *
  * The slug powers the public per-agent microsite at /consultor/{slug}. The
- * migration backfills existing sellers; run this after onboarding new
- * collaborators. Idempotent: existing slugs are never touched (they are shared
- * on social media, so regenerating them would break live links).
+ * migration backfills existing sellers and slugs are generated automatically
+ * when a user gains a commercial role (User::assignRole/syncRoles), so this
+ * command is a safety net / repair tool. Idempotent: healthy existing slugs
+ * are never touched (they are shared on social media, so regenerating them
+ * would break live links). The one exception: slugs that are digits-only
+ * (e.g. a user named "298" → slug "298") are garbage from the pre-fallback
+ * generator and get regenerated to consultor-{id}.
  */
 class GenerateMicrositeSlugs extends Command
 {
@@ -33,6 +37,24 @@ class GenerateMicrositeSlugs extends Command
             return self::SUCCESS;
         }
 
+        // Repair pass: digits-only slugs came out of the generator before the
+        // consultor-{id} fallback existed and must be replaced. PHP-side
+        // filter (ctype_digit) keeps this portable across MySQL/SQLite.
+        $repaired = 0;
+
+        User::whereNotNull('microsite_slug')
+            ->orderBy('id')
+            ->each(function (User $user) use (&$repaired) {
+                if (! ctype_digit($user->microsite_slug)) {
+                    return;
+                }
+                $old = $user->microsite_slug;
+                $user->microsite_slug = User::generateUniqueMicrositeSlug($user->name, $user->id);
+                $user->save();
+                $repaired++;
+                $this->line("  {$user->name}: /consultor/{$old} → /consultor/{$user->microsite_slug} (slug numérico corrigido)");
+            });
+
         $generated = 0;
 
         User::role($roles)
@@ -45,7 +67,7 @@ class GenerateMicrositeSlugs extends Command
                 $this->line("  {$user->name} → /consultor/{$user->microsite_slug}");
             });
 
-        $this->info("Slugs gerados: {$generated}.");
+        $this->info("Slugs gerados: {$generated}. Slugs corrigidos: {$repaired}.");
 
         return self::SUCCESS;
     }
