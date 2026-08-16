@@ -21,7 +21,7 @@ class MicrositeTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['CEO', 'Consultant', 'TeamDirector', 'Inactive'] as $roleName) {
+        foreach (['CEO', 'Consultant', 'TeamDirector', 'Inactive', 'MarketingDirector'] as $roleName) {
             Role::findOrCreate($roleName, 'web');
         }
     }
@@ -106,6 +106,17 @@ class MicrositeTest extends TestCase
         $this->assertNull($user->fresh()->microsite_slug);
     }
 
+    /**
+     * NOTE (slug-uniqueness race, LOW): two same-named users gaining a
+     * commercial role concurrently can both resolve the same free slug in
+     * generateUniqueMicrositeSlug (SELECT-then-write), so the second write
+     * trips the unique index. ensureMicrositeSlug now catches the resulting
+     * QueryException and retries with a freshly re-resolved slug. A
+     * deterministic test would need two truly concurrent DB transactions
+     * racing the unique index, which the single-connection test harness cannot
+     * reproduce faithfully; the happy path (dedupe suffix) is already covered
+     * by test_slug_is_generated_from_name_and_collisions_get_a_suffix.
+     */
     public function test_existing_slug_is_never_regenerated_on_role_changes(): void
     {
         $agent = $this->makeAgent('Rita Lopes');
@@ -199,6 +210,22 @@ class MicrositeTest extends TestCase
         $this->get('/consultor/' . $agent->microsite_slug)->assertNotFound();
         $this->post('/consultor/' . $agent->microsite_slug . '/contacto', $this->validPayload())
             ->assertNotFound();
+    }
+
+    public function test_agent_reassigned_to_a_back_office_role_slug_returns_404(): void
+    {
+        // A consultant moved to a back-office role (not "Inactive") is no
+        // longer in the selling structure: their stale slug must stop serving
+        // a live public page and must reject captures. Display gates on
+        // POSITIVE MICROSITE_ROLES membership, not just the Inactive role.
+        $agent = $this->makeAgent('Consultor Promovido');
+        $slug = $agent->microsite_slug;
+        $agent->syncRoles(['MarketingDirector']);
+
+        $this->get('/consultor/' . $slug)->assertNotFound();
+        $this->post('/consultor/' . $slug . '/contacto', $this->validPayload())
+            ->assertNotFound();
+        $this->assertSame(0, Lead::count());
     }
 
     // --- Lead capture ----------------------------------------------------

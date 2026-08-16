@@ -126,7 +126,17 @@ class User extends Authenticatable
 
         $slug = static::generateUniqueMicrositeSlug((string) $this->name, $this->id);
 
-        static::query()->whereKey($this->id)->update(['microsite_slug' => $slug]);
+        try {
+            static::query()->whereKey($this->id)->update(['microsite_slug' => $slug]);
+        } catch (\Illuminate\Database\QueryException $e) {
+            // generateUniqueMicrositeSlug is SELECT-then-write: two same-named
+            // users gaining a commercial role concurrently can both resolve the
+            // same free slug, and the second write then trips the unique index.
+            // Re-resolve a fresh slug once and retry so a race becomes a
+            // dedupe suffix instead of an uncaught 500 during user creation.
+            $slug = static::generateUniqueMicrositeSlug((string) $this->name, $this->id);
+            static::query()->whereKey($this->id)->update(['microsite_slug' => $slug]);
+        }
 
         $this->microsite_slug = $slug;
         $this->syncOriginalAttribute('microsite_slug');

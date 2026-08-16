@@ -114,15 +114,19 @@ class MicrositeController extends Controller
     }
 
     /**
-     * The agent behind a slug. 404 for unknown slugs and for collaborators
-     * archived since the link was shared (role "Inactive") — a dead link must
-     * not keep generating leads for someone who left.
+     * The agent behind a slug. 404 for unknown slugs and for anyone no longer
+     * in the selling structure. Gating on POSITIVE membership (the agent must
+     * still hold at least one User::MICROSITE_ROLES role — the same constant
+     * slug auto-generation uses) covers both the archived "Inactive" case and
+     * a consultant reassigned to a back-office role (MarketingDirector,
+     * CreditManager, FinancialDirector, …): a stale slug must not keep a live
+     * public page generating leads for someone who no longer sells.
      */
     private function resolveAgent(string $slug): User
     {
         $agent = User::where('microsite_slug', $slug)->first();
 
-        if (! $agent || $agent->hasRole('Inactive')) {
+        if (! $agent || ! $agent->hasAnyRole(User::MICROSITE_ROLES)) {
             abort(404);
         }
 
