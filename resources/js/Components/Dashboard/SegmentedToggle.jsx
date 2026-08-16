@@ -37,9 +37,8 @@ export const PERIOD_OPTIONS = [
  */
 export default function SegmentedToggle({ label, options, value, onChange, hint, hintLabel, keepLabels = false }) {
     return (
-        {/* max-w-full + overflow-x-auto: a long pill row (e.g. the 4 interest options
-            on the Leads tab) scrolls inside the toggle instead of widening the page
-            on narrow screens. */}
+        // max-w-full + overflow-x-auto: a long pill row (e.g. the 4 interest options
+        // on the Leads tab) scrolls inside the toggle instead of widening the page.
         <div className="flex max-w-full items-center gap-1.5 self-start overflow-x-auto">
             {label && <span className="text-xs text-gray-500 mr-0.5">{label}</span>}
 
