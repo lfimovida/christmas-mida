@@ -3706,13 +3706,21 @@ class ProcessManagementController extends Controller
         // Crédito (o responsável pelo processo) / cliente / Parceiro(a) de
         // Negócio — quando o canal "Email" está marcado. O "Site" é in-app (a
         // nota fica visível no processo); o "Whatsapp" fica pendente de fornecedor.
+        //
+        // Regra L&F: todos os emails passam pela página de Definições de Email.
+        // Os destinatários deste alerta são escolhidos por nota (funcionalidade
+        // do chat do processo), mas o interruptor geral vem da configuração —
+        // usa-se o mesmo tipo gerido "process_note_added" (o envio gerido em
+        // cima já o respeita). Se o tipo estiver desativado, este envio direto
+        // também não dispara.
         $channels = $processNote->delivery_channels ?? [];
         // O slot "consultor" é o interlocutor interno e depende de quem escreve:
         // Consultor → Gestor(a) de Crédito (credit_manager_id); Gestor(a)/CEO →
         // Consultor (criador da proposta). #159 (chat do processo).
         $authorRole = Auth::user()?->getRoleNames()->first();
         $authorIsConsultant = $authorRole === 'Consultant';
-        if (in_array('email', $channels, true) && !empty($targets)) {
+        $noteEmailsEnabled = \App\Services\EmailNotificationService::isEnabled('process_note_added');
+        if ($noteEmailsEnabled && in_array('email', $channels, true) && !empty($targets)) {
             try {
                 // proposalDetails carrega-se via método próprio (não é uma relação
                 // eager-loadable normal — loadMissing('proposalDetails...') rebenta).
