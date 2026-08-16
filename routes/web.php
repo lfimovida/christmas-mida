@@ -63,8 +63,11 @@ Route::get('/copiar-link', function (\Illuminate\Http\Request $request) {
     return view('copy-link', ['url' => $url]);
 })->name('public.copy-link');
 
-// API routes for real estate leads (public, no auth required)
-Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
+// API routes for real estate leads (public, no auth required). Throttled: a
+// public, unauthenticated capture endpoint must be rate-limited so it cannot be
+// used to flood the CRM / a consultant's board.
+Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store'])
+    ->middleware('throttle:20,1');
 
 // Public document downloads (no auth) — only documents flagged is_public=true
 // are served here; anything else 404s. Used by the public property page so
@@ -592,8 +595,9 @@ Route::middleware('auth')->group(function () {
     });
 });
 
-// API routes for real estate leads (public, no auth required)
-Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
+// NOTE: the public real-estate capture route is registered (and throttled) once
+// near the top of this file. The former duplicate registration here was removed
+// because, being last, it silently overrode the throttled definition.
 
 Route::middleware('auth')->group(function () {
 

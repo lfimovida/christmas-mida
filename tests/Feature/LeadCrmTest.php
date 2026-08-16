@@ -200,4 +200,72 @@ class LeadCrmTest extends TestCase
         $this->assertSame(2, (int) $proposal->business_sector_id);
         $this->assertSame('Diogo', $proposal->proposalDetails->accountHolders->first()->name);
     }
+
+    /** Bootstrap the canonical credit sector + funding status the flow assumes. */
+    private function seedCreditSector(): void
+    {
+        foreach ([[1, 'Seguros', 'insurances'], [2, 'Financiamentos', 'fundings']] as [$sid, $sname, $sslug]) {
+            if (! BusinessSector::find($sid)) {
+                $bs = new BusinessSector();
+                $bs->id = $sid;
+                $bs->name = $sname;
+                $bs->slug = $sslug;
+                $bs->save();
+            }
+        }
+        if (! ProposalStatus::where('slug', 'funding-pending-validation')->exists()) {
+            $status = new ProposalStatus();
+            $status->name = 'Pendente de Validação';
+            $status->slug = 'funding-pending-validation';
+            $status->business_sector_id = 2;
+            $status->save();
+        }
+    }
+
+    // --- Convert fires the RGPD + GC-triage flow (HIGH finding) ----------
+
+    public function test_convert_financiamento_dispatches_rgpd_consent(): void
+    {
+        $this->seedCreditSector();
+
+        $consultant = $this->makeUser('Consultant');
+        $lead = Lead::create([
+            'source' => 'manual', 'name' => 'Elsa', 'phone' => '914777888',
+            'email' => 'elsa@example.com', 'interest' => 'financiamento', 'status' => 'novo',
+            'owner_id' => $consultant->id, 'assigned_consultant_id' => $consultant->id,
+        ]);
+
+        $this->actingAs($consultant)
+            ->post(route('leads.convert', $lead->id))
+            ->assertRedirect();
+
+        $proposalId = $lead->fresh()->proposal_id;
+        $this->assertNotNull($proposalId);
+        // The lead-convert path must trigger RGPD consent just like the funding
+        // create flows — a consent row per holder is the observable proof.
+        $this->assertTrue(
+            \App\Models\ProposalRgpdConsent::where('proposal_id', $proposalId)->exists(),
+            'convert-to-proposal did not dispatch an RGPD consent for the new process'
+        );
+    }
+
+    // --- Convert is blocked on a non-convertible source state -----------
+
+    public function test_convert_is_blocked_on_a_perdido_lead(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = Lead::create([
+            'source' => 'manual', 'name' => 'Fabio', 'phone' => '914888999',
+            'email' => 'fabio@example.com', 'interest' => 'financiamento', 'status' => 'perdido',
+            'owner_id' => $consultant->id, 'assigned_consultant_id' => $consultant->id,
+        ]);
+
+        $this->actingAs($consultant)
+            ->post(route('leads.convert', $lead->id))
+            ->assertSessionHasErrors('convert');
+
+        $lead->refresh();
+        $this->assertNull($lead->proposal_id);
+        $this->assertSame('perdido', $lead->status);
+    }
 }

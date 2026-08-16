@@ -6,9 +6,11 @@ use App\Models\AccountHolder;
 use App\Models\FundingProposal;
 use App\Models\Lead;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
+use App\Services\EmailNotificationService;
 use App\Services\ProcessAssignmentService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -110,6 +112,25 @@ class LeadController extends Controller
     }
 
     /**
+     * Ownership-only scope for the analytics/KPI view: owned OR assigned, with
+     * NO pool availability. This is exactly DashboardController::leads()'s scope,
+     * so the /leads/relatorio KPIs and the dashboard Leads tab count the same
+     * totals for a scoped user — unclaimed pool leads (which belong to nobody)
+     * must not inflate a consultant's personal totals or conversion rate.
+     */
+    private function applyOwnedScope($query, ?array $scopeIds)
+    {
+        if ($scopeIds === null) {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($scopeIds) {
+            $q->whereIn('owner_id', $scopeIds)
+                ->orWhereIn('assigned_consultant_id', $scopeIds);
+        });
+    }
+
+    /**
      * Users the viewer may assign leads to: assignable STAFF only (Consultant +
      * manager roles, active — i.e. not the "Inactive" role), scoped to the
      * viewer's structure. Company-wide roles see all active staff; everyone else
@@ -184,6 +205,29 @@ class LeadController extends Controller
             && ! in_array($lead->owner_id, $scopeIds, true)
             && ! in_array($lead->assigned_consultant_id, $scopeIds, true)
             && ! $lead->isAvailableInPool()) {
+            abort(403, 'Esta lead não pertence à sua estrutura.');
+        }
+
+        return $lead;
+    }
+
+    /**
+     * Load a lead for a MUTATION and 403 unless the viewer actually owns it
+     * (owner or assigned consultant, or a company-wide role). Unlike
+     * findScopedLead(), pool availability does NOT grant access here: a lead
+     * sitting unclaimed in the pool may be viewed and claimed, but not edited,
+     * moved, flagged, annotated or converted until it is actually taken —
+     * otherwise a consultant could drag someone else's pool lead to "ganho" or
+     * convert it into their own process without ever claiming it.
+     */
+    private function findOwnedLead(int $id, User $user, string $role): Lead
+    {
+        $lead = Lead::findOrFail($id);
+        $scopeIds = $this->scopeIds($user, $role);
+
+        if ($scopeIds !== null
+            && ! in_array($lead->owner_id, $scopeIds, true)
+            && ! in_array($lead->assigned_consultant_id, $scopeIds, true)) {
             abort(403, 'Esta lead não pertence à sua estrutura.');
         }
 
@@ -438,7 +482,7 @@ class LeadController extends Controller
     {
         $user = Auth::user();
         $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findOwnedLead((int) $id, $user, $role);
 
         $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
 
@@ -480,7 +524,7 @@ class LeadController extends Controller
     {
         $user = Auth::user();
         $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findOwnedLead((int) $id, $user, $role);
 
         $validated = $request->validate([
             'status' => 'required|in:' . implode(',', Lead::STATUSES),
@@ -516,6 +560,20 @@ class LeadController extends Controller
 
         $scopeIds = $this->scopeIds($user, $role);
         $assigneeId = $this->validateAssignee($request->input('assigned_consultant_id'), $user, $scopeIds);
+
+        // Taking / handing over a lead that is still sitting in the central pool
+        // must go through the cap-checked pool transition (enforces the 5-active
+        // limit and sets pool_state='distributed'). Otherwise the generic
+        // "Atribuir a" dropdown becomes a way to grab pool leads without the cap.
+        if ($assigneeId && $lead->isAvailableInPool()) {
+            try {
+                $lead->distributeTo($assigneeId, $user->id);
+            } catch (\DomainException $e) {
+                abort(422, 'O consultor já atingiu o máximo de ' . Lead::MAX_ACTIVE_POOL_LEADS . ' leads ativas.');
+            }
+
+            return back()->with('success', 'Atribuição atualizada.');
+        }
 
         $previous = $lead->assigned_consultant_id;
         $lead->assigned_consultant_id = $assigneeId;
@@ -627,6 +685,15 @@ class LeadController extends Controller
             abort(403, 'Não tem permissão para resgatar esta lead.');
         }
 
+        // Only a genuine Centro de Leads da L&F lead may be recovered to the pool.
+        // A consultant's own pessoal lead or a microsite lead is never a pool lead
+        // and must not leak into the central pool via "Resgatar".
+        $isPoolLead = Lead::normaliseSource($lead->source) === 'centro_lf'
+            && in_array($lead->pool_state, ['distributed', 'resgatada'], true);
+        if (! $isPoolLead) {
+            return back()->withErrors(['pool' => 'Só pode resgatar leads do Centro de Leads da L&F.']);
+        }
+
         if ($lead->assigned_consultant_id === null) {
             return back()->withErrors(['pool' => 'Esta lead já está no centro.']);
         }
@@ -641,7 +708,7 @@ class LeadController extends Controller
     {
         $user = Auth::user();
         $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findOwnedLead((int) $id, $user, $role);
 
         $validated = $request->validate([
             'priority_flag' => 'nullable|boolean',
@@ -665,7 +732,7 @@ class LeadController extends Controller
     {
         $user = Auth::user();
         $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findOwnedLead((int) $id, $user, $role);
 
         $validated = $request->validate([
             'note' => 'required|string|max:5000',
@@ -702,12 +769,19 @@ class LeadController extends Controller
     {
         $user = Auth::user();
         $role = $this->currentRole($user);
-        $lead = $this->findScopedLead((int) $id, $user, $role);
+        $lead = $this->findOwnedLead((int) $id, $user, $role);
 
         // Already converted → reopen the existing proposal instead of duplicating.
         if ($lead->proposal_id) {
             return redirect()->route('process.detail', $lead->proposal_id)
                 ->with('success', 'Esta lead já tem uma proposta associada.');
+        }
+
+        // Only an active lead can be converted: a `perdido` lead must not be
+        // resurrected into "proposta", and a `ganho` lead with no linked proposal
+        // must not spawn a duplicate one.
+        if (in_array($lead->status, ['perdido', 'ganho'], true)) {
+            return back()->withErrors(['convert' => 'Só pode converter uma lead ativa (não perdida nem ganha).']);
         }
 
         if (! $lead->phone && ! $lead->email) {
@@ -716,8 +790,14 @@ class LeadController extends Controller
 
         // Insurance: hand off to the emission wizard (it creates its own proposal).
         if ($lead->interest === 'seguro') {
-            $this->moveToProposta($lead, $user);
-            $lead->logActivity('converted', $user->id, 'Conversão em proposta de seguro — encaminhado para o simulador.');
+            // Idempotent: the insurance proposal is built later by the simulator,
+            // so there is no proposal_id to key on yet — guard on the conversion
+            // event instead so re-clicking just re-hands-off to the simulator
+            // without a duplicate stage move / timeline entry.
+            if (! $lead->activities()->where('event', 'converted')->exists()) {
+                $this->moveToProposta($lead, $user);
+                $lead->logActivity('converted', $user->id, 'Conversão em proposta de seguro — encaminhado para o simulador.');
+            }
 
             session()->flash('lead_prefill', [
                 'lead_id' => $lead->id,
@@ -792,6 +872,39 @@ class LeadController extends Controller
             'proposal_number' => $proposal->number,
         ]);
 
+        // Mirror the staff funding-create post-commit flow (ProcessManagementController
+        // / FundingProposalEmissionController): audit a defaulted GC, alert the
+        // triage queue when the process landed unassigned, and dispatch the RGPD
+        // consent requests (which also advances the stage to "RGPD enviado").
+        // Without this, lead-converted credit processes never trigger RGPD and are
+        // invisible to GC triage. All best-effort — a failure must not lose the
+        // process that is already committed.
+        try {
+            ProcessAssignmentService::recordDefaultGcAssignment($proposal, $lead->name);
+        } catch (\Throwable $e) {
+            Log::warning('Lead convert: failed to record default-GC assignment for proposal ' . $proposal->id . ': ' . $e->getMessage());
+        }
+
+        if (! $proposal->credit_manager_id) {
+            try {
+                EmailNotificationService::send('gc_process_unassigned', [
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'client_name' => $lead->name,
+                    'submitted_by_name' => $user->name,
+                    'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                ], $proposal->fresh(), null, $user->id);
+            } catch (\Throwable $e) {
+                Log::warning('Lead convert: failed to send gc_process_unassigned for proposal ' . $proposal->id . ': ' . $e->getMessage());
+            }
+        }
+
+        try {
+            ProposalRgpdConsent::dispatchForProposal($proposal);
+        } catch (\Throwable $e) {
+            Log::warning('Lead convert: failed to dispatch RGPD consent for proposal ' . $proposal->id . ': ' . $e->getMessage());
+        }
+
         return redirect()->route('process.detail', $proposal->id)
             ->with('success', 'Proposta ' . ($proposal->number ?: ('#' . $proposal->id)) . ' criada a partir da lead.');
     }
@@ -825,7 +938,9 @@ class LeadController extends Controller
         $role = $this->currentRole($user);
         $scopeIds = $this->scopeIds($user, $role);
 
-        $scoped = fn () => $this->applyScope(Lead::query(), $scopeIds);
+        // Owner/assigned scope (NOT applyScope) so these KPIs match the dashboard
+        // Leads tab exactly — see applyOwnedScope().
+        $scoped = fn () => $this->applyOwnedScope(Lead::query(), $scopeIds);
 
         // Per-stage counts (full pipeline, always all six columns).
         $rawStage = $scoped()->selectRaw('status, count(*) as c')->groupBy('status')->pluck('c', 'status');
