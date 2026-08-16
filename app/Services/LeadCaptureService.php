@@ -41,7 +41,14 @@ class LeadCaptureService
                 return null;
             }
 
-            $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null);
+            // Dedupe é OWNER-SCOPED quando a captura traz dono (microsite /
+            // percurso pessoal): só reaproveita uma lead do MESMO dono. Uma lead
+            // sem dono, de outro agente ou no centro (pool) NÃO é considerada
+            // duplicado — cada agente que trabalha o mesmo contacto tem a sua
+            // própria lead. Capturas anónimas (sem owner_id) mantêm o dedupe
+            // global de sempre.
+            $ownerId = ! empty($data['owner_id']) ? (int) $data['owner_id'] : null;
+            $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null, $ownerId);
 
             if ($existing) {
                 // Reconcile: enrich blanks and record the fresh touch, never duplicate.
@@ -56,14 +63,19 @@ class LeadCaptureService
                     $existing->proposal_id = $data['proposal_id'];
                     $dirty = true;
                 }
-                // Ownerless lead reached via an agent's microsite: the agent
-                // takes it. A lead that already belongs to someone keeps its
-                // owner — the fresh touch is recorded on the timeline instead.
-                if (! $existing->owner_id && ! empty($data['owner_id'])) {
+                // Uma captura com dono só chega aqui se a lead já pertencer ao
+                // MESMO dono (dedupe owner-scoped em findDuplicate), pelo que
+                // preencher owner_id é, na prática, um no-op. Mantemos o guarda
+                // de pool como defesa em profundidade: uma lead disponível no
+                // centro (pool) NUNCA pode ser reclamada por esta via.
+                if (! $existing->owner_id && ! empty($data['owner_id']) && ! $existing->isAvailableInPool()) {
                     $existing->owner_id = $data['owner_id'];
                     $dirty = true;
                 }
-                if (! $existing->assigned_consultant_id && ! empty($data['assigned_consultant_id'])) {
+                // Idem para o consultor atribuído: capturas anónimas (ex.:
+                // imobiliário) preenchem o consultor de uma lead órfã, mas nunca
+                // "apanham"/reatribuem uma lead que está no centro (pool).
+                if (! $existing->assigned_consultant_id && ! empty($data['assigned_consultant_id']) && ! $existing->isAvailableInPool()) {
                     $existing->assigned_consultant_id = $data['assigned_consultant_id'];
                     $dirty = true;
                 }
@@ -130,10 +142,19 @@ class LeadCaptureService
         ]);
     }
 
-    /** An existing Lead matching this real-estate link, email or phone. */
-    private static function findDuplicate(?string $email, ?string $phone, ?int $realEstateLeadId): ?Lead
+    /**
+     * An existing Lead matching this real-estate link, email or phone.
+     *
+     * Quando $ownerId é dado (captura com dono: microsite / pessoal), o dedupe
+     * por email/telefone é RESTRINGIDO a leads do MESMO dono — leads sem dono,
+     * de outro agente ou no centro (pool) ficam de fora e dão origem a uma lead
+     * nova. Sem $ownerId (captura anónima) mantém-se o dedupe global.
+     */
+    private static function findDuplicate(?string $email, ?string $phone, ?int $realEstateLeadId, ?int $ownerId = null): ?Lead
     {
         if ($realEstateLeadId) {
+            // Ligação 1:1 explícita a uma lead imobiliária — match direto,
+            // independente do dono, para não duplicar re-submissões.
             $byLink = Lead::where('real_estate_lead_id', $realEstateLeadId)->first();
             if ($byLink) {
                 return $byLink;
@@ -158,6 +179,8 @@ class LeadCaptureService
                     $q->whereRaw('1 = 0');
                 }
             })
+            // Owner-scoping: só considera duplicado uma lead do mesmo dono.
+            ->when($ownerId, fn ($q) => $q->where('owner_id', $ownerId))
             ->latest('id')
             ->first();
     }

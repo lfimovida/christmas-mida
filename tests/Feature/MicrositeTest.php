@@ -302,6 +302,102 @@ class MicrositeTest extends TestCase
         );
     }
 
+    public function test_capture_matching_a_pool_lead_creates_a_new_owned_lead_and_never_drains_the_pool(): void
+    {
+        $agent = $this->makeAgent();
+
+        // Lead do centro (pool): sem dono, sem consultor, à espera de distribuição.
+        $poolLead = Lead::create([
+            'source' => 'centro_lf',
+            'name' => 'Maria Cliente',
+            'email' => 'maria@example.com',
+            'phone' => '939 000 000',
+            'interest' => 'seguro',
+            'status' => 'novo',
+            'pool_state' => 'pool',
+        ]);
+
+        $this->post('/consultor/' . $agent->microsite_slug . '/contacto', $this->validPayload())
+            ->assertSessionHas('success');
+
+        // Não drena o pool: uma lead NOVA, do agente, é criada em vez de reclamar.
+        $this->assertSame(2, Lead::count());
+
+        $poolLead->refresh();
+        $this->assertNull($poolLead->owner_id);
+        $this->assertNull($poolLead->assigned_consultant_id);
+        $this->assertSame('pool', $poolLead->pool_state);
+        $this->assertSame(0, $poolLead->activities()->where('event', 'note')->count());
+
+        $newLead = Lead::where('id', '!=', $poolLead->id)->firstOrFail();
+        $this->assertSame('microsite', $newLead->source);
+        $this->assertSame($agent->id, $newLead->owner_id);
+        $this->assertSame($agent->id, $newLead->assigned_consultant_id);
+    }
+
+    public function test_capture_matching_another_agents_lead_does_not_touch_it_and_creates_a_new_one(): void
+    {
+        $agent = $this->makeAgent('João Silva');
+        $other = $this->makeAgent('Rui Costa');
+
+        // Lead que já pertence a OUTRO agente com o mesmo contacto.
+        $otherLead = Lead::create([
+            'source' => 'microsite',
+            'name' => 'Maria Cliente',
+            'email' => 'maria@example.com',
+            'phone' => '939 111 111',
+            'interest' => 'seguro',
+            'status' => 'novo',
+            'pool_state' => 'none',
+            'owner_id' => $other->id,
+            'assigned_consultant_id' => $other->id,
+        ]);
+
+        $this->post('/consultor/' . $agent->microsite_slug . '/contacto', $this->validPayload([
+            'message' => 'Contactou o João também.',
+        ]))->assertSessionHas('success');
+
+        $this->assertSame(2, Lead::count());
+
+        // A lead do outro agente fica intacta — sem nota, sem mudança de dono.
+        $otherLead->refresh();
+        $this->assertSame($other->id, $otherLead->owner_id);
+        $this->assertSame($other->id, $otherLead->assigned_consultant_id);
+        $this->assertSame(0, $otherLead->activities()->where('event', 'note')->count());
+
+        $newLead = Lead::where('id', '!=', $otherLead->id)->firstOrFail();
+        $this->assertSame($agent->id, $newLead->owner_id);
+        $this->assertSame($agent->id, $newLead->assigned_consultant_id);
+    }
+
+    public function test_capture_matching_the_same_agents_lead_still_dedupes(): void
+    {
+        $agent = $this->makeAgent();
+
+        // Lead que já pertence ao PRÓPRIO agente: nova submissão deve reaproveitar.
+        $own = Lead::create([
+            'source' => 'microsite',
+            'name' => 'Maria Cliente',
+            'email' => 'maria@example.com',
+            'phone' => '912 111 222',
+            'interest' => 'seguro',
+            'status' => 'novo',
+            'pool_state' => 'none',
+            'owner_id' => $agent->id,
+            'assigned_consultant_id' => $agent->id,
+        ]);
+
+        $this->post('/consultor/' . $agent->microsite_slug . '/contacto', $this->validPayload([
+            'message' => 'Segunda tentativa.',
+        ]))->assertSessionHas('success');
+
+        // Sem duplicado: reaproveita a lead existente e regista a nova visita.
+        $this->assertSame(1, Lead::count());
+        $own->refresh();
+        $this->assertSame($agent->id, $own->owner_id);
+        $this->assertSame(1, $own->activities()->where('event', 'note')->count());
+    }
+
     public function test_invalid_product_is_rejected(): void
     {
         $agent = $this->makeAgent();
