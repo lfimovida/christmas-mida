@@ -1,1 +1,0 @@
-import{j as i,b4 as e}from"./app-D6MVnvqc.js";import{R as r}from"./ResponsibilityCard-B8Ewaxzl.js";function n({...t}){return i.jsx(r,{Icon:e,onClick:route("reminders.at-risk"),title:t.title?t.title:i.jsxs(i.Fragment,{children:["Apólices",i.jsx("br",{}),"em Risco"]}),...t})}export{n as P};
