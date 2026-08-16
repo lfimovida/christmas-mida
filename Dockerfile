@@ -80,6 +80,12 @@ RUN sed -ri -e 's!/var/www/html!/var/www/html/public!g' /etc/apache2/sites-avail
     && printf 'LimitRequestBody 2306867200\n' > /etc/apache2/conf-available/zz-body-limit.conf \
     && a2enconf zz-body-limit
 
+# Activate PHP's production ini: the official image ships with NO php.ini,
+# so compiled defaults apply — display_errors=1 (raw errors printed to the
+# browser) and log_errors=0 (and never logged). php.ini-production flips
+# both the right way; everything below still overrides it via conf.d.
+RUN mv /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini
+
 # PHP runtime tuning to match Bluehost test env php.ini.
 RUN { \
         echo 'memory_limit=512M'; \
