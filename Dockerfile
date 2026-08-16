@@ -74,13 +74,24 @@ RUN sed -ri -e 's!/var/www/html!/var/www/html/public!g' /etc/apache2/sites-avail
     && a2enmod rewrite headers expires remoteip \
     && printf 'SetEnvIf X-Forwarded-Proto https HTTPS=on\nRemoteIPHeader X-Forwarded-For\nRemoteIPInternalProxy 10.0.0.0/8\nRemoteIPInternalProxy 172.16.0.0/12\n' \
        > /etc/apache2/conf-available/zz-forward-proto.conf \
-    && a2enconf zz-forward-proto
+    && a2enconf zz-forward-proto \
+    # Apache >= 2.4.54 defaults LimitRequestBody to 1 GiB — the app accepts
+    # uploads up to 2 GB, so raise the cap explicitly (2.2 GB headroom).
+    && printf 'LimitRequestBody 2306867200\n' > /etc/apache2/conf-available/zz-body-limit.conf \
+    && a2enconf zz-body-limit
+
+# Activate PHP's production ini: the official image ships with NO php.ini,
+# so compiled defaults apply — display_errors=1 (raw errors printed to the
+# browser) and log_errors=0 (and never logged). php.ini-production flips
+# both the right way; everything below still overrides it via conf.d.
+RUN mv /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini
 
 # PHP runtime tuning to match Bluehost test env php.ini.
 RUN { \
         echo 'memory_limit=512M'; \
-        echo 'upload_max_filesize=512M'; \
-        echo 'post_max_size=516M'; \
+        echo 'upload_max_filesize=2048M'; \
+        echo 'post_max_size=2100M'; \
+        echo 'max_input_time=3600'; \
         echo 'max_execution_time=0'; \
         echo 'date.timezone=Europe/Lisbon'; \
         echo 'expose_php=Off'; \

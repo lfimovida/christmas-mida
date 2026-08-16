@@ -11,17 +11,19 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('academy_quiz_questions', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('quiz_id')->constrained('academy_quizzes')->onDelete('cascade');
-            $table->text('pergunta');
-            $table->enum('tipo', ['multiple_choice', 'true_false', 'text'])->default('multiple_choice');
-            $table->integer('ordem')->default(0);
-            $table->decimal('pontuacao', 5, 2)->default(1);
-            $table->timestamps();
+        if (! Schema::hasTable('academy_quiz_questions')) {
+            Schema::create('academy_quiz_questions', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('quiz_id')->constrained('academy_quizzes')->onDelete('cascade');
+                $table->text('pergunta');
+                $table->enum('tipo', ['multiple_choice', 'true_false', 'text'])->default('multiple_choice');
+                $table->integer('ordem')->default(0);
+                $table->decimal('pontuacao', 5, 2)->default(1);
+                $table->timestamps();
             
-            $table->index(['quiz_id', 'ordem']);
-        });
+                $table->index(['quiz_id', 'ordem']);
+            });
+        }
     }
 
     /**

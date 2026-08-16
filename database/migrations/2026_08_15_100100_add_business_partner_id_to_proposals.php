@@ -39,16 +39,24 @@ return new class extends Migration
         // contactos — limpa-os antes de repontar a FK.
         DB::table('proposals')->whereNotNull('business_partner_id')->update(['business_partner_id' => null]);
 
-        // Larga a FK antiga (nome convencional do Laravel). try/catch em vez de
-        // introspecção: se já não existir (migração re-corrida), segue em frente.
+        // Larga a FK antiga (nome convencional do Laravel). Só engolimos o caso
+        // esperado — a FK já não existir (migração re-corrida) — para uma falha
+        // genuína (ex.: sem permissões, tabela em falta) não passar despercebida.
         try {
             Schema::table('proposals', function (Blueprint $table) {
                 $table->dropForeign(['business_partner_id']);
             });
         } catch (\Throwable $e) {
-            Log::info('business_partner_id: no users FK to drop (' . $e->getMessage() . ')');
+            if (! $this->isMissingKeyError($e)) {
+                throw $e;
+            }
+            Log::info('business_partner_id: no FK to drop (' . $e->getMessage() . ')');
         }
 
+        // Recria a FK contra business_partners. Só engolimos o caso idempotente
+        // (a FK já aponta para business_partners); qualquer outra falha é grave —
+        // deixaria a coluna sem FK — por isso regista-se como erro e re-lança-se,
+        // para não passar por uma migração "meio-feita" silenciosa.
         try {
             Schema::table('proposals', function (Blueprint $table) {
                 $table->foreign('business_partner_id')
@@ -56,9 +64,50 @@ return new class extends Migration
                     ->nullOnDelete();
             });
         } catch (\Throwable $e) {
-            // FK já aponta para business_partners (re-execução) — nada a fazer.
-            Log::info('business_partner_id: FK to business_partners already present (' . $e->getMessage() . ')');
+            if ($this->isDuplicateKeyError($e)) {
+                Log::info('business_partner_id: FK to business_partners already present (' . $e->getMessage() . ')');
+
+                return;
+            }
+            Log::error('business_partner_id: failed to (re)create FK to business_partners (' . $e->getMessage() . ')');
+            throw $e;
         }
+    }
+
+    /**
+     * A FK/índice a largar não existe? (drop idempotente). MySQL/MariaDB: errno
+     * 1091 ("Can't DROP ...; check that column/key exists") / 1025; SQLite/outros:
+     * mensagem "no such"/"doesn't exist". Restrito para não engolir falhas reais.
+     */
+    private function isMissingKeyError(\Throwable $e): bool
+    {
+        $errno = $e->errorInfo[1] ?? null;
+        if (in_array($errno, [1091, 1025], true)) {
+            return true;
+        }
+        $msg = strtolower($e->getMessage());
+
+        return str_contains($msg, 'check that column/key exists')
+            || str_contains($msg, "doesn't exist")
+            || str_contains($msg, 'does not exist')
+            || str_contains($msg, 'no such');
+    }
+
+    /**
+     * A FK já existe? (re-add idempotente). MySQL/MariaDB: errno 1826 (nome de FK
+     * duplicado) / 1005 (errno 121). Restrito para não engolir falhas reais.
+     */
+    private function isDuplicateKeyError(\Throwable $e): bool
+    {
+        $errno = $e->errorInfo[1] ?? null;
+        if (in_array($errno, [1826, 1005], true)) {
+            return true;
+        }
+        $msg = strtolower($e->getMessage());
+
+        return str_contains($msg, 'duplicate foreign key')
+            || str_contains($msg, 'already exists')
+            || str_contains($msg, 'errno: 121');
     }
 
     public function down(): void

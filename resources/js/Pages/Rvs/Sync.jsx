@@ -99,7 +99,7 @@ export default function RvsSync({ auth, recentSyncs = [] }) {
 
     return (
         <GenericResponsibilityLayout auth={auth} headerTitle="Sincronização RVS" title="Sincronização RVS">
-            <form onSubmit={handleSubmit} className="mt-10 py-12 px-20 bg-white rounded-3xl rounded-tr-none relative">
+            <form onSubmit={handleSubmit} className="mt-10 py-8 lg:py-12 px-4 sm:px-8 lg:px-20 bg-white rounded-3xl rounded-tr-none relative">
                 {isProcessing && (
                     <div className="absolute inset-0 bg-white bg-opacity-90 flex items-center justify-center rounded-3xl z-50">
                         <div className="flex flex-col items-center space-y-4">

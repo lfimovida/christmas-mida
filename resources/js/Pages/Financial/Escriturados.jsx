@@ -3,7 +3,7 @@ import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import { Head, router, usePage } from "@inertiajs/react";
 import PrimaryButton from "@/Components/PrimaryButton";
 import { handleToast } from "@/Components/toast";
-import { ChevronDown, ChevronRight, Folder, FolderOpen } from 'lucide-react';
+import { ChevronDown, ChevronRight, Folder, FolderOpen, Info } from 'lucide-react';
 
 const MONTH_NAMES = [
     'Janeiro', 'Fevereiro', 'Março', 'Abril', 'Maio', 'Junho',
@@ -277,7 +277,7 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                     </div>
                                 ) : (
                                     <>
-                                        <div className="flex justify-between items-center mb-4">
+                                        <div className="flex flex-wrap justify-between items-center gap-3 mb-4">
                                             <div className="flex items-center gap-4">
                                                 <label className="flex items-center cursor-pointer">
                                                     <input
@@ -461,18 +461,43 @@ export default function Escriturados({ auth, proposals = [], deededByMonth = [] 
                                                                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Número</th>
                                                                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Produção para</th>
                                                                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Data Escritura</th>
+                                                                    <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Mês Comissão</th>
                                                                     <th className="px-4 py-2 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Montante</th>
                                                                 </tr>
                                                             </thead>
                                                             <tbody className="bg-white divide-y divide-gray-200">
-                                                                {folder.items.map((item) => (
-                                                                    <tr key={item.id} className="hover:bg-gray-50">
-                                                                        <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-gray-900">{item.number || 'N/A'}</td>
-                                                                        <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{item.consultor || 'N/A'}</td>
-                                                                        <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{formatDate(item.deed_date)}</td>
-                                                                        <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{formatCurrency(item.deed_amount)}</td>
-                                                                    </tr>
-                                                                ))}
+                                                                {folder.items.map((item) => {
+                                                                    // Highlight when the commission pays in a different
+                                                                    // month than the deed's folder, so the divergence is
+                                                                    // visible at a glance.
+                                                                    const differs = item.commission_month
+                                                                        && (item.commission_month !== folder.month || item.commission_year !== folder.year);
+                                                                    return (
+                                                                        <tr key={item.id} className="hover:bg-gray-50">
+                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm font-medium text-gray-900">{item.number || 'N/A'}</td>
+                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{item.consultor || 'N/A'}</td>
+                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{formatDate(item.deed_date)}</td>
+                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm">
+                                                                                {item.commission_month ? (
+                                                                                    <span
+                                                                                        className={differs
+                                                                                            ? 'inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-xs font-medium text-amber-800 capitalize cursor-help'
+                                                                                            : 'text-gray-500 capitalize'}
+                                                                                        title={differs
+                                                                                            ? `Este processo foi escriturado em ${monthLabel(folder.year, folder.month).toLowerCase()}, mas a comissão é paga em ${monthLabel(item.commission_year, item.commission_month).toLowerCase()} (mês escolhido ao marcar como pronto para comissões).`
+                                                                                            : undefined}
+                                                                                    >
+                                                                                        {differs && <Info size={12} className="shrink-0" />}
+                                                                                        {monthLabel(item.commission_year, item.commission_month)}
+                                                                                    </span>
+                                                                                ) : (
+                                                                                    <span className="text-gray-400">—</span>
+                                                                                )}
+                                                                            </td>
+                                                                            <td className="px-4 py-2 whitespace-nowrap text-sm text-gray-500">{formatCurrency(item.deed_amount)}</td>
+                                                                        </tr>
+                                                                    );
+                                                                })}
                                                             </tbody>
                                                         </table>
                                                     </div>

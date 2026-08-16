@@ -3,7 +3,7 @@ import { Head, router } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
-import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye, FaGlobe, FaChevronDown } from "react-icons/fa";
+import { FaCheck, FaBars, FaFile, FaPlus, FaSpinner, FaArrowLeft, FaTimes, FaEye, FaGlobe, FaChevronDown, FaEnvelope } from "react-icons/fa";
 import { Trash2 } from "lucide-react";
 import ProcessManagementSideMenu from "@/Components/ProcessManagement/ProcessManagementSideMenu";
 import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/SimulationMapPdfGenerator";
@@ -13,6 +13,8 @@ import { maybeCompressImage } from "@/lib/compressImage";
 import { processZipFile, processFolderFiles } from "@/lib/zipProcessor";
 import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
+import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
+import AssignmentCard from "@/Components/AssignmentCard";
 import axios from "axios";
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -621,19 +623,19 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
     // partner is persisted in the contacts memory (updateOrCreate by email) so
     // it can be reused on other processes.
     const [isNew, setIsNew] = useState(false);
-    const [newPartner, setNewPartner] = useState({ name: "", email: "", phone: "" });
+    const [newPartner, setNewPartner] = useState({ name: "", email: "", phone: "", nif: "" });
 
     const startEditing = () => {
         setSelectedId(partner?.id ? String(partner.id) : "");
         setIsNew(false);
-        setNewPartner({ name: "", email: "", phone: "" });
+        setNewPartner({ name: "", email: "", phone: "", nif: "" });
         setIsEditing(true);
     };
 
     const handleSave = () => {
         if (!proposalId) return;
         const payload = isNew
-            ? { new_partner: { name: newPartner.name.trim(), email: newPartner.email.trim(), phone: newPartner.phone.trim() || null } }
+            ? { new_partner: { name: newPartner.name.trim(), email: newPartner.email.trim(), phone: newPartner.phone.trim() || null, nif: newPartner.nif.trim() || null } }
             // Empty string clears the association (allowed — a process may have
             // no partner).
             : { business_partner_id: selectedId ? Number(selectedId) : null };
@@ -695,6 +697,13 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                                 value={newPartner.phone}
                                 onChange={(e) => setNewPartner((p) => ({ ...p, phone: e.target.value }))}
                                 placeholder="Telefone (opcional)"
+                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                            />
+                            <input
+                                type="text"
+                                value={newPartner.nif}
+                                onChange={(e) => setNewPartner((p) => ({ ...p, nif: e.target.value }))}
+                                placeholder="NIF (opcional)"
                                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
                             />
                             <button
@@ -1366,6 +1375,7 @@ function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposa
 // Holder Card Component
 function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false }) {
     const [isEditing, setIsEditing] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
@@ -1731,23 +1741,30 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">
                     Nome do {holderNumber}° Titular
                 </h3>
-                {canEdit && (
-                    <button
-                        onClick={() => {
-                            if (isEditing) {
-                                handleSave();
-                            } else {
-                                setIsEditing(true);
-                            }
-                        }}
-                        disabled={isSaving}
-                        className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
-                    >
-                        {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                <div className="flex items-center gap-2">
+                    {canEdit && (
+                        <button
+                            onClick={() => {
+                                if (isEditing) {
+                                    handleSave();
+                                } else {
+                                    setIsEditing(true);
+                                }
+                            }}
+                            disabled={isSaving}
+                            className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
+                        >
+                            {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                        </button>
+                    )}
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                        <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
-                )}
+                </div>
             </div>
 
+            {/* Conteúdo colapsável */}
+            <div className={collapsed ? 'hidden' : ''}>
             {/* Contact Information */}
             <div className="mb-6 space-y-4">
                 {/* Name Field */}
@@ -1959,6 +1976,7 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 </div>
             </div>
             )}
+            </div>
 
             <ZipProcessingModal
                 isOpen={isProcessingZip}
@@ -1980,6 +1998,14 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     const [assignOpen, setAssignOpen] = useState(true);
     const [channels, setChannels] = useState({ email: false, site: false });
     const [channelsOpen, setChannelsOpen] = useState(true);
+
+    // O "outro" interlocutor interno depende de quem escreve a nota: se o autor
+    // é o Consultor, o destinatário interno é a Gestora de Crédito; se é a
+    // Gestora/CEO, é o Consultor. O valor gravado mantém-se "consultor" (o slot
+    // do interlocutor interno); só muda o rótulo e, no backend, o encaminhamento.
+    const authorRoleNames = (auth?.user?.roles || []).map((r) => (typeof r === 'string' ? r : r?.name));
+    const authorIsConsultant = authorRoleNames.includes('Consultant');
+    const counterpartLabel = authorIsConsultant ? 'Gestora de Crédito' : 'Consultor';
 
     // Update notes when initialNotes changes (after reload)
     useEffect(() => {
@@ -2070,16 +2096,21 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 
     const CHANNEL_LABELS = { email: "Email", site: "Site" };
     const channelsSummary = (list) => (list && list.length ? list.map((c) => CHANNEL_LABELS[c] || c).join(", ") : null);
-    // LF-242: for credit processes the "consultor" token targets the process
-    // handler — the Gestor(a) de Crédito — so it reads as such. "ambos" is the
-    // legacy value (= Gestor(a) de Crédito + Cliente); newer notes store a
-    // comma-joined token list.
-    const RECIPIENT_LABELS = { consultor: "Gestor(a) de Crédito", cliente: "Cliente", parceiro: "Parceiro de Negócio" };
-    const assignedLabel = (a) => {
+    // O slot "consultor" representa o interlocutor interno (#159 chat): se o
+    // autor da nota é o Consultor (role_code "CO"), esse interlocutor é a
+    // Gestora de Crédito; caso contrário, é o Consultor. "ambos" é o valor
+    // legado (= consultor + cliente); notas novas guardam uma lista de tokens
+    // separada por vírgulas (LF-242, que acrescenta "parceiro").
+    const assignedLabel = (a, noteUser = null) => {
         if (!a) return null;
+        const cp = noteUser?.role_code === "CO" ? "Gestora de Crédito" : "Consultor";
+        const LABELS = { consultor: cp, cliente: "Cliente", parceiro: "Parceiro de Negócio" };
         const tokens = a === "ambos" ? ["consultor", "cliente"] : String(a).split(",");
-        const labels = tokens.map((t) => RECIPIENT_LABELS[t?.trim()]).filter(Boolean);
-        return labels.length ? labels.join(" e ") : null;
+        const labels = tokens.map((t) => LABELS[t?.trim()]).filter(Boolean);
+        if (!labels.length) return null;
+        // Lista em PT: "A", "A e B", "A, B e C" (sem "e" repetido).
+        if (labels.length === 1) return labels[0];
+        return `${labels.slice(0, -1).join(", ")} e ${labels[labels.length - 1]}`;
     };
 
     return (
@@ -2115,8 +2146,8 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                     </div>
                                     {(note.assigned_to || (note.delivery_channels && note.delivery_channels.length > 0)) && (
                                         <div className="ml-14 mt-1 text-[11px] text-gray-400">
-                                            {assignedLabel(note.assigned_to) && <span>Para: {assignedLabel(note.assigned_to)}</span>}
-                                            {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
+                                            {assignedLabel(note.assigned_to, note.user) && <span>Para: {assignedLabel(note.assigned_to, note.user)}</span>}
+                                            {channelsSummary(note.delivery_channels) && <span>{assignedLabel(note.assigned_to, note.user) ? " · " : ""}Via: {channelsSummary(note.delivery_channels)}</span>}
                                         </div>
                                     )}
                                 </div>
@@ -2143,10 +2174,11 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                 </button>
                                 {assignOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
-                                        {/* LF-242: em processos de crédito o responsável é a
-                                            Gestor(a) de Crédito — antes lia "Consultor". */}
+                                        {/* #159: o slot "consultor" é o interlocutor interno
+                                            e o rótulo depende de quem escreve — Gestora de
+                                            Crédito (autor Consultor) ou Consultor (autor GC/CEO). */}
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
-                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Gestor(a) de Crédito
+                                            <input type="checkbox" checked={assign.consultor} onChange={(e) => setAssign((a) => ({ ...a, consultor: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> {counterpartLabel}
                                         </label>
                                         <label className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
                                             <input type="checkbox" checked={assign.cliente} onChange={(e) => setAssign((a) => ({ ...a, cliente: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent" /> Cliente
@@ -2166,10 +2198,11 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                 </button>
                                 {channelsOpen && (
                                     <div className="bg-gray-100 rounded-xl px-4 py-3 mt-2 space-y-2.5">
-                                        {[["email", "Email"], ["site", "Site (apenas Gestor(a) de Crédito)"]].map(([k, lbl]) => {
+                                        {[["email", "Email"], ["site", `Site (apenas ${counterpartLabel.toLowerCase()})`]].map(([k, lbl]) => {
                                             const disabled = k === "site" && siteDisabled;
                                             return (
-                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? "O Site só se aplica ao Gestor(a) de Crédito — inclui-o na atribuição para o ativar." : undefined}>
+                                                <label key={k} className={`flex items-center gap-2 text-sm ${disabled ? "text-gray-400 cursor-not-allowed" : "text-gray-700 cursor-pointer"}`} title={disabled ? `O Site só se aplica ao interlocutor interno — inclui ${counterpartLabel} na atribuição para o ativar.` : undefined}>
+
                                                     <input type="checkbox" disabled={disabled} checked={disabled ? false : channels[k]} onChange={(e) => setChannels((c) => ({ ...c, [k]: e.target.checked }))} className="w-5 h-5 rounded-md border-gray-300 text-accent focus:ring-accent disabled:opacity-50" /> {lbl}
                                                 </label>
                                             );
@@ -2388,11 +2421,12 @@ function simBlankScenario(indexForName, capital, isTransfer = false, acquisition
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "" }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
     const [isSaving, setIsSaving] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const [view, setView] = useState("primeiroMes");
     const [activeIdx, setActiveIdx] = useState(0);
 
@@ -2521,24 +2555,37 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         }
     };
 
-    // Use the PDF generator hook — one PDF per scenario, with the 3 views.
     // No PDF a ordem é diferente do ecrã: Mensal primeiro, depois 1º Mês, Anual e Período.
     const SIM_PDF_VIEW_ORDER = ["mensal", "primeiroMes", "anual", "final"];
-    const { handleDownloadPdf, isGenerating } = useSimulationMapPdfGenerator({
+    // Use the PDF generator hook — one PDF per scenario, with the 3 views.
+    const { handleDownloadPdf, getPdfBlob, isGenerating } = useSimulationMapPdfGenerator({
         processId,
         scenarioName: activeScenario.name,
         views: SIM_PDF_VIEW_ORDER.map(key => simBuildView(activeScenario, key)),
     });
 
+    // Expõe ao componente-pai a função que gera o PDF do mapa (Blob), para o
+    // relatório ao cliente o poder anexar. Reregista a cada render para usar
+    // sempre o estado atual (cenário/edições).
+    useEffect(() => {
+        if (onRegisterPdf) onRegisterPdf(getPdfBlob);
+    });
+
     const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
 
     return (
-        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+        <div className="p-4 sm:p-6">
             {/* Title */}
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
-                Mapa de simulações
-            </h3>
+            <div className="flex justify-between items-center mb-4">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                    Mapa de simulações
+                </h3>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                </button>
+            </div>
 
+            <div className={collapsed ? 'hidden' : ''}>
             {/* Scenario tabs ("multiopções") — só em Transferência */}
             {isTransfer && (
             <div className="flex flex-wrap items-center gap-2 mb-4">
@@ -2803,6 +2850,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                     )}
                 </button>
             </div>
+            </div>
         </div>
     );
 }
@@ -2813,6 +2861,7 @@ const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferê
 function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const [resendModalOpen, setResendModalOpen] = useState(false);
     const [isResending, setIsResending] = useState(false);
     const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -2976,18 +3025,23 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below relative">
             <div className="flex justify-between items-center mb-6">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">Detalhes</h3>
-                {canEdit && (
-                    <button
-                        onClick={isEditing ? handleSave : handleEdit}
-                        disabled={isSaving}
-                        className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
-                    >
-                        {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                <div className="flex items-center gap-2">
+                    {canEdit && (
+                        <button
+                            onClick={isEditing ? handleSave : handleEdit}
+                            disabled={isSaving}
+                            className="bg-accent text-black px-4 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50"
+                        >
+                            {isSaving ? "A guardar..." : (isEditing ? "Guardar" : "Editar")}
+                        </button>
+                    )}
+                    <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                        <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
                     </button>
-                )}
+                </div>
             </div>
 
-            <div className="space-y-4">
+            <div className={`space-y-4 ${collapsed ? 'hidden' : ''}`}>
                 <div>
                     <label className="block text-sm font-bold text-gray-700 mb-2">
                         Tipo de Financiamento
@@ -3219,22 +3273,23 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
     );
 }
 
-import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
-import AssignmentCard from "@/Components/AssignmentCard";
-
 // Registry of every email sent for this process (requests, reminders,
 // rejections, approvals — client-facing and internal). Fed by the
 // proposal_email_logs ledger; newest first.
 function EmailLogCard({ logs = [] }) {
     const [expanded, setExpanded] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
     const visibleLogs = expanded ? logs : logs.slice(0, 5);
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
-                Emails enviados
-            </h3>
-            {logs.length === 0 ? (
+            <div className="flex items-center justify-between mb-4">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">Emails enviados</h3>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                </button>
+            </div>
+            {!collapsed && (logs.length === 0 ? (
                 <p className="text-sm text-gray-500">
                     Ainda não foi registado o envio de emails neste processo. (O registo abrange apenas emails enviados após a ativação desta funcionalidade.)
                 </p>
@@ -3268,7 +3323,7 @@ function EmailLogCard({ logs = [] }) {
                         </button>
                     )}
                 </>
-            )}
+            ))}
         </div>
     );
 }
@@ -3318,7 +3373,7 @@ function DevReminderDebugCard({ proposalId }) {
                     <select
                         value={window_}
                         onChange={(e) => setWindow(e.target.value)}
-                        className="block mt-1 rounded-lg border-amber-300 text-sm"
+                        className="block mt-1 w-full max-w-full rounded-lg border-amber-300 text-sm"
                     >
                         <option value="rgpd">RGPD (7 dias — lembretes 2, 4, 6, 7; expira ≥ 8)</option>
                         <option value="docs">Documentos (30 dias — lembretes 5,10,15,20,25 + 26–30; cancela ≥ 31)</option>
@@ -3463,7 +3518,238 @@ function SendToBanksCard({ proposalId, bankContacts = [] }) {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {} }) {
+// Gestão dos Bancos Mutuantes (Fase 3): a matrix of the banks' commercial-manager
+// details (columns match the Mapa de Simulações), the submitted FINES and the
+// client report. Placed right after the Simulation Map. Replaces SendToBanksCard.
+const FINE_BANK_SHORT = {
+    "caixa geral de depositos": "CGD",
+    "banco bpi": "BPI",
+    "bpi": "BPI",
+    "santander": "SANTANDER",
+    "banco santander": "SANTANDER",
+    "uci": "UCI",
+    "credito agricola": "CA",
+    "ca credito agricola": "CA",
+    "bankinter": "BANKINTER",
+};
+const bankNorm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
+const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUpperCase();
+const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+
+function GestorPill({ value, placeholder }) {
+    return (
+        <div className={`rounded-lg px-3 py-2 text-center text-sm truncate ${value ? "bg-gray-100 text-gray-800" : "bg-gray-100 text-accent/70"}`} title={value || ""}>
+            {value || placeholder}
+        </div>
+    );
+}
+
+// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava no
+// registo GLOBAL do banco (bank_contacts) ao sair do campo (blur). Só editável
+// pela gestão de crédito; caso contrário mostra o valor em leitura.
+function GestorCell({ proposalId, bank, field, placeholder, type = "text", canManage }) {
+    const [val, setVal] = useState(bank[field] || "");
+    const [saving, setSaving] = useState(false);
+    useEffect(() => { setVal(bank[field] || ""); }, [bank[field]]);
+
+    if (!canManage) return <GestorPill value={bank[field]} placeholder={placeholder} />;
+
+    const save = () => {
+        if ((bank[field] || "") === (val || "")) return; // sem alteração
+        setSaving(true);
+        // Grava POR PROCESSO (não altera o cadastro global do banco).
+        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: val }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: 'Gestor atualizado.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    return (
+        <input
+            type={type}
+            value={val}
+            onChange={(e) => setVal(e.target.value)}
+            onBlur={save}
+            placeholder={placeholder}
+            disabled={saving}
+            className="w-full rounded-lg px-3 py-2 text-center text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60"
+        />
+    );
+}
+
+function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, canManage = false, getMapPdfBlob = null }) {
+    const [showReport, setShowReport] = useState(false);
+    const [body, setBody] = useState(clientReport?.body || "");
+    const [busy, setBusy] = useState(false);
+    const [uploading, setUploading] = useState(false);
+    const [collapsed, setCollapsed] = useState(false);
+    const fileRef = useRef(null);
+
+    const ordered = [...banks].sort((a, b) => {
+        const ia = BANK_COL_ORDER.indexOf(bankShort(a.bank_name));
+        const ib = BANK_COL_ORDER.indexOf(bankShort(b.bank_name));
+        return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
+    });
+
+    const addFine = (file) => {
+        if (!file) return;
+        setUploading(true);
+        router.post(route('process.fines.upload', { id: proposalId }), { file }, {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'FINE submetida.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'PDF, máx. 20MB.', type: 'error' }),
+            onFinish: () => { setUploading(false); if (fileRef.current) fileRef.current.value = ''; },
+        });
+    };
+
+    const removeFine = (id) => {
+        router.delete(route('process.fines.delete', { fineId: id }), {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'FINE removida.', type: 'success' }),
+        });
+    };
+
+    const saveReport = async (action) => {
+        setBusy(true);
+        const payload = { body, action };
+        // Ao ENVIAR, anexa o PDF do mapa de simulações (gerado no browser). As FINES
+        // são anexadas pelo backend (já estão no servidor).
+        if (action === 'send' && getMapPdfBlob) {
+            try {
+                const blob = await getMapPdfBlob();
+                if (blob) payload.map_pdf = new File([blob], 'mapa_simulacoes.pdf', { type: 'application/pdf' });
+            } catch (e) { /* segue sem o mapa se falhar a geração */ }
+        }
+        router.post(route('process.client-report.save', { id: proposalId }), payload, {
+            forceFormData: action === 'send',
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({ message: action === 'send' ? 'Relatório enviado ao cliente.' : 'Rascunho guardado.', type: 'success' });
+                if (action === 'send') setShowReport(false);
+            },
+            onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    return (
+        <div className="p-4 sm:p-6 border-t border-gray-100">
+            <div className="flex justify-between items-center mb-4">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">Bancos Mutuantes</h3>
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? "Expandir" : "Recolher"}>
+                    <FaChevronDown className={`transition-transform ${collapsed ? "-rotate-90" : ""}`} />
+                </button>
+            </div>
+
+            <div className={collapsed ? 'hidden' : ''}>
+            {/* Dados do Gestor Responsável — matriz por banco (colunas = Mapa de Simulações) */}
+            <div className="overflow-x-auto">
+                <table className="w-full border-collapse">
+                    <thead>
+                        <tr>
+                            <th className="text-left align-bottom font-bold text-gray-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
+                            {ordered.map((b) => (
+                                <th key={b.id} className="text-center font-bold text-gray-900 pb-3 px-2 min-w-[110px]">{bankShort(b.bank_name)}</th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Nome</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell proposalId={proposalId} bank={b} field="gestor_nome" placeholder="Nome Apelido" canManage={canManage} /></td>))}
+                        </tr>
+                        <tr>
+                            <td className="text-sm text-gray-700 py-2 pr-4">Email</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell proposalId={proposalId} bank={b} field="email" type="email" placeholder="Email" canManage={canManage} /></td>))}
+                        </tr>
+                        <tr>
+                            <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Contacto Telefónico</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell proposalId={proposalId} bank={b} field="gestor_contacto" placeholder="Contacto" canManage={canManage} /></td>))}
+                        </tr>
+                    </tbody>
+                </table>
+            </div>
+
+            {/* FINES submetidas */}
+            <div className="mt-8 border-t border-gray-100 pt-6">
+                <div className="flex items-center gap-3 mb-4">
+                    <h3 className="font-black text-lg text-gray-900">FINES submetidas</h3>
+                    <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-accent text-white text-xs font-bold">{fines.length}</span>
+                </div>
+                <div className="flex flex-wrap gap-4">
+                    {fines.map((f) => (
+                        <div key={f.id} className="relative w-28 group">
+                            <a href={f.url} target="_blank" rel="noreferrer" className="block bg-white border border-gray-200 rounded-xl p-3 hover:shadow-md transition-shadow">
+                                <div className="flex items-center justify-center h-14 mb-2">
+                                    <FaFile className="text-accent w-9 h-9" />
+                                </div>
+                                <div className="text-center text-xs font-semibold text-gray-800 truncate" title={f.original_name}>{(f.original_name || 'FINE').replace(/\.pdf$/i, '')}</div>
+                                <div className="text-center text-[10px] text-gray-400">Pdf</div>
+                            </a>
+                            {canManage && (
+                                <button type="button" onClick={() => removeFine(f.id)} title="Remover" className="absolute -top-2 -right-2 bg-white border border-gray-200 rounded-full w-5 h-5 flex items-center justify-center text-red-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity">
+                                    <FaTimes size={10} />
+                                </button>
+                            )}
+                        </div>
+                    ))}
+                    {canManage && (
+                        <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="w-28 border-2 border-dashed border-accent/60 rounded-xl p-3 hover:bg-accent/5 transition-colors disabled:opacity-50">
+                            <div className="flex items-center justify-center h-14 mb-2 text-accent">
+                                {uploading ? <FaSpinner className="animate-spin w-8 h-8" /> : <FaPlus className="w-8 h-8" />}
+                            </div>
+                            <div className="text-center text-xs font-semibold text-accent leading-tight">Adiciona<br />mais FINES</div>
+                            <div className="text-center text-[10px] text-accent/60">Pdf</div>
+                        </button>
+                    )}
+                    <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => addFine(e.target.files?.[0])} />
+                </div>
+            </div>
+
+            {/* Relatório para o cliente */}
+            {canManage && (
+                <div className="mt-8">
+                    <button type="button" onClick={() => setShowReport(true)} className="w-full bg-accent text-white py-3 rounded-lg font-bold hover:bg-accent/90 transition-colors inline-flex items-center justify-center gap-2">
+                        <FaEnvelope /> Escrever relatório para enviar ao cliente
+                    </button>
+                    {clientReport?.status === 'sent' && (
+                        <p className="text-xs text-green-600 mt-2 font-semibold text-center">✓ Relatório já enviado ao cliente.</p>
+                    )}
+                </div>
+            )}
+            </div>
+
+            {/* Editor do relatório (modal) */}
+            {showReport && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setShowReport(false)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-2xl shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-4">Relatório para o cliente</h3>
+                        <textarea
+                            value={body}
+                            onChange={(e) => setBody(e.target.value)}
+                            rows={8}
+                            placeholder="Insere aqui as tuas observações…"
+                            className="w-full rounded-lg border border-gray-300 text-sm p-3 focus:outline-none focus:ring-2 focus:ring-accent mb-4"
+                        />
+                        <div className="flex flex-wrap justify-end gap-2">
+                            <button type="button" onClick={() => setShowReport(false)} disabled={busy} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">Cancelar</button>
+                            <button type="button" onClick={() => saveReport('draft')} disabled={busy} className="px-5 py-2 rounded-lg border border-accent text-accent font-bold hover:bg-accent/10 disabled:opacity-50">Guardar Rascunho</button>
+                            <button type="button" onClick={() => saveReport('send')} disabled={busy} className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90 inline-flex items-center gap-2 disabled:opacity-50">
+                                {busy ? (<><FaSpinner className="animate-spin" /> A processar…</>) : 'Enviar'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {} }) {
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
     const pendingSide = proposal?.pending_side || "Cliente";
@@ -3481,6 +3767,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const handlePendingSideSelect = (side) => updatePendingSide(side, 'Pendência definida manualmente.');
     const handlePendingSideAuto = () => updatePendingSide('Auto', 'Pendência automática (segue a etapa).');
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
+    const [ccDocsCollapsed, setCcDocsCollapsed] = useState(false);
+    const [docsRequestCollapsed, setDocsRequestCollapsed] = useState(false);
     // Keep the stage indicator in sync with the server after a partial reload
     // (e.g. a docs resend that reopens the process), since useState only seeds
     // the initial value. Fires only when the server-confirmed stage changes, so
@@ -3806,6 +4094,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         email: "N/A",
         role: null
     };
+    // Há superior hierárquico resolvido? (backend só o devolve quando existe na
+    // cadeia). Usado para mostrar o cartão também em processos vindos do site,
+    // depois de terem um responsável atribuído.
+    const hasSuperior = !!proposal?.supervisor?.name;
 
     // Gestor(a) de Crédito ASSIGNED to this process (LF-148) — rendered as its
     // own card so she never masquerades as "Superior Hierárquico" (issue 290).
@@ -3830,6 +4122,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const responsibleIsSubmitter = hasResponsible && !!(proposal?.responsible?.id && proposal?.creator?.id && proposal.responsible.id === proposal.creator.id);
 
     const fundingProposal = proposal?.fundingProposal || {};
+    // Guarda a função que gera o PDF do mapa (registada pelo SimulationMapCard),
+    // para o relatório ao cliente o poder anexar.
+    const mapPdfBlobRef = useRef(null);
     const detailsData = {
         financingType: fundingProposal.financing_type || "",
         notes: fundingProposal.notes || "",
@@ -4219,6 +4514,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             proposalId={proposal?.id}
                                             history={gcAssignmentHistory}
                                         />
+                                        {hasSuperior && (
+                                            <ContactCard
+                                                title="Superior Hierárquico"
+                                                name={superiorData.name}
+                                                phone={superiorData.phone}
+                                                email={superiorData.email}
+                                            />
+                                        )}
                                         {(businessPartnerData || effectivePermissions.canAssignPartner) && (
                                             <BusinessPartnerCard
                                                 partner={businessPartnerData}
@@ -4295,7 +4598,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     off-screen and was unreachable. Letting the row shrink is
                                     what allows its own flex-wrap to move cards to a 2nd line. */}
                                 {isPublicSubmission ? (
-                                    <div className="flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0">
+                                    // Com o Superior Hierárquico são 4 cartões: passam a ocupar
+                                    // uma linha própria em grelha (4 colunas em ecrã largo, 2×2
+                                    // em médio) para não haver um cartão a "cair" para baixo.
+                                    <div className={hasSuperior
+                                        ? "basis-full grid grid-cols-2 xl:grid-cols-4 gap-4 xl:gap-6"
+                                        : "flex flex-wrap justify-end gap-4 xl:gap-6 min-w-0"}>
                                         <ResponsibleCard responsible={proposal?.responsible} />
                                         <WebsiteSubmissionCard />
                                         <GcManagerCard
@@ -4307,6 +4615,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             proposalId={proposal?.id}
                                             history={gcAssignmentHistory}
                                         />
+                                        {hasSuperior && (
+                                            <ContactCard
+                                                title="Superior Hierárquico"
+                                                name={superiorData.name}
+                                                phone={superiorData.phone}
+                                                email={superiorData.email}
+                                            />
+                                        )}
                                         {(businessPartnerData || effectivePermissions.canAssignPartner) && (
                                             <BusinessPartnerCard
                                                 partner={businessPartnerData}
@@ -4627,6 +4943,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             <h3 className="text-primary font-extrabold text-base sm:text-lg mb-2">
                                                 Documentos do cliente
                                             </h3>
+                                            <div className={docsRequestCollapsed ? 'hidden' : ''}>
                                             {docsRequest.approved_at_formatted ? (
                                                 <p className="text-green-700 text-sm">
                                                     ✅ Documentação aprovada em <strong>{docsRequest.approved_at_formatted}</strong>
@@ -4672,12 +4989,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                     A aguardar submissão do cliente.
                                                 </p>
                                             )}
+                                            </div>
                                             {/* The URL itself is deliberately not rendered: it's
                                                 a sensitive credential and should only live in
                                                 the client's inbox. If the client loses access,
                                                 use "Reenviar pedido" to dispatch a fresh email. */}
                                         </div>
-                                        <div className="flex gap-2">
+                                        <div className="flex gap-2 items-start">
                                             {!docsRequest.submitted_at_formatted && !docsRequest.approved_at_formatted && (
                                                 <button
                                                     type="button"
@@ -4707,6 +5025,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                     </button>
                                                 </>
                                             )}
+                                            <button type="button" onClick={() => setDocsRequestCollapsed((v) => !v)} className="text-accent p-2" title={docsRequestCollapsed ? "Expandir" : "Recolher"}>
+                                                <FaChevronDown className={`transition-transform ${docsRequestCollapsed ? "-rotate-90" : ""}`} />
+                                            </button>
                                         </div>
                                     </div>
 
@@ -4714,7 +5035,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         first, so the gestor vê todas as notas e não só a última.
                                         Mantém-se visível mesmo após aprovação para preservar o registo. */}
                                     {(docsRequest.rejection_history?.length > 0) && (
-                                        <div className="mt-3">
+                                        <div className={`mt-3 ${docsRequestCollapsed ? 'hidden' : ''}`}>
                                             <p className="text-xs font-bold text-gray-700 mb-2">
                                                 Histórico de devoluções ({docsRequest.rejection_history.length})
                                             </p>
@@ -4845,10 +5166,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {ccDocuments && effectivePermissions.canViewDocuments && (
                             <section className="mb-6 sm:mb-8">
                                 <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-                                    <h3 className="text-primary font-extrabold text-base sm:text-lg mb-6">
-                                        Documentos de Identificação
-                                    </h3>
-                                    <div className="space-y-4">
+                                    <div className="flex justify-between items-center mb-6">
+                                        <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                                            Documentos de Identificação
+                                        </h3>
+                                        <button type="button" onClick={() => setCcDocsCollapsed((v) => !v)} className="text-accent p-1" title={ccDocsCollapsed ? "Expandir" : "Recolher"}>
+                                            <FaChevronDown className={`transition-transform ${ccDocsCollapsed ? "-rotate-90" : ""}`} />
+                                        </button>
+                                    </div>
+                                    <div className={`space-y-4 ${ccDocsCollapsed ? 'hidden' : ''}`}>
                                         {ccDocuments.map((ccDocGroup, index) => (
                                             <CCDocumentDisplay
                                                 key={index}
@@ -4877,17 +5203,31 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             />
                         </section>
 
-                        {/* Simulation Map Section */}
+                        {/* Mapa de Simulações + Bancos Mutuantes (Gestor Responsável, FINES,
+                            relatório) — no MESMO card, separados por uma linha. */}
                         <section className="mb-6 sm:mb-8">
-                            <SimulationMapCard
-                                processId={processId}
-                                proposalId={proposal?.id}
-                                initialScenarios={proposal?.simulationScenarios || []}
-                                canEdit={effectivePermissions.canEditSimulationMap}
-                                defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
-                                financingType={fundingProposal.financing_type || ""}
-                                defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
-                            />
+                            <div className="bg-white rounded-2xl shadow-below overflow-hidden">
+                                <SimulationMapCard
+                                    processId={processId}
+                                    proposalId={proposal?.id}
+                                    initialScenarios={proposal?.simulationScenarios || []}
+                                    canEdit={effectivePermissions.canEditSimulationMap}
+                                    defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
+                                    financingType={fundingProposal.financing_type || ""}
+                                    defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
+                                    onRegisterPdf={(fn) => { mapPdfBlobRef.current = fn; }}
+                                />
+                                {effectivePermissions.canSendToBanks && (
+                                    <BanksProcessCard
+                                        proposalId={proposal?.id}
+                                        banks={processBankManagers}
+                                        fines={bankFines}
+                                        clientReport={clientReport}
+                                        getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
+                                        canManage={effectivePermissions.canSendToBanks}
+                                    />
+                                )}
+                            </div>
                         </section>
 
                         {/* Sent Emails Registry */}
