@@ -1297,8 +1297,16 @@ export function OtherDocumentsCard({
 
             {open && (
                 <>
-                    <p className="text-sm text-gray-500 mt-1 mb-4">Recebeste um documento exterior ao formulário? Adiciona-o aqui:</p>
+                    <p className="text-sm text-gray-500 mt-1 mb-4">
+                        {canUpload
+                            ? 'Recebeste um documento exterior ao formulário? Adiciona-o aqui:'
+                            : 'Documentos carregados pela equipa neste processo.'}
+                    </p>
 
+                    {/* Nothing can be added once the documentation is approved, so
+                        the category/titular pickers and the destination notice are
+                        noise — the card is then just the list of what is there. */}
+                    {canUpload && (
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                         {/* Categoria — escolha única, com "Sem categoria" como opção
                             explícita: era a opção por omissão, mas nada na página dizia
@@ -1386,9 +1394,11 @@ export function OtherDocumentsCard({
                             )}
                         </div>
                     </div>
+                    )}
 
                     {/* Onde o ficheiro vai parar. É a diferença que importa e não
                         estava dita em lado nenhum antes de o upload arrancar. */}
+                    {canUpload && (
                     <div className={`mt-4 rounded-xl border p-3 text-sm leading-snug ${!categoryId ? 'border-gray-200 bg-gray-50 text-gray-600' : (isIdentity ? identityVisibility.tone : 'border-amber-300 bg-amber-50 text-amber-900')}`}>
                         {!categoryId && (
                             <><strong>Documento interno.</strong> Sem categoria, o ficheiro fica só nesta página — o cliente não o vê nem é notificado.</>
@@ -1398,6 +1408,7 @@ export function OtherDocumentsCard({
                             <><strong>O cliente vai ver este documento.</strong> Fica em <strong>{categoryTitle}</strong>, na mesma lista onde ele submete a documentação, e entra para validação.</>
                         )}
                     </div>
+                    )}
 
                     {/* Zona de drag-drop — desativada quando não é possível carregar
                         (ex.: documentos já aprovados). */}
