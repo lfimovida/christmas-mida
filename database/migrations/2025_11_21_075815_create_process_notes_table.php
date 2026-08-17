@@ -11,13 +11,15 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('process_notes', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('proposal_id')->constrained()->onDelete('cascade');
-            $table->foreignId('created_by')->constrained('users')->onDelete('cascade');
-            $table->text('note');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('process_notes')) {
+            Schema::create('process_notes', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('proposal_id')->constrained()->onDelete('cascade');
+                $table->foreignId('created_by')->constrained('users')->onDelete('cascade');
+                $table->text('note');
+                $table->timestamps();
+            });
+        }
     }
 
     /**

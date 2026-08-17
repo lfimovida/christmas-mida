@@ -15,42 +15,44 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('salary_payments', function (Blueprint $table) {
-            $table->id();
+        if (! Schema::hasTable('salary_payments')) {
+            Schema::create('salary_payments', function (Blueprint $table) {
+                $table->id();
             
-            // The Interno receiving payment
-            $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
+                // The Interno receiving payment
+                $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
             
-            // Month and year
-            $table->integer('month'); // 1-12
-            $table->integer('year');
+                // Month and year
+                $table->integer('month'); // 1-12
+                $table->integer('year');
             
-            // Amount (REQUIRED for cost calculation)
-            $table->decimal('amount', 10, 4);
+                // Amount (REQUIRED for cost calculation)
+                $table->decimal('amount', 10, 4);
             
-            // Link to encrypted document
-            $table->foreignIdFor(Document::class, 'document_id')->nullable()->constrained()->onDelete('set null');
+                // Link to encrypted document
+                $table->foreignIdFor(Document::class, 'document_id')->nullable()->constrained()->onDelete('set null');
             
-            // Payment status
-            $table->boolean('is_paid')->default(false);
-            $table->timestamp('paid_at')->nullable();
-            $table->foreignId('paid_by')->nullable()->constrained('users')->onDelete('set null');
+                // Payment status
+                $table->boolean('is_paid')->default(false);
+                $table->timestamp('paid_at')->nullable();
+                $table->foreignId('paid_by')->nullable()->constrained('users')->onDelete('set null');
             
-            // Who created the record
-            $table->foreignId('created_by')->constrained('users')->onDelete('cascade');
+                // Who created the record
+                $table->foreignId('created_by')->constrained('users')->onDelete('cascade');
             
-            // Optional notes
-            $table->text('notes')->nullable();
+                // Optional notes
+                $table->text('notes')->nullable();
             
-            $table->timestamps();
+                $table->timestamps();
             
-            // Unique constraint: one salary per person per month
-            $table->unique(['user_id', 'month', 'year']);
+                // Unique constraint: one salary per person per month
+                $table->unique(['user_id', 'month', 'year']);
             
-            // Indexes for performance
-            $table->index(['year', 'month']);
-            $table->index('is_paid');
-        });
+                // Indexes for performance
+                $table->index(['year', 'month']);
+                $table->index('is_paid');
+            });
+        }
         
         // Ensure table uses InnoDB engine (required for foreign keys)
         // Some MySQL configurations default to MyISAM

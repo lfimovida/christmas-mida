@@ -41,15 +41,15 @@ export default function VouchersDisplay({ auth, vouchers }) {
             subtitle="Os teus vouchers e prémios."
         >
             <div className="mt-5">
-                <div className="px-20 py-12 bg-white rounded-3xl">
+                <div className="px-4 sm:px-8 lg:px-20 py-8 lg:py-12 bg-white rounded-3xl">
                     {vouchers && vouchers.length > 0 ? (
                         <div className="space-y-5">
-                            <div className="grid grid-cols-4 gap-4">
+                            <div className="grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4">
                                 <span className="text-xs font-black">Nome</span>
-                                <span className="text-center text-xs font-black">
+                                <span className="hidden sm:block text-center text-xs font-black">
                                     Data
                                 </span>
-                                <span className="text-center text-xs font-black">
+                                <span className="hidden sm:block text-center text-xs font-black">
                                     Tamanho
                                 </span>
                                 <span className="text-center text-xs font-black">
@@ -60,25 +60,25 @@ export default function VouchersDisplay({ auth, vouchers }) {
                             {vouchers.map((voucher) => (
                                 <div
                                     key={voucher.id}
-                                    className="grid grid-cols-4 gap-4 items-center"
+                                    className="grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4 items-center"
                                 >
-                                    <div className="inline-flex items-center space-x-2">
+                                    <div className="inline-flex items-center space-x-2 min-w-0">
                                         <IoDocumentTextSharp
-                                            className="text-accent"
+                                            className="text-accent shrink-0"
                                             size="40"
                                         />
-                                        <div className="flex flex-col">
-                                            <span className="text-sm">
+                                        <div className="flex flex-col min-w-0">
+                                            <span className="text-sm truncate">
                                                 {voucher.name}
                                             </span>
                                         </div>
                                     </div>
 
-                                    <span className="text-sm text-center">
+                                    <span className="hidden sm:block text-sm text-center">
                                         {formatDate(voucher.created_at)}
                                     </span>
 
-                                    <span className="text-sm text-center">
+                                    <span className="hidden sm:block text-sm text-center">
                                         {formatFileSize(voucher.size)}
                                     </span>
 
