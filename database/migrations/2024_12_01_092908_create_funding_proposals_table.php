@@ -12,12 +12,14 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('funding_proposals', function (Blueprint $table) {
-            $table->id();
-            $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');
-            $table->decimal('requested_capital', 10, 4);
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('funding_proposals')) {
+            Schema::create('funding_proposals', function (Blueprint $table) {
+                $table->id();
+                $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');
+                $table->decimal('requested_capital', 10, 4);
+                $table->timestamps();
+            });
+        }
     }
 
     /**

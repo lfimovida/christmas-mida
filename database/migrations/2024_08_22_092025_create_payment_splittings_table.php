@@ -11,11 +11,13 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('payment_splittings', function (Blueprint $table) {
-            $table->id();
-            $table->string("name")->unique();
-            $table->integer("order")->unique();
-        });
+        if (! Schema::hasTable('payment_splittings')) {
+            Schema::create('payment_splittings', function (Blueprint $table) {
+                $table->id();
+                $table->string("name")->unique();
+                $table->integer("order")->unique();
+            });
+        }
     }
 
     /**

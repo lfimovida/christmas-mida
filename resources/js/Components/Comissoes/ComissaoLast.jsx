@@ -27,7 +27,7 @@ export default function ComissaoLast() {
                 <FaCaretDown className="text-accent text-2xl mt-2 ml-2" />
             </p>
             <br />
-            <div className="grid grid-cols-2">
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="bg-primary rounded-2xl p-8">
                     <p className="text-white font-bold uppercase">
                         Levantamentos por efetuar

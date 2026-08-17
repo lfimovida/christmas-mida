@@ -162,7 +162,7 @@ export default function PersonalAccidentsInsuranceStep1Form({
                     <NotesInput onChange={(data) => setData("notes", data)} />
                 </div>
 
-                <div className="flex gap-2 mt-5">
+                <div className="flex flex-wrap gap-2 mt-5">
                     <BackButton previousRoute={previousRoute} />
                     <SecondaryButton 
                         type="button" 

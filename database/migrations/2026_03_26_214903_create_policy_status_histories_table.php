@@ -11,17 +11,19 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('policy_status_histories', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('policy_id')->constrained('policies')->onDelete('cascade');
-            $table->enum('status', ['active', 'cancelled', 'reactivated']);
-            $table->date('effective_date');
-            $table->foreignId('changed_by')->nullable()->constrained('users')->nullOnDelete();
-            $table->text('notes')->nullable();
-            $table->timestamps();
+        if (! Schema::hasTable('policy_status_histories')) {
+            Schema::create('policy_status_histories', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('policy_id')->constrained('policies')->onDelete('cascade');
+                $table->enum('status', ['active', 'cancelled', 'reactivated']);
+                $table->date('effective_date');
+                $table->foreignId('changed_by')->nullable()->constrained('users')->nullOnDelete();
+                $table->text('notes')->nullable();
+                $table->timestamps();
 
-            $table->index(['policy_id', 'effective_date']);
-        });
+                $table->index(['policy_id', 'effective_date']);
+            });
+        }
     }
 
     /**

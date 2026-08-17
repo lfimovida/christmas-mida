@@ -11,17 +11,20 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('general_settings', function (Blueprint $table) {
-            $table->id();
-            $table->string('key')->unique();
-            $table->text('value')->nullable();
-            $table->string('type')->default('string'); // string, boolean, integer, json
-            $table->string('description')->nullable();
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('general_settings')) {
+            Schema::create('general_settings', function (Blueprint $table) {
+                $table->id();
+                $table->string('key')->unique();
+                $table->text('value')->nullable();
+                $table->string('type')->default('string'); // string, boolean, integer, json
+                $table->string('description')->nullable();
+                $table->timestamps();
+            });
+        }
 
-        // Insert default settings
-        DB::table('general_settings')->insert([
+        // Insert default settings (insertOrIgnore: idempotent on replay after
+        // dump/restore drift — the unique `key` column detects existing rows)
+        DB::table('general_settings')->insertOrIgnore([
             [
                 'key' => 'cc_upload_mandatory',
                 'value' => 'true',

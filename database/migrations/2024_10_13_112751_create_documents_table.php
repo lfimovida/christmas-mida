@@ -11,14 +11,16 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('documents', function (Blueprint $table) {
-            $table->id();
-            $table->string("name");
-            $table->string("path");
-            $table->bigInteger("size");
-            $table->string("url");
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('documents')) {
+            Schema::create('documents', function (Blueprint $table) {
+                $table->id();
+                $table->string("name");
+                $table->string("path");
+                $table->bigInteger("size");
+                $table->string("url");
+                $table->timestamps();
+            });
+        }
     }
 
     /**

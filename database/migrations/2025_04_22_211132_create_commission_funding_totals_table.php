@@ -12,15 +12,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('commission_funding_totals', function (Blueprint $table) {
-            $table->id();
-            $table->foreignIdFor(Commission::class)->constrained()->onDelete('cascade');
-            $table->enum('type', ['P', 'T']); // Personal (P), Team (T)
-            $table->decimal('total_deed_amount', 10, 4)->default(0.0);
-            $table->decimal('commission_receivable', 10, 4)->default(0.0);
-            $table->decimal('royal_receivable', 10, 4)->default(0.0);
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('commission_funding_totals')) {
+            Schema::create('commission_funding_totals', function (Blueprint $table) {
+                $table->id();
+                $table->foreignIdFor(Commission::class)->constrained()->onDelete('cascade');
+                $table->enum('type', ['P', 'T']); // Personal (P), Team (T)
+                $table->decimal('total_deed_amount', 10, 4)->default(0.0);
+                $table->decimal('commission_receivable', 10, 4)->default(0.0);
+                $table->decimal('royal_receivable', 10, 4)->default(0.0);
+                $table->timestamps();
+            });
+        }
     }
 
     /**

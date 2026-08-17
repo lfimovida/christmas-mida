@@ -320,7 +320,8 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                             </div>
 
                             {/* Calendar Grid */}
-                            <div className="grid grid-cols-7 gap-1">
+                            <div className="overflow-x-auto -mx-2 px-2">
+                            <div className="grid grid-cols-7 gap-1 min-w-[560px]">
                                 {/* Week days header */}
                                 {weekDays.map((day) => (
                                     <div key={day} className="p-2 text-center text-sm font-medium text-gray-500">
@@ -379,6 +380,7 @@ export default function Index({ auth, schedules, classes, modules, trainers, tra
                                         </div>
                                     );
                                 })}
+                            </div>
                             </div>
                         </div>
                     )}
