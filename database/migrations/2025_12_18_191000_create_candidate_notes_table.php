@@ -11,17 +11,19 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('candidate_notes', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('candidate_id')->constrained('academy_candidates')->onDelete('cascade');
-            $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
-            $table->text('note');
-            $table->timestamps();
+        if (! Schema::hasTable('candidate_notes')) {
+            Schema::create('candidate_notes', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('candidate_id')->constrained('academy_candidates')->onDelete('cascade');
+                $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
+                $table->text('note');
+                $table->timestamps();
 
-            $table->index('candidate_id');
-            $table->index('user_id');
-            $table->index('created_at');
-        });
+                $table->index('candidate_id');
+                $table->index('user_id');
+                $table->index('created_at');
+            });
+        }
     }
 
     /**

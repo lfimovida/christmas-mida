@@ -13,15 +13,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('fundings', function (Blueprint $table) {
-            $table->id();
-            $table->string("number");
-            $table->date('deed_date');
-            $table->decimal('deed_amount', 10, 4);
-            $table->foreignIdFor(User::class)->nullable()->constrained()->onDelete('set null');
-            $table->foreignIdFor(Proposal::class)->nullable()->constrained()->onDelete('cascade');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('fundings')) {
+            Schema::create('fundings', function (Blueprint $table) {
+                $table->id();
+                $table->string("number");
+                $table->date('deed_date');
+                $table->decimal('deed_amount', 10, 4);
+                $table->foreignIdFor(User::class)->nullable()->constrained()->onDelete('set null');
+                $table->foreignIdFor(Proposal::class)->nullable()->constrained()->onDelete('cascade');
+                $table->timestamps();
+            });
+        }
     }
 
     /**

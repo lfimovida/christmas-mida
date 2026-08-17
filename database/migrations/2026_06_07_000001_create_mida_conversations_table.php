@@ -8,14 +8,16 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('mida_conversations', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
-            $table->string('title')->default('Nova conversa');
-            $table->timestamps();
+        if (! Schema::hasTable('mida_conversations')) {
+            Schema::create('mida_conversations', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('user_id')->constrained('users')->cascadeOnDelete();
+                $table->string('title')->default('Nova conversa');
+                $table->timestamps();
 
-            $table->index(['user_id', 'updated_at']);
-        });
+                $table->index(['user_id', 'updated_at']);
+            });
+        }
     }
 
     public function down(): void

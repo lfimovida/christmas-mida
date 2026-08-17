@@ -17,7 +17,7 @@ export default function DetailsProposal({ proposal, isCoordinator = false }) {
             <p className="uppercase font-black text-lg text-accent">
                 Nº {proposal.id}
             </p>
-            <h2 className="uppercase mb-6 mt-6 font-black text-5xl text-primary">
+            <h2 className="uppercase mb-6 mt-6 font-black text-2xl md:text-3xl lg:text-4xl xl:text-5xl text-primary break-words">
                 Revisão da Proposta
             </h2>
             <div className="bg-primary text-white p-8 rounded-3xl">
