@@ -42,7 +42,7 @@ const DOC_INSTRUCTIONS = {
     },
 };
 
-function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holderName, uploaded = [], onFile, disabled, ccSide = null, sideLabel = null, singleFile = false }) {
+function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holderName, uploaded = [], onFile, disabled, ccSide = null, sideLabel = null, singleFile = false, showRejections = false }) {
     const fileInputRef = useRef(null);
     const [isUploading, setIsUploading] = useState(false);
     const [removingId, setRemovingId] = useState(null);
@@ -130,64 +130,100 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                 </div>
             ) : (
                 <div className="flex flex-col gap-2">
-                    {uploaded.map((f) => (
-                        <div key={f.id} className={`flex items-center justify-between gap-2 border rounded-md px-3 py-2 ${f.submitted === false ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200'}`}>
-                            <div className="flex items-center gap-2 min-w-0">
-                                <span>{f.submitted === false ? '🕒' : '✅'}</span>
-                                <span className={`text-sm truncate ${f.submitted === false ? 'text-amber-800' : 'text-green-800'}`} title={f.name}>
-                                    {f.name}
-                                    {f.is_identity && <span className="ml-1 text-xs text-green-700">· do início do processo</span>}
-                                    {f.submitted === false && <span className="ml-1 text-xs font-semibold">· por submeter</span>}
-                                </span>
-                            </div>
-                            <div className="flex items-center gap-3 flex-shrink-0">
-                                {confirmId === f.id ? (
-                                    <>
-                                        <span className="text-xs text-gray-600 whitespace-nowrap">Remover? É permanente.</span>
-                                        <button
-                                            type="button"
-                                            onClick={() => { setConfirmId(null); removeFile(f.id); }}
-                                            className="text-xs font-bold text-red-600 hover:text-red-700 whitespace-nowrap"
-                                        >
-                                            Sim
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setConfirmId(null)}
-                                            className="text-xs text-gray-500 hover:text-gray-700 whitespace-nowrap"
-                                        >
-                                            Não
-                                        </button>
-                                    </>
-                                ) : (
-                                    <>
-                                        {f.view_url && (
-                                            <a
-                                                href={f.view_url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="text-xs font-semibold text-[#0a66c2] hover:underline whitespace-nowrap"
-                                                title="Abrir numa nova aba"
-                                            >
-                                                👁 Ver
-                                            </a>
-                                        )}
-                                        {!disabled && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setConfirmId(f.id)}
-                                                className="text-xs text-red-600 hover:text-red-700 whitespace-nowrap disabled:opacity-50"
-                                                disabled={removingId === f.id}
-                                                title="Remover documento"
-                                            >
-                                                {removingId === f.id ? "A remover…" : "✕ Remover"}
-                                            </button>
-                                        )}
-                                    </>
+                    {uploaded.map((f) => {
+                    // A file the team sent back: it is the one the client has to
+                    // replace, so it says so on the file itself, with the reason,
+                    // instead of leaving him to match the note at the top of the
+                    // page against the list by hand. Only while the devolution is
+                    // open — after he re-submits, the page is no longer a
+                    // correction screen.
+                    const rejected = showRejections && f.review_status === 'rejected';
+                    const tone = rejected
+                        ? 'bg-red-50 border-red-300'
+                        : (f.submitted === false ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200');
+
+                    // Rejected files put the actions on their own row: these
+                    // slots sit in a two-column grid, and "Remover e enviar
+                    // outro" next to the name squeezed the file name down to
+                    // "compro…" — exactly the thing the client needs to read to
+                    // know which file is being talked about.
+                    const actions = confirmId === f.id ? (
+                        <>
+                            <span className="text-xs text-gray-600 whitespace-nowrap">Remover? É permanente.</span>
+                            <button
+                                type="button"
+                                onClick={() => { setConfirmId(null); removeFile(f.id); }}
+                                className="text-xs font-bold text-red-600 hover:text-red-700 whitespace-nowrap"
+                            >
+                                Sim
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setConfirmId(null)}
+                                className="text-xs text-gray-500 hover:text-gray-700 whitespace-nowrap"
+                            >
+                                Não
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            {f.view_url && (
+                                <a
+                                    href={f.view_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-xs font-semibold text-[#0a66c2] hover:underline whitespace-nowrap"
+                                    title="Abrir numa nova aba"
+                                >
+                                    👁 Ver
+                                </a>
+                            )}
+                            {!disabled && (
+                                <button
+                                    type="button"
+                                    onClick={() => setConfirmId(f.id)}
+                                    className={`whitespace-nowrap disabled:opacity-50 ${
+                                        rejected
+                                            ? 'rounded-md bg-red-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-red-700'
+                                            : 'text-xs text-red-600 hover:text-red-700'
+                                    }`}
+                                    disabled={removingId === f.id}
+                                    title={rejected ? 'Remove este ficheiro e carrega o novo por baixo' : 'Remover documento'}
+                                >
+                                    {removingId === f.id ? "A remover…" : (rejected ? "✕ Remover e enviar outro" : "✕ Remover")}
+                                </button>
+                            )}
+                        </>
+                    );
+
+                    return (
+                        <div key={f.id} className={`flex flex-col gap-1 border rounded-md px-3 py-2 ${tone}`}>
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <span>{rejected ? '⚠️' : (f.submitted === false ? '🕒' : '✅')}</span>
+                                    <span className={`text-sm truncate ${rejected ? 'text-red-800 font-semibold' : (f.submitted === false ? 'text-amber-800' : 'text-green-800')}`} title={f.name}>
+                                        {f.name}
+                                        {f.is_identity && !rejected && <span className="ml-1 text-xs text-green-700">· do início do processo</span>}
+                                        {f.submitted === false && !rejected && <span className="ml-1 text-xs font-semibold">· por submeter</span>}
+                                    </span>
+                                </div>
+                                {!rejected && (
+                                    <div className="flex items-center gap-3 flex-shrink-0">{actions}</div>
                                 )}
                             </div>
+
+                            {rejected && (
+                                <>
+                                    <p className="text-xs font-bold text-red-800 uppercase tracking-wide">A corrigir</p>
+                                    {f.review_note && (
+                                        <p className="text-xs text-red-800 leading-snug">{f.review_note}</p>
+                                    )}
+                                    <div className="flex items-center justify-end gap-3 flex-wrap mt-1">{actions}</div>
+                                </>
+                            )}
                         </div>
-                    ))}
+                    );
+                    })}
 
                     {/* Single-file slots (CC frente/verso) only need one upload —
                         hide the upload button once a file is there. */}
@@ -485,6 +521,7 @@ export default function DocumentsRequest({
                                                                 )}
                                                                 onFile={null}
                                                                 disabled={!inEditMode}
+                                                                showRejections={inEditMode && rejectionPending}
                                                             />
                                                         ))
                                                     ) : (
@@ -498,6 +535,7 @@ export default function DocumentsRequest({
                                                             uploaded={slot.uploaded || []}
                                                             onFile={slot.on_file}
                                                             disabled={!inEditMode}
+                                                            showRejections={inEditMode && rejectionPending}
                                                         />
                                                     )
                                                 ))}

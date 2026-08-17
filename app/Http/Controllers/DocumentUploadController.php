@@ -101,6 +101,11 @@ class DocumentUploadController extends Controller
         $viewUrl = fn ($id) => route('public.docs.view', ['token' => $token, 'documentId' => $id]);
 
         // Map a collection of uploaded docs for one slot into the payload shape.
+        //
+        // review_status/review_note travel with each file so the page can mark
+        // exactly which one has to be replaced. Without them the client only had
+        // the note at the top of the page and had to match it to the files by
+        // hand — the whole point of a devolution is telling him what to fix.
         $mapUploads = fn ($docs) => ($docs ?? collect())->map(fn ($d) => [
             'id'   => $d->id,
             'submitted' => $d->submitted_at !== null,
@@ -109,6 +114,8 @@ class DocumentUploadController extends Controller
             'name' => $d->name,
             'view_url' => $viewUrl($d->id),
             'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+            'review_status' => $d->review_status ?: 'pending',
+            'review_note'   => $d->review_note,
         ])->values()->all();
 
         $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
@@ -129,6 +136,8 @@ class DocumentUploadController extends Controller
                             'name' => $d->name,
                             'view_url' => $viewUrl($d->id),
                             'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+                            'review_status' => $d->review_status ?: 'pending',
+                            'review_note'   => $d->review_note,
                         ])->values()->all();
                         $uploaded = array_merge($ccItems, $uploaded);
                     }
