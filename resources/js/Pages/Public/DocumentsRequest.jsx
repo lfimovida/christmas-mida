@@ -184,13 +184,13 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     onClick={() => setConfirmId(f.id)}
                                     className={`whitespace-nowrap disabled:opacity-50 ${
                                         rejected
-                                            ? 'rounded-md bg-red-600 px-2.5 py-1 text-xs font-bold text-white hover:bg-red-700'
+                                            ? 'rounded-md bg-red-600 px-2 py-1 text-xs font-bold text-white hover:bg-red-700'
                                             : 'text-xs text-red-600 hover:text-red-700'
                                     }`}
                                     disabled={removingId === f.id}
                                     title={rejected ? 'Remove este ficheiro e carrega o novo por baixo' : 'Remover documento'}
                                 >
-                                    {removingId === f.id ? "A remover…" : (rejected ? "✕ Remover e enviar outro" : "✕ Remover")}
+                                    {removingId === f.id ? "A remover…" : (rejected ? "Remover e enviar outro" : "✕ Remover")}
                                 </button>
                             )}
                         </>
