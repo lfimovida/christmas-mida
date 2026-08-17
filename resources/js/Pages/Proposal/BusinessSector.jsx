@@ -143,7 +143,7 @@ export default function BusinessSector({ auth, sectors, isCoordinator, users, se
                     ))}
                 </div>
 
-                <div className="flex gap-2 mt-5">
+                <div className="flex flex-wrap gap-2 mt-5">
                     <PrimaryButton disabled={processing}>
                         Seguinte
                     </PrimaryButton>

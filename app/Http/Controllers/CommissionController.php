@@ -5,8 +5,11 @@ namespace App\Http\Controllers;
 use App\Models\CancellationDebtBalance;
 use App\Models\Commission;
 use App\Models\CommissionAdjustment;
+use App\Models\Funding;
 use App\Models\GeneralSetting;
+use App\Models\ProposalStatus;
 use App\Models\User;
+use App\Services\Commissions\BaseCommissionCalculator;
 use App\Models\CommissionPolicy;
 use App\Models\CommissionStatus;
 use App\Models\ImportConflict;
@@ -264,9 +267,29 @@ class CommissionController extends Controller
 
         if (!empty($matchedPolicyUserIds)) {
             // Only generate for users who had activity in the RVS files plus their supervisors
-            // (supervisors earn team commissions from their subordinates' production)
-            $affectedUserIds = $matchedPolicyUserIds;
-            $currentIds = $matchedPolicyUserIds;
+            // (supervisors earn team commissions from their subordinates' production).
+            //
+            // RVS matching only sees insurance activity, but credit pays too:
+            // producers whose funding hits the commission trigger in the target
+            // month, and every Gestor(a) de Crédito (paid per credit process
+            // assigned to her), would otherwise be silently dropped from the
+            // close. Both are added before the supervisor-chain expansion so
+            // their supervisors also earn their team commissions.
+            $creditProducerIds = [];
+            $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
+            if ($deededStatus) {
+                $creditProducerIds = BaseCommissionCalculator::applyFundingMonthFilter(
+                    Funding::query(), $deededStatus, (int) $year, (int) $month
+                )->pluck('user_id')->filter()->unique()->values()->all();
+            }
+            $creditManagerIds = User::role('CreditTeamManager')->pluck('id')->all();
+
+            $affectedUserIds = array_values(array_unique(array_merge(
+                $matchedPolicyUserIds,
+                $creditProducerIds,
+                $creditManagerIds
+            )));
+            $currentIds = $affectedUserIds;
             for ($depth = 0; $depth < 5; $depth++) {
                 $supervisorIds = User::whereIn('id', $currentIds)
                     ->whereNotNull('supervisor_id')
@@ -283,7 +306,9 @@ class CommissionController extends Controller
                     $query->whereIn('name', $commissionRoles);
                 })->get();
 
-            Log::info("RVS import matched " . count($matchedPolicyUserIds) . " policy owner(s). Generating commissions for " . $users->count() . " users (including supervisors).");
+            Log::info("RVS import matched " . count($matchedPolicyUserIds) . " policy owner(s), "
+                . count($creditProducerIds) . " credit producer(s), " . count($creditManagerIds)
+                . " credit manager(s). Generating commissions for " . $users->count() . " users (including supervisors).");
         } else {
             // No RVS files uploaded — generate for all eligible users
             $users = User::whereHas('roles', function($query) use ($commissionRoles) {

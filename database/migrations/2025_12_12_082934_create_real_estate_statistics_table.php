@@ -11,17 +11,19 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('real_estate_statistics', function (Blueprint $table) {
-            $table->id();
-            $table->string('image_path')->nullable();
-            $table->text('text');
-            $table->integer('order')->default(0);
-            $table->boolean('is_active')->default(true);
-            $table->timestamps();
+        if (! Schema::hasTable('real_estate_statistics')) {
+            Schema::create('real_estate_statistics', function (Blueprint $table) {
+                $table->id();
+                $table->string('image_path')->nullable();
+                $table->text('text');
+                $table->integer('order')->default(0);
+                $table->boolean('is_active')->default(true);
+                $table->timestamps();
             
-            $table->index('order');
-            $table->index('is_active');
-        });
+                $table->index('order');
+                $table->index('is_active');
+            });
+        }
     }
 
     /**

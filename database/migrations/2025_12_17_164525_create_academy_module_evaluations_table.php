@@ -12,21 +12,23 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('academy_module_evaluations', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('enrollment_id')->constrained('academy_class_enrollments')->onDelete('cascade');
-            $table->foreignId('module_id')->constrained('academy_modules')->onDelete('cascade');
-            $table->enum('evaluation_type', ['quiz', 'direct_grade'])->default('direct_grade');
-            $table->foreignId('quiz_attempt_id')->nullable()->constrained('academy_quiz_attempts')->onDelete('set null');
-            $table->decimal('grade', 5, 2)->nullable();
-            $table->text('notes')->nullable();
-            $table->foreignId('evaluated_by')->constrained('users')->onDelete('cascade');
-            $table->date('evaluation_date');
-            $table->timestamps();
+        if (! Schema::hasTable('academy_module_evaluations')) {
+            Schema::create('academy_module_evaluations', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('enrollment_id')->constrained('academy_class_enrollments')->onDelete('cascade');
+                $table->foreignId('module_id')->constrained('academy_modules')->onDelete('cascade');
+                $table->enum('evaluation_type', ['quiz', 'direct_grade'])->default('direct_grade');
+                $table->foreignId('quiz_attempt_id')->nullable()->constrained('academy_quiz_attempts')->onDelete('set null');
+                $table->decimal('grade', 5, 2)->nullable();
+                $table->text('notes')->nullable();
+                $table->foreignId('evaluated_by')->constrained('users')->onDelete('cascade');
+                $table->date('evaluation_date');
+                $table->timestamps();
             
-            $table->unique(['enrollment_id', 'module_id']);
-            $table->index('module_id');
-        });
+                $table->unique(['enrollment_id', 'module_id']);
+                $table->index('module_id');
+            });
+        }
     }
 
     /**
