@@ -996,6 +996,7 @@ class StaffController extends Controller
         $request->merge($merge);
 
         $validationRules = [
+            'email' => ['required', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->id)],
             'role' => ['required', Rule::in($allowed_roles_names->pluck('id')->map(fn($id) => (string)$id)->toArray())],
             'birth_date' => 'required|date',
             'iban' => 'required|string',
@@ -1026,7 +1027,10 @@ class StaffController extends Controller
         }
 
         $data = [
-            // Note: name and email are not editable on update
+            // Note: name is not editable on update; email is (LF-278) — editable
+            // within the existing staff-edit permission (whoever can open the
+            // edit form can now change the email).
+            'email' => Str::lower($request->email),
             'agent_code' => $canEditAgentCodeForValidation ? $request->agent_code : $user->agent_code,
             'supervisor_id' => $request->supervisor,
             'phone_number' => $request->phone_number,
