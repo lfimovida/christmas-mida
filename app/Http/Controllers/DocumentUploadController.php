@@ -320,6 +320,16 @@ class DocumentUploadController extends Controller
             return back()->withErrors(['file' => 'Documento não encontrado.']);
         }
 
+        // A document the credit team has already approved is a decision taken on
+        // this side: removing it here is a hard delete, the slot would go back to
+        // "Não submetido" and nobody would be told. Rejected ones stay removable
+        // on purpose — replacing them is exactly what the client was asked to do.
+        if ($document->review_status === 'approved') {
+            return back()->withErrors([
+                'file' => 'Este ficheiro já está em análise pela nossa equipa e não pode ser removido. Se precisares de enviar outra versão, usa «Adicionar mais».',
+            ]);
+        }
+
         DocumentStorageService::deleteDocument($document);
 
         return back();

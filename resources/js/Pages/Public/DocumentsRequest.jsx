@@ -142,6 +142,16 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                         ? 'bg-red-50 border-red-300'
                         : (f.submitted === false ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200');
 
+                    // Once the credit team has approved a file, the client can no
+                    // longer delete it (deleteUpload refuses too) — it is a hard
+                    // delete that would take a finished verdict with it and tell
+                    // nobody. The wording stays neutral on purpose: the verdict is
+                    // not final until the cycle is closed, and a document approved
+                    // today can still be sent back before that, so telling the
+                    // client "aprovado" would be announcing a decision that can
+                    // change — and the process notifies him once, at the end.
+                    const lockedByTeam = f.review_status === 'approved';
+
                     // Rejected files put the actions on their own row: these
                     // slots sit in a two-column grid, and "Remover e enviar
                     // outro" next to the name squeezed the file name down to
@@ -178,7 +188,7 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     👁 Ver
                                 </a>
                             )}
-                            {!disabled && (
+                            {!disabled && !lockedByTeam && (
                                 <button
                                     type="button"
                                     onClick={() => setConfirmId(f.id)}
@@ -211,6 +221,20 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                     <div className="flex items-center gap-3 flex-shrink-0">{actions}</div>
                                 )}
                             </div>
+
+                            {/* Kept to one line: with every file approved this note
+                                repeats down the whole page. A single-file slot (the
+                                two sides of the CC) hides "+ Adicionar mais" once it
+                                holds a file, so pointing there would be a dead end —
+                                those say to talk to the consultant instead. */}
+                            {lockedByTeam && !disabled && (
+                                <p className="text-xs text-green-700 leading-snug">
+                                    Em análise pela nossa equipa — já não pode ser removido.
+                                    {singleFile
+                                        ? ' Para o substituir, fala com o teu consultor.'
+                                        : ' Podes enviar outra versão em «+ Adicionar mais».'}
+                                </p>
+                            )}
 
                             {rejected && (
                                 <>
@@ -426,7 +450,10 @@ export default function DocumentsRequest({
                                 {missingSlots > 0 ? (
                                     <>Ainda podes <strong>adicionar os restantes</strong> abaixo e submetê-los quando quiseres.</>
                                 ) : (
-                                    <>Já entregaste tudo. Se precisares, ainda podes corrigir algum documento até à validação.</>
+                                    // Don't promise "corrigir": an approved document can no
+                                    // longer be removed — adding is what stays possible in
+                                    // every state until the documentation is approved.
+                                    <>Já entregaste tudo. Se precisares, ainda podes acrescentar documentos até à validação.</>
                                 )}</>
                             )}
                         </p>
