@@ -322,8 +322,23 @@ export default function ClientSubmittedDocsCard({
         });
     };
 
-    const allSelected = totalFiles > 0 && allFiles.every((f) => selected.has(f.id));
-    const toggleAll = () => setSelected(allSelected ? new Set() : new Set(allFiles.map((f) => f.id)));
+    // Bulk selection works on what still needs a verdict. Selecting documents
+    // that already carry one made it a single click to undo finished work —
+    // "Selecionar todos" + "Rejeitar Seleção" + "Aplicar a todos" would send
+    // back the ones already approved, and the "N Selecionados" counter does not
+    // distinguish. Changing an existing verdict stays possible, one document at
+    // a time, which is the deliberate act it should be. With nothing pending
+    // there is no other reading, so it falls back to every document.
+    const pendingIds = useMemo(
+        () => allFiles.filter((f) => (f.review_status || 'pending') === 'pending').map((f) => f.id),
+        [allFiles]
+    );
+    const pendingSet = useMemo(() => new Set(pendingIds), [pendingIds]);
+    const hasJudged = totalFiles > pendingIds.length;
+    const bulkIds = pendingIds.length > 0 ? pendingIds : allFiles.map((f) => f.id);
+
+    const allSelected = bulkIds.length > 0 && bulkIds.every((id) => selected.has(id));
+    const toggleAll = () => setSelected(allSelected ? new Set() : new Set(bulkIds));
 
     const toggleGroupSel = (ids, allSel) => setSelected((prev) => {
         const next = new Set(prev);
@@ -558,13 +573,16 @@ export default function ClientSubmittedDocsCard({
                             )}
                             {/* The devolution email carries the link and the notes, so
                                 it is the message to repeat here — not the original
-                                document request, which says nothing about the fixes. */}
+                                document request, which says nothing about the fixes.
+                                Same red as "Devolver ao cliente" so both read as the
+                                same subject, but outlined: this one only repeats a
+                                message and changes nothing in the process. */}
                             {isReturned && canResendReturn && onResendReturn && (
                                 <button
                                     type="button"
                                     onClick={onResendReturn}
                                     disabled={resendingReturn}
-                                    className="rounded-full border border-amber-500 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-50 disabled:opacity-60 transition-colors"
+                                    className="rounded-full border border-red-600 px-4 py-2 text-xs font-bold text-red-700 hover:bg-red-50 disabled:opacity-60 transition-colors"
                                 >
                                     {resendingReturn ? 'A reenviar…' : 'Reenviar email de devolução'}
                                 </button>
@@ -654,9 +672,21 @@ export default function ClientSubmittedDocsCard({
             {showDocsChrome && (
                 <div className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${selectable ? '' : 'rounded-t-xl bg-white'}`}>
                     {selectable && (
-                        <input type="checkbox" checked={allSelected} onChange={toggleAll} className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer" />
+                        <input
+                            type="checkbox"
+                            checked={allSelected}
+                            onChange={toggleAll}
+                            title={hasJudged && pendingIds.length > 0
+                                ? 'Seleciona apenas os documentos por validar. Para mudar um veredicto já dado, seleciona esse documento.'
+                                : 'Seleciona todos os documentos'}
+                            className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer"
+                        />
                     )}
-                    <span className="font-bold text-primary text-sm flex-1 min-w-0">{selectable ? 'Selecionar todos' : 'Documento'}</span>
+                    <span className="font-bold text-primary text-sm flex-1 min-w-0">
+                        {selectable
+                            ? (hasJudged && pendingIds.length > 0 ? 'Selecionar todos por validar' : 'Selecionar todos')
+                            : 'Documento'}
+                    </span>
                     <span className="w-24 shrink-0 text-sm font-bold text-primary">Estado</span>
                     <span className="w-[168px] shrink-0 text-sm font-bold text-primary">Ações</span>
                 </div>
@@ -668,7 +698,10 @@ export default function ClientSubmittedDocsCard({
                     const groupKey = `group::${group.label ?? '_'}::${gi}`;
                     const groupCollapsed = collapsed.has(groupKey);
                     const groupIds = group.categories.flatMap((c) => c.activeFiles.map((f) => f.id));
-                    const groupAllSel = groupIds.length > 0 && groupIds.every((id) => selected.has(id));
+                    // Same rule as the header checkbox — see bulkIds.
+                    const groupPending = groupIds.filter((id) => pendingSet.has(id));
+                    const groupBulkIds = groupPending.length > 0 ? groupPending : groupIds;
+                    const groupAllSel = groupBulkIds.length > 0 && groupBulkIds.every((id) => selected.has(id));
 
                     return (
                         <div key={groupKey} className="space-y-2">
@@ -679,7 +712,7 @@ export default function ClientSubmittedDocsCard({
                                         <input
                                             type="checkbox"
                                             checked={groupAllSel}
-                                            onChange={() => toggleGroupSel(groupIds, groupAllSel)}
+                                            onChange={() => toggleGroupSel(groupBulkIds, groupAllSel)}
                                             className="w-4 h-4 rounded accent-white cursor-pointer"
                                         />
                                     )}
@@ -861,6 +894,15 @@ export default function ClientSubmittedDocsCard({
                                 <div className="space-y-2">
                                     {pastReturns.map((r, i) => {
                                         const lines = (r.note || '').split('\n').map((l) => l.trim()).filter(Boolean);
+                                        // The note carries one line per (titular, justification),
+                                        // so on a 2-holder process a single common reason produces
+                                        // two lines. Count the distinct justifications instead —
+                                        // "2 motivos" for one reason repeated would be wrong.
+                                        const reasons = new Set(lines.map((line) => {
+                                            const body = line.replace(/^•\s*/, '');
+                                            const sep = body.indexOf(': ');
+                                            return (sep === -1 ? body : body.slice(sep + 2)).trim().toLowerCase();
+                                        }));
                                         const isOpen = expandedReturn === i;
                                         return (
                                             <div key={i} className="rounded-xl border border-orange-100 bg-orange-50 overflow-hidden">
@@ -873,7 +915,7 @@ export default function ClientSubmittedDocsCard({
                                                         <p className="text-sm font-bold text-orange-900">{r.at_formatted}</p>
                                                         <p className="text-xs text-orange-700 truncate">
                                                             {r.by_name ? `${r.by_name} · ` : ''}
-                                                            {lines.length} {lines.length === 1 ? 'motivo' : 'motivos'}
+                                                            {reasons.size} {reasons.size === 1 ? 'motivo' : 'motivos'}
                                                         </p>
                                                     </div>
                                                     <FaChevronDown className={`text-xs text-orange-700 shrink-0 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
