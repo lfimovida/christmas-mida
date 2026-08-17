@@ -362,11 +362,20 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs-request/resend-type-change', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsForTypeChange'])
             ->name('process.docs-request.resend-type-change');
 
-        // Approve / reject the client's docs submission (CreditManager + CEO only)
-        Route::post('/{proposalId}/docs/approve', [\App\Http\Controllers\ProcessManagementController::class, 'approveDocs'])
-            ->name('process.docs.approve');
-        Route::post('/{proposalId}/docs/reject', [\App\Http\Controllers\ProcessManagementController::class, 'rejectDocs'])
-            ->name('process.docs.reject');
+        // Fecho do ciclo de validação: aprova ou devolve ao cliente conforme o
+        // estado por documento, e é o único ponto que notifica o cliente.
+        Route::post('/{proposalId}/docs/finalizar', [\App\Http\Controllers\ProcessManagementController::class, 'finalizeDocsValidation'])
+            ->name('process.docs.finalize');
+        // Reenviar o email da última devolução, sem mexer no estado do processo.
+        Route::post('/{proposalId}/docs/reenviar-devolucao', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRejection'])
+            ->name('process.docs.resend-rejection');
+        // Lembrete manual dos documentos ainda em falta — o mesmo email que o
+        // cron envia, disparado pela equipa (1 por processo por dia).
+        Route::post('/{proposalId}/docs/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocsReminder'])
+            ->name('process.docs.reminder');
+        // Suspender/retomar os lembretes automáticos deste processo.
+        Route::post('/{proposalId}/docs/lembretes-automaticos', [\App\Http\Controllers\ProcessManagementController::class, 'toggleDocsReminders'])
+            ->name('process.docs.toggle-reminders');
         // Painel "Documentos Submetidos pelo Cliente" — ações por seleção (estado por documento).
         Route::post('/{proposalId}/docs/approve-selected', [\App\Http\Controllers\ProcessManagementController::class, 'approveSelectedDocs'])
             ->name('process.docs.approve-selected');
@@ -797,6 +806,10 @@ if (app()->environment('local')) {
             })(),
             'funding-documents-reminder' => (function () {
                 $day = (int) request('day', 5);
+                // ?partial=1 previews the variant sent to a client who already
+                // submitted part of the set: lists what is missing and never
+                // mentions the deadline (those processes are not cancelled).
+                $partial = (bool) request('partial');
                 return [
                     'client_name'       => 'Maria Silva',
                     'financing_type'    => request('type', 'Crédito Pessoal'),
@@ -805,11 +818,20 @@ if (app()->environment('local')) {
                     'proposal_id'       => 9999,
                     'reminder_day'      => $day,
                     'reminder_window'   => 'docs',
-                    'days_left'         => max(0, 30 - $day),
-                    'is_final_day'      => $day >= 30,
+                    'days_left'         => $partial ? null : max(0, 30 - $day),
+                    'is_final_day'      => !$partial && $day >= 30,
+                    'is_partial'        => $partial,
                     'deadline_date'     => now()->addDays(max(0, 30 - $day))->format('d-m-Y'),
-                    'documents_filled'  => request('filled'),
-                    'documents_total'   => request('total'),
+                    'documents_filled'  => request('filled', $partial ? 4 : null),
+                    'documents_total'   => request('total', $partial ? 12 : null),
+                    'missing_documents' => [
+                        'Declaração de IRS + Nota de Liquidação — 2º Titular',
+                        'Mapa de Responsabilidades do Banco de Portugal — 1º Titular',
+                        'Recibos de vencimento — 1º Titular',
+                        'Recibos de vencimento — 2º Titular',
+                        'Extratos bancários — 1º Titular',
+                    ],
+                    'has_pending_uploads' => (bool) request('pending'),
                 ];
             })(),
             'funding-documents-expired' => [

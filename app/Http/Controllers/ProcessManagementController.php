@@ -13,7 +13,9 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\Role;
 use App\Models\User;
+use App\Console\Commands\SendCreditProcessReminders;
 use App\Services\DocumentStorageService;
+use App\Services\EmailNotificationService;
 use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
@@ -638,62 +640,263 @@ class ProcessManagementController extends Controller
         return false;
     }
 
-    public function approveDocs(Request $request, $proposalId)
+    /**
+     * Close the validation cycle and notify the client — the single moment an
+     * email about the documentation goes out. Which verdict applies is decided
+     * from the stored per-document state, never from the request: everything
+     * validated with a rejection means the documentation goes back to the
+     * client; everything validated and complete means it is approved.
+     */
+    public function finalizeDocsValidation(Request $request, $proposalId)
     {
         $this->checkAccess();
 
         $proposal = Proposal::findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
-            abort(403, 'Apenas a gestão de crédito pode aprovar a documentação.');
+            abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
+        }
+
+        $proposal->loadProposalDetails();
+        $summary = $proposal->fundingValidationSummary();
+
+        if ($summary['ready'] === 'reject') {
+            $ok = \App\Services\FundingDocumentRequestService::reject(
+                $proposal,
+                Auth::user(),
+                $this->buildRejectionNote($summary['rejected_items'])
+            );
+
+            return $ok
+                ? back()->with('success', 'Documentação devolvida ao cliente. Cliente foi notificado.')
+                : back()->withErrors(['docs_validate' => 'Não foi possível devolver a documentação.']);
+        }
+
+        if ($summary['ready'] === 'approve') {
+            $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user());
+
+            return $ok
+                ? back()->with('success', 'Documentação aprovada. Cliente foi notificado.')
+                : back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
         }
 
         if (!$proposal->docs_submitted_at) {
             return back()->withErrors(['docs_validate' => 'O cliente ainda não submeteu a documentação.']);
         }
-        // Partial approval is allowed — the GC may approve with documents still
-        // missing (e.g. drip-fed processes) to keep things moving. The frontend
-        // shows a confirmation when incomplete; here we only require a submission.
-
-        $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user());
-
-        if (!$ok) {
-            return back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
+        if ($summary['pending'] > 0) {
+            return back()->withErrors([
+                'docs_validate' => 'Ainda há ' . $summary['pending'] . ' documento(s) por validar.',
+            ]);
         }
 
-        return back()->with('success', 'Documentação aprovada. Cliente foi notificado.');
+        return back()->withErrors([
+            'docs_validate' => 'Ainda faltam documentos por submeter — a documentação só pode ser aprovada quando estiver completa.',
+        ]);
     }
 
-    public function rejectDocs(Request $request, $proposalId)
+    /**
+     * Put the last "documentação devolvida" email back in the client's inbox,
+     * unchanged. Clients lose emails and that message carries the only
+     * explanation of what has to be corrected; re-sending it must not touch the
+     * proposal state, so the deadline and history stay as they were.
+     */
+    public function resendDocsRejection(Request $request, $proposalId)
     {
         $this->checkAccess();
 
         $proposal = Proposal::findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
-            abort(403, 'Apenas a gestão de crédito pode rejeitar a documentação.');
+            abort(403, 'Apenas a gestão de crédito pode reenviar a devolução.');
         }
 
-        $validated = $request->validate([
-            'note' => 'required|string|min:5|max:1000',
-        ], [
-            'note.required' => 'A nota é obrigatória para o cliente saber o que corrigir.',
-            'note.min'      => 'A nota é demasiado curta (mínimo 5 caracteres).',
-            'note.max'      => 'A nota não pode exceder 1000 caracteres.',
-        ]);
-
-        if (!$proposal->docs_submitted_at) {
-            return back()->withErrors(['docs_validate' => 'O cliente ainda não submeteu a documentação.']);
+        if (!$proposal->docs_last_rejection_at || !trim((string) $proposal->docs_last_rejection_note)) {
+            return back()->withErrors(['docs_validate' => 'Não há nenhuma devolução registada para reenviar.']);
         }
         if ($proposal->docs_approved_at) {
-            return back()->withErrors(['docs_validate' => 'A documentação já foi aprovada — não pode ser rejeitada.']);
+            return back()->withErrors(['docs_validate' => 'A documentação já foi aprovada.']);
         }
 
-        $ok = \App\Services\FundingDocumentRequestService::reject($proposal, Auth::user(), $validated['note']);
+        $ok = \App\Services\FundingDocumentRequestService::notifyRejection(
+            $proposal,
+            $proposal->docs_last_rejection_note
+        );
+
+        return $ok
+            ? back()->with('success', 'Email de devolução reenviado ao cliente.')
+            : back()->withErrors(['docs_validate' => 'Não foi possível reenviar — verifica o email do 1º titular.']);
+    }
+
+    /**
+     * Staff-triggered "documentos em falta" reminder — the same email the daily
+     * cron sends, on demand. It exists because a partial submission can sit for
+     * weeks: the client sent some documents, the process moved to validation and
+     * he simply forgot the rest.
+     *
+     * Throttled to one manual reminder per process per day through the same
+     * dedupe_key ledger the cron uses, so a double click never mails the client
+     * twice. It deliberately does NOT touch the automatic schedule: the two
+     * channels are independent.
+     */
+    public function sendDocsReminder(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode enviar lembretes ao cliente.');
+        }
+
+        if (empty($proposal->docs_request_token)) {
+            return back()->withErrors(['docs_reminder' => 'Este processo ainda não tem pedido de documentos enviado.']);
+        }
+        if ($proposal->docs_approved_at) {
+            return back()->withErrors(['docs_reminder' => 'A documentação já foi aprovada.']);
+        }
+        // Returned to the client: what he has to do is correct what was
+        // rejected, and that message has its own email with the notes.
+        if (!$proposal->docs_submitted_at && $proposal->docs_last_rejection_at) {
+            return back()->withErrors(['docs_reminder' => 'A documentação está devolvida ao cliente — usa «Reenviar email de devolução».']);
+        }
+        if (!$proposal->rgpdFullyAccepted()) {
+            return back()->withErrors(['docs_reminder' => 'O RGPD não está aceite por todos os titulares — não é possível contactar o cliente.']);
+        }
+
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        $missing = $proposal->fundingMissingDocumentSlots(true);
+
+        if (empty($missing)) {
+            return back()->withErrors(['docs_reminder' => 'Não há documentos em falta neste processo.']);
+        }
+
+        $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
+            ?? $details?->accountHolders()->first();
+        if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+            return back()->withErrors(['docs_reminder' => 'O 1º titular não tem um email válido.']);
+        }
+
+        // Two layers on purpose. The log row is the durable ledger, but it is
+        // written by the NotificationSent listener — inside the queue worker
+        // when the mailer is queued, so it can lag behind a second click. The
+        // cache claim is an atomic same-day lock that closes that window.
+        $dedupeKey = 'docs_manual_reminder:proposal:' . $proposal->id . ':date:' . today()->format('Ymd');
+        $claimKey = 'docs_manual_reminder_claim:' . $proposal->id . ':' . today()->toDateString();
+        if (\App\Models\ProposalEmailLog::where('dedupe_key', $dedupeKey)->exists()
+            || !\Illuminate\Support\Facades\Cache::add($claimKey, true, now()->endOfDay())) {
+            return back()->withErrors(['docs_reminder' => 'Já foi enviado um lembrete a este cliente hoje.']);
+        }
+
+        $day = $proposal->docs_request_sent_at
+            ? (int) $proposal->docs_request_sent_at->copy()->startOfDay()->diffInDays(today())
+            : 0;
+
+        $ok = EmailNotificationService::send(
+            'funding_documents_reminder',
+            SendCreditProcessReminders::documentsReminderPayload(
+                $proposal,
+                $firstHolder,
+                $details,
+                $day,
+                $proposal->docs_submitted_at !== null,
+                $missing
+            ) + ['is_manual' => true, '_dedupe_key' => $dedupeKey],
+            $proposal,
+            $firstHolder->email
+        );
 
         if (!$ok) {
-            return back()->withErrors(['docs_validate' => 'Não foi possível rejeitar a documentação.']);
+            // Nothing went out — release the claim so it can be retried today.
+            \Illuminate\Support\Facades\Cache::forget($claimKey);
+            return back()->withErrors(['docs_reminder' => 'Não foi possível enviar o lembrete. Verifica em Definições › Emails se o tipo «Lembrete de Documentos em Falta» está ativo.']);
         }
 
-        return back()->with('success', 'Documentação devolvida ao cliente com a tua nota.');
+        // Unlike the devolution resend, this one gets a history row: an email to
+        // the client fired by a person should carry that person's name.
+        try {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => Auth::id(),
+                'description'        => 'Lembrete de documentos em falta enviado ao cliente ('
+                    . count($missing) . ' ' . (count($missing) === 1 ? 'documento' : 'documentos') . ').',
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write docs reminder history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        return back()->with('success', 'Lembrete enviado a ' . $firstHolder->name . '.');
+    }
+
+    /**
+     * Pause / resume the automatic document reminders for one process. For the
+     * client who is waiting on a third party (a bank statement, the Banco de
+     * Portugal map) and should not be chased weekly in the meantime.
+     */
+    public function toggleDocsReminders(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode suspender os lembretes.');
+        }
+
+        $validated = $request->validate(['paused' => 'required|boolean']);
+        $paused = (bool) $validated['paused'];
+
+        $proposal->docs_reminders_paused_at = $paused ? now() : null;
+        $proposal->docs_reminders_paused_by_user_id = $paused ? Auth::id() : null;
+        $proposal->save();
+
+        try {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => Auth::id(),
+                'description'        => $paused
+                    ? 'Lembretes automáticos de documentos suspensos.'
+                    : 'Lembretes automáticos de documentos retomados.',
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write docs reminder pause history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        return back()->with('success', $paused
+            ? 'Lembretes automáticos suspensos neste processo.'
+            : 'Lembretes automáticos retomados.');
+    }
+
+    /**
+     * The email the client receives carries a single note, so the per-document
+     * rejection notes are folded into one list. A rejected document with no note
+     * still has to be named — otherwise the client cannot tell what to fix.
+     */
+    private function buildRejectionNote(array $rejectedItems): string
+    {
+        // Documents sharing a justification are listed together — repeating the
+        // same sentence once per document reads like a broken template.
+        $byNote = [];
+        foreach ($rejectedItems as $item) {
+            $note = trim((string) ($item['note'] ?? ''));
+            if ($note === '') {
+                $note = 'documento rejeitado — é necessário voltar a submeter.';
+            }
+            $byNote[$note][] = $item['label'];
+        }
+
+        $lines = [];
+        foreach ($byNote as $note => $labels) {
+            $lines[] = '• ' . implode(', ', array_unique($labels)) . ': ' . $note;
+        }
+
+        $note = implode("\n", $lines);
+
+        return mb_strlen($note) > 1000 ? mb_substr($note, 0, 997) . '...' : $note;
     }
 
     /**
@@ -734,20 +937,37 @@ class ProcessManagementController extends Controller
         if (!$this->canManageDocsValidation($proposal)) {
             abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
         }
+        // One justification PER document: it is what the client reads to know
+        // what to fix, and two documents rejected together rarely fail for the
+        // same reason. The panel may fill them all from a common note, but what
+        // arrives here is always per document.
         $data = $request->validate([
             'document_ids' => 'required|array|min:1',
             'document_ids.*' => 'integer',
-            'note' => 'nullable|string|max:1000',
+            'notes' => 'required|array',
+            'notes.*' => 'required|string|min:5|max:1000',
+        ], [
+            'notes.required' => 'A justificação é obrigatória — é o que o cliente recebe para saber o que corrigir.',
+            'notes.*.required' => 'Falta a justificação de um dos documentos.',
+            'notes.*.min'      => 'Há uma justificação demasiado curta (mínimo 5 caracteres).',
+            'notes.*.max'      => 'Uma justificação não pode exceder 1000 caracteres.',
         ]);
 
-        Document::where('proposal_id', $proposal->id)
-            ->whereIn('id', $data['document_ids'])
-            ->update([
-                'review_status' => 'rejected',
-                'reviewed_at' => now(),
-                'reviewed_by' => Auth::id(),
-                'review_note' => $data['note'] ?? null,
-            ]);
+        $missing = array_diff($data['document_ids'], array_keys($data['notes']));
+        if (!empty($missing)) {
+            return back()->withErrors(['notes' => 'Todos os documentos selecionados precisam de justificação.']);
+        }
+
+        foreach ($data['document_ids'] as $documentId) {
+            Document::where('proposal_id', $proposal->id)
+                ->where('id', $documentId)
+                ->update([
+                    'review_status' => 'rejected',
+                    'reviewed_at' => now(),
+                    'reviewed_by' => Auth::id(),
+                    'review_note' => trim($data['notes'][$documentId]),
+                ]);
+        }
 
         return back()->with('success', 'Documentos marcados como rejeitados.');
     }
@@ -2014,6 +2234,11 @@ class ProcessManagementController extends Controller
                             'purged' => $idDoc->purged_at !== null,
                             'review_status' => $idDoc->review_status ?: 'pending',
                             'review_note'   => $idDoc->review_note,
+                            // Identification: the side (front/back/single) and the
+                            // type let the UI show what is missing and offer the
+                            // upload in the right place. Legacy: no type = CC.
+                            'document_side' => $idDoc->document_side ?: $idDoc->cc_side,
+                            'identity_document_type' => $idDoc->identity_document_type ?: 'cc',
                         ];
                     }
                 }
@@ -2148,6 +2373,11 @@ class ProcessManagementController extends Controller
                         'titular_name' => $holder->name,
                         'titular_type' => 'account_holder',
                         'titular_id' => $holder->id,
+                        // Set once identification is stored for this titular, and it
+                        // survives deleting the files. Drives both whether the
+                        // identification panel shows at all and how many upload slots
+                        // it offers (CC = front/back, anything else = single).
+                        'identity_document_type' => $holder->identity_document_type,
                         'documents' => $holderCCs,
                     ];
 
@@ -2553,6 +2783,15 @@ class ProcessManagementController extends Controller
                 $rejectedByUser = $proposal->docs_last_rejection_by_user_id
                     ? \App\Models\User::find($proposal->docs_last_rejection_by_user_id)
                     : null;
+                $pausedByUser = $proposal->docs_reminders_paused_by_user_id
+                    ? \App\Models\User::find($proposal->docs_reminders_paused_by_user_id)
+                    : null;
+                // First holder — the single recipient of every client email on
+                // a funding process (one token per proposal, sent to him).
+                $docsFirstHolder = $proposal->proposalDetails instanceof FundingProposal
+                    ? ($proposal->proposalDetails->accountHolders()->where('first_holder', true)->first()
+                        ?? $proposal->proposalDetails->accountHolders()->first())
+                    : null;
                 // Full rejection history (each "devolver ao cliente"), newest first.
                 // reject() records one ProposalStatusHistory row per rejection with
                 // the note embedded in the description.
@@ -2566,8 +2805,28 @@ class ProcessManagementController extends Controller
                         'by_name'      => $h->user?->name,
                         'note'         => \Illuminate\Support\Str::after($h->description, 'Nota: '),
                     ])->values()->all();
+                // Every time the client pressed "Submeter documentos", newest first.
+                // submitForReview() writes one row per submission (first one and
+                // each re-submission), with the slot count in the description.
+                $submissionHistory = ProposalStatusHistory::where('proposal_id', $proposal->id)
+                    ->where(function ($q) {
+                        $q->where('description', 'like', 'Cliente submeteu documenta%')
+                          ->orWhere('description', 'like', 'Cliente adicionou mais documentos%');
+                    })
+                    ->orderByDesc('created_at')
+                    ->get()
+                    ->map(function ($h) {
+                        preg_match('/\((\d+\/\d+)\)/', $h->description, $counts);
+                        $isFirst = str_starts_with($h->description, 'Cliente submeteu');
+                        return [
+                            'date'  => $h->created_at?->format('d-m-Y H:i'),
+                            'label' => ($isFirst ? 'Submissão inicial' : 'Nova submissão')
+                                . (isset($counts[1]) ? " — {$counts[1]} documentos" : ''),
+                        ];
+                    })->values()->all();
                 return [
                     'rejection_history'           => $rejectionHistory,
+                    'submission_history'          => $submissionHistory,
                     // Boolean only — the actual token never leaves the backend
                     // (it's a sensitive credential that should only live in
                     // the client's inbox). The UI uses `has_token` to decide
@@ -2584,6 +2843,23 @@ class ProcessManagementController extends Controller
                     'last_rejection_note'         => $proposal->docs_last_rejection_note,
                     'last_rejection_by_name'      => $rejectedByUser?->name,
                     'can_validate'                => $this->canManageDocsValidation($proposal),
+                    // What the client still owes, in the exact words the
+                    // reminder email uses — the panel shows the same list in
+                    // the confirmation dialog so nobody sends blind.
+                    'missing_documents'           => array_map(
+                        fn ($slot) => $slot['label'],
+                        $proposal->fundingMissingDocumentSlots(true)
+                    ),
+                    // Recipient of every client-facing email on this process.
+                    'client_name'                 => $docsFirstHolder?->name,
+                    'client_email'                => $docsFirstHolder?->email,
+                    'reminder_sent_today'         => \App\Models\ProposalEmailLog::where('dedupe_key',
+                        'docs_manual_reminder:proposal:' . $proposal->id . ':date:' . today()->format('Ymd'))->exists(),
+                    'last_reminder_at_formatted'  => \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+                        ->where('email_type_key', 'funding_documents_reminder')
+                        ->latest('sent_at')->first()?->sent_at?->format('d-m-Y H:i'),
+                    'reminders_paused_at_formatted' => $proposal->docs_reminders_paused_at?->format('d-m-Y H:i'),
+                    'reminders_paused_by_name'    => $pausedByUser?->name,
                 ];
             })(),
             // Legacy processes (no RGPD consent records) aren't driven by the
@@ -2658,6 +2934,7 @@ class ProcessManagementController extends Controller
                     'reminder_window'   => $log->context['reminder_window'] ?? null,
                     'days_left'         => $log->context['days_left'] ?? null,
                     'is_final_day'      => (bool) ($log->context['is_final_day'] ?? false),
+                    'is_manual'         => (bool) ($log->context['is_manual'] ?? false),
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
@@ -2759,6 +3036,43 @@ class ProcessManagementController extends Controller
         // "X/Y submetidos" badge and the partial-approval confirmation.
         $docsSlotSummary = $proposal->fundingDocumentSlotSummary(true);
 
+        // Validation cycle: how much of the submitted documentation already has a
+        // verdict, and whether the panel may offer to close it (notifying the
+        // client). See Proposal::fundingValidationSummary.
+        $docsValidation = $proposal->fundingValidationSummary();
+
+        // Window for the "Outros Documentos" card (free-form attachments): opens once
+        // RGPD is accepted — the process moves to "Documentos requisitados" — and
+        // closes on terminal stages, where there is nothing left to attach. The order
+        // comes from the model's map, the single source of the stage sequence;
+        // terminal stages are the ones mapping to null there (Escriturado, Cancelado,
+        // Descontinuado, Recusado RGPD).
+        $stageOrder = array_keys(Proposal::STAGE_TO_PENDING_SIDE);
+        $stageIndex = array_search($proposal->stage, $stageOrder, true);
+        $stageIsTerminal = $stageIndex === false
+            || Proposal::STAGE_TO_PENDING_SIDE[$proposal->stage] === null;
+        // Only after the client submits: uploading into a required-document slot is
+        // rejected before that (see uploadDocument), so offering the card earlier
+        // would promise something the backend refuses. Closed on terminal stages,
+        // where there is nothing left to attach.
+        $showOtherDocuments = !$stageIsTerminal && $proposal->docs_submitted_at !== null;
+
+        // Simulation map + Bancos Mutuantes: asking banks for simulations only
+        // starts once the documentation is approved, so the card has no place
+        // before that. On a closed process the stage no longer tells how far it
+        // got (a Descontinuado may have been negotiated, a Recusado RGPD never
+        // was), so there we go by whether a map was actually filled in — it is a
+        // record worth keeping visible, unlike an action.
+        $showSimulationMap = $stageIsTerminal
+            ? \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                ->where(function ($q) {
+                    foreach (['mensalidade', 'prestacao', 'spread', 'duracao', 'euribor'] as $col) {
+                        $q->orWhereNotNull($col);
+                    }
+                })->exists()
+            : $stageIndex !== false
+                && $stageIndex >= array_search('Documentos Aprovados', $stageOrder, true);
+
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
             'proposal' => $proposalData,
@@ -2771,9 +3085,9 @@ class ProcessManagementController extends Controller
             'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'permissions' => $permissions,
-            // Cadastro global dos bancos. As colunas cobrem os dois consumidores:
-            // a box "Comunicação com os Bancos" (horário/canal preferencial) e o
-            // card "Bancos Mutuantes" (id/logo).
+            // Global bank registry. The columns cover both consumers: the
+            // "Comunicação com os Bancos" box (horário/canal preferencial) and the
+            // "Bancos Mutuantes" card (id/logo).
             'bankContacts' => \App\Models\BankContact::orderBy('bank_name')
                 ->get(['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo']),
             'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
@@ -2834,9 +3148,12 @@ class ProcessManagementController extends Controller
             'sharedRequiredDocuments' => $sharedChecklist,
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
             'docsApproved' => $proposal->docs_approved_at !== null,
+            'showOtherDocuments' => $showOtherDocuments,
+            'showSimulationMap' => $showSimulationMap,
+            'stageIsTerminal' => $stageIsTerminal,
             'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
-            'docsFilledCount' => $docsSlotSummary['filled'],
             'docsTotalCount' => $docsSlotSummary['total'],
+            'docsValidation' => $docsValidation,
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'assignableUsers' => $assignableUsers,
             'gcOptions' => $gcOptions,

@@ -18,6 +18,8 @@ import { FaChevronDown, FaEye, FaExclamationTriangle, FaEnvelope, FaSpinner, FaP
 import { Trash2 } from 'lucide-react';
 import axios from 'axios';
 import { handleToast } from '@/Components/toast';
+import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
+import { maybeCompressImage } from '@/lib/compressImage';
 
 // Cores da marca: accent (#EAB849, dourado), primary (#333, escuro).
 const STATUS = {
@@ -26,6 +28,131 @@ const STATUS = {
     rejected:      { label: 'Rejeitado',     dot: 'bg-red-500',   badge: 'bg-red-100 text-red-500' },
     nao_submetido: { label: 'Não submetido', dot: 'bg-amber-400', badge: 'bg-red-500 text-white' },
 };
+
+// Title of the checklist slot the identification lands in (see
+// $buildChecklistRow in ProcessManagementController).
+const IDENTITY_CATEGORY = 'Cartão de Cidadão';
+
+const IDENTITY_TYPE_LABELS = {
+    cc: 'Cartão de Cidadão',
+    passport: 'Passaporte',
+    titulo_residencia: 'Título de Residência',
+    other: 'Outro Documento',
+};
+
+// A titular's identification before the client submits: Cartão de Cidadão has two
+// sides (front and back), every other type is a single document. Each slot shows
+// the file or, when missing, the control to upload it.
+function IdentitySlots({ files = [], proposalId, holderId, identityType, canUpload, canDelete, onDelete }) {
+    const [uploading, setUploading] = useState(null);
+    const inputRefs = useRef({});
+
+    // The type is persisted on the titular, so it survives the files being
+    // deleted; fall back to the documents, then to CC for legacy rows.
+    const idType = identityType
+        || files.find((f) => f.identity_document_type)?.identity_document_type
+        || 'cc';
+    const isTwoSided = idType === 'cc';
+
+    const slots = isTwoSided
+        ? [{ side: 'front', label: 'Frente do CC' }, { side: 'back', label: 'Verso do CC' }]
+        : [{ side: 'single', label: IDENTITY_TYPE_LABELS[idType] || 'Documento de Identificação' }];
+
+    const fileFor = (side) => files.find((f) => f.document_side === side)
+        || (side === 'single' ? files.find((f) => !['front', 'back'].includes(f.document_side)) : null);
+
+    // Files with no side (e.g. identification the client sent through the public
+    // link) do not fit the slots — list them after so they stay visible.
+    const slotted = new Set(slots.map((s) => fileFor(s.side)).filter(Boolean).map((f) => f.id));
+    const extras = files.filter((f) => !slotted.has(f.id));
+
+    const upload = async (file, side) => {
+        if (!file || !proposalId || !holderId) return;
+        setUploading(side);
+        try {
+            const formData = new FormData();
+            formData.append('file', await maybeCompressImage(file).catch(() => file));
+            formData.append('titular_type', 'account_holder');
+            formData.append('titular_id', holderId);
+            formData.append('document_type', idType);
+            formData.append('side', side);
+            router.post(route('proposals.cc-documents.upload', { proposalId }), formData, {
+                preserveScroll: true,
+                forceFormData: true,
+                onSuccess: () => handleToast({ message: 'Documento carregado', type: 'success' }),
+                onError: () => handleToast({ message: 'Não foi possível carregar o documento', type: 'error' }),
+                onFinish: () => setUploading(null),
+            });
+        } catch {
+            setUploading(null);
+            handleToast({ message: 'Não foi possível carregar o documento', type: 'error' });
+        }
+    };
+
+    const row = (key, label, file) => (
+        <div key={key} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-gray-50">
+            <span className="w-32 shrink-0 text-xs font-bold text-primary uppercase">{label}</span>
+            <span className="flex-1 min-w-0 truncate text-sm text-gray-700" title={file?.name}>
+                {file ? file.name : <span className="italic text-gray-400">Por carregar</span>}
+            </span>
+            <div className="shrink-0 flex items-center gap-2 justify-end">
+                {file ? (
+                    <>
+                        <a
+                            href={route('documents.view', file.id)}
+                            target="_blank"
+                            rel="noreferrer"
+                            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                        >
+                            <FaEye className="text-accent" /> Visualizar
+                        </a>
+                        {canDelete && (
+                            <button
+                                type="button"
+                                onClick={() => onDelete(file)}
+                                className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
+                            >
+                                <Trash2 size={13} className="text-accent" /> Eliminar
+                            </button>
+                        )}
+                    </>
+                ) : canUpload ? (
+                    <>
+                        <input
+                            ref={(el) => { inputRefs.current[key] = el; }}
+                            type="file"
+                            accept="image/*,.pdf"
+                            className="hidden"
+                            onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; upload(f, key); }}
+                        />
+                        <button
+                            type="button"
+                            onClick={() => inputRefs.current[key]?.click()}
+                            disabled={uploading !== null}
+                            className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 shrink-0"
+                        >
+                            {uploading === key ? <FaSpinner className="animate-spin" /> : <FaPlus />} Carregar
+                        </button>
+                    </>
+                ) : null}
+            </div>
+        </div>
+    );
+
+    return (
+        <div className="rounded-xl overflow-hidden border border-gray-100">
+            <div className="flex items-center gap-3 bg-neutral-700 px-3 sm:px-4 py-3 text-white">
+                <span className="font-semibold text-sm truncate flex-1">
+                    {IDENTITY_TYPE_LABELS[idType] || 'Documento de Identificação'}
+                </span>
+            </div>
+            <div className="divide-y divide-gray-100 bg-white">
+                {slots.map((s) => row(s.side, s.label, fileFor(s.side)))}
+                {extras.map((f) => row(`extra-${f.id}`, 'Enviado pelo cliente', f))}
+            </div>
+        </div>
+    );
+}
 
 function StatusBadge({ status }) {
     const s = STATUS[status] || STATUS.pending;
@@ -45,16 +172,69 @@ export default function ClientSubmittedDocsCard({
     lastSubmission = null,
     submissionHistory = [],
     onSendToBanks = null,
+    // The card opens before the client submits, to show the identification the
+    // agent uploaded at creation. In that phase the title is different (nothing was
+    // "submitted by the client") and the validation/submission chrome does not apply.
+    title = 'Documentos Submetidos pelo Cliente',
+    showSubmissionChrome = true,
+    // Restore identification deleted by mistake: only before the client submits.
+    canManageIdentity = false,
+    // Read-only outcome of the whole-documentation verdict.
+    approvedAt = null,
+    rejectionHistory = [],
+    // Validation cycle state (Proposal::fundingValidationSummary). Drives the
+    // closing step: the client is only emailed once every document has a verdict.
+    validation = null,
+    // Documentation returned and awaiting a new submission. The documents and
+    // their verdicts stay on screen — they are what the client has to act on —
+    // but nothing can be validated until he submits again.
+    returnedAt = null,
+    returnedNote = null,
+    canResendReturn = false,
+    onResendReturn = null,
+    resendingReturn = false,
+    // Documentos que o cliente ainda não entregou, nas mesmas palavras que o
+    // email usa, mais o estado dos lembretes (manual e automáticos).
+    missingDocuments = [],
+    clientName = null,
+    clientEmail = null,
+    reminderSentToday = false,
+    lastReminderAt = null,
+    remindersPausedAt = null,
+    remindersPausedByName = null,
+    onSendReminder = null,
+    onToggleReminders = null,
 }) {
+    const isReturned = !!returnedAt && !showSubmissionChrome;
+    // Everything that shows a document's verdict — statuses, dots, column header.
+    // Present both while validating and while the documentation sits with the
+    // client, since the verdicts are precisely what he was asked to fix.
+    const showDocsChrome = showSubmissionChrome || isReturned;
+    // Selection drives the validation actions, so it only exists while there is
+    // something to validate.
+    const selectable = showSubmissionChrome && canManage;
+
     // Aceita `groups` [{label, categories}] (dividido por titular) ou, em
     // retrocompatibilidade, `categories` (lista única → um grupo sem rótulo).
     const groups = useMemo(() => {
         const src = (groupsProp && groupsProp.length) ? groupsProp : [{ label: null, categories }];
-        return src.map((g) => ({
-            label: g.label,
-            categories: (g.categories || []).map((c) => ({ ...c, activeFiles: (c.files || []).filter((f) => !f.purged) })),
-        }));
-    }, [groupsProp, categories]);
+        return src.map((g) => {
+            const cats = (g.categories || []).map((c) => ({ ...c, activeFiles: (c.files || []).filter((f) => !f.purged) }));
+            return {
+                label: g.label,
+                holderId: g.holderId ?? null,
+                identityType: g.identityType ?? null,
+                // Before submission the panel exists only to show the identification
+                // uploaded at creation. The other categories hold nothing from the
+                // client yet — listing them as "Não submetido" would be noise in a
+                // phase where he has not even been asked to submit.
+                categories: showDocsChrome
+                    ? cats
+                    : cats.filter((c) => c.activeFiles.length > 0
+                        || (c.title === IDENTITY_CATEGORY && canManageIdentity && g.holderId)),
+            };
+        }).filter((g) => showDocsChrome || g.categories.length > 0);
+    }, [groupsProp, categories, showDocsChrome, canManageIdentity]);
 
     const allCats = useMemo(() => groups.flatMap((g) => g.categories), [groups]);
     const totalCats = allCats.length;
@@ -65,8 +245,26 @@ export default function ClientSubmittedDocsCard({
     const [selected, setSelected] = useState(() => new Set());
     const [collapsed, setCollapsed] = useState(() => new Set());
     const [busy, setBusy] = useState(false);
-    const [showHistory, setShowHistory] = useState(false);
+    // Which history tab the dialog is showing ('submissions' | 'returns'), or
+    // null when closed. Both histories grow without bound, so they live in a
+    // scrollable dialog instead of pushing the document list down the page.
+    const [historyTab, setHistoryTab] = useState(null);
+    const [expandedReturn, setExpandedReturn] = useState(0);
     const [reminding, setReminding] = useState(false);
+    // Confirmação antes de enviar o lembrete: é um email para o cliente e a
+    // equipa tem de ver a quem vai e o que lhe vai ser pedido.
+    const [reminderOpen, setReminderOpen] = useState(false);
+    const [deleteTarget, setDeleteTarget] = useState(null);
+    const [deleting, setDeleting] = useState(false);
+    // Rejection notes, collected in the app's own dialog (native prompt() blocks
+    // the page and looks nothing like the rest of the UI). One note per document
+    // — the common field above them is only a shortcut to fill them all.
+    const [rejectOpen, setRejectOpen] = useState(false);
+    const [rejectCommonNote, setRejectCommonNote] = useState('');
+    const [rejectNotes, setRejectNotes] = useState({});
+    // Closing the cycle: offered as soon as no document is left to validate.
+    const [finalizeOpen, setFinalizeOpen] = useState(false);
+    const [finalizing, setFinalizing] = useState(false);
 
     const toggleFile = (id) => setSelected((prev) => {
         const next = new Set(prev);
@@ -102,26 +300,119 @@ export default function ClientSubmittedDocsCard({
     const selectedIds = [...selected];
     const clearSelection = () => setSelected(new Set());
 
+    // The client is only told about the documentation once nothing is left to
+    // validate, so every per-document action asks the fresh page state whether
+    // the cycle just closed and, if so, offers to notify. Returns true when the
+    // dialog took over, so the caller skips its toast — a toast sliding in under
+    // an open dialog reads as two competing messages.
+    const offerFinalize = (page) => {
+        if (!page?.props?.docsValidation?.ready) return false;
+        setFinalizeOpen(true);
+        return true;
+    };
+
     const bulkApprove = () => {
         if (!selectedIds.length) return;
         setBusy(true);
         router.post(route('process.docs.approve-selected', { proposalId }), { document_ids: selectedIds }, {
             preserveScroll: true,
-            onSuccess: () => { clearSelection(); handleToast({ message: 'Documentos aprovados', type: 'success' }); },
+            onSuccess: (page) => {
+                clearSelection();
+                if (!offerFinalize(page)) handleToast({ message: 'Documentos aprovados', type: 'success' });
+            },
             onError: () => handleToast({ message: 'Erro ao aprovar', type: 'error' }),
             onFinish: () => setBusy(false),
         });
     };
 
+    // What the rejection dialog lists: every selected file, named the way the
+    // client will see it in the email, with the titular it belongs to.
+    const selectedForReject = useMemo(() => {
+        const rows = [];
+        for (const g of groups) {
+            for (const c of g.categories) {
+                for (const f of c.activeFiles) {
+                    if (!selected.has(f.id)) continue;
+                    // The label already names the category when it is specific
+                    // ("Cartão de Cidadão (frente)"); otherwise fall back to the
+                    // category and let the file name disambiguate underneath.
+                    const label = f.label || f.name || '';
+                    const title = label.startsWith(c.title) ? label : c.title;
+                    rows.push({
+                        id: f.id,
+                        group: g.label,
+                        title,
+                        detail: f.name && f.name !== title ? f.name : null,
+                    });
+                }
+            }
+        }
+        return rows;
+    }, [groups, selected]);
+
+    const rejectNotesReady = selectedForReject.length > 0
+        && selectedForReject.every((r) => (rejectNotes[r.id] || '').trim().length >= 5);
+
     const bulkReject = () => {
         if (!selectedIds.length) return;
-        const note = window.prompt('Motivo da rejeição (opcional) — será visível ao cliente:', '') ?? '';
+        setRejectCommonNote('');
+        setRejectNotes({});
+        setRejectOpen(true);
+    };
+
+    const applyCommonNote = () => {
+        const note = rejectCommonNote.trim();
+        if (!note) return;
+        setRejectNotes(Object.fromEntries(selectedForReject.map((r) => [r.id, note])));
+    };
+
+    const confirmBulkReject = () => {
+        if (!rejectNotesReady) return;
+        const notes = Object.fromEntries(selectedForReject.map((r) => [r.id, rejectNotes[r.id].trim()]));
         setBusy(true);
-        router.post(route('process.docs.reject-selected', { proposalId }), { document_ids: selectedIds, note }, {
+        router.post(route('process.docs.reject-selected', { proposalId }), { document_ids: selectedForReject.map((r) => r.id), notes }, {
             preserveScroll: true,
-            onSuccess: () => { clearSelection(); handleToast({ message: 'Documentos rejeitados', type: 'success' }); },
-            onError: () => handleToast({ message: 'Erro ao rejeitar', type: 'error' }),
+            onSuccess: (page) => {
+                clearSelection();
+                setRejectOpen(false);
+                setRejectCommonNote('');
+                setRejectNotes({});
+                if (!offerFinalize(page)) handleToast({ message: 'Documentos rejeitados', type: 'success' });
+            },
+            onError: (errors) => handleToast({ message: errors?.notes || Object.values(errors || {})[0] || 'Erro ao rejeitar', type: 'error' }),
             onFinish: () => setBusy(false),
+        });
+    };
+
+    // Preview of the closing email: documents sharing a justification are listed
+    // together, exactly as buildRejectionNote assembles it server-side.
+    const rejectedPreview = useMemo(() => {
+        const byNote = new Map();
+        for (const item of (validation?.rejected_items || [])) {
+            const note = (item.note || '').trim();
+            if (!byNote.has(note)) byNote.set(note, []);
+            const labels = byNote.get(note);
+            if (!labels.includes(item.label)) labels.push(item.label);
+        }
+        return [...byNote.entries()].map(([note, labels]) => ({ note, labels }));
+    }, [validation]);
+
+    // Closes the cycle. The verdict itself is decided on the server from the
+    // stored per-document state — this only confirms it.
+    const finalizeValidation = () => {
+        setFinalizing(true);
+        router.post(route('process.docs.finalize', { proposalId }), {}, {
+            preserveScroll: true,
+            // Stage, badges and the approval timestamp all change — refetch.
+            preserveState: false,
+            onSuccess: () => handleToast({
+                message: validation?.ready === 'approve'
+                    ? 'Documentação aprovada. Cliente foi notificado.'
+                    : 'Documentação devolvida ao cliente. Cliente foi notificado.',
+                type: 'success',
+            }),
+            onError: (errors) => handleToast({ message: errors?.docs_validate || 'Não foi possível concluir a validação', type: 'error' }),
+            onFinish: () => setFinalizing(false),
         });
     };
 
@@ -136,23 +427,39 @@ export default function ClientSubmittedDocsCard({
         handleToast({ message: 'Selecione os bancos na secção respetiva', type: 'info' });
     };
 
-    const deleteFile = (id) => {
-        if (!window.confirm('Eliminar este documento?')) return;
-        router.delete(route('process.delete-document', { documentId: id }), {
+    // Delete confirmation through the app's own dialog (the same one the rest of
+    // the page uses) rather than a browser confirm().
+    const confirmDeleteFile = () => {
+        if (!deleteTarget) return;
+        setDeleting(true);
+        router.delete(route('process.delete-document', { documentId: deleteTarget.id }), {
             preserveScroll: true,
             onSuccess: () => handleToast({ message: 'Documento eliminado', type: 'success' }),
+            onError: () => handleToast({ message: 'Não foi possível eliminar o documento', type: 'error' }),
+            onFinish: () => { setDeleting(false); setDeleteTarget(null); },
         });
     };
 
-    const sendReminder = () => {
-        setReminding(true);
-        router.post(route('process.docs-request.resend', { proposalId }), {}, {
-            preserveScroll: true,
-            onSuccess: () => handleToast({ message: 'Lembrete de submissão enviado ao cliente', type: 'success' }),
-            onError: () => handleToast({ message: 'Erro ao enviar lembrete', type: 'error' }),
-            onFinish: () => setReminding(false),
-        });
-    };
+
+    // The stored note is one bullet per justification (see buildRejectionNote).
+    const returnedLines = useMemo(
+        () => (returnedNote || '').split('\n').map((l) => l.trim()).filter(Boolean),
+        [returnedNote]
+    );
+
+    // Past devolutions only: the one still open with the client is already spelled
+    // out above, and listing it twice made the panel read as two different events.
+    const currentReturn = useMemo(
+        () => (rejectionHistory || []).find((r) => r.at_formatted === returnedAt) || null,
+        [rejectionHistory, returnedAt]
+    );
+
+    const pastReturns = useMemo(
+        () => (rejectionHistory || []).filter((r) => !isReturned || r.at_formatted !== returnedAt),
+        [rejectionHistory, isReturned, returnedAt]
+    );
+
+    const openHistory = (tab) => { setHistoryTab(tab); setExpandedReturn(0); };
 
     const btnGold = 'rounded-full bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 transition-colors';
 
@@ -161,41 +468,142 @@ export default function ClientSubmittedDocsCard({
             {/* Cabeçalho */}
             <div className="flex flex-wrap items-start justify-between gap-3 mb-4">
                 <div>
-                    <h3 className="text-primary font-extrabold text-lg sm:text-xl">Documentos Submetidos pelo Cliente</h3>
-                    <p className="text-accent font-bold text-sm mt-1">{validatedCats}/{totalCats} Categorias Validadas</p>
-                </div>
-                <div className="text-right">
-                    {lastSubmission && (
-                        <p className="text-sm text-gray-500">Última submissão em <span className="font-bold text-gray-800">{lastSubmission}</span></p>
+                    <h3 className="text-primary font-extrabold text-lg sm:text-xl">{title}</h3>
+                    {showSubmissionChrome && (
+                        <p className="text-accent font-bold text-sm mt-1">{validatedCats}/{totalCats} Categorias Validadas</p>
                     )}
-                    <button type="button" onClick={() => setShowHistory((v) => !v)} className={`mt-2 ${btnGold}`}>
-                        Histórico de Submissões
-                    </button>
+                    {isReturned && (
+                        <p className="text-amber-700 font-bold text-sm mt-1">Devolvida ao cliente — aguarda nova submissão</p>
+                    )}
                 </div>
+                {showDocsChrome && (
+                    <div className="text-right">
+                        {isReturned ? (
+                            <>
+                                <p className="text-sm text-gray-500">Devolvida em <span className="font-bold text-gray-800">{returnedAt}</span></p>
+                                {lastSubmission && (
+                                    <p className="text-xs text-gray-400">Última submissão em {lastSubmission}</p>
+                                )}
+                            </>
+                        ) : (
+                            <>
+                                {lastSubmission && (
+                                    <p className="text-sm text-gray-500">Última submissão em <span className="font-bold text-gray-800">{lastSubmission}</span></p>
+                                )}
+                                {approvedAt && (
+                                    <p className="text-sm text-green-700 font-semibold mt-1">✅ Documentação aprovada em {approvedAt}</p>
+                                )}
+                            </>
+                        )}
+                        <div className="mt-2 flex flex-wrap gap-2 justify-end">
+                            <button type="button" onClick={() => openHistory('submissions')} className={btnGold}>
+                                {/* Legacy processes predate the history rows, so the
+                                    count is dropped rather than shown as "(0)". */}
+                                Histórico de Submissões{submissionHistory.length > 0 ? ` (${submissionHistory.length})` : ''}
+                            </button>
+                            {/* Only where there is something to show — keeps the past
+                                devolutions out of the way instead of printing them
+                                under every state of the panel. */}
+                            {pastReturns.length > 0 && (
+                                <button type="button" onClick={() => openHistory('returns')} className={btnGold}>
+                                    {isReturned ? 'Devoluções anteriores' : 'Histórico de devoluções'} ({pastReturns.length})
+                                </button>
+                            )}
+                            {/* The devolution email carries the link and the notes, so
+                                it is the message to repeat here — not the original
+                                document request, which says nothing about the fixes. */}
+                            {isReturned && canResendReturn && onResendReturn && (
+                                <button
+                                    type="button"
+                                    onClick={onResendReturn}
+                                    disabled={resendingReturn}
+                                    className="rounded-full border border-amber-500 px-4 py-2 text-xs font-bold text-amber-800 hover:bg-amber-50 disabled:opacity-60 transition-colors"
+                                >
+                                    {resendingReturn ? 'A reenviar…' : 'Reenviar email de devolução'}
+                                </button>
+                            )}
+                            {/* Um só lembrete, com o email a listar tudo o que
+                                falta. Não aparece no estado devolvido: aí o que
+                                o cliente tem de fazer é corrigir, e essa
+                                mensagem é a do email de devolução. */}
+                            {canManage && !isReturned && missingDocuments.length > 0 && onSendReminder && (
+                                <button
+                                    type="button"
+                                    onClick={() => setReminderOpen(true)}
+                                    disabled={reminding || reminderSentToday}
+                                    title={reminderSentToday
+                                        ? 'Já foi enviado um lembrete a este cliente hoje'
+                                        : `Envia ao cliente a lista dos ${missingDocuments.length} documentos em falta`}
+                                    className="inline-flex items-center gap-1.5 rounded-full bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 transition-colors"
+                                >
+                                    {reminding ? <FaSpinner className="animate-spin" /> : <FaEnvelope />}
+                                    {reminderSentToday
+                                        ? 'Lembrado hoje'
+                                        : `Lembrar cliente (${missingDocuments.length} em falta)`}
+                                </button>
+                            )}
+                            {/* Only shows once every document carries a verdict — this
+                                is the step that notifies the client. */}
+                            {canManage && validation?.ready && (
+                                <button
+                                    type="button"
+                                    onClick={() => setFinalizeOpen(true)}
+                                    className={`rounded-full px-4 py-2 text-xs font-bold text-white transition-colors ${
+                                        validation.ready === 'approve'
+                                            ? 'bg-green-600 hover:bg-green-700'
+                                            : 'bg-red-600 hover:bg-red-700'
+                                    }`}
+                                >
+                                    {validation.ready === 'approve' ? '✓ Concluir e aprovar' : 'Devolver ao cliente'}
+                                </button>
+                            )}
+                        </div>
+                        {/* Estado dos lembretes automáticos — só interessa
+                            enquanto o cliente ainda deve documentos. */}
+                        {canManage && !isReturned && missingDocuments.length > 0 && onToggleReminders && (
+                            <div className="mt-2 text-right">
+                                {remindersPausedAt ? (
+                                    <p className="text-xs text-amber-700">
+                                        Lembretes automáticos suspensos em {remindersPausedAt}
+                                        {remindersPausedByName ? ` por ${remindersPausedByName}` : ''}.{' '}
+                                        <button type="button" onClick={() => onToggleReminders(false)} className="font-bold underline hover:no-underline">
+                                            Retomar
+                                        </button>
+                                    </p>
+                                ) : (
+                                    <p className="text-xs text-gray-400">
+                                        {lastReminderAt ? `Último lembrete em ${lastReminderAt}. ` : ''}
+                                        <button type="button" onClick={() => onToggleReminders(true)} className="underline hover:no-underline">
+                                            Suspender lembretes automáticos
+                                        </button>
+                                    </p>
+                                )}
+                            </div>
+                        )}
+                    </div>
+                )}
             </div>
 
-            {showHistory && (
-                <div className="mb-4 rounded-xl border border-gray-100 bg-gray-50 p-3">
-                    {submissionHistory.length > 0 ? (
-                        <ul className="space-y-1.5">
-                            {submissionHistory.map((h, i) => (
-                                <li key={i} className="flex items-center gap-2 text-xs text-gray-600">
-                                    <span className="w-1.5 h-1.5 rounded-full bg-accent" />
-                                    <span className="font-semibold">{h.date}</span>
-                                    {h.label ? <span className="text-gray-400">— {h.label}</span> : null}
-                                </li>
-                            ))}
-                        </ul>
-                    ) : (
-                        <p className="text-xs text-gray-400 italic">
-                            {lastSubmission ? `Submissão registada em ${lastSubmission}.` : 'Sem histórico de submissões registado.'}
-                        </p>
-                    )}
+            {/* What the client was asked to correct. Rendered as the list it is —
+                cramming it into a sentence made it unreadable. */}
+            {isReturned && returnedLines.length > 0 && (
+                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4">
+                    <p className="text-xs font-black uppercase text-amber-700 mb-2">O que foi pedido corrigir</p>
+                    <ul className="space-y-1.5 max-h-40 overflow-y-auto pr-1">
+                        {returnedLines.map((line, i) => (
+                            <li key={i} className="text-sm text-amber-900 leading-snug">{line}</li>
+                        ))}
+                    </ul>
+                    <p className="text-xs text-amber-700 mt-3">
+                        Enviado ao cliente por email em {returnedAt}
+                        {currentReturn?.by_name ? ` por ${currentReturn.by_name}` : ''}.
+                        {' '}A validação reabre quando ele voltar a submeter.
+                    </p>
                 </div>
             )}
 
             {/* Barra de ações em massa (sempre visível para quem valida) */}
-            {canManage && (
+            {showSubmissionChrome && canManage && (
                 <div className="rounded-t-xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
                     <span className="text-white font-semibold text-sm mr-2">{selectedIds.length}/{totalFiles} Selecionados</span>
                     <div className="flex flex-wrap gap-2 sm:ml-auto">
@@ -209,15 +617,18 @@ export default function ClientSubmittedDocsCard({
                 </div>
             )}
 
-            {/* Cabeçalho de colunas */}
-            <div className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${canManage ? '' : 'rounded-t-xl bg-white'}`}>
-                {canManage && (
-                    <input type="checkbox" checked={allSelected} onChange={toggleAll} className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer" />
-                )}
-                <span className="font-bold text-primary text-sm flex-1 min-w-0">Selecionar todos</span>
-                <span className="w-24 shrink-0 text-sm font-bold text-primary">Estado</span>
-                <span className="w-[168px] shrink-0 text-sm font-bold text-primary">Ações</span>
-            </div>
+            {/* Cabeçalho de colunas. Selecionar só faz sentido enquanto há algo
+                para validar — devolvida ao cliente, a lista é de leitura. */}
+            {showDocsChrome && (
+                <div className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${selectable ? '' : 'rounded-t-xl bg-white'}`}>
+                    {selectable && (
+                        <input type="checkbox" checked={allSelected} onChange={toggleAll} className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer" />
+                    )}
+                    <span className="font-bold text-primary text-sm flex-1 min-w-0">{selectable ? 'Selecionar todos' : 'Documento'}</span>
+                    <span className="w-24 shrink-0 text-sm font-bold text-primary">Estado</span>
+                    <span className="w-[168px] shrink-0 text-sm font-bold text-primary">Ações</span>
+                </div>
+            )}
 
             {/* Grupos (por titular) → categorias → documentos */}
             <div className="space-y-3 pt-2">
@@ -232,7 +643,7 @@ export default function ClientSubmittedDocsCard({
                             {/* Barra do titular (dourada) — só quando há rótulo (2 titulares) */}
                             {group.label && (
                                 <div className="flex items-center gap-3 bg-accent px-3 sm:px-4 py-2.5 text-white rounded-lg">
-                                    {canManage && groupIds.length > 0 && (
+                                    {selectable && groupIds.length > 0 && (
                                         <input
                                             type="checkbox"
                                             checked={groupAllSel}
@@ -240,10 +651,12 @@ export default function ClientSubmittedDocsCard({
                                             className="w-4 h-4 rounded accent-white cursor-pointer"
                                         />
                                     )}
+                                    {/* The chevron belongs inside the button: as a sibling
+                                        it looked clickable and did nothing. */}
                                     <button type="button" onClick={() => toggleCollapse(groupKey)} className="flex flex-1 items-center gap-2 text-left min-w-0">
-                                        <span className="font-bold text-sm truncate">{group.label}</span>
+                                        <span className="font-bold text-sm truncate flex-1">{group.label}</span>
+                                        <FaChevronDown className={`text-xs shrink-0 transition-transform ${groupCollapsed ? '-rotate-90' : ''}`} />
                                     </button>
-                                    <FaChevronDown className={`text-xs transition-transform ${groupCollapsed ? '-rotate-90' : ''}`} />
                                 </div>
                             )}
 
@@ -253,15 +666,36 @@ export default function ClientSubmittedDocsCard({
                     const isCollapsed = collapsed.has(catKey);
                     const notSubmitted = cat.category_status === 'nao_submetido';
 
+                    // Before submission the identification gets its own presentation:
+                    // one slot per side, with upload on whichever is missing. Outside
+                    // that phase it is a category like any other, so validation works.
+                    if (!showDocsChrome && cat.title === IDENTITY_CATEGORY) {
+                        return (
+                            <IdentitySlots
+                                key={catKey}
+                                files={cat.activeFiles}
+                                proposalId={proposalId}
+                                holderId={group.holderId}
+                                identityType={group.identityType}
+                                canUpload={canManageIdentity}
+                                canDelete={canDelete}
+                                onDelete={(f) => setDeleteTarget({ id: f.id, name: f.name })}
+                            />
+                        );
+                    }
+
                     return (
                         <div key={catKey} className="rounded-xl overflow-hidden border border-gray-100">
                             {/* Barra da categoria */}
                             <div className="flex items-center gap-3 bg-neutral-700 px-3 sm:px-4 py-3 text-white">
-                                {notSubmitted ? (
+                                {/* With no submission chrome there is no status to
+                                    announce: the identification came from the agent, it
+                                    is not "por validar" waiting on anyone. */}
+                                {showDocsChrome && (notSubmitted ? (
                                     <FaExclamationTriangle className="text-amber-400 text-sm shrink-0" />
                                 ) : (
                                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${s.dot}`} />
-                                )}
+                                ))}
                                 <button
                                     type="button"
                                     onClick={() => !notSubmitted && toggleCollapse(catKey)}
@@ -273,18 +707,11 @@ export default function ClientSubmittedDocsCard({
                                 </button>
 
                                 {notSubmitted ? (
+                                    /* Sem botão por categoria: o lembrete é um só,
+                                       no cabeçalho, e o email lista tudo o que
+                                       falta de uma vez. */
                                     <div className="flex items-center gap-2 shrink-0">
                                         <StatusBadge status="nao_submetido" />
-                                        {canManage && (
-                                            <button
-                                                type="button"
-                                                onClick={sendReminder}
-                                                disabled={reminding}
-                                                className="inline-flex items-center gap-1.5 rounded-full bg-accent px-3 py-1.5 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60"
-                                            >
-                                                {reminding ? <FaSpinner className="animate-spin" /> : <FaEnvelope />} Lembrete de submissão
-                                            </button>
-                                        )}
                                     </div>
                                 ) : (
                                     <button type="button" onClick={() => toggleCollapse(catKey)} className="shrink-0 p-1">
@@ -298,7 +725,7 @@ export default function ClientSubmittedDocsCard({
                                 <div className="divide-y divide-gray-100 bg-white">
                                     {cat.activeFiles.map((f) => (
                                         <div key={f.id} className="flex items-center gap-3 px-3 sm:px-4 py-3 hover:bg-gray-50">
-                                            {canManage && (
+                                            {selectable && (
                                                 <input
                                                     type="checkbox"
                                                     checked={selected.has(f.id)}
@@ -307,9 +734,11 @@ export default function ClientSubmittedDocsCard({
                                                 />
                                             )}
                                             <span className="flex-1 min-w-0 truncate text-sm text-gray-700 pl-1" title={f.name}>{f.name}</span>
-                                            <div className="w-24 shrink-0">
-                                                <StatusBadge status={f.review_status || 'pending'} />
-                                            </div>
+                                            {showDocsChrome && (
+                                                <div className="w-24 shrink-0">
+                                                    <StatusBadge status={f.review_status || 'pending'} />
+                                                </div>
+                                            )}
                                             <div className="shrink-0 flex items-center gap-2 justify-end">
                                                 <a
                                                     href={route('documents.view', f.id)}
@@ -322,7 +751,7 @@ export default function ClientSubmittedDocsCard({
                                                 {canDelete && (
                                                     <button
                                                         type="button"
-                                                        onClick={() => deleteFile(f.id)}
+                                                        onClick={() => setDeleteTarget({ id: f.id, name: f.name })}
                                                         className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                                     >
                                                         <Trash2 size={13} className="text-accent" /> Eliminar
@@ -343,6 +772,319 @@ export default function ClientSubmittedDocsCard({
                     <p className="text-sm text-gray-400 italic py-6 text-center">Sem documentos pedidos para este processo.</p>
                 )}
             </div>
+
+            {/* Histórico — submissões e devoluções. Ambos crescem sem limite ao
+                longo de um processo, por isso vivem num diálogo com scroll, e não
+                empilhados por cima da lista de documentos. */}
+            {historyTab && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setHistoryTab(null)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl w-full max-w-lg shadow-xl max-h-[85vh] flex flex-col">
+                        <div className="p-6 pb-0">
+                            <h3 className="text-lg font-black text-primary mb-4">Histórico do processo</h3>
+                            <div className="flex gap-2 border-b border-gray-200">
+                                {[
+                                    { key: 'submissions', label: `Submissões (${submissionHistory.length})` },
+                                    ...(pastReturns.length > 0 ? [{ key: 'returns', label: `Devoluções (${pastReturns.length})` }] : []),
+                                ].map((tab) => (
+                                    <button
+                                        key={tab.key}
+                                        type="button"
+                                        onClick={() => setHistoryTab(tab.key)}
+                                        className={`px-3 pb-2 text-sm font-bold border-b-2 -mb-px transition-colors ${
+                                            historyTab === tab.key
+                                                ? 'border-accent text-primary'
+                                                : 'border-transparent text-gray-400 hover:text-gray-600'
+                                        }`}
+                                    >
+                                        {tab.label}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="flex-1 overflow-y-auto p-6 pt-4">
+                            {historyTab === 'submissions' && (
+                                submissionHistory.length > 0 ? (
+                                    <ul className="space-y-3">
+                                        {submissionHistory.map((h, i) => (
+                                            <li key={i} className="flex items-start gap-3">
+                                                <span className="mt-1.5 w-2 h-2 rounded-full bg-accent shrink-0" />
+                                                <div className="min-w-0">
+                                                    <p className="text-sm font-bold text-gray-800">{h.date}</p>
+                                                    {h.label ? <p className="text-xs text-gray-500">{h.label}</p> : null}
+                                                </div>
+                                            </li>
+                                        ))}
+                                    </ul>
+                                ) : (
+                                    <p className="text-sm text-gray-400 italic">
+                                        {lastSubmission ? `Submissão registada em ${lastSubmission}.` : 'Sem histórico de submissões registado.'}
+                                    </p>
+                                )
+                            )}
+
+                            {historyTab === 'returns' && (
+                                /* Collapsed by default beyond the first: with many
+                                   devolutions the notes alone would be a wall of text. */
+                                <div className="space-y-2">
+                                    {pastReturns.map((r, i) => {
+                                        const lines = (r.note || '').split('\n').map((l) => l.trim()).filter(Boolean);
+                                        const isOpen = expandedReturn === i;
+                                        return (
+                                            <div key={i} className="rounded-xl border border-orange-100 bg-orange-50 overflow-hidden">
+                                                <button
+                                                    type="button"
+                                                    onClick={() => setExpandedReturn(isOpen ? -1 : i)}
+                                                    className="w-full flex items-center gap-2 px-3 py-2.5 text-left hover:bg-orange-100/60"
+                                                >
+                                                    <div className="flex-1 min-w-0">
+                                                        <p className="text-sm font-bold text-orange-900">{r.at_formatted}</p>
+                                                        <p className="text-xs text-orange-700 truncate">
+                                                            {r.by_name ? `${r.by_name} · ` : ''}
+                                                            {lines.length} {lines.length === 1 ? 'motivo' : 'motivos'}
+                                                        </p>
+                                                    </div>
+                                                    <FaChevronDown className={`text-xs text-orange-700 shrink-0 transition-transform ${isOpen ? '' : '-rotate-90'}`} />
+                                                </button>
+                                                {isOpen && (
+                                                    <ul className="px-3 pb-3 space-y-1">
+                                                        {lines.map((line, j) => (
+                                                            <li key={j} className="text-xs text-orange-900 italic leading-snug">{line}</li>
+                                                        ))}
+                                                    </ul>
+                                                )}
+                                            </div>
+                                        );
+                                    })}
+                                </div>
+                            )}
+                        </div>
+
+                        <div className="flex justify-end p-6 pt-0">
+                            <button type="button" onClick={() => setHistoryTab(null)} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+                                Fechar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            <DeleteConfirmationDialog
+                isOpen={!!deleteTarget}
+                onClose={() => !deleting && setDeleteTarget(null)}
+                onConfirm={confirmDeleteFile}
+                title="Eliminar documento do cliente"
+                description={
+                    /* Block spans, not paragraphs: the dialog renders this inside a
+                       <p>. Deleting here is a hard delete — the file leaves storage
+                       and the client's upload page with it. */
+                    <>
+                        <span className="block">
+                            Vais eliminar <strong>{deleteTarget?.name}</strong> definitivamente.
+                        </span>
+                        <span className="block mt-3 rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800">
+                            O ficheiro desaparece também da página onde o cliente submete a documentação,
+                            e a categoria volta a <strong>"Não submetido"</strong>. Só o cliente o pode
+                            voltar a enviar — nem tu nem ele conseguem recuperar este ficheiro.
+                        </span>
+                        <span className="block mt-3 text-sm">
+                            Para pedir uma correção, o caminho normal é <strong>Rejeitar Seleção</strong>:
+                            o documento fica marcado como rejeitado e o cliente recebe a tua justificação
+                            por email, sem perder nada. Eliminar deve ficar para casos excecionais — um
+                            ficheiro enviado por engano ou com dados de outra pessoa.
+                        </span>
+                    </>
+                }
+                confirmText="Eliminar mesmo assim"
+                loading={deleting}
+            />
+
+            {/* Rejection note for the selected documents — same dialog chrome as
+                the upload confirmation above. */}
+            {rejectOpen && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setRejectOpen(false)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl max-h-[85vh] flex flex-col">
+                        <h3 className="text-lg font-black text-primary mb-3">
+                            Rejeitar {selectedForReject.length} documento{selectedForReject.length === 1 ? '' : 's'}
+                        </h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            Cada documento leva a sua justificação — é o que o cliente recebe por email para saber
+                            o que tem de corrigir.
+                        </p>
+
+                        {/* Shortcut for the common case: same reason for everything. */}
+                        {selectedForReject.length > 1 && (
+                            <div className="mb-4 rounded-xl bg-gray-50 border border-gray-200 p-3">
+                                <label className="block text-xs font-bold text-gray-500 mb-1">Motivo comum</label>
+                                <textarea
+                                    value={rejectCommonNote}
+                                    onChange={(e) => setRejectCommonNote(e.target.value)}
+                                    rows={2}
+                                    maxLength={1000}
+                                    placeholder="Ex.: Os documentos estão ilegíveis. Volta a submeter com melhor qualidade."
+                                    className="w-full border border-gray-300 rounded-lg p-2 text-sm focus:border-accent focus:ring-accent"
+                                />
+                                <div className="flex justify-end mt-2">
+                                    <button
+                                        type="button"
+                                        onClick={applyCommonNote}
+                                        disabled={!rejectCommonNote.trim()}
+                                        className="px-4 py-1.5 rounded-full bg-accent text-white text-xs font-bold hover:bg-accent-hover disabled:opacity-50"
+                                    >
+                                        Aplicar a todos
+                                    </button>
+                                </div>
+                            </div>
+                        )}
+
+                        <div className="flex-1 overflow-y-auto space-y-3 pr-1">
+                            {selectedForReject.map((row) => {
+                                const value = rejectNotes[row.id] || '';
+                                const short = value.trim().length > 0 && value.trim().length < 5;
+                                return (
+                                    <div key={row.id}>
+                                        <p className="text-sm font-bold text-gray-800">
+                                            {row.group ? <span className="text-gray-400 font-semibold">{row.group} · </span> : null}
+                                            {row.title}
+                                        </p>
+                                        {row.detail && <p className="text-xs text-gray-400 mb-1">{row.detail}</p>}
+                                        <textarea
+                                            value={value}
+                                            onChange={(e) => setRejectNotes((prev) => ({ ...prev, [row.id]: e.target.value }))}
+                                            rows={2}
+                                            maxLength={1000}
+                                            placeholder="Motivo desta rejeição…"
+                                            className={`w-full border rounded-lg p-2 text-sm focus:border-accent focus:ring-accent ${short ? 'border-red-400' : 'border-gray-300'}`}
+                                        />
+                                        {short && <p className="text-xs text-red-500">Mínimo 5 caracteres.</p>}
+                                    </div>
+                                );
+                            })}
+                        </div>
+
+                        <div className="flex justify-end gap-2 mt-4">
+                            <button type="button" onClick={() => setRejectOpen(false)} disabled={busy} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmBulkReject}
+                                disabled={busy || !rejectNotesReady}
+                                className="px-6 py-2 rounded-lg bg-red-600 text-white font-bold hover:bg-red-700 inline-flex items-center gap-2 disabled:opacity-50"
+                            >
+                                {busy
+                                    ? <><FaSpinner className="animate-spin" /> A rejeitar…</>
+                                    : `Rejeitar ${selectedForReject.length}`}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Closing the cycle — the only place an email about the documentation
+                goes out to the client. */}
+            {finalizeOpen && validation?.ready && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !finalizing && setFinalizeOpen(false)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-3">
+                            {validation.ready === 'approve' ? 'Concluir validação e aprovar?' : 'Devolver documentação ao cliente?'}
+                        </h3>
+
+                        {validation.ready === 'approve' ? (
+                            <p className="text-sm text-gray-600 mb-4">
+                                Os <strong>{validation.total}</strong> documentos submetidos estão todos aprovados e não
+                                falta nenhum documento obrigatório. Ao confirmar, o processo avança para{' '}
+                                <strong>Documentos Aprovados</strong> e o cliente recebe um email a confirmar — deixa de
+                                poder submeter documentos por este link.
+                            </p>
+                        ) : (
+                            <>
+                                <p className="text-sm text-gray-600 mb-3">
+                                    <strong>{validation.rejected}</strong> de <strong>{validation.total}</strong> documentos
+                                    foram rejeitados. Ao confirmar, o cliente recebe um email com as notas abaixo, o processo
+                                    volta a <strong>Documentos requisitados</strong> e a página de submissão reabre para ele corrigir.
+                                    {validation.missing_slots > 0 && (
+                                        <> Ainda {validation.missing_slots === 1 ? 'falta' : 'faltam'}{' '}
+                                        <strong>{validation.missing_slots}</strong> documento{validation.missing_slots === 1 ? '' : 's'} por
+                                        submeter — o cliente pode enviá-los na mesma altura.</>
+                                    )}
+                                </p>
+                                <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-2">
+                                    {rejectedPreview.map((row, i) => (
+                                        <div key={i} className="text-xs">
+                                            <p className="font-semibold text-gray-800">{row.labels.join(', ')}</p>
+                                            {row.note ? (
+                                                <p className="text-gray-600 italic">{row.note}</p>
+                                            ) : (
+                                                <p className="text-amber-700 italic">Sem nota — o cliente só recebe o nome do documento.</p>
+                                            )}
+                                        </div>
+                                    ))}
+                                </div>
+                            </>
+                        )}
+
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setFinalizeOpen(false)} disabled={finalizing} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={finalizeValidation}
+                                disabled={finalizing}
+                                className={`px-6 py-2 rounded-lg text-white font-bold inline-flex items-center gap-2 disabled:opacity-50 ${
+                                    validation.ready === 'approve' ? 'bg-green-600 hover:bg-green-700' : 'bg-red-600 hover:bg-red-700'
+                                }`}
+                            >
+                                {finalizing
+                                    ? <><FaSpinner className="animate-spin" /> A enviar…</>
+                                    : (validation.ready === 'approve' ? 'Aprovar e notificar cliente' : 'Devolver e notificar cliente')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Confirmação do lembrete — mostra o destinatário e a lista exata
+                que o email vai levar, para ninguém enviar às cegas. */}
+            {reminderOpen && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !reminding && setReminderOpen(false)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-3">Enviar lembrete ao cliente?</h3>
+                        <p className="text-sm text-gray-600 mb-3">
+                            {clientName ? <><strong>{clientName}</strong></> : 'O 1º titular'}
+                            {clientEmail ? <> ({clientEmail})</> : ''} recebe um email com a lista dos{' '}
+                            <strong>{missingDocuments.length}</strong> documento{missingDocuments.length === 1 ? '' : 's'} em
+                            falta e o link para os enviar. O processo não é alterado.
+                        </p>
+                        <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-1">
+                            {missingDocuments.map((doc, i) => (
+                                <p key={i} className="text-xs text-gray-800">• {doc}</p>
+                            ))}
+                        </div>
+                        <p className="text-xs text-gray-400 mb-4">
+                            Este email também sai automaticamente, sozinho, ao longo do prazo de submissão.
+                            {lastReminderAt ? ` O último lembrete saiu em ${lastReminderAt}.` : ''}
+                        </p>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setReminderOpen(false)} disabled={reminding} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => {
+                                    setReminding(true);
+                                    onSendReminder({ onFinish: () => { setReminding(false); setReminderOpen(false); } });
+                                }}
+                                disabled={reminding}
+                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold inline-flex items-center gap-2 hover:bg-accent-hover disabled:opacity-50"
+                            >
+                                {reminding ? <><FaSpinner className="animate-spin" /> A enviar…</> : 'Enviar lembrete'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
         </div>
     );
 }
@@ -351,35 +1093,99 @@ export default function ClientSubmittedDocsCard({
 // "Outros Documentos" — upload livre de anexos exteriores ao formulário, com
 // escolha de categoria e titular + zona de drag-drop.
 // ---------------------------------------------------------------------------
-export function OtherDocumentsCard({ proposalId, categoryOptions = [], holderOptions = [], existingDocuments = [], canUpload = true, canDelete = true }) {
+export function OtherDocumentsCard({
+    proposalId,
+    categoryOptions = [],
+    holderOptions = [],
+    existingDocuments = [],
+    canUpload = true,
+    canDelete = true,
+    // What each category already holds, so an upload can warn instead of silently
+    // piling on. Identification is singled out: it is stored encrypted and split
+    // by side, and re-uploading a side replaces it rather than adding.
+    categoryCounts = {},
+    identityCategoryId = null,
+    identitySlotsByHolder = {},
+}) {
     const [open, setOpen] = useState(true);
     const [categoryId, setCategoryId] = useState(null);
     const [holderId, setHolderId] = useState(holderOptions[0]?.id ?? null);
     const [uploading, setUploading] = useState(false);
     const [dragOver, setDragOver] = useState(false);
     const inputRef = useRef(null);
+    const [deleteTarget, setDeleteTarget] = useState(null);
+    const [deleting, setDeleting] = useState(false);
 
-    const deleteExisting = (id) => {
-        if (!window.confirm('Eliminar este documento?')) return;
-        router.delete(route('process.delete-document', { documentId: id }), {
+    const confirmDeleteExisting = () => {
+        if (!deleteTarget) return;
+        setDeleting(true);
+        router.delete(route('process.delete-document', { documentId: deleteTarget.id }), {
             preserveScroll: true,
             onSuccess: () => handleToast({ message: 'Documento eliminado', type: 'success' }),
+            onError: () => handleToast({ message: 'Não foi possível eliminar o documento', type: 'error' }),
+            onFinish: () => { setDeleting(false); setDeleteTarget(null); },
         });
     };
 
-    const doUpload = async (fileList) => {
+    const isIdentity = identityCategoryId !== null && categoryId === identityCategoryId;
+    const identity = identitySlotsByHolder[holderId] || { type: 'cc', sides: {} };
+    const identityTwoSided = identity.type === 'cc';
+    const identitySides = identityTwoSided
+        ? [{ side: 'front', label: 'Frente do CC' }, { side: 'back', label: 'Verso do CC' }]
+        : [{ side: 'single', label: IDENTITY_TYPE_LABELS[identity.type] || 'Documento de Identificação' }];
+
+    // Files picked but not yet sent: identification needs a side, and any category
+    // that already has content asks for confirmation first.
+    const [pending, setPending] = useState(null);
+    const [pendingSide, setPendingSide] = useState(null);
+
+    const categoryTitle = categoryOptions.find((c) => c.id === categoryId)?.title || null;
+
+    const existingCount = categoryId
+        ? (categoryCounts[`${categoryId}:${holderId}`] ?? categoryCounts[`${categoryId}:shared`] ?? 0)
+        : 0;
+
+    const startUpload = (fileList) => {
         const files = [...(fileList || [])];
         if (!files.length || !canUpload) return;
+        if (isIdentity) {
+            setPendingSide(identitySides[0].side);
+            setPending({ files: [files[0]], kind: 'identity' });
+            return;
+        }
+        // Anything filed under a category is published straight to the client's
+        // upload page (uploadDocument stamps submitted_at), so it always gets a
+        // confirmation. Free attachments — no category — stay internal.
+        if (categoryId) {
+            setPending({ files, kind: 'category' });
+            return;
+        }
+        doUpload(files);
+    };
+
+    const doUpload = async (files, side = null) => {
+        if (!files.length) return;
         setUploading(true);
         try {
             for (const file of files) {
                 const fd = new FormData();
                 fd.append('file', file);
-                if (holderId) fd.append('holder_id', holderId);
-                if (categoryId) fd.append('funding_required_document_id', categoryId);
-                else fd.append('document_type', 'other');
-                // eslint-disable-next-line no-await-in-loop
-                await axios.post(route('process.upload-document', { proposalId }), fd);
+                if (side) {
+                    // Identification goes through its own endpoint: encrypted, on the
+                    // private disk, and replacing whatever occupied that side.
+                    fd.append('titular_type', 'account_holder');
+                    fd.append('titular_id', holderId);
+                    fd.append('document_type', identity.type);
+                    fd.append('side', side);
+                    // eslint-disable-next-line no-await-in-loop
+                    await axios.post(route('proposals.cc-documents.upload', { proposalId }), fd);
+                } else {
+                    if (holderId) fd.append('holder_id', holderId);
+                    if (categoryId) fd.append('funding_required_document_id', categoryId);
+                    else fd.append('document_type', 'other');
+                    // eslint-disable-next-line no-await-in-loop
+                    await axios.post(route('process.upload-document', { proposalId }), fd);
+                }
             }
             handleToast({ message: files.length > 1 ? 'Documentos carregados' : 'Documento carregado', type: 'success' });
             router.reload({ preserveScroll: true });
@@ -387,6 +1193,8 @@ export function OtherDocumentsCard({ proposalId, categoryOptions = [], holderOpt
             handleToast({ message: 'Erro ao carregar o documento', type: 'error', description: e?.response?.data?.message });
         } finally {
             setUploading(false);
+            setPending(null);
+            setPendingSide(null);
         }
     };
 
@@ -459,7 +1267,7 @@ export function OtherDocumentsCard({ proposalId, categoryOptions = [], holderOpt
                         <div
                             onDragOver={(e) => { e.preventDefault(); setDragOver(true); }}
                             onDragLeave={() => setDragOver(false)}
-                            onDrop={(e) => { e.preventDefault(); setDragOver(false); doUpload(e.dataTransfer.files); }}
+                            onDrop={(e) => { e.preventDefault(); setDragOver(false); startUpload(e.dataTransfer.files); }}
                             onClick={() => !uploading && inputRef.current?.click()}
                             className={`mt-4 rounded-2xl border-2 border-dashed px-4 py-10 text-center cursor-pointer transition-colors ${dragOver ? 'border-accent bg-accent/5' : 'border-gray-300 hover:border-accent/60'}`}
                         >
@@ -469,7 +1277,7 @@ export function OtherDocumentsCard({ proposalId, categoryOptions = [], holderOpt
                                 multiple
                                 accept=".pdf,.jpg,.jpeg,.png"
                                 className="hidden"
-                                onChange={(e) => { doUpload(e.target.files); e.target.value = ''; }}
+                                onChange={(e) => { startUpload(e.target.files); e.target.value = ''; }}
                             />
                             {uploading ? (
                                 <FaSpinner className="animate-spin mx-auto text-2xl text-accent" />
@@ -507,7 +1315,7 @@ export function OtherDocumentsCard({ proposalId, categoryOptions = [], holderOpt
                                         {canDelete && (
                                             <button
                                                 type="button"
-                                                onClick={() => deleteExisting(d.id)}
+                                                onClick={() => setDeleteTarget({ id: d.id, name: d.name })}
                                                 className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                             >
                                                 <Trash2 size={13} className="text-accent" /> Eliminar
@@ -520,6 +1328,95 @@ export function OtherDocumentsCard({ proposalId, categoryOptions = [], holderOpt
                     )}
                 </>
             )}
+
+
+            {/* Upload confirmation. Every category upload is confirmed, because it
+                reaches the client's page either way; identification also asks which
+                side and says plainly that the side will be replaced. */}
+            {pending && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !uploading && setPending(null)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-3">
+                            {pending.kind === 'identity' ? 'Documento de identificação' : 'Adicionar documento à categoria'}
+                        </h3>
+
+                        {/* Slot uploads are published on the spot (submitted_at) and the
+                            client's page lists them by name: he sees the file appear, can
+                            open it and can even remove it. Never an internal-only add. */}
+                        <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">
+                            <p className="text-sm text-amber-900 leading-snug">
+                                <strong>O cliente vai ver este documento.</strong> Esta categoria está sincronizada
+                                com o link que ele recebeu por email: o ficheiro aparece
+                                {categoryTitle ? <> em <strong>{categoryTitle}</strong></> : null}
+                                {' '}com o nome que tem agora, e ele pode abri-lo ou removê-lo.
+                            </p>
+                        </div>
+
+                        {pending.kind === 'identity' ? (
+                            <>
+                                <p className="text-sm text-gray-600 mb-3">
+                                    A que parte do documento corresponde <strong>{pending.files[0]?.name}</strong>?
+                                </p>
+                                <div className="space-y-2 mb-4">
+                                    {identitySides.map((s) => (
+                                        <label key={s.side} className="flex items-center gap-2 text-sm text-gray-700 cursor-pointer">
+                                            <input
+                                                type="radio"
+                                                name="identity-side"
+                                                checked={pendingSide === s.side}
+                                                onChange={() => setPendingSide(s.side)}
+                                                className="accent-[#EAB849]"
+                                            />
+                                            <span>{s.label}</span>
+                                            {identity.sides[s.side] && (
+                                                <span className="text-xs text-amber-700">— já existe “{identity.sides[s.side]}”, será substituído</span>
+                                            )}
+                                        </label>
+                                    ))}
+                                </div>
+                            </>
+                        ) : (
+                            existingCount > 0 ? (
+                                <p className="text-sm text-gray-600 mb-4">
+                                    Esta categoria já tem <strong>{existingCount}</strong> documento{existingCount === 1 ? '' : 's'}.
+                                    {' '}Ao continuar, {pending.files.length === 1 ? 'o ficheiro é acrescentado' : 'os ficheiros são acrescentados'} aos que já lá estão — nada é substituído.
+                                </p>
+                            ) : (
+                                <p className="text-sm text-gray-600 mb-4">
+                                    {pending.files.length === 1 ? 'O ficheiro fica' : 'Os ficheiros ficam'} nesta categoria e
+                                    {' '}{pending.files.length === 1 ? 'entra' : 'entram'} logo para validação.
+                                </p>
+                            )
+                        )}
+
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setPending(null)} disabled={uploading} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => doUpload(pending.files, pending.kind === 'identity' ? pendingSide : null)}
+                                disabled={uploading || (pending.kind === 'identity' && !pendingSide)}
+                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent-hover inline-flex items-center gap-2 disabled:opacity-50"
+                            >
+                                {uploading
+                                    ? <><FaSpinner className="animate-spin" /> A carregar…</>
+                                    : (pending.kind !== 'identity' && existingCount > 0 ? 'Acrescentar' : 'Carregar')}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            <DeleteConfirmationDialog
+                isOpen={!!deleteTarget}
+                onClose={() => !deleting && setDeleteTarget(null)}
+                onConfirm={confirmDeleteExisting}
+                title="Eliminar Documento"
+                description={`Tem a certeza que deseja eliminar "${deleteTarget?.name}"? Esta ação não pode ser desfeita.`}
+                confirmText="Eliminar"
+                loading={deleting}
+            />
         </div>
     );
 }

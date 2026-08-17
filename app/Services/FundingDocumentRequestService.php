@@ -356,8 +356,20 @@ class FundingDocumentRequestService
             ]);
         }
 
-        // Notify client with the rejection note, and the responsible consultor
-        // via a separate notification type (with its own template + admin toggle).
+        self::notifyRejection($proposal, $note);
+
+        return true;
+    }
+
+    /**
+     * Send (or re-send) the "documentação devolvida" emails: the note to the
+     * client and an internal copy to the consultor. Split out of reject() so the
+     * credit team can put the same message back in the client's inbox without
+     * touching the proposal state — the client loses emails, and the notes are
+     * the only thing telling them what to fix.
+     */
+    public static function notifyRejection(Proposal $proposal, string $note): bool
+    {
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
         $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
@@ -372,6 +384,8 @@ class FundingDocumentRequestService
             'rejected_at_formatted' => $proposal->docs_last_rejection_at?->format('d-m-Y H:i'),
         ];
 
+        $sentToClient = false;
+
         try {
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
                 EmailNotificationService::send(
@@ -383,6 +397,7 @@ class FundingDocumentRequestService
                     $proposal,
                     $firstHolder->email
                 );
+                $sentToClient = true;
             }
         } catch (\Throwable $e) {
             Log::warning('Failed to send funding_documents_rejected notification', [
@@ -408,7 +423,7 @@ class FundingDocumentRequestService
             ]);
         }
 
-        return true;
+        return $sentToClient;
     }
 
     private static function generateUniqueToken(): string

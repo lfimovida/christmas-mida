@@ -70,7 +70,12 @@ class DocumentUploadController extends Controller
 
         $isSubmitted = $proposal->docs_submitted_at !== null;
         $isApproved = $proposal->docs_approved_at !== null;
-        $wasRejected = $proposal->docs_last_rejection_at !== null;
+        // A devolução só continua em aberto enquanto o cliente não voltar a
+        // submeter. reject() limpa docs_submitted_at, por isso qualquer submissão
+        // posterior é necessariamente mais recente do que a devolução.
+        $rejectionPending = $proposal->docs_last_rejection_at !== null
+            && ($proposal->docs_submitted_at === null
+                || $proposal->docs_submitted_at->lt($proposal->docs_last_rejection_at));
         // Partial submission with staging: the client may submit with at least
         // one document and keep adding more until the staff approves. Uploads
         // only reach the credit team when the client clicks "Submeter", so the
@@ -163,7 +168,7 @@ class DocumentUploadController extends Controller
             'financingType'  => $financingType,
             'isSubmitted'    => $isSubmitted,
             'isApproved'     => $isApproved,
-            'wasRejected'    => $wasRejected,
+            'rejectionPending' => $rejectionPending,
             'canSubmit'      => $canSubmit,
             'hasPending'     => $hasPending,
             'ccMissing'      => !$ccMet,

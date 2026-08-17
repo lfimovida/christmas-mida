@@ -231,7 +231,7 @@ export default function DocumentsRequest({
     financingType,
     isSubmitted,
     isApproved,
-    wasRejected,
+    rejectionPending,
     canSubmit,
     hasPending,
     ccMissing,
@@ -309,8 +309,10 @@ export default function DocumentsRequest({
 
                     <main className="w-full mt-8 sm:mt-10">
                 {/* Returned documentation — first thing a returning client sees, so
-                    they know right away what to fix. */}
-                {inEditMode && wasRejected && rejectionNote && (
+                    they know right away what to fix. Disappears once he submits
+                    again: telling him to correct what he has just sent reads as if
+                    the submission had not gone through. */}
+                {inEditMode && rejectionPending && rejectionNote && (
                     <div className="bg-orange-50 border-l-4 border-orange-500 rounded-lg p-4 mb-5">
                         <p className="text-sm font-bold text-orange-900">
                             ⚠️ A nossa equipa devolveu a tua documentação

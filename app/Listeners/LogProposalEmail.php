@@ -32,6 +32,9 @@ class LogProposalEmail
         'deadline_date',
         'consent_id',
         'is_final_day',
+        // Set when a person pressed the button instead of the daily cron, so
+        // the process's email registry can tell the two apart.
+        'is_manual',
     ];
 
     public function handle(NotificationSent $event): void

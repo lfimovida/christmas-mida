@@ -10,13 +10,10 @@ import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/Sim
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { maybeCompressImage } from "@/lib/compressImage";
-import { processZipFile, processFolderFiles } from "@/lib/zipProcessor";
-import ZipProcessingModal from "@/Components/ProcessManagement/ZipProcessingModal";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
-import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import AssignmentCard from "@/Components/AssignmentCard";
 import axios from "axios";
 
@@ -822,173 +819,6 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
 }
 
 // Document Item Component
-function DocumentItem({ document, isAddNew = false, onUpload, onDelete, isUploading = false, canDelete = true }) {
-    const fileInputRef = useRef(null);
-    const [localIsUploading, setLocalIsUploading] = useState(false);
-    const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-    const [isDeleting, setIsDeleting] = useState(false);
-
-    const handleFileSelect = async (e) => {
-        const file = e.target.files?.[0];
-        if (!file) return;
-
-        // Validate file type
-        const allowedTypes = ['application/pdf', 'image/jpeg', 'image/jpg', 'image/png'];
-        if (!allowedTypes.includes(file.type)) {
-            handleToast({ type: 'error', message: 'Tipo de ficheiro inválido', description: 'Apenas PDF, JPG e PNG são permitidos.' });
-            return;
-        }
-
-        // Validate file size (16MB max) for non-image files only.
-        // Images are compressed before upload so any size is acceptable here.
-        if (!file.type.startsWith('image/')) {
-            const maxSize = 16 * 1024 * 1024; // 16MB
-            if (file.size > maxSize) {
-                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
-                return;
-            }
-        }
-
-        if (onUpload) {
-            setLocalIsUploading(true);
-            try {
-                await onUpload(file);
-            } catch (error) {
-                console.error('Error uploading file:', error);
-                handleToast({ type: 'error', message: 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.' });
-            } finally {
-                setLocalIsUploading(false);
-                // Reset input
-                if (e.target) {
-                    e.target.value = '';
-                }
-            }
-        }
-    };
-
-    const handleDeleteClick = (e) => {
-        e.stopPropagation();
-        setShowDeleteDialog(true);
-    };
-
-    const handleDeleteConfirm = async () => {
-        if (!document || !onDelete) return;
-        setIsDeleting(true);
-        try {
-            await onDelete(document.id);
-            setShowDeleteDialog(false);
-        } catch (error) {
-            console.error('Error deleting document:', error);
-            handleToast({ type: 'error', message: 'Erro ao eliminar', description: 'Tente novamente.' });
-        } finally {
-            setIsDeleting(false);
-        }
-    };
-
-    if (isAddNew) {
-        return (
-            <div className="flex flex-col items-center gap-2 flex-shrink-0 w-28 sm:w-36">
-                <label className="bg-white border-2 border-accent rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center cursor-pointer hover:bg-accent/5 transition-colors relative">
-                    <input
-                        type="file"
-                        ref={fileInputRef}
-                        onChange={handleFileSelect}
-                        accept=".pdf,.jpg,.jpeg,.png"
-                        className="hidden"
-                        disabled={localIsUploading || isUploading}
-                    />
-                    {localIsUploading || isUploading ? (
-                        <FaSpinner className="w-6 h-6 sm:w-8 sm:h-8 text-primary animate-spin" />
-                    ) : (
-                        <FaPlus className="w-6 h-6 sm:w-8 sm:h-8 text-primary" />
-                    )}
-                </label>
-                <div className="text-center">
-                    <p className="text-xs sm:text-sm text-black font-medium leading-tight">Adicionar</p>
-                    <p className="text-xs text-gray-500">Documento</p>
-                </div>
-            </div>
-        );
-    }
-
-    // Identity documents (CC/passaporte/etc.) are sensitive: they open via the
-    // encrypted route, show a lock and can't be deleted here — deletion stays in
-    // the dedicated "Documentos de Identificação" section.
-    const isSensitive = !!document.is_sensitive;
-    // Sensitive identity docs still open via the encrypted route, but render
-    // exactly like any other document (no special colour / "Sensível" tag).
-    const viewHref = isSensitive
-        ? route('documents.cc.view', { id: document.id })
-        : route('documents.view', document.id);
-    const displayTitle = document.label || document.name;
-    const displaySubtitle = document.name.split('.').pop().toUpperCase();
-
-    // Purged after an RGPD withdrawal — the actual file no longer exists on
-    // disk. Show a disabled tile instead of an inviting card that would 404.
-    if (document.purged) {
-        return (
-            <div
-                className="flex flex-col items-center gap-2 flex-shrink-0 w-28 sm:w-36 relative opacity-60"
-                title="Documento removido após retirada de consentimento RGPD"
-            >
-                <div className="relative rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center bg-gray-100 border border-dashed border-gray-300">
-                    <span className="text-2xl">🗑️</span>
-                </div>
-                <div className="text-center w-full">
-                    <p className="text-xs sm:text-sm text-gray-600 font-medium leading-tight italic">
-                        Documento removido
-                    </p>
-                    <p className="text-[10px] text-gray-400">RGPD</p>
-                </div>
-            </div>
-        );
-    }
-
-    return (
-        <div className="flex flex-col items-center gap-2 flex-shrink-0 w-28 sm:w-36 relative group">
-            <a
-                href={viewHref}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="relative rounded-lg w-20 h-20 sm:w-24 sm:h-24 flex items-center justify-center shadow-below transition-colors cursor-pointer bg-white hover:bg-accent"
-            >
-                <FaFile className="w-6 h-6 sm:w-8 sm:h-8 text-accent group-hover:text-black transition-colors" />
-            </a>
-            {canDelete && !isSensitive && (
-                <button
-                    onClick={handleDeleteClick}
-                    className="absolute -top-1 -right-1 bg-red-500 text-black rounded-full w-5 h-5 flex items-center justify-center opacity-0 group-hover:opacity-100 transition-opacity hover:bg-red-600"
-                    title="Eliminar documento"
-                >
-                    <FaTimes className="w-3 h-3" />
-                </button>
-            )}
-            <div className="text-center w-full">
-                <p
-                    className="text-xs sm:text-sm text-black font-medium leading-tight w-full break-words"
-                    title={displayTitle}
-                    style={{ display: '-webkit-box', WebkitLineClamp: 3, WebkitBoxOrient: 'vertical', overflow: 'hidden' }}
-                >
-                    {displayTitle}
-                </p>
-                <p className="text-xs text-gray-500">
-                    {displaySubtitle}
-                </p>
-            </div>
-
-            <DeleteConfirmationDialog
-                isOpen={showDeleteDialog}
-                onClose={() => setShowDeleteDialog(false)}
-                onConfirm={handleDeleteConfirm}
-                title="Eliminar Documento"
-                description={`Tem a certeza que deseja eliminar "${document.name}"? Esta ação não pode ser desfeita.`}
-                confirmText="Eliminar"
-                loading={isDeleting}
-            />
-        </div>
-    );
-}
-
 // One row of the "Documentos pedidos" checklist: a required document with its
 // status, uploaded files (open/remove) and a per-slot upload control.
 function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDelete }) {
@@ -1208,7 +1038,7 @@ function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposa
 }
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, documents = [], requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false, hideRequiredDocuments = false, hideOtherDocuments = false, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false, hideRequiredDocuments = false, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
     const [resendingDocs, setResendingDocs] = useState(false);
@@ -1231,37 +1061,6 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             onFinish: () => setResendingDocs(false),
         });
     };
-    const [holderDocuments, setHolderDocuments] = useState(documents);
-    const [isUploading, setIsUploading] = useState(false);
-    const [zipProcessingState, setZipProcessingState] = useState(null);
-    const [isProcessingZip, setIsProcessingZip] = useState(false);
-    const abortControllerRef = useRef(null);
-    const zipInputRef = useRef(null);
-    const folderInputRef = useRef(null);
-    const filesInputRef = useRef(null);
-    const [showUploadMenu, setShowUploadMenu] = useState(false);
-    const uploadMenuRef = useRef(null);
-
-    // Close upload menu when clicking outside
-    useEffect(() => {
-        const handleClickOutside = (e) => {
-            if (uploadMenuRef.current && !uploadMenuRef.current.contains(e.target)) {
-                setShowUploadMenu(false);
-            }
-        };
-        if (showUploadMenu) {
-            document.addEventListener('mousedown', handleClickOutside);
-            return () => document.removeEventListener('mousedown', handleClickOutside);
-        }
-    }, [showUploadMenu]);
-
-    // Fetch documents on mount and when holderId changes
-    useEffect(() => {
-        if (proposalId && holderId) {
-            // Documents are passed as props, but we can also fetch them if needed
-            setHolderDocuments(documents);
-        }
-    }, [proposalId, holderId, documents]);
 
     // Update name, email, phone when props change
     useEffect(() => {
@@ -1269,285 +1068,6 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
         setEmailValue(email);
         setPhoneValue(phone);
     }, [holderName, email, phone]);
-
-    const handleDocumentUpload = async (file) => {
-        if (!proposalId) return;
-
-        setIsUploading(true);
-        try {
-            // Compress images client-side before upload
-            let fileToUpload;
-            try {
-                fileToUpload = await maybeCompressImage(file);
-            } catch (err) {
-                if (err?.imageTooLarge) {
-                    // Image exceeds browser decode limits (e.g. ultra-high-res panoramas).
-                    // Uploading the original would be rejected by the server anyway.
-                    handleToast({
-                        type: 'error',
-                        message: 'Imagem demasiado grande',
-                        description: 'A imagem excede os limites de processamento do browser. Por favor, redimensione-a para menos de 25 megapixéis antes de carregar.',
-                    });
-                    setIsUploading(false);
-                    return;
-                }
-                fileToUpload = file;
-            }
-
-            const formData = new FormData();
-            formData.append('file', fileToUpload);
-            if (holderId) {
-                formData.append('holder_id', holderId);
-            }
-            formData.append('document_type', 'other');
-
-            await router.post(route('process.upload-document', { proposalId }), formData, {
-                forceFormData: true,
-                preserveScroll: true,
-                preserveState: false, // Reload the page data
-                onSuccess: () => {
-                    handleToast({ message: 'Documento carregado', type: 'success' });
-                },
-                onError: (errors) => {
-                    console.error('Error uploading document:', errors);
-                    throw new Error('Failed to upload document');
-                },
-                onFinish: () => {
-                    setIsUploading(false);
-                }
-            });
-        } catch (error) {
-            setIsUploading(false);
-            throw error;
-        }
-    };
-
-    const handleDocumentDelete = async (documentId) => {
-        try {
-            await router.delete(route('process.delete-document', { documentId }), {
-                preserveScroll: true,
-                onSuccess: () => {
-                    // Remove from local state
-                    setHolderDocuments(prev => prev.filter(doc => doc.id !== documentId));
-                    // Reload to get updated list
-                    router.reload({ only: ['proposal'] });
-                    handleToast({ message: 'Documento eliminado', type: 'success' });
-                },
-                onError: (errors) => {
-                    console.error('Error deleting document:', errors);
-                    throw new Error('Failed to delete document');
-                }
-            });
-        } catch (error) {
-            throw error;
-        }
-    };
-
-    const uploadProcessedFiles = async (processedFiles, filesMeta) => {
-        // Filter out excluded files — only upload images and PDFs
-        const uploadableFiles = processedFiles.filter(pf => {
-            const meta = filesMeta.find(f => f.name === pf.path);
-            return meta && meta.status !== 'excluded';
-        });
-
-        if (uploadableFiles.length === 0) {
-            setZipProcessingState(prev => ({ ...prev, stage: 'done', overallProgress: 100 }));
-            return;
-        }
-
-        // --- Stage: Upload files individually ---
-        const cancelledRef = { current: false };
-        abortControllerRef.current = { abort: () => { cancelledRef.current = true; } };
-
-        const createdIds = [];
-        const failedFiles = [];
-
-        for (let i = 0; i < uploadableFiles.length; i++) {
-            if (cancelledRef.current) break;
-
-            const pf = uploadableFiles[i];
-            const fileInfo = filesMeta.find(f => f.name === pf.path);
-
-            // Mark file as uploading
-            if (fileInfo) fileInfo.status = 'uploading';
-            setZipProcessingState(prev => ({
-                ...prev,
-                stage: 'uploading',
-                files: [...filesMeta],
-                overallProgress: 80 + Math.round((i / uploadableFiles.length) * 20),
-                currentUpload: i + 1,
-                totalUploads: uploadableFiles.length,
-            }));
-
-            try {
-                const uploadFile = new File([pf.blob], pf.filename, { type: pf.blob.type || 'application/octet-stream' });
-                const formData = new FormData();
-                formData.append('file', uploadFile);
-                if (holderId) formData.append('holder_id', holderId);
-
-                const response = await axios.post(route('process.upload-document', { proposalId }), formData);
-                const data = response.data;
-
-                createdIds.push(data.document?.id);
-
-                // Update file info with server response
-                if (fileInfo) {
-                    if (data.pdfCompression) {
-                        fileInfo.originalSize = data.pdfCompression.originalSize;
-                        fileInfo.compressedSize = data.pdfCompression.compressedSize;
-                    }
-                    fileInfo.status = 'uploaded';
-                }
-
-                // Release blob to free memory
-                pf.blob = null;
-
-                setZipProcessingState(prev => ({
-                    ...prev,
-                    files: [...filesMeta],
-                    overallProgress: 80 + Math.round(((i + 1) / uploadableFiles.length) * 20),
-                }));
-            } catch (err) {
-                const responseData = err?.response?.data;
-                const errors = responseData?.errors;
-                let reason;
-
-                if (errors?.file) {
-                    reason = Array.isArray(errors.file) ? errors.file[0] : errors.file;
-                } else if (err?.response?.status === 413) {
-                    reason = 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
-                } else {
-                    reason = responseData?.message || 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.';
-                }
-
-                if (fileInfo) {
-                    fileInfo.status = 'upload_failed';
-                    fileInfo.error = reason;
-                }
-                failedFiles.push({ name: pf.filename, reason });
-
-                // Atomic rollback: delete all previously created documents
-                for (const id of createdIds) {
-                    try { await axios.delete(route('process.delete-document', { documentId: id })); } catch {}
-                }
-
-                setZipProcessingState(prev => ({
-                    ...prev,
-                    stage: 'upload_error',
-                    overallProgress: 100,
-                    files: [...filesMeta],
-                    uploadError: 'Não foi possível importar todos os ficheiros.',
-                    failedFiles,
-                }));
-                router.reload({ preserveScroll: true });
-                return;
-            }
-        }
-
-        // If user cancelled mid-loop, silently clean up created documents.
-        // UI reset and toast are already handled by handleCancelZipProcessing.
-        if (cancelledRef.current) {
-            for (const id of createdIds) {
-                try { await axios.delete(route('process.delete-document', { documentId: id })); } catch {}
-            }
-            router.reload({ preserveScroll: true });
-            return;
-        }
-
-        // All files uploaded successfully
-        setZipProcessingState(prev => ({
-            ...prev,
-            stage: 'done',
-            overallProgress: 100,
-            files: [...filesMeta],
-        }));
-        router.reload({ preserveScroll: true });
-    };
-
-    const handleZipUpload = async (e) => {
-        const file = e.target.files?.[0];
-        if (!file || !proposalId) return;
-
-        // Reset input immediately so the same file can be re-selected
-        if (e.target) e.target.value = '';
-
-        setIsProcessingZip(true);
-        setZipProcessingState({ uploadType: 'zip' });
-
-        const onProgress = (state) => setZipProcessingState(prev => ({ ...state, uploadType: prev?.uploadType ?? 'zip' }));
-
-        const abortController = new AbortController();
-        abortControllerRef.current = abortController;
-
-        let result;
-        try {
-            result = await processZipFile(file, onProgress, abortController.signal);
-
-            if (result.tooLarge) {
-                return;
-            }
-        } catch (err) {
-            if (err.name === 'AbortError') {
-                setIsProcessingZip(false);
-                setZipProcessingState(null);
-                handleToast({ type: 'info', message: 'Upload cancelado' });
-                return;
-            }
-            setZipProcessingState(prev => ({ ...prev, stage: 'error', overallProgress: 100 }));
-            return;
-        }
-
-        await uploadProcessedFiles(result.processedFiles, result.files);
-    };
-
-    const handleFolderUpload = async (e, uploadType = 'folder') => {
-        const files = e.target.files;
-        if (!files || files.length === 0 || !proposalId) return;
-
-        // Copy FileList to array BEFORE resetting input (resetting clears the live FileList)
-        const fileArray = Array.from(files);
-
-        // Reset input immediately so the same folder can be re-selected
-        if (e.target) e.target.value = '';
-
-        setIsProcessingZip(true);
-        setZipProcessingState({ uploadType });
-
-        const onProgress = (state) => setZipProcessingState(prev => ({ ...state, uploadType: prev?.uploadType ?? uploadType }));
-
-        const abortController = new AbortController();
-        abortControllerRef.current = abortController;
-
-        let result;
-        try {
-            result = await processFolderFiles(fileArray, onProgress, abortController.signal);
-
-            if (result.tooLarge) {
-                return;
-            }
-        } catch (err) {
-            if (err.name === 'AbortError') {
-                setIsProcessingZip(false);
-                setZipProcessingState(null);
-                handleToast({ type: 'info', message: 'Upload cancelado' });
-                return;
-            }
-            setZipProcessingState(prev => ({ ...prev, stage: 'error', overallProgress: 100 }));
-            return;
-        }
-
-        await uploadProcessedFiles(result.processedFiles, result.files);
-    };
-
-    const handleCancelZipProcessing = () => {
-        const isFinished = ['done', 'too_large', 'error', 'upload_error'].includes(zipProcessingState?.stage);
-        abortControllerRef.current?.abort();
-        setIsProcessingZip(false);
-        setZipProcessingState(null);
-        if (!isFinished) {
-            handleToast({ type: 'info', message: 'Upload cancelado' });
-        }
-    };
 
     const handleSave = async () => {
         if (!holderId || !proposalId) return;
@@ -1711,19 +1231,42 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 </div>
             )}
 
-            {/* Documentos — barra de estado + reenviar pedido ao cliente. A
-                validação dos documentos é feita no painel "Documentos Submetidos
-                pelo Cliente" (em baixo). */}
+            {/* Documentos — single status bar per titular, plus "reenviar pedido".
+                It carries the whole story so nothing is duplicated elsewhere: waiting
+                on the client, returned to the client, or missing pieces to validate.
+                Validation itself happens in the panel further down. */}
             {canViewDocuments && docsRequestHasToken && (
                 <div className="mb-2">
                     <label className="block text-sm font-bold text-gray-700 mb-2">Documentos</label>
-                    {docsMissing > 0 ? (
+                    {docsMissing > 0 || !docsSubmitted ? (
                         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 px-4 py-3 rounded-lg bg-amber-50 text-amber-800 text-sm">
                             <span className="flex items-center gap-2">
-                                <span>⚠️</span>
-                                <span>Ainda {docsMissing === 1 ? 'falta' : 'faltam'} <strong>{String(docsMissing).padStart(2, '0')}</strong> documento{docsMissing === 1 ? '' : 's'}. Valida os restantes em baixo.</span>
+                                <span>{docsReturnedAt ? '↩️' : '⚠️'}</span>
+                                {docsReturnedAt ? (
+                                    <span>
+                                        Documentação devolvida ao cliente em <strong>{docsReturnedAt}</strong>.
+                                        Aguarda nova submissão — o que foi pedido corrigir está listado em baixo, em "Documentos Submetidos pelo Cliente".
+                                    </span>
+                                ) : !docsSubmitted ? (
+                                    holderNumber === 1 ? (
+                                        <span>
+                                            Aguarda submissão{docsSentAt ? <> desde <strong>{docsSentAt.replace(' ', ' às ')}</strong></> : null}. A checklist de validação aparece assim que ele submeter.
+                                        </span>
+                                    ) : (
+                                        <span>
+                                            Aguarda submissão pelo <strong>1º titular</strong> — o pedido é único e cobre os documentos dos dois. A checklist de validação aparece assim que ele submeter.
+                                        </span>
+                                    )
+                                ) : (
+                                    <span>Ainda {docsMissing === 1 ? 'falta' : 'faltam'} <strong>{String(docsMissing).padStart(2, '0')}</strong> documento{docsMissing === 1 ? '' : 's'}. Valida os restantes em baixo.</span>
+                                )}
                             </span>
-                            {onRgpdResend !== undefined && (
+                            {/* "Reenviar Pedido" resends the original document request.
+                                Once the documentation has been returned that is the
+                                wrong message — the devolution email already carries the
+                                link plus what has to be corrected — so there the resend
+                                lives in the panel below instead. */}
+                            {onRgpdResend !== undefined && holderNumber === 1 && !docsReturnedAt && (
                                 <button
                                     type="button"
                                     onClick={handleResendDocsRequest}
@@ -1763,125 +1306,9 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                             : (hasDocuments ? route('process.download-all', { proposalId, holder_id: holderId }) : null)
                     }
                 />
-            ) : (canViewDocuments && docsHasToken) ? (
-                <div className="border border-gray-200 rounded-xl p-4 mb-6 bg-gray-50 text-sm text-gray-700">
-                    <h4 className="text-primary font-extrabold text-base sm:text-lg mb-2">Documentos pedidos</h4>
-                    {docsReturnedAt ? (
-                        <p>
-                            <span className="font-semibold text-orange-700">↩️ Documentação devolvida ao cliente</span> em <strong>{docsReturnedAt}</strong>
-                            {docsReturnedNote ? <> (nota: “{docsReturnedNote}”)</> : null}. Aguarda o reenvio — a checklist de validação reaparece quando o cliente voltar a submeter.
-                        </p>
-                    ) : (
-                        <p>
-                            <span className="font-semibold">⏳ A aguardar a submissão dos documentos pelo cliente.</span> A checklist de validação aparece assim que ele submeter.
-                        </p>
-                    )}
-                </div>
             ) : null}
 
-            {/* Outros documentos — anexos livres (não pertencem a um documento pedido).
-                Suprimido quando o card unificado "Outros Documentos" já trata disto. */}
-            {canViewDocuments && !hideOtherDocuments && (
-            <div>
-                <div className="flex items-center justify-between mb-4">
-                    <h4 className="text-primary font-extrabold text-base sm:text-lg">Outros documentos</h4>
-                    <div className="flex gap-2">
-                        {/* "Descarregar todos" lives in the "Documentos pedidos"
-                            header when the checklist is shown; for processes without
-                            it (legacy / not-yet-submitted) it falls back here so the
-                            button is never lost. */}
-                        {!docsSubmitted && holderDocuments.length > 0 && (
-                            <a
-                                href={route('process.download-all', { proposalId, holder_id: holderId })}
-                                download
-                                title="Descarregar todos os documentos deste titular"
-                                className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-green-100 text-green-700 hover:bg-green-200 transition-colors"
-                            >
-                                Descarregar todos
-                            </a>
-                        )}
-                        {/* Upload Folder (ZIP or Folder) */}
-                        {canUpload && (
-                            <div className="relative" ref={uploadMenuRef}>
-                                <button
-                                    type="button"
-                                    onClick={() => !isProcessingZip && setShowUploadMenu(!showUploadMenu)}
-                                    className={`inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium transition-colors ${isProcessingZip ? 'bg-gray-300 text-gray-500 cursor-not-allowed' : 'bg-blue-100 text-blue-700 hover:bg-blue-200 cursor-pointer'}`}
-                                    disabled={isProcessingZip}
-                                >
-                                    Upload
-                                    <svg className="w-3 h-3 ml-0.5" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 9l-7 7-7-7" /></svg>
-                                </button>
-                                {showUploadMenu && (
-                                    <div className="absolute right-0 mt-1 w-48 bg-white rounded-lg shadow-lg border border-gray-200 z-50 py-1">
-                                        <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
-                                            <input
-                                                ref={filesInputRef}
-                                                type="file"
-                                                className="hidden"
-                                                accept="image/*,.pdf"
-                                                multiple
-                                                onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e, 'files'); }}
-                                                disabled={isProcessingZip}
-                                            />
-                                            Selecionar Ficheiros
-                                        </label>
-                                        <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
-                                            <input
-                                                ref={folderInputRef}
-                                                type="file"
-                                                className="hidden"
-                                                onChange={(e) => { setShowUploadMenu(false); handleFolderUpload(e, 'folder'); }}
-                                                disabled={isProcessingZip}
-                                                webkitdirectory=""
-                                                directory=""
-                                            />
-                                            Selecionar Pasta
-                                        </label>
-                                        <label className="flex items-center gap-2 px-3 py-2 text-xs text-gray-700 hover:bg-blue-50 cursor-pointer">
-                                            <input
-                                                ref={zipInputRef}
-                                                type="file"
-                                                accept=".zip"
-                                                className="hidden"
-                                                onChange={(e) => { setShowUploadMenu(false); handleZipUpload(e); }}
-                                                disabled={isProcessingZip}
-                                            />
-                                            Selecionar ZIP
-                                        </label>
-                                    </div>
-                                )}
-                            </div>
-                        )}
-                    </div>
-                </div>
-                <div className="flex flex-wrap gap-3 sm:gap-4 p-2">
-                    {holderDocuments.map((doc) => (
-                        <DocumentItem
-                            key={doc.id}
-                            document={doc}
-                            onDelete={handleDocumentDelete}
-                            isUploading={isUploading}
-                            canDelete={canDeleteDocuments}
-                        />
-                    ))}
-                    {canUpload && (
-                        <DocumentItem
-                            isAddNew={true}
-                            onUpload={handleDocumentUpload}
-                            isUploading={isUploading}
-                        />
-                    )}
-                </div>
-            </div>
-            )}
             </>)}
-
-            <ZipProcessingModal
-                isOpen={isProcessingZip}
-                onClose={handleCancelZipProcessing}
-                processingState={zipProcessingState}
-            />
         </div>
     );
 }
@@ -3183,9 +2610,20 @@ function EmailLogCard({ logs = [] }) {
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
                                 </div>
-                                {log.reminder_day != null && (
-                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${log.is_final_day ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'}`}>
-                                        {log.is_final_day ? 'Último dia' : `Dia ${log.reminder_day} · faltam ${log.days_left} ${log.days_left === 1 ? 'dia' : 'dias'}`}
+                                {/* Um lembrete disparado pela equipa não tem
+                                    calendário; e com submissão parcial não há
+                                    prazo a contar, por isso só sai o dia. */}
+                                {(log.is_manual || log.reminder_day != null) && (
+                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${
+                                        log.is_manual ? 'bg-blue-100 text-blue-700'
+                                            : log.is_final_day ? 'bg-red-100 text-red-700'
+                                            : 'bg-amber-100 text-amber-700'
+                                    }`}>
+                                        {log.is_manual
+                                            ? 'Manual'
+                                            : log.is_final_day
+                                                ? 'Último dia'
+                                                : `Dia ${log.reminder_day}${log.days_left != null ? ` · faltam ${log.days_left} ${log.days_left === 1 ? 'dia' : 'dias'}` : ''}`}
                                     </span>
                                 )}
                             </div>
@@ -3254,7 +2692,7 @@ function DevReminderDebugCard({ proposalId }) {
                         className="block mt-1 w-full max-w-full rounded-lg border-amber-300 text-sm"
                     >
                         <option value="rgpd">RGPD (7 dias — lembretes 2, 4, 6, 7; expira ≥ 8)</option>
-                        <option value="docs">Documentos (30 dias — lembretes 5,10,15,20,25 + 26–30; cancela ≥ 31)</option>
+                        <option value="docs">Documentos (30 dias — lembretes 5,10,15,20,25 + 26–30; cancela ≥ 31; com submissão parcial não cancela e lembra de 7 em 7 dias até ao 90)</option>
                     </select>
                 </label>
                 <label className="text-xs font-bold text-amber-800">
@@ -3627,7 +3065,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], banksRespondedAt = null, banksRespondedByName = null, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, docsComplete = false, docsFilledCount = 0, docsTotalCount = 0, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], banksRespondedAt = null, banksRespondedByName = null, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -3651,8 +3089,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const handlePendingSideSelect = (side) => updatePendingSide(side, 'Pendência definida manualmente.');
     const handlePendingSideAuto = () => updatePendingSide('Auto', 'Pendência automática (segue a etapa).');
     const [currentStage, setCurrentStage] = useState(proposal?.stage || "Novo");
-    const [ccDocsCollapsed, setCcDocsCollapsed] = useState(false);
-    const [docsRequestCollapsed, setDocsRequestCollapsed] = useState(false);
     // Keep the stage indicator in sync with the server after a partial reload
     // (e.g. a docs resend that reopens the process), since useState only seeds
     // the initial value. Fires only when the server-confirmed stage changes, so
@@ -3908,13 +3344,20 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         }
 
         if (docsRequest?.submitted_at_formatted) {
+            // The client may submit with slots still empty, so say which it was.
+            // Without slot info (total 0) neither wording is safe — stay neutral.
+            const submittedScope = docsTotalCount > 0
+                ? (docsComplete ? 'todos os documentos ' : 'alguns documentos ')
+                : '';
             return wrapWithMissing({
-                tone: 'blue',
-                icon: '🔵',
+                // Same tone as the preceding "Documentos pendentes" banner: the
+                // process is still waiting on the credit team, not resolved.
+                tone: 'yellow',
+                icon: '🟡',
                 title: 'Documentos para validar',
                 render: () => (
                     <>
-                        Cliente submeteu em {docsRequest.submitted_at_formatted}.{' '}
+                        Cliente submeteu {submittedScope}em {docsRequest.submitted_at_formatted}.{' '}
                         <button
                             type="button"
                             onClick={scrollToDocsSection}
@@ -3933,12 +3376,21 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 icon: '⚠️',
                 title: 'Pedido de documentos não foi enviado',
                 render: () => (
-                    <>O email com o pedido de documentos falhou no envio. Reenvia o pedido na secção "Documentos do cliente" abaixo.</>
+                    <>O email com o pedido de documentos falhou no envio. Reenvia o pedido no card de cada titular, em "Documentos".</>
                 ),
             });
         }
 
         if (docsRequest?.has_token) {
+            // The request goes to the first holder only — one token covers both
+            // holders' documents — so the shortcut lands on his card, where the
+            // status and the resend button live.
+            const bannerHolders = proposal?.fundingProposal?.accountHolders || [];
+            const firstHolderId = bannerHolders
+                .find((h) => h.first_holder === true || h.first_holder === 1 || h.first_holder === '1')?.id;
+            // With more than one holder, spell out why only the 1st is being
+            // waited on — otherwise it reads as if the 2nd was forgotten.
+            const hasOtherHolders = bannerHolders.length > 1;
             return wrapWithMissing({
                 tone: 'yellow',
                 icon: '🟡',
@@ -3948,11 +3400,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         Pedido enviado em {docsRequest.sent_at_formatted || '—'}.{' '}
                         <button
                             type="button"
-                            onClick={scrollToDocsSection}
+                            onClick={() => (firstHolderId ? scrollToHolder(firstHolderId) : scrollToDocsSection())}
                             className="underline font-semibold hover:opacity-80 cursor-pointer"
                         >
-                            Aguarda submissão pelo cliente.
+                            Aguarda submissão pelo 1º titular.
                         </button>
+                        {hasOtherHolders ? (
+                            <> O pedido é único e foi enviado só ao 1º titular — cobre os documentos de todos os titulares, por isso não há nada a aguardar dos restantes.</>
+                        ) : null}
                     </>
                 ),
             });
@@ -4086,22 +3541,46 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             .sort((a, b) => a.order - b.order);
     };
 
+    // Identity type per titular, and whether this process was registered with
+    // identification at all. The client never uploads identification — only the
+    // agent does, when creating the process — so a process created without it
+    // never shows the panel. The flag lives on the titular, so it survives the
+    // files being deleted and the agent can always put them back.
+    const identityTypeByHolder = useMemo(() => {
+        const map = new Map();
+        for (const g of (ccDocuments || [])) {
+            if (g.identity_document_type) map.set(g.titular_id, g.identity_document_type);
+        }
+        return map;
+    }, [ccDocuments]);
+
+    const hasIdentityDocuments = identityTypeByHolder.size > 0;
+
+    // Re-uploading identification is the agent's job and only makes sense while
+    // the client has not submitted (after that the panel is for validation) and
+    // the process is still open.
+    const canManageIdentity = !docsSubmitted
+        && !stageIsTerminal
+        && !!effectivePermissions.canEditAccountHolder;
+
     // Grupos por titular para o painel "Documentos Submetidos pelo Cliente".
     // Com 2 titulares → 1º Titular / 2º Titular (+ Documentos Comuns, se houver).
     // Com 1 titular → um único grupo (holder1 já funde os comuns).
     const docGroups = useMemo(() => {
         const groups = [];
+        // holderId travels with the group: uploading identification is per titular
+        // and per side, so the card must know who the column belongs to.
         if (hasSecondHolder) {
-            groups.push({ label: '1º Titular', categories: buildCategoriesFrom(holder1Data.required_documents) });
-            groups.push({ label: '2º Titular', categories: buildCategoriesFrom(holder2Data.required_documents) });
+            groups.push({ label: '1º Titular', holderId: holder1Data.id, identityType: identityTypeByHolder.get(holder1Data.id), categories: buildCategoriesFrom(holder1Data.required_documents) });
+            groups.push({ label: '2º Titular', holderId: holder2Data.id, identityType: identityTypeByHolder.get(holder2Data.id), categories: buildCategoriesFrom(holder2Data.required_documents) });
             if ((sharedRequiredDocuments || []).length) {
                 groups.push({ label: 'Documentos Comuns', categories: buildCategoriesFrom(sharedRequiredDocuments) });
             }
         } else {
-            groups.push({ label: null, categories: buildCategoriesFrom(holder1RequiredDocuments) });
+            groups.push({ label: null, holderId: holder1Data.id, identityType: identityTypeByHolder.get(holder1Data.id), categories: buildCategoriesFrom(holder1RequiredDocuments) });
         }
         return groups.filter((g) => g.categories.length > 0);
-    }, [hasSecondHolder, holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments, holder1RequiredDocuments]);
+    }, [hasSecondHolder, holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments, holder1RequiredDocuments, identityTypeByHolder]);
 
     // Lista fundida (todas as categorias) — usada pela lista "Documentos carregados".
     const submittedCategories = useMemo(
@@ -4135,6 +3614,45 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         if (holder2Data.id) opts.push({ id: holder2Data.id, label: '2º Titular' });
         return opts;
     }, [holder1Data.id, holder2Data.id]);
+
+    // How many files each category already holds, per titular, so the upload can
+    // warn before piling more on top. Shared categories are keyed 'shared'.
+    const docCategoryCounts = useMemo(() => {
+        const counts = {};
+        const add = (rows, holderKey) => {
+            for (const r of (rows || [])) {
+                if (!r.required_document_id) continue;
+                const key = `${r.required_document_id}:${holderKey}`;
+                counts[key] = (counts[key] || 0) + (r.files || []).filter((f) => !f.purged).length;
+            }
+        };
+        add(holder1Data.required_documents, holder1Data.id);
+        add(holder2Data.required_documents, holder2Data.id);
+        add(sharedRequiredDocuments, 'shared');
+        return counts;
+    }, [holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments]);
+
+    // Identification is not an ordinary category: it is stored encrypted, split by
+    // side, and re-uploading a side replaces it. The card needs to know which slot
+    // is the identification one and what each titular already has.
+    const identityCategoryId = useMemo(
+        () => docCategoryOptions.find((c) => c.title === 'Cartão de Cidadão')?.id ?? null,
+        [docCategoryOptions]
+    );
+
+    const identitySlotsByHolder = useMemo(() => {
+        const map = {};
+        for (const g of (ccDocuments || [])) {
+            const type = g.identity_document_type || 'cc';
+            const sides = {};
+            for (const d of (g.documents || [])) {
+                const side = d.document_side || d.cc_side || 'single';
+                if (!d.purged) sides[side] = d.name;
+            }
+            map[g.titular_id] = { type, sides };
+        }
+        return map;
+    }, [ccDocuments]);
 
     // Lista "Documentos carregados" (em baixo, no card "Outros Documentos").
     // Mostra APENAS o que foi inserido por esta aba (pela staff) — não os
@@ -4207,55 +3725,51 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         );
     }, [proposal?.id]);
 
-    // Docs validation (approve / reject) — only available to CreditManager + CEO,
-    // gated on the backend too. Rejection requires a note that gets forwarded to
-    // the client by email; the dialog below collects it.
-    const [docsApproving, setDocsApproving] = useState(false);
-    const [approveConfirmOpen, setApproveConfirmOpen] = useState(false);
-    const handleDocsApprove = useCallback(() => {
-        if (!proposal?.id || docsApproving) return;
-        setApproveConfirmOpen(false);
-        setDocsApproving(true);
-        router.post(
-            route('process.docs.approve', { proposalId: proposal.id }),
-            {},
-            {
-                preserveScroll: true,
-                // Force a fresh fetch of proposal + side menu so the new
-                // stage (Documentos Aprovados), approved_at timestamp and
-                // updated counts render without a manual refresh.
-                preserveState: false,
-                onFinish: () => setDocsApproving(false),
-                onSuccess: () => handleToast({ message: 'Documentação aprovada. Cliente foi notificado.', type: 'success' }),
-                onError: (errors) => handleToast({ message: errors?.docs_validate || 'Falha ao aprovar documentação', type: 'error' }),
-            }
-        );
-    }, [proposal?.id, docsApproving]);
-
-    const [rejectModalOpen, setRejectModalOpen] = useState(false);
-    const [rejectNote, setRejectNote] = useState('');
     const [cancelReasonModalOpen, setCancelReasonModalOpen] = useState(false);
     const [cancelReason, setCancelReason] = useState('');
-    const [docsRejecting, setDocsRejecting] = useState(false);
-    const handleDocsReject = useCallback(() => {
-        if (!proposal?.id || !rejectNote.trim() || docsRejecting) return;
-        setDocsRejecting(true);
-        router.post(
-            route('process.docs.reject', { proposalId: proposal.id }),
-            { note: rejectNote.trim() },
-            {
-                preserveScroll: true,
-                preserveState: false,
-                onFinish: () => setDocsRejecting(false),
-                onSuccess: () => {
-                    handleToast({ message: 'Documentação devolvida ao cliente com a tua nota.', type: 'success' });
-                    setRejectModalOpen(false);
-                    setRejectNote('');
-                },
-                onError: (errors) => handleToast({ message: errors?.note || errors?.docs_validate || 'Falha ao rejeitar documentação', type: 'error' }),
-            }
-        );
-    }, [proposal?.id, rejectNote, docsRejecting]);
+
+    // Documentation returned and not yet re-submitted. The panel stays up in this
+    // window — the documents and their verdicts are exactly what the client has
+    // to act on — but there is nothing new to validate until he submits again.
+    const docsReturned = !docsSubmitted && !docsApproved && !!docsRequest.last_rejection_at_formatted;
+
+    // The devolution email carries the only explanation of what has to be fixed,
+    // and clients lose emails. Re-sending it changes nothing on the process.
+    const [resendingReturn, setResendingReturn] = useState(false);
+    const handleResendReturn = useCallback(() => {
+        if (!proposal?.id) return;
+        setResendingReturn(true);
+        router.post(route('process.docs.resend-rejection', { proposalId: proposal.id }), {}, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'Email de devolução reenviado ao cliente', type: 'success' }),
+            onError: (errors) => handleToast({ message: errors?.docs_validate || 'Não foi possível reenviar a devolução', type: 'error' }),
+            onFinish: () => setResendingReturn(false),
+        });
+    }, [proposal?.id]);
+
+    // Lembrete manual dos documentos em falta — o mesmo email que o cron envia.
+    // A confirmação vive no painel; aqui só se dispara e se mostra o resultado.
+    const handleSendDocsReminder = useCallback(({ onFinish } = {}) => {
+        if (!proposal?.id) return;
+        router.post(route('process.docs.reminder', { proposalId: proposal.id }), {}, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'Lembrete enviado ao cliente', type: 'success' }),
+            onError: (errors) => handleToast({ message: errors?.docs_reminder || 'Não foi possível enviar o lembrete', type: 'error' }),
+            onFinish: () => onFinish?.(),
+        });
+    }, [proposal?.id]);
+
+    const handleToggleDocsReminders = useCallback((paused) => {
+        if (!proposal?.id) return;
+        router.post(route('process.docs.toggle-reminders', { proposalId: proposal.id }), { paused }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({
+                message: paused ? 'Lembretes automáticos suspensos' : 'Lembretes automáticos retomados',
+                type: 'success',
+            }),
+            onError: (errors) => handleToast({ message: errors?.paused || 'Não foi possível alterar os lembretes', type: 'error' }),
+        });
+    }, [proposal?.id]);
 
     // Smooth-scroll to a specific holder card. Used by the status banner so the
     // consultant can click a holder name and land directly on the actionable card.
@@ -4805,7 +4319,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             birthDate={holder1Data.birth_date}
                                             holderId={holder1Data.id}
                                             proposalId={proposal?.id}
-                                            documents={holder1Data.documents || []}
                                             requiredDocuments={holder1RequiredDocuments}
                                             docsSubmitted={docsSubmitted}
                                             docsApproved={docsApproved}
@@ -4813,13 +4326,13 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             docsHasToken={docsRequest.has_token}
                                             docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
                                             docsReturnedNote={docsRequest.last_rejection_note}
+                                            docsSentAt={docsRequest.sent_at_formatted}
                                             canEdit={effectivePermissions.canEditAccountHolder}
                                             canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                             canUpload={effectivePermissions.canUploadDocuments}
                                             canViewDocuments={effectivePermissions.canViewDocuments}
                                             includeSharedInDownload={!hasSecondHolder}
                                             hideRequiredDocuments={docsSubmitted}
-                                            hideOtherDocuments={docsSubmitted}
                                             docsRequestHasToken={docsRequest.has_token}
                                             rgpdConsent={holder1Data.id ? getRgpdConsentForHolder(holder1Data.id) : null}
                                             onRgpdResend={holder1Data.id ? (() => handleRgpdResend(holder1Data.id)) : null}
@@ -4838,7 +4351,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 birthDate={holder2Data.birth_date}
                                                 holderId={holder2Data.id}
                                                 proposalId={proposal?.id}
-                                                documents={holder2Data.documents || []}
                                                 requiredDocuments={holder2Data.required_documents || []}
                                                 docsSubmitted={docsSubmitted}
                                                 docsApproved={docsApproved}
@@ -4846,12 +4358,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 docsHasToken={docsRequest.has_token}
                                                 docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
                                                 docsReturnedNote={docsRequest.last_rejection_note}
+                                            docsSentAt={docsRequest.sent_at_formatted}
                                                 canEdit={effectivePermissions.canEditAccountHolder}
                                                 canDeleteDocuments={effectivePermissions.canDeleteDocuments}
                                                 canUpload={effectivePermissions.canUploadDocuments}
                                                 canViewDocuments={effectivePermissions.canViewDocuments}
                                                 hideRequiredDocuments={docsSubmitted}
-                                                hideOtherDocuments={docsSubmitted}
                                                 docsRequestHasToken={docsRequest.has_token}
                                                 rgpdConsent={getRgpdConsentForHolder(holder2Data.id)}
                                                 onRgpdResend={() => handleRgpdResend(holder2Data.id)}
@@ -4864,33 +4376,63 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </section>
                         )}
 
-                        {/* Painel unificado "Documentos Submetidos pelo Cliente" —
-                            substitui as antigas checklists por titular + comuns:
-                            uma só tabela agrupada por categoria, com estado por
-                            documento, seleção múltipla e ações em massa. Só após
-                            submissão do cliente. */}
-                        {!isCoordinator && effectivePermissions.canViewDocuments && docsSubmitted && (
-                            <section className="mb-6 sm:mb-8">
+                        {/* Unified panel for the titulars' documents — replaces the old
+                            per-titular + shared checklists and the "Documentos de
+                            Identificação" section: a single table grouped by category,
+                            with per-document status, multi-select and bulk actions.
+                            Shows as soon as the agent registered identification; the
+                            validation chrome and the "Documentos Submetidos pelo
+                            Cliente" title only kick in once the client actually
+                            submits. */}
+                        {!isCoordinator && effectivePermissions.canViewDocuments && (docsSubmitted || docsReturned || hasIdentityDocuments) && (
+                            <section id="docs-request-section" className="mb-6 sm:mb-8">
                                 <ClientSubmittedDocsCard
                                     groups={docGroups}
                                     proposalId={proposal?.id}
+                                    title={(docsSubmitted || docsReturned) ? 'Documentos Submetidos pelo Cliente' : 'Documentos de Identificação'}
+                                    showSubmissionChrome={docsSubmitted}
+                                    returnedAt={docsReturned ? docsRequest.last_rejection_at_formatted : null}
+                                    returnedNote={docsReturned ? docsRequest.last_rejection_note : null}
+                                    canResendReturn={!!docsRequest.can_validate}
+                                    onResendReturn={handleResendReturn}
+                                    resendingReturn={resendingReturn}
+                                    missingDocuments={docsRequest.missing_documents || []}
+                                    clientName={docsRequest.client_name || null}
+                                    clientEmail={docsRequest.client_email || null}
+                                    reminderSentToday={!!docsRequest.reminder_sent_today}
+                                    lastReminderAt={docsRequest.last_reminder_at_formatted || null}
+                                    remindersPausedAt={docsRequest.reminders_paused_at_formatted || null}
+                                    remindersPausedByName={docsRequest.reminders_paused_by_name || null}
+                                    onSendReminder={handleSendDocsReminder}
+                                    onToggleReminders={handleToggleDocsReminders}
+                                    canManageIdentity={canManageIdentity}
                                     canManage={!!docsRequest.can_validate && !docsApproved}
                                     canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
                                     lastSubmission={docsRequest.submitted_at_formatted || null}
+                                    submissionHistory={docsRequest.submission_history || []}
+                                    approvedAt={docsRequest.approved_at_formatted || null}
+                                    rejectionHistory={docsRequest.rejection_history || []}
+                                    validation={docsValidation}
                                     onSendToBanks={openBankModal}
                                 />
                             </section>
                         )}
 
                         {/* "Outros Documentos" — upload livre (categoria + titular +
-                            drag-drop). Substitui o "Outros documentos" por titular. */}
-                        {!isCoordinator && effectivePermissions.canViewDocuments && docsSubmitted && (
+                            drag-drop). Substitui o "Outros documentos" por titular.
+                            Visível de "Documentos requisitados" (RGPD aceite) até à
+                            última etapa não-terminal — ver showOtherDocuments no
+                            ProcessManagementController. */}
+                        {!isCoordinator && effectivePermissions.canViewDocuments && showOtherDocuments && (
                             <section className="mb-6 sm:mb-8">
                                 <OtherDocumentsCard
                                     proposalId={proposal?.id}
                                     categoryOptions={docCategoryOptions}
                                     holderOptions={docHolderOptions}
                                     existingDocuments={otherDocuments}
+                                    categoryCounts={docCategoryCounts}
+                                    identityCategoryId={identityCategoryId}
+                                    identitySlotsByHolder={identitySlotsByHolder}
                                     canUpload={effectivePermissions.canUploadDocuments && !docsApproved}
                                     canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
                                 />
@@ -4924,131 +4466,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             draft={bankSendDraft}
                         />
 
-                        {/* Client Documents Request Section — visible once a docs request
-                            token has been generated (i.e., RGPD complete + request sent). */}
-                        {effectivePermissions.canViewDocuments && docsRequest?.has_token && (
-                            <section id="docs-request-section" className="mb-6 sm:mb-8">
-                                <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-                                    <div className="flex items-start justify-between gap-4 flex-wrap mb-4">
-                                        <div>
-                                            <h3 className="text-primary font-extrabold text-base sm:text-lg mb-2">
-                                                Documentos do cliente
-                                            </h3>
-                                            <div className={docsRequestCollapsed ? 'hidden' : ''}>
-                                            {docsRequest.approved_at_formatted ? (
-                                                <p className="text-green-700 text-sm">
-                                                    ✅ Documentação aprovada em <strong>{docsRequest.approved_at_formatted}</strong>
-                                                </p>
-                                            ) : docsRequest.submitted_at_formatted ? (
-                                                <>
-                                                    <p className="text-blue-700 text-sm">
-                                                        🔵 Cliente submeteu em <strong>{docsRequest.submitted_at_formatted}</strong> — aguarda validação.
-                                                        {docsTotalCount > 0 && (
-                                                            <span className={`ml-2 inline-block rounded-full px-2 py-0.5 text-xs font-semibold ${docsComplete ? 'bg-green-100 text-green-800' : 'bg-orange-100 text-orange-800'}`}>
-                                                                {docsFilledCount}/{docsTotalCount} submetidos
-                                                            </span>
-                                                        )}
-                                                    </p>
-                                                    <p className="text-gray-600 text-sm mt-1">
-                                                        Revê os documentos pedidos de cada titular antes de aprovar ou devolver:
-                                                    </p>
-                                                    <div className="flex flex-wrap gap-2 mt-2">
-                                                        {[holder1Data, holder2Data].filter((h) => h?.id).map((h) => (
-                                                            <button
-                                                                key={h.id}
-                                                                type="button"
-                                                                onClick={() => scrollToHolder(h.id)}
-                                                                className="inline-flex items-center gap-1 bg-blue-50 hover:bg-blue-100 text-blue-800 rounded-full px-3 py-1 text-xs font-medium border border-blue-200 transition-colors"
-                                                            >
-                                                                ↑ {h.name || h.holderName}
-                                                            </button>
-                                                        ))}
-                                                    </div>
-                                                    {!docsComplete && (
-                                                        <p className="text-orange-700 text-sm mt-2">
-                                                            ⚠️ Faltam documentos ({docsFilledCount}/{docsTotalCount} submetidos). Podes <strong>aprovar à mesma</strong> para o processo avançar, ou <strong>devolver ao cliente</strong> para enviar os restantes.
-                                                        </p>
-                                                    )}
-                                                </>
-                                            ) : docsRequest.send_failed ? (
-                                                <p className="text-red-700 text-sm">
-                                                    ⚠️ Pedido de documentos não foi enviado. Verifica a configuração de email e reenvia.
-                                                </p>
-                                            ) : (
-                                                <p className="text-gray-700 text-sm">
-                                                    🟡 Pedido enviado em <strong>{docsRequest.sent_at_formatted}</strong>.
-                                                    A aguardar submissão do cliente.
-                                                </p>
-                                            )}
-                                            </div>
-                                            {/* The URL itself is deliberately not rendered: it's
-                                                a sensitive credential and should only live in
-                                                the client's inbox. If the client loses access,
-                                                use "Reenviar pedido" to dispatch a fresh email. */}
-                                        </div>
-                                        <div className="flex gap-2 items-start">
-                                            {!docsRequest.submitted_at_formatted && !docsRequest.approved_at_formatted && (
-                                                <button
-                                                    type="button"
-                                                    onClick={handleDocsResend}
-                                                    disabled={docsResending}
-                                                    className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:opacity-90 disabled:opacity-50"
-                                                >
-                                                    {docsResending ? 'A enviar…' : 'Reenviar pedido'}
-                                                </button>
-                                            )}
-                                            {docsRequest.submitted_at_formatted && !docsRequest.approved_at_formatted && docsRequest.can_validate && (
-                                                <>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => { if (docsComplete) { handleDocsApprove(); } else { setApproveConfirmOpen(true); } }}
-                                                        disabled={docsApproving}
-                                                        className="px-4 py-2 rounded-md bg-green-600 text-white text-sm font-semibold hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
-                                                    >
-                                                        {docsApproving ? 'A aprovar…' : '✓ Aprovar'}
-                                                    </button>
-                                                    <button
-                                                        type="button"
-                                                        onClick={() => { setRejectNote(''); setRejectModalOpen(true); }}
-                                                        className="px-4 py-2 rounded-md bg-red-600 text-white text-sm font-semibold hover:bg-red-700"
-                                                    >
-                                                        ✕ Rejeitar
-                                                    </button>
-                                                </>
-                                            )}
-                                            <button type="button" onClick={() => setDocsRequestCollapsed((v) => !v)} className="text-accent p-2" title={docsRequestCollapsed ? "Expandir" : "Recolher"}>
-                                                <FaChevronDown className={`transition-transform ${docsRequestCollapsed ? "-rotate-90" : ""}`} />
-                                            </button>
-                                        </div>
-                                    </div>
-
-                                    {/* Full rejection history — every "devolver ao cliente", newest
-                                        first, so the gestor vê todas as notas e não só a última.
-                                        Mantém-se visível mesmo após aprovação para preservar o registo. */}
-                                    {(docsRequest.rejection_history?.length > 0) && (
-                                        <div className={`mt-3 ${docsRequestCollapsed ? 'hidden' : ''}`}>
-                                            <p className="text-xs font-bold text-gray-700 mb-2">
-                                                Histórico de devoluções ({docsRequest.rejection_history.length})
-                                            </p>
-                                            <div className="flex flex-col gap-2">
-                                                {docsRequest.rejection_history.map((r, i) => (
-                                                    <div key={i} className="bg-orange-50 border-l-4 border-orange-400 rounded-md p-3">
-                                                        <p className="text-xs text-orange-900 font-semibold mb-1">
-                                                            Devolvida em {r.at_formatted}
-                                                            {r.by_name && ` por ${r.by_name}`}
-                                                        </p>
-                                                        <p className="text-sm text-orange-900 whitespace-pre-line">
-                                                            {r.note}
-                                                        </p>
-                                                    </div>
-                                                ))}
-                                            </div>
-                                        </div>
-                                    )}
-                                </div>
-                            </section>
-                        )}
-
                         {/* RGPD consent proof modal — opens from the green
                             "RGPD aceite" pill so the gestor can see the exact
                             data the client confirmed when signing. */}
@@ -5070,119 +4487,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             saving={isSaving}
                         />
 
-                        {rejectModalOpen && (
-                            <div
-                                className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
-                                onClick={() => !docsRejecting && setRejectModalOpen(false)}
-                            >
-                                <div
-                                    className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl"
-                                    onClick={(e) => e.stopPropagation()}
-                                >
-                                    <h3 className="text-lg font-bold text-gray-900 mb-2">Rejeitar documentação</h3>
-                                    <p className="text-sm text-gray-600 mb-4">
-                                        Escreve uma nota a explicar o que o cliente precisa de corrigir.
-                                        A nota será enviada por email e mostrada na página de submissão.
-                                    </p>
-                                    <textarea
-                                        value={rejectNote}
-                                        onChange={(e) => setRejectNote(e.target.value)}
-                                        rows={5}
-                                        placeholder="Ex.: O recibo de vencimento do 2º titular está ilegível. Substitui esse documento."
-                                        className="w-full border border-gray-300 rounded-md p-3 text-sm focus:border-primary focus:ring-primary"
-                                    />
-                                    <p className="text-xs text-gray-500 mt-1">
-                                        {rejectNote.trim().length} caracteres (mínimo 5)
-                                    </p>
-                                    <div className="flex justify-end gap-2 mt-4">
-                                        <button
-                                            type="button"
-                                            onClick={() => setRejectModalOpen(false)}
-                                            disabled={docsRejecting}
-                                            className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
-                                        >
-                                            Cancelar
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={handleDocsReject}
-                                            disabled={docsRejecting || rejectNote.trim().length < 5}
-                                            className="px-4 py-2 rounded-md bg-red-600 text-white text-sm font-semibold hover:bg-red-700 disabled:opacity-50"
-                                        >
-                                            {docsRejecting ? 'A enviar…' : 'Rejeitar e notificar cliente'}
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* Confirmation before approving an incomplete set */}
-                        {approveConfirmOpen && (
-                            <div
-                                className="fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
-                                onClick={() => !docsApproving && setApproveConfirmOpen(false)}
-                            >
-                                <div
-                                    className="bg-white rounded-xl p-6 sm:p-8 max-w-lg w-full shadow-xl"
-                                    onClick={(e) => e.stopPropagation()}
-                                >
-                                    <h3 className="text-lg font-bold text-gray-900 mb-2">Aprovar com documentos em falta?</h3>
-                                    <p className="text-sm text-gray-600 mb-4">
-                                        O cliente submeteu <strong>{docsFilledCount}/{docsTotalCount}</strong> documentos. Ao aprovar, o processo avança para <strong>Documentos Aprovados</strong> e o cliente é notificado — não poderá adicionar mais documentos por este link.
-                                        Se ainda faltarem documentos importantes, considera antes <strong>devolver ao cliente</strong>.
-                                    </p>
-                                    <div className="flex justify-end gap-2 mt-4">
-                                        <button
-                                            type="button"
-                                            onClick={() => setApproveConfirmOpen(false)}
-                                            disabled={docsApproving}
-                                            className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
-                                        >
-                                            Cancelar
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={handleDocsApprove}
-                                            disabled={docsApproving}
-                                            className="px-4 py-2 rounded-md bg-green-600 text-white text-sm font-semibold hover:bg-green-700 disabled:opacity-50"
-                                        >
-                                            {docsApproving ? 'A aprovar…' : 'Aprovar assim mesmo'}
-                                        </button>
-                                    </div>
-                                </div>
-                            </div>
-                        )}
-
-                        {/* CC Documents Section */}
-                        {ccDocuments && effectivePermissions.canViewDocuments && (
-                            <section className="mb-6 sm:mb-8">
-                                <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
-                                    <div className="flex justify-between items-center mb-6">
-                                        <h3 className="text-primary font-extrabold text-base sm:text-lg">
-                                            Documentos de Identificação
-                                        </h3>
-                                        <button type="button" onClick={() => setCcDocsCollapsed((v) => !v)} className="text-accent p-1" title={ccDocsCollapsed ? "Expandir" : "Recolher"}>
-                                            <FaChevronDown className={`transition-transform ${ccDocsCollapsed ? "-rotate-90" : ""}`} />
-                                        </button>
-                                    </div>
-                                    <div className={`space-y-4 ${ccDocsCollapsed ? 'hidden' : ''}`}>
-                                        {ccDocuments.map((ccDocGroup, index) => (
-                                            <CCDocumentDisplay
-                                                key={index}
-                                                documents={ccDocGroup.documents}
-                                                titularName={ccDocGroup.titular_name}
-                                                titularType={ccDocGroup.titular_type}
-                                                titularId={ccDocGroup.titular_id}
-                                                canDelete={effectivePermissions.canDeleteDocuments}
-                                                canUpload={effectivePermissions.canEditAccountHolder}
-                                                proposalId={proposal?.id}
-                                            />
-                                        ))}
-                                    </div>
-                                </div>
-                            </section>
-                        )}
-
                         {/* Process Notes Section */}
                         <section className="mb-6 sm:mb-8">
                             <ProcessNotesCard
@@ -5194,7 +4498,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         </section>
 
                         {/* Mapa de Simulações + Bancos Mutuantes (Gestor Responsável, FINES,
-                            relatório) — no MESMO card, separados por uma linha. */}
+                            relatório) — no MESMO card, separados por uma linha. Both
+                            belong to the bank-negotiation phase, so they appear from
+                            "Documentos Aprovados" onwards; see showSimulationMap in
+                            ProcessManagementController. */}
+                        {showSimulationMap && (
                         <section className="mb-6 sm:mb-8">
                             <div className="bg-white rounded-2xl shadow-below overflow-hidden">
                                 <SimulationMapCard
@@ -5219,6 +4527,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 )}
                             </div>
                         </section>
+                        )}
 
                         {/* Sent Emails Registry */}
                         {!proposal?.is_mock && (

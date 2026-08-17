@@ -232,7 +232,7 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'funding_documents_reminder',
                 'name' => 'Lembrete de Documentos em Falta',
-                'description' => 'Lembrete automático ao cliente enquanto os documentos não são submetidos: de 5 em 5 dias (dias 5, 10, 15 e 20) e, nos últimos 5 dias do prazo de 30 dias, um aviso diário "está a terminar" (dias 25 a 29, faltam 5 a 1 dias) até ao ultimato no dia 30.',
+                'description' => 'Lembrete ao cliente enquanto faltarem documentos: dias 5, 10, 15, 20 e 25 e, nos últimos 5 dias do prazo de 30 dias, um aviso diário "está a terminar" (dias 26 a 29) até ao ultimato no dia 30. Se o cliente já submeteu parte dos documentos o processo deixa de ser cancelado automaticamente, e o lembrete passa a semanal até ao dia 90, sem qualquer aviso de prazo. Também pode ser enviado à mão pela equipa a partir do processo.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
