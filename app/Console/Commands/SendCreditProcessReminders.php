@@ -146,7 +146,6 @@ class SendCreditProcessReminders extends Command
             ->whereNotNull('docs_request_sent_at')
             ->whereNotNull('docs_request_token')
             ->whereNull('docs_approved_at')
-            ->whereNull('docs_reminders_paused_at')
             ->when($proposalId, fn ($q) => $q->where('id', $proposalId))
             ->get();
 

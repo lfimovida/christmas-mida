@@ -789,19 +789,32 @@ class ProcessManagementController extends Controller
             ? (int) $proposal->docs_request_sent_at->copy()->startOfDay()->diffInDays(today())
             : 0;
 
-        $ok = EmailNotificationService::send(
-            'funding_documents_reminder',
-            SendCreditProcessReminders::documentsReminderPayload(
+        // The claim is already held at this point, so anything that goes wrong
+        // from here has to release it — otherwise the process stays blocked for
+        // the rest of the day behind "Já foi enviado um lembrete", which is a
+        // lie when nothing was sent.
+        try {
+            $ok = EmailNotificationService::send(
+                'funding_documents_reminder',
+                SendCreditProcessReminders::documentsReminderPayload(
+                    $proposal,
+                    $firstHolder,
+                    $details,
+                    $day,
+                    $proposal->docs_submitted_at !== null,
+                    $missing
+                ) + ['is_manual' => true, '_dedupe_key' => $dedupeKey],
                 $proposal,
-                $firstHolder,
-                $details,
-                $day,
-                $proposal->docs_submitted_at !== null,
-                $missing
-            ) + ['is_manual' => true, '_dedupe_key' => $dedupeKey],
-            $proposal,
-            $firstHolder->email
-        );
+                $firstHolder->email
+            );
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Cache::forget($claimKey);
+            Log::error('Manual docs reminder failed', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+            return back()->withErrors(['docs_reminder' => 'Não foi possível enviar o lembrete. Tenta novamente.']);
+        }
 
         if (!$ok) {
             // Nothing went out — release the claim so it can be retried today.
@@ -827,48 +840,6 @@ class ProcessManagementController extends Controller
         }
 
         return back()->with('success', 'Lembrete enviado a ' . $firstHolder->name . '.');
-    }
-
-    /**
-     * Pause / resume the automatic document reminders for one process. For the
-     * client who is waiting on a third party (a bank statement, the Banco de
-     * Portugal map) and should not be chased weekly in the meantime.
-     */
-    public function toggleDocsReminders(Request $request, $proposalId)
-    {
-        $this->checkAccess();
-
-        $proposal = Proposal::findOrFail($proposalId);
-        if (!$this->canManageDocsValidation($proposal)) {
-            abort(403, 'Apenas a gestão de crédito pode suspender os lembretes.');
-        }
-
-        $validated = $request->validate(['paused' => 'required|boolean']);
-        $paused = (bool) $validated['paused'];
-
-        $proposal->docs_reminders_paused_at = $paused ? now() : null;
-        $proposal->docs_reminders_paused_by_user_id = $paused ? Auth::id() : null;
-        $proposal->save();
-
-        try {
-            ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => Auth::id(),
-                'description'        => $paused
-                    ? 'Lembretes automáticos de documentos suspensos.'
-                    : 'Lembretes automáticos de documentos retomados.',
-            ]);
-        } catch (\Throwable $e) {
-            Log::warning('Failed to write docs reminder pause history', [
-                'proposal_id' => $proposal->id,
-                'error'       => $e->getMessage(),
-            ]);
-        }
-
-        return back()->with('success', $paused
-            ? 'Lembretes automáticos suspensos neste processo.'
-            : 'Lembretes automáticos retomados.');
     }
 
     /**
@@ -2783,9 +2754,6 @@ class ProcessManagementController extends Controller
                 $rejectedByUser = $proposal->docs_last_rejection_by_user_id
                     ? \App\Models\User::find($proposal->docs_last_rejection_by_user_id)
                     : null;
-                $pausedByUser = $proposal->docs_reminders_paused_by_user_id
-                    ? \App\Models\User::find($proposal->docs_reminders_paused_by_user_id)
-                    : null;
                 // First holder — the single recipient of every client email on
                 // a funding process (one token per proposal, sent to him).
                 $docsFirstHolder = $proposal->proposalDetails instanceof FundingProposal
@@ -2858,8 +2826,6 @@ class ProcessManagementController extends Controller
                     'last_reminder_at_formatted'  => \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
                         ->where('email_type_key', 'funding_documents_reminder')
                         ->latest('sent_at')->first()?->sent_at?->format('d-m-Y H:i'),
-                    'reminders_paused_at_formatted' => $proposal->docs_reminders_paused_at?->format('d-m-Y H:i'),
-                    'reminders_paused_by_name'    => $pausedByUser?->name,
                 ];
             })(),
             // Legacy processes (no RGPD consent records) aren't driven by the

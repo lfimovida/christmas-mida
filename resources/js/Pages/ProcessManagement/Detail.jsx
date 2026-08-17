@@ -3602,7 +3602,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         const byId = new Map();
         for (const r of src) {
             if (r.required_document_id && !byId.has(r.required_document_id)) {
-                byId.set(r.required_document_id, { id: r.required_document_id, title: r.title });
+                // is_per_holder decides where the upload is filed: a shared
+                // category is stored with no titular (both the checklist and the
+                // client's page group it under "reqId:null"), so sending one
+                // would hide the file from every list.
+                byId.set(r.required_document_id, { id: r.required_document_id, title: r.title, is_per_holder: r.is_per_holder !== false });
             }
         }
         return [...byId.values()];
@@ -3661,23 +3665,48 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     //  - ficheiros associados a uma categoria mas carregados pela staff
     //    (created_by preenchido) — estes também aparecem em cima para validação.
     const otherDocuments = useMemo(() => {
-        const tag = (docs, label) => (docs || []).filter((d) => !d.purged).map((d) => ({ id: d.id, name: d.name, holderLabel: label }));
+        // Each row says who the document belongs to. The titular is not on the
+        // file payload, so it is read from the source it was grouped under —
+        // hence building from the three checklists instead of the merged
+        // submittedCategories, which folds all holders into one list by title.
+        const holderLabel = (prefix, holder) => {
+            const name = holder?.holderName || holder?.name;
+            return name && name !== 'N/A' ? `${prefix} · ${name}` : prefix;
+        };
+        const holder1Label = holderLabel('1º Titular', holder1Data);
+        const holder2Label = holderLabel('2º Titular', holder2Data);
+
+        // clientVisible drives the delete warning: only files filed under a
+        // checklist category reach the client's upload page (the public page
+        // filters on funding_required_document_id).
+        const tag = (docs, label) => (docs || [])
+            .filter((d) => !d.purged)
+            .map((d) => ({ id: d.id, name: d.name, holderLabel: label, categoryLabel: null, clientVisible: false }));
         const freeAttachments = [
-            ...tag(holder1Data.documents, hasSecondHolder ? '1º Titular' : null),
-            ...(holder2Data.id ? tag(holder2Data.documents, '2º Titular') : []),
+            ...tag(holder1Data.documents, holder1Label),
+            ...(holder2Data.id ? tag(holder2Data.documents, holder2Label) : []),
         ];
-        const staffUploadsInSlots = submittedCategories.flatMap((c) =>
-            (c.files || [])
+
+        const staffUploads = (rows, label) => (rows || []).flatMap((r) =>
+            (r.files || [])
                 .filter((f) => !f.purged && f.created_by) // só os carregados pela staff
-                .map((f) => ({ id: f.id, name: f.name || f.label, holderLabel: c.title }))
+                .map((f) => ({ id: f.id, name: f.name || f.label, holderLabel: label, categoryLabel: r.title, clientVisible: true }))
         );
+        const staffUploadsInSlots = [
+            ...staffUploads(holder1Data.required_documents, holder1Label),
+            ...(holder2Data.id ? staffUploads(holder2Data.required_documents, holder2Label) : []),
+            // Shared documents have no titular of their own; with a single
+            // holder everything is his, so they carry his label instead.
+            ...staffUploads(sharedRequiredDocuments, hasSecondHolder ? 'Documentos Comuns' : holder1Label),
+        ];
+
         const seen = new Set();
         return [...staffUploadsInSlots, ...freeAttachments].filter((d) => {
             if (seen.has(d.id)) return false;
             seen.add(d.id);
             return true;
         });
-    }, [holder1Data.documents, holder2Data.documents, holder2Data.id, hasSecondHolder, submittedCategories]);
+    }, [holder1Data, holder2Data, hasSecondHolder, sharedRequiredDocuments]);
 
     // Process notes
     const [processNotes, setProcessNotes] = useState(
@@ -3756,18 +3785,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
             onSuccess: () => handleToast({ message: 'Lembrete enviado ao cliente', type: 'success' }),
             onError: (errors) => handleToast({ message: errors?.docs_reminder || 'Não foi possível enviar o lembrete', type: 'error' }),
             onFinish: () => onFinish?.(),
-        });
-    }, [proposal?.id]);
-
-    const handleToggleDocsReminders = useCallback((paused) => {
-        if (!proposal?.id) return;
-        router.post(route('process.docs.toggle-reminders', { proposalId: proposal.id }), { paused }, {
-            preserveScroll: true,
-            onSuccess: () => handleToast({
-                message: paused ? 'Lembretes automáticos suspensos' : 'Lembretes automáticos retomados',
-                type: 'success',
-            }),
-            onError: (errors) => handleToast({ message: errors?.paused || 'Não foi possível alterar os lembretes', type: 'error' }),
         });
     }, [proposal?.id]);
 
@@ -4401,10 +4418,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     clientEmail={docsRequest.client_email || null}
                                     reminderSentToday={!!docsRequest.reminder_sent_today}
                                     lastReminderAt={docsRequest.last_reminder_at_formatted || null}
-                                    remindersPausedAt={docsRequest.reminders_paused_at_formatted || null}
-                                    remindersPausedByName={docsRequest.reminders_paused_by_name || null}
                                     onSendReminder={handleSendDocsReminder}
-                                    onToggleReminders={handleToggleDocsReminders}
                                     canManageIdentity={canManageIdentity}
                                     canManage={!!docsRequest.can_validate && !docsApproved}
                                     canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}

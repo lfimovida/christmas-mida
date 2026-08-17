@@ -373,9 +373,6 @@ Route::middleware('auth')->group(function () {
         // cron envia, disparado pela equipa (1 por processo por dia).
         Route::post('/{proposalId}/docs/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocsReminder'])
             ->name('process.docs.reminder');
-        // Suspender/retomar os lembretes automáticos deste processo.
-        Route::post('/{proposalId}/docs/lembretes-automaticos', [\App\Http\Controllers\ProcessManagementController::class, 'toggleDocsReminders'])
-            ->name('process.docs.toggle-reminders');
         // Painel "Documentos Submetidos pelo Cliente" — ações por seleção (estado por documento).
         Route::post('/{proposalId}/docs/approve-selected', [\App\Http\Controllers\ProcessManagementController::class, 'approveSelectedDocs'])
             ->name('process.docs.approve-selected');

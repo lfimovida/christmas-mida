@@ -24,8 +24,6 @@ class Proposal extends Model
         'docs_submitted_at' => 'datetime',
         'docs_approved_at' => 'datetime',
         'docs_last_rejection_at' => 'datetime',
-        'docs_reminders_paused_at' => 'datetime',
-        'docs_reminders_paused_by_user_id' => 'integer',
         'docs_request_send_failed' => 'boolean',
         'pending_side_manual' => 'boolean',
         'escriturado_at' => 'datetime',

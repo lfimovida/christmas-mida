@@ -40,6 +40,49 @@ const IDENTITY_TYPE_LABELS = {
     other: 'Outro Documento',
 };
 
+// The delete confirmation shared by both cards — deleting a document is a hard
+// delete (file removed from storage, row removed from the table), so the warning
+// must read the same wherever the button sits.
+//
+// Block spans, not paragraphs: the dialog renders this inside a <p>.
+//
+// clientVisible tells the two cases apart: a file filed under a checklist
+// category is published to the client's upload page, so deleting it also takes
+// it from there. A free attachment (no category) never reaches the client — the
+// controller filters on funding_required_document_id — and saying otherwise
+// would be false.
+function deleteDocumentDescription(name, clientVisible = true) {
+    return (
+        <>
+            <span className="block">
+                Vais eliminar <strong>{name}</strong> definitivamente.
+            </span>
+            <span className="block mt-3 rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800">
+                {clientVisible ? (
+                    <>
+                        O ficheiro desaparece também da página onde o cliente submete a documentação,
+                        e a categoria volta a <strong>"Não submetido"</strong>. Nem tu nem ele
+                        conseguem recuperar este ficheiro — terá de ser carregado outra vez.
+                    </>
+                ) : (
+                    <>
+                        O ficheiro é apagado do armazenamento e deixa de existir no processo.
+                        Ninguém o consegue recuperar — terá de ser carregado outra vez.
+                    </>
+                )}
+            </span>
+            {clientVisible && (
+                <span className="block mt-3 text-sm">
+                    Para pedir uma correção, o caminho normal é <strong>Rejeitar Seleção</strong>:
+                    o documento fica marcado como rejeitado e o cliente recebe a tua justificação
+                    por email, sem perder nada. Eliminar deve ficar para casos excecionais — um
+                    ficheiro enviado por engano ou com dados de outra pessoa.
+                </span>
+            )}
+        </>
+    );
+}
+
 // A titular's identification before the client submits: Cartão de Cidadão has two
 // sides (front and back), every other type is a single document. Each slot shows
 // the file or, when missing, the control to upload it.
@@ -200,10 +243,7 @@ export default function ClientSubmittedDocsCard({
     clientEmail = null,
     reminderSentToday = false,
     lastReminderAt = null,
-    remindersPausedAt = null,
-    remindersPausedByName = null,
     onSendReminder = null,
-    onToggleReminders = null,
 }) {
     const isReturned = !!returnedAt && !showSubmissionChrome;
     // Everything that shows a document's verdict — statuses, dots, column header.
@@ -558,27 +598,12 @@ export default function ClientSubmittedDocsCard({
                                 </button>
                             )}
                         </div>
-                        {/* Estado dos lembretes automáticos — só interessa
-                            enquanto o cliente ainda deve documentos. */}
-                        {canManage && !isReturned && missingDocuments.length > 0 && onToggleReminders && (
-                            <div className="mt-2 text-right">
-                                {remindersPausedAt ? (
-                                    <p className="text-xs text-amber-700">
-                                        Lembretes automáticos suspensos em {remindersPausedAt}
-                                        {remindersPausedByName ? ` por ${remindersPausedByName}` : ''}.{' '}
-                                        <button type="button" onClick={() => onToggleReminders(false)} className="font-bold underline hover:no-underline">
-                                            Retomar
-                                        </button>
-                                    </p>
-                                ) : (
-                                    <p className="text-xs text-gray-400">
-                                        {lastReminderAt ? `Último lembrete em ${lastReminderAt}. ` : ''}
-                                        <button type="button" onClick={() => onToggleReminders(true)} className="underline hover:no-underline">
-                                            Suspender lembretes automáticos
-                                        </button>
-                                    </p>
-                                )}
-                            </div>
+                        {/* Quando saiu o último lembrete — só interessa enquanto o
+                            cliente ainda deve documentos. */}
+                        {canManage && !isReturned && missingDocuments.length > 0 && lastReminderAt && (
+                            <p className="mt-2 text-right text-xs text-gray-400">
+                                Último lembrete em {lastReminderAt}.
+                            </p>
                         )}
                     </div>
                 )}
@@ -874,27 +899,7 @@ export default function ClientSubmittedDocsCard({
                 onClose={() => !deleting && setDeleteTarget(null)}
                 onConfirm={confirmDeleteFile}
                 title="Eliminar documento do cliente"
-                description={
-                    /* Block spans, not paragraphs: the dialog renders this inside a
-                       <p>. Deleting here is a hard delete — the file leaves storage
-                       and the client's upload page with it. */
-                    <>
-                        <span className="block">
-                            Vais eliminar <strong>{deleteTarget?.name}</strong> definitivamente.
-                        </span>
-                        <span className="block mt-3 rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800">
-                            O ficheiro desaparece também da página onde o cliente submete a documentação,
-                            e a categoria volta a <strong>"Não submetido"</strong>. Só o cliente o pode
-                            voltar a enviar — nem tu nem ele conseguem recuperar este ficheiro.
-                        </span>
-                        <span className="block mt-3 text-sm">
-                            Para pedir uma correção, o caminho normal é <strong>Rejeitar Seleção</strong>:
-                            o documento fica marcado como rejeitado e o cliente recebe a tua justificação
-                            por email, sem perder nada. Eliminar deve ficar para casos excecionais — um
-                            ficheiro enviado por engano ou com dados de outra pessoa.
-                        </span>
-                    </>
-                }
+                description={deleteDocumentDescription(deleteTarget?.name)}
                 confirmText="Eliminar mesmo assim"
                 loading={deleting}
             />
@@ -1108,6 +1113,8 @@ export function OtherDocumentsCard({
     identitySlotsByHolder = {},
 }) {
     const [open, setOpen] = useState(true);
+    const [catOpen, setCatOpen] = useState(true);
+    const [holderOpen, setHolderOpen] = useState(true);
     const [categoryId, setCategoryId] = useState(null);
     const [holderId, setHolderId] = useState(holderOptions[0]?.id ?? null);
     const [uploading, setUploading] = useState(false);
@@ -1134,15 +1141,44 @@ export function OtherDocumentsCard({
         ? [{ side: 'front', label: 'Frente do CC' }, { side: 'back', label: 'Verso do CC' }]
         : [{ side: 'single', label: IDENTITY_TYPE_LABELS[identity.type] || 'Documento de Identificação' }];
 
+    // What the client actually sees of an identification upload. The public page
+    // merges identity documents into the CC slot (DocumentUploadController::show,
+    // $ccIdentityByHolder) — but only those whose identity_document_type is cc,
+    // and deleteUpload lets him remove exactly those until approval. A passport
+    // or título de residência is filtered out of both, so it stays internal.
+    const identityVisibility = identityTwoSided
+        ? {
+            tone: 'border-amber-300 bg-amber-50 text-amber-900',
+            node: (
+                <><strong>O cliente vai ver este documento.</strong> O Cartão de Cidadão aparece na
+                página onde ele submete a documentação e ele pode abri-lo e removê-lo enquanto a
+                documentação não for aprovada. Fica guardado cifrado, e carregar de novo substitui
+                o lado (frente/verso) que escolheres.</>
+            ),
+        }
+        : {
+            tone: 'border-gray-200 bg-gray-50 text-gray-600',
+            node: (
+                <><strong>Documento de identificação.</strong> Fica guardado cifrado e <strong>não</strong>
+                {' '}aparece na página do cliente — só o Cartão de Cidadão aparece lá. Carregar de novo
+                substitui o ficheiro.</>
+            ),
+        };
+
     // Files picked but not yet sent: identification needs a side, and any category
     // that already has content asks for confirmation first.
     const [pending, setPending] = useState(null);
     const [pendingSide, setPendingSide] = useState(null);
 
-    const categoryTitle = categoryOptions.find((c) => c.id === categoryId)?.title || null;
+    const selectedCategory = categoryOptions.find((c) => c.id === categoryId) || null;
+    const categoryTitle = selectedCategory?.title || null;
+    // A shared category belongs to the process, not to a titular — see the
+    // is_per_holder note where docCategoryOptions is built.
+    const categoryIsShared = selectedCategory ? selectedCategory.is_per_holder === false : false;
+    const uploadHolderId = categoryIsShared ? null : holderId;
 
     const existingCount = categoryId
-        ? (categoryCounts[`${categoryId}:${holderId}`] ?? categoryCounts[`${categoryId}:shared`] ?? 0)
+        ? (categoryCounts[`${categoryId}:${uploadHolderId}`] ?? categoryCounts[`${categoryId}:shared`] ?? 0)
         : 0;
 
     const startUpload = (fileList) => {
@@ -1180,7 +1216,7 @@ export function OtherDocumentsCard({
                     // eslint-disable-next-line no-await-in-loop
                     await axios.post(route('proposals.cc-documents.upload', { proposalId }), fd);
                 } else {
-                    if (holderId) fd.append('holder_id', holderId);
+                    if (uploadHolderId) fd.append('holder_id', uploadHolderId);
                     if (categoryId) fd.append('funding_required_document_id', categoryId);
                     else fd.append('document_type', 'other');
                     // eslint-disable-next-line no-await-in-loop
@@ -1212,53 +1248,103 @@ export function OtherDocumentsCard({
                     <p className="text-sm text-gray-500 mt-1 mb-4">Recebeste um documento exterior ao formulário? Adiciona-o aqui:</p>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                        {/* Categoria */}
+                        {/* Categoria — escolha única, com "Sem categoria" como opção
+                            explícita: era a opção por omissão, mas nada na página dizia
+                            que existia nem o que mudava. */}
                         <div>
-                            <div className="rounded-xl border-2 border-accent/40 px-4 py-3 text-sm font-semibold text-gray-700 flex items-center justify-between">
-                                <span>Escolhe a categoria onde queres incluir o documento</span>
-                                <FaChevronDown className="text-accent shrink-0" />
-                            </div>
-                            <div className="mt-2 rounded-xl border border-gray-200 max-h-32 overflow-y-auto divide-y divide-gray-50">
-                                {categoryOptions.length === 0 && (
-                                    <p className="px-3 py-2 text-xs text-gray-400 italic">Sem categorias disponíveis.</p>
-                                )}
-                                {categoryOptions.map((c) => (
-                                    <label key={c.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
+                            <button
+                                type="button"
+                                onClick={() => setCatOpen((v) => !v)}
+                                className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3"
+                            >
+                                <span className="min-w-0">
+                                    <span className="block text-sm font-semibold text-gray-700">Categoria <span className="font-normal text-gray-400">(opcional)</span></span>
+                                    <span className="block text-xs text-gray-500 truncate">{categoryTitle || 'Sem categoria — documento interno'}</span>
+                                </span>
+                                <FaChevronDown className={`text-accent shrink-0 transition-transform ${catOpen ? '' : '-rotate-90'}`} />
+                            </button>
+                            {catOpen && (
+                                <div className="mt-2 rounded-xl border border-gray-200 max-h-32 overflow-y-auto divide-y divide-gray-50">
+                                    <label className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
                                         <input
-                                            type="checkbox"
-                                            checked={categoryId === c.id}
-                                            onChange={() => setCategoryId(categoryId === c.id ? null : c.id)}
-                                            className="w-4 h-4 rounded accent-[#EAB849]"
+                                            type="radio"
+                                            name="other-doc-category"
+                                            checked={categoryId === null}
+                                            onChange={() => setCategoryId(null)}
+                                            className="w-4 h-4 accent-[#EAB849]"
                                         />
-                                        {c.title}
+                                        <span>Sem categoria <span className="text-xs text-gray-400">— só para uso interno</span></span>
                                     </label>
-                                ))}
-                            </div>
+                                    {categoryOptions.length === 0 && (
+                                        <p className="px-3 py-2 text-xs text-gray-400 italic">Sem categorias disponíveis.</p>
+                                    )}
+                                    {categoryOptions.map((c) => (
+                                        <label key={c.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
+                                            <input
+                                                type="radio"
+                                                name="other-doc-category"
+                                                checked={categoryId === c.id}
+                                                onChange={() => setCategoryId(c.id)}
+                                                className="w-4 h-4 accent-[#EAB849]"
+                                            />
+                                            {c.title}
+                                        </label>
+                                    ))}
+                                </div>
+                            )}
                         </div>
 
-                        {/* Titular */}
+                        {/* Titular — sempre um selecionado: um anexo sem titular não
+                            aparece em lado nenhum da página (holderDocuments é
+                            indexado por titular). */}
                         <div>
-                            <div className="rounded-xl border-2 border-accent/40 px-4 py-3 text-sm font-semibold text-gray-700 flex items-center justify-between">
-                                <span>Escolhe o titular do documento</span>
-                                <FaChevronDown className="text-accent shrink-0" />
-                            </div>
-                            <div className="mt-2 rounded-xl border border-gray-200 divide-y divide-gray-50">
-                                {holderOptions.length === 0 && (
-                                    <p className="px-3 py-2 text-xs text-gray-400 italic">Sem titulares.</p>
-                                )}
-                                {holderOptions.map((h) => (
-                                    <label key={h.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
-                                        <input
-                                            type="checkbox"
-                                            checked={holderId === h.id}
-                                            onChange={() => setHolderId(holderId === h.id ? null : h.id)}
-                                            className="w-4 h-4 rounded accent-[#EAB849]"
-                                        />
-                                        {h.label}
-                                    </label>
-                                ))}
-                            </div>
+                            <button
+                                type="button"
+                                onClick={() => setHolderOpen((v) => !v)}
+                                className="w-full text-left rounded-xl border-2 border-accent/40 px-4 py-3 flex items-center justify-between gap-3"
+                            >
+                                <span className="min-w-0">
+                                    <span className="block text-sm font-semibold text-gray-700">Titular do documento</span>
+                                    <span className="block text-xs text-gray-500 truncate">
+                                        {categoryIsShared
+                                            ? 'Não se aplica — documento comum ao processo'
+                                            : (holderOptions.find((h) => h.id === holderId)?.label || 'Sem titulares')}
+                                    </span>
+                                </span>
+                                <FaChevronDown className={`text-accent shrink-0 transition-transform ${holderOpen ? '' : '-rotate-90'}`} />
+                            </button>
+                            {holderOpen && (
+                                <div className={`mt-2 rounded-xl border border-gray-200 divide-y divide-gray-50 ${categoryIsShared ? 'opacity-50 pointer-events-none' : ''}`}>
+                                    {holderOptions.length === 0 && (
+                                        <p className="px-3 py-2 text-xs text-gray-400 italic">Sem titulares.</p>
+                                    )}
+                                    {holderOptions.map((h) => (
+                                        <label key={h.id} className="flex items-center gap-2 px-3 py-2 text-sm text-gray-600 cursor-pointer hover:bg-gray-50">
+                                            <input
+                                                type="radio"
+                                                name="other-doc-holder"
+                                                checked={!categoryIsShared && holderId === h.id}
+                                                onChange={() => setHolderId(h.id)}
+                                                className="w-4 h-4 accent-[#EAB849]"
+                                            />
+                                            {h.label}
+                                        </label>
+                                    ))}
+                                </div>
+                            )}
                         </div>
+                    </div>
+
+                    {/* Onde o ficheiro vai parar. É a diferença que importa e não
+                        estava dita em lado nenhum antes de o upload arrancar. */}
+                    <div className={`mt-4 rounded-xl border p-3 text-sm leading-snug ${!categoryId ? 'border-gray-200 bg-gray-50 text-gray-600' : (isIdentity ? identityVisibility.tone : 'border-amber-300 bg-amber-50 text-amber-900')}`}>
+                        {!categoryId && (
+                            <><strong>Documento interno.</strong> Sem categoria, o ficheiro fica só nesta página — o cliente não o vê nem é notificado.</>
+                        )}
+                        {categoryId && isIdentity && identityVisibility.node}
+                        {categoryId && !isIdentity && (
+                            <><strong>O cliente vai ver este documento.</strong> Fica em <strong>{categoryTitle}</strong>, na mesma lista onde ele submete a documentação, e entra para validação.</>
+                        )}
                     </div>
 
                     {/* Zona de drag-drop — desativada quando não é possível carregar
@@ -1300,10 +1386,22 @@ export function OtherDocumentsCard({
                         <div className="mt-5">
                             <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Documentos carregados</p>
                             <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">
-                                {existingDocuments.map((d) => (
+                                {existingDocuments.map((d) => {
+                                    // A slot upload is named after its own category (see
+                                    // fieldLabel() on the controller), sometimes with a
+                                    // "(n)" suffix — repeating it under the name reads as
+                                    // a bug, so the meta line drops it in that case.
+                                    const categoryIsName = d.categoryLabel
+                                        && (d.name || '').replace(/\s*\(\d+\)\s*$/, '') === d.categoryLabel;
+                                    const meta = [categoryIsName ? null : d.categoryLabel, d.holderLabel].filter(Boolean).join(' · ');
+                                    return (
                                     <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-gray-50">
-                                        <span className="flex-1 min-w-0 truncate text-sm text-gray-700" title={d.name}>{d.name}</span>
-                                        {d.holderLabel && <span className="text-xs text-gray-400 shrink-0">{d.holderLabel}</span>}
+                                        {/* Name on top, then who it belongs to and, for a
+                                            slot upload, the category it was filed under. */}
+                                        <div className="flex-1 min-w-0">
+                                            <p className="truncate text-sm text-gray-700" title={d.name}>{d.name}</p>
+                                            {meta && <p className="truncate text-xs text-gray-400" title={meta}>{meta}</p>}
+                                        </div>
                                         <a
                                             href={route('documents.view', d.id)}
                                             target="_blank"
@@ -1315,14 +1413,15 @@ export function OtherDocumentsCard({
                                         {canDelete && (
                                             <button
                                                 type="button"
-                                                onClick={() => setDeleteTarget({ id: d.id, name: d.name })}
+                                                onClick={() => setDeleteTarget({ id: d.id, name: d.name, clientVisible: d.clientVisible !== false })}
                                                 className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                             >
                                                 <Trash2 size={13} className="text-accent" /> Eliminar
                                             </button>
                                         )}
                                     </div>
-                                ))}
+                                    );
+                                })}
                             </div>
                         </div>
                     )}
@@ -1342,15 +1441,24 @@ export function OtherDocumentsCard({
 
                         {/* Slot uploads are published on the spot (submitted_at) and the
                             client's page lists them by name: he sees the file appear, can
-                            open it and can even remove it. Never an internal-only add. */}
-                        <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">
-                            <p className="text-sm text-amber-900 leading-snug">
-                                <strong>O cliente vai ver este documento.</strong> Esta categoria está sincronizada
-                                com o link que ele recebeu por email: o ficheiro aparece
-                                {categoryTitle ? <> em <strong>{categoryTitle}</strong></> : null}
-                                {' '}com o nome que tem agora, e ele pode abri-lo ou removê-lo.
-                            </p>
-                        </div>
+                            open it and can even remove it. Identification carries no
+                            funding_required_document_id, so it is not in that list — but a
+                            Cartão de Cidadão is merged into the CC slot separately and is
+                            just as visible (see identityVisibility). */}
+                        {pending.kind === 'identity' ? (
+                            <div className={`mb-4 rounded-lg border p-3 ${identityVisibility.tone}`}>
+                                <p className="text-sm leading-snug">{identityVisibility.node}</p>
+                            </div>
+                        ) : (
+                            <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">
+                                <p className="text-sm text-amber-900 leading-snug">
+                                    <strong>O cliente vai ver este documento.</strong> Esta categoria está sincronizada
+                                    com o link que ele recebeu por email: o ficheiro aparece
+                                    {categoryTitle ? <> em <strong>{categoryTitle}</strong></> : null}
+                                    {' '}com o nome que tem agora, e ele pode abri-lo ou removê-lo.
+                                </p>
+                            </div>
+                        )}
 
                         {pending.kind === 'identity' ? (
                             <>
@@ -1412,9 +1520,9 @@ export function OtherDocumentsCard({
                 isOpen={!!deleteTarget}
                 onClose={() => !deleting && setDeleteTarget(null)}
                 onConfirm={confirmDeleteExisting}
-                title="Eliminar Documento"
-                description={`Tem a certeza que deseja eliminar "${deleteTarget?.name}"? Esta ação não pode ser desfeita.`}
-                confirmText="Eliminar"
+                title="Eliminar documento"
+                description={deleteDocumentDescription(deleteTarget?.name, deleteTarget?.clientVisible !== false)}
+                confirmText="Eliminar mesmo assim"
                 loading={deleting}
             />
         </div>

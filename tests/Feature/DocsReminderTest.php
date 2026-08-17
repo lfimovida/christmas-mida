@@ -203,18 +203,12 @@ class DocsReminderTest extends TestCase
         $this->assertSame(0, $this->runReminders($proposal));
     }
 
-    public function test_approved_or_paused_process_gets_no_reminder(): void
+    public function test_approved_process_gets_no_reminder(): void
     {
         $approved = $this->makeProcess(day: 15, filledSlots: 4);
         $approved->forceFill(['docs_approved_at' => now()])->save();
+
         $this->assertSame(0, $this->runReminders($approved));
-
-        $paused = $this->makeProcess(day: 15, filledSlots: 4);
-        $paused->forceFill(['docs_reminders_paused_at' => now()])->save();
-        $this->assertSame(0, $this->runReminders($paused));
-
-        $paused->forceFill(['docs_reminders_paused_at' => null])->save();
-        $this->assertSame(1, $this->runReminders($paused), 'retomar devia voltar a enviar');
     }
 
     public function test_reminder_is_sent_once_per_day(): void
@@ -343,17 +337,5 @@ class DocsReminderTest extends TestCase
         $consultant->assignRole('Consultant');
 
         $this->actingAs($consultant)->post($this->reminderUrl($proposal))->assertForbidden();
-    }
-
-    public function test_pause_toggle_persists_and_silences_the_schedule(): void
-    {
-        $proposal = $this->makeProcess(day: 15, filledSlots: 4);
-
-        $this->actingAs($this->creditManager)
-            ->post("/processos/{$proposal->id}/docs/lembretes-automaticos", ['paused' => true])
-            ->assertSessionHas('success');
-
-        $this->assertNotNull($proposal->fresh()->docs_reminders_paused_at);
-        $this->assertSame(0, $this->runReminders($proposal));
     }
 }
