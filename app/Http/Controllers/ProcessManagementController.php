@@ -851,18 +851,45 @@ class ProcessManagementController extends Controller
     {
         // Documents sharing a justification are listed together — repeating the
         // same sentence once per document reads like a broken template.
-        $byNote = [];
+        //
+        // Grouped by holder as well, and the holder comes first on the line.
+        // With two holders the same category exists twice ("Recibos de
+        // vencimento" for each), so a note that only lists categories is both
+        // ambiguous and wrong: array_unique used to collapse the two holders'
+        // identical labels into one, and the client read it as a single set.
+        // With a single holder there is nothing to disambiguate and the prefix
+        // is left out.
+        $groups = [];
         foreach ($rejectedItems as $item) {
             $note = trim((string) ($item['note'] ?? ''));
             if ($note === '') {
                 $note = 'documento rejeitado — é necessário voltar a submeter.';
             }
-            $byNote[$note][] = $item['label'];
+            $holder = trim((string) ($item['holder'] ?? ''));
+            $key = $note . "\0" . $holder;
+
+            if (!isset($groups[$key])) {
+                $groups[$key] = [
+                    'note'   => $note,
+                    'holder' => $holder,
+                    'order'  => $item['holder_order'] ?? PHP_INT_MAX,
+                    'labels' => [],
+                ];
+            }
+            $groups[$key]['labels'][] = $item['label'];
         }
 
+        // 1st holder first; usort is stable in PHP 8, so documents keep the
+        // order the panel showed them in within each group.
+        $groups = array_values($groups);
+        usort($groups, fn ($a, $b) => $a['order'] <=> $b['order']);
+
         $lines = [];
-        foreach ($byNote as $note => $labels) {
-            $lines[] = '• ' . implode(', ', array_unique($labels)) . ': ' . $note;
+        foreach ($groups as $group) {
+            $lines[] = '• '
+                . ($group['holder'] !== '' ? $group['holder'] . ' — ' : '')
+                . implode(', ', array_unique($group['labels']))
+                . ': ' . $group['note'];
         }
 
         $note = implode("\n", $lines);

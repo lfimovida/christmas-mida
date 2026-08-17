@@ -427,14 +427,21 @@ export default function ClientSubmittedDocsCard({
     // Preview of the closing email: documents sharing a justification are listed
     // together, exactly as buildRejectionNote assembles it server-side.
     const rejectedPreview = useMemo(() => {
-        const byNote = new Map();
+        // Grouped by justification AND by holder, like buildRejectionNote: with
+        // two holders the same category appears twice, and merging them would
+        // hide whose document is being sent back.
+        const groups = new Map();
         for (const item of (validation?.rejected_items || [])) {
             const note = (item.note || '').trim();
-            if (!byNote.has(note)) byNote.set(note, []);
-            const labels = byNote.get(note);
-            if (!labels.includes(item.label)) labels.push(item.label);
+            const holder = (item.holder || '').trim();
+            const key = `${note} ${holder}`;
+            if (!groups.has(key)) {
+                groups.set(key, { note, holder, order: item.holder_order ?? Number.MAX_SAFE_INTEGER, labels: [] });
+            }
+            const group = groups.get(key);
+            if (!group.labels.includes(item.label)) group.labels.push(item.label);
         }
-        return [...byNote.entries()].map(([note, labels]) => ({ note, labels }));
+        return [...groups.values()].sort((a, b) => a.order - b.order);
     }, [validation]);
 
     // Closes the cycle. The verdict itself is decided on the server from the
@@ -1017,7 +1024,10 @@ export default function ClientSubmittedDocsCard({
                                 <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-2">
                                     {rejectedPreview.map((row, i) => (
                                         <div key={i} className="text-xs">
-                                            <p className="font-semibold text-gray-800">{row.labels.join(', ')}</p>
+                                            <p className="font-semibold text-gray-800">
+                                                {row.holder ? <span className="text-accent">{row.holder} — </span> : null}
+                                                {row.labels.join(', ')}
+                                            </p>
                                             {row.note ? (
                                                 <p className="text-gray-600 italic">{row.note}</p>
                                             ) : (

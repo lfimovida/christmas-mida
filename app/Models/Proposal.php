@@ -590,7 +590,18 @@ class Proposal extends Model
             return $empty;
         }
 
-        $holderIds = $details->accountHolders()->pluck('id');
+        // Ordered so the rejection note lists the 1st holder first. With more
+        // than one holder every document has to say WHOSE it is: the same
+        // category exists once per holder, and without the name the client
+        // cannot tell which of the two he has to correct.
+        $holders = $details->accountHolders()
+            ->orderByDesc('first_holder')
+            ->orderBy('id')
+            ->get(['id', 'name', 'first_holder']);
+        $holderIds = $holders->pluck('id');
+        $holderLabels = $this->fundingHolderLabels($holders);
+        $holderOrder = $holderIds->values()->flip()->all();
+        $multiHolder = $holders->count() > 1;
         $titleById = $requiredDocs->pluck('title', 'id');
 
         // The slot keys the panel actually renders a row for. An upload that
@@ -624,6 +635,8 @@ class Proposal extends Model
                     $titleById[$doc->funding_required_document_id] ?? 'Documento',
                     $doc->fieldLabel() ?: $doc->name
                 ),
+                'holder' => $multiHolder ? ($holderLabels[$doc->account_holder_id] ?? null) : null,
+                'holder_order' => $holderOrder[$doc->account_holder_id] ?? PHP_INT_MAX,
                 'status' => $doc->review_status ?: 'pending',
                 'note'   => $doc->review_note,
             ];
@@ -643,6 +656,8 @@ class Proposal extends Model
                 ->get() as $doc) {
                 $files[$doc->id] = [
                     'label'  => self::composeDocumentLabel($ccReq->title, $doc->identityLabel()),
+                    'holder' => $multiHolder ? ($holderLabels[$doc->account_holder_id] ?? null) : null,
+                    'holder_order' => $holderOrder[$doc->account_holder_id] ?? PHP_INT_MAX,
                     'status' => $doc->review_status ?: 'pending',
                     'note'   => $doc->review_note,
                 ];
@@ -656,7 +671,12 @@ class Proposal extends Model
             if ($f['status'] === 'approved') {
                 $approved++;
             } elseif ($f['status'] === 'rejected') {
-                $rejectedItems[] = ['label' => $f['label'], 'note' => $f['note']];
+                $rejectedItems[] = [
+                    'label'        => $f['label'],
+                    'holder'       => $f['holder'],
+                    'holder_order' => $f['holder_order'],
+                    'note'         => $f['note'],
+                ];
             } else {
                 $pending++;
             }
