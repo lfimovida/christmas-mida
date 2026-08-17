@@ -255,7 +255,7 @@ const WalletThresholdHistoryPopover = ({ thresholdHistory = [], userId, canOverr
                         className="fixed inset-0 z-10" 
                         onClick={() => setIsOpen(false)}
                     />
-                    <div className="absolute right-0 mt-2 w-[450px] bg-white rounded-lg shadow-lg border border-gray-200 z-20 p-4">
+                    <div className="absolute right-0 mt-2 w-[90vw] max-w-[450px] bg-white rounded-lg shadow-lg border border-gray-200 z-20 p-4">
                         <div className="flex justify-between items-center mb-3 pb-2 border-b">
                             <h3 className="font-semibold text-gray-900">Histórico de Alterações</h3>
                             <button

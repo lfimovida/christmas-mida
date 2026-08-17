@@ -496,10 +496,10 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                     />
 
                                     {/* Commission Info */}
-                                    <div className="flex-1">
-                                        <div className="flex items-center justify-between mb-4">
-                                            <div>
-                                                <h3 className="text-lg font-bold text-primary">
+                                    <div className="flex-1 min-w-0">
+                                        <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
+                                            <div className="min-w-0">
+                                                <h3 className="text-lg font-bold text-primary break-words">
                                                     {commission.user_name}
                                                     {commission.agent_code && (
                                                         <span className="ml-2 text-sm font-medium text-gray-500">
@@ -571,7 +571,7 @@ export default function FinancialCommissionList({ commissions = {}, users = [], 
                                         </div>
 
                                         {/* Actions */}
-                                        <div className="flex flex-col sm:flex-row gap-2 mt-4">
+                                        <div className="flex flex-col sm:flex-row sm:flex-wrap gap-2 mt-4">
                                             <ViewMoreCommission
                                                 commissionId={commission.id}
                                                 month={commission.month}

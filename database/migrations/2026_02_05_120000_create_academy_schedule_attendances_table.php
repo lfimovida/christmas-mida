@@ -11,15 +11,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('academy_schedule_attendances', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('schedule_id')->constrained('academy_schedules')->onDelete('cascade');
-            $table->foreignId('trainee_id')->constrained('academy_trainees')->onDelete('cascade');
-            $table->enum('status', ['present', 'absent'])->default('present');
-            $table->timestamps();
+        if (! Schema::hasTable('academy_schedule_attendances')) {
+            Schema::create('academy_schedule_attendances', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('schedule_id')->constrained('academy_schedules')->onDelete('cascade');
+                $table->foreignId('trainee_id')->constrained('academy_trainees')->onDelete('cascade');
+                $table->enum('status', ['present', 'absent'])->default('present');
+                $table->timestamps();
 
-            $table->unique(['schedule_id', 'trainee_id']);
-        });
+                $table->unique(['schedule_id', 'trainee_id']);
+            });
+        }
     }
 
     /**

@@ -818,13 +818,17 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           {/* FINANCIAMENTOS PESSOAIS */}
           {personalFundings.length > 0 && (
             <View style={{ marginTop: 30 }}>
-              <Text style={styles.carteiraTitulo}>{teamFundings.length > 0 ? 'PLANO DE ROYALS PESSOAIS' : 'PLANO DE ROYALS'}</Text>
+              <Text style={styles.carteiraTitulo}>
+                {isCreditManager
+                  ? 'FINANCIAMENTOS PESSOAIS'
+                  : (teamFundings.length > 0 ? 'PLANO DE ROYALS PESSOAIS' : 'PLANO DE ROYALS')}
+              </Text>
               <View style={styles.tableHeader}>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Nº Processo</Text>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Mês</Text>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Produção</Text>
                 <Text style={[styles.tableHeaderText, { width: '15%' }]}>Percentagem</Text>
-                <Text style={[styles.tableHeaderText, { width: '25%' }]}>Total de Royals</Text>
+                <Text style={[styles.tableHeaderText, { width: '25%' }]}>{isCreditManager ? 'Comissão' : 'Total de Royals'}</Text>
               </View>
               {personalFundings.map((f, index) => (
                 <View key={index} style={styles.tableRow}>
@@ -843,7 +847,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 </View>
               )}
               <View style={styles.summaryRow}>
-                <Text style={[styles.tableRowText, { width: '60%' }]}>Total dos Royals</Text>
+                <Text style={[styles.tableRowText, { width: '60%' }]}>{isCreditManager ? 'Total dos Financiamentos' : 'Total dos Royals'}</Text>
                 <Text style={[styles.tableRowText, { width: '15%' }]}></Text>
                 <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(personalFundingCommission + personalRoyal)}</Text>
               </View>
@@ -992,7 +996,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             {/* Subtotal Plano de Royals */}
             {totalFundingCommission > 0 && (
               <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
-                <Text style={[styles.tableRowText, { width: '40%' }]}>Plano de Royals</Text>
+                <Text style={[styles.tableRowText, { width: '40%' }]}>{isCreditManager ? 'Financiamentos Pessoais' : 'Plano de Royals'}</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(totalFundingCommission)}</Text>

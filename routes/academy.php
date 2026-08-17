@@ -5,6 +5,7 @@ use App\Http\Controllers\AcademyCandidatesController;
 use App\Http\Controllers\AcademyModulesController;
 use App\Http\Controllers\AcademyClassesController;
 use App\Http\Controllers\AcademyTraineesController;
+use App\Http\Controllers\AcademyTraineeModulesController;
 use App\Http\Controllers\AcademyQuizzesController;
 use App\Http\Controllers\AcademyQuizDraftsController;
 use App\Http\Controllers\AcademyQuizAttemptsController;
@@ -225,6 +226,11 @@ Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function 
     Route::get('/meus-documentos', [AcademyDocumentsController::class, 'traineeDocuments'])->name('academy.trainee.documents');
     Route::get('/meu-progresso', [AcademyTraineesController::class, 'myProgress'])->name('academy.trainee.progress');
     Route::get('/meus-quizzes', [AcademyQuizzesController::class, 'traineeQuizzes'])->name('academy.trainee.quizzes');
+
+    // Módulos do formando (vídeos + conclusão)
+    Route::get('/meus-modulos', [AcademyTraineeModulesController::class, 'index'])->name('academy.trainee.modules');
+    Route::post('/meus-modulos/videos/{videoId}/visto', [AcademyTraineeModulesController::class, 'markReachedEnd'])->where('videoId', '[0-9]+')->name('academy.trainee.modules.video-watched');
+    Route::post('/meus-modulos/videos/{videoId}/concluir', [AcademyTraineeModulesController::class, 'complete'])->where('videoId', '[0-9]+')->name('academy.trainee.modules.video-complete');
     
     // Quiz Attempts
     Route::post('/quizzes/{quizId}/iniciar', [AcademyQuizAttemptsController::class, 'start'])->name('academy.trainee.quizzes.start');

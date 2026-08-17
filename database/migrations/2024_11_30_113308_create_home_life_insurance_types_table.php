@@ -11,10 +11,12 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('home_life_insurance_types', function (Blueprint $table) {
-            $table->id();
-            $table->string('name');
-        });
+        if (! Schema::hasTable('home_life_insurance_types')) {
+            Schema::create('home_life_insurance_types', function (Blueprint $table) {
+                $table->id();
+                $table->string('name');
+            });
+        }
     }
 
     /**

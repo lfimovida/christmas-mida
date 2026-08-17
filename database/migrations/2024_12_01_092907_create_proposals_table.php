@@ -14,13 +14,15 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('proposals', function (Blueprint $table) {
-            $table->id();
-            $table->foreignIdFor(BusinessSector::class)->constrained()->onDelete('cascade');
-            $table->foreignIdFor(ProposalStatus::class)->constrained()->onDelete('cascade');
-            $table->foreignIdFor(User::class, 'creator_id')->constrained('users')->onDelete('cascade');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('proposals')) {
+            Schema::create('proposals', function (Blueprint $table) {
+                $table->id();
+                $table->foreignIdFor(BusinessSector::class)->constrained()->onDelete('cascade');
+                $table->foreignIdFor(ProposalStatus::class)->constrained()->onDelete('cascade');
+                $table->foreignIdFor(User::class, 'creator_id')->constrained('users')->onDelete('cascade');
+                $table->timestamps();
+            });
+        }
     }
 
     /**

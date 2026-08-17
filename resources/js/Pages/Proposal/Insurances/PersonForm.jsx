@@ -46,20 +46,20 @@ export default function PersonForm({
         >
             <Head title="Propostas" />
 
-            <div className="pt-12 px-40">
+            <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-8 lg:px-16 xl:px-40">
                 <TitleSection
                     title="Emitir Proposta"
                     subtitle="Aqui estás a emitir uma proposta para seguros"
                 />
 
                 <section className="mt-10 pt-5 flex flex-col bg-primary rounded-3xl">
-                    <div className="ml-10 mr-10 flex items-center justify-between">
+                    <div className="mx-4 sm:mx-6 lg:mx-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                         <span className="text-white uppercase font-bold text-xl">
                             {getFormTitle()}
                         </span>
                         <TestFillButton onClick={handleFillTestData} />
                     </div>
-                    <section className="mt-5 p-10 flex-col bg-white rounded-3xl">
+                    <section className="mt-5 p-4 sm:p-6 lg:p-10 flex-col bg-white rounded-3xl">
                         <Person
                             ref={personRef}
                             key={

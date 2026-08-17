@@ -11,15 +11,17 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('house_images', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('house_id')->constrained('houses')->cascadeOnDelete();
-            $table->string('image_path');
-            $table->integer('order')->default(0);
-            $table->timestamps();
+        if (! Schema::hasTable('house_images')) {
+            Schema::create('house_images', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('house_id')->constrained('houses')->cascadeOnDelete();
+                $table->string('image_path');
+                $table->integer('order')->default(0);
+                $table->timestamps();
             
-            $table->index(['house_id', 'order']);
-        });
+                $table->index(['house_id', 'order']);
+            });
+        }
     }
 
     /**
