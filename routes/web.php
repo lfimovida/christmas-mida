@@ -249,14 +249,21 @@ Route::middleware('auth')->group(function () {
         Route::post('/sincronizacao', [\App\Http\Controllers\RvsSyncController::class, 'store'])->name('rvs.sync.store');
     });
 
-    // Reminders lists. Anniversaries is visible to all authenticated users (the
-    // controller scopes data to their portfolio). "Apólices em Risco" exposes
-    // client contacts of at-risk policies, so it is restricted to top financial
-    // roles only (CEO / FinancialDirector).
+    // Reminders lists. Both are visible to every authenticated user: the
+    // controller scopes each list to the viewer's portfolio
+    // (AtRiskPolicyService::scopeFor — CEO/FinancialDirector see the whole
+    // company, anyone with a team sees their own book plus the team's, a
+    // consultant only their own), and the pages hide the consultant columns
+    // when there is no one else to tell apart.
+    //
+    // "Apólices em Risco" was CEO/FinancialDirector-only until the client
+    // pointed out it is the same thing the dashboard offered as "Cancelados"
+    // and "Pagamentos em Atraso" — cards a consultant sees. It is insurance
+    // data, so credit-only users stay walled off.
     Route::prefix('lembretes')->group(function () {
         Route::get('/aniversarios', [\App\Http\Controllers\RemindersController::class, 'anniversaries'])->name('reminders.anniversaries');
         Route::get('/apolices-em-risco', [\App\Http\Controllers\RemindersController::class, 'atRisk'])
-            ->middleware('role:CEO|FinancialDirector')
+            ->middleware('insurance.access')
             ->name('reminders.at-risk');
     });
 
@@ -394,6 +401,18 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/bancos-responderam', [\App\Http\Controllers\ProcessManagementController::class, 'markBanksResponded'])
             ->name('process.mark-banks-responded');
 
+        // Dados do Gestor Responsável por banco, POR PROCESSO (secção do mapa).
+        Route::patch('/{id}/gestor-banco', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManager'])
+            ->name('process.update-bank-manager');
+
+        // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
+        Route::post('/{id}/fines', [\App\Http\Controllers\ProcessManagementController::class, 'uploadFine'])
+            ->name('process.fines.upload');
+        Route::delete('/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteFine'])
+            ->name('process.fines.delete');
+        Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
+            ->name('process.client-report.save');
+
         Route::patch('/{id}/funding-details', [\App\Http\Controllers\ProcessManagementController::class, 'updateFundingDetails'])
             ->name('process.update-funding-details');
 
@@ -420,6 +439,15 @@ Route::middleware('auth')->group(function () {
 
         Route::delete('/{id}', [\App\Http\Controllers\ProcessManagementController::class, 'delete'])
             ->name('process.delete');
+    });
+
+    // Gestão dos Bancos Mutuantes — credit management only (GC / SGC / CEO).
+    Route::group(['prefix' => 'bancos-mutuantes', 'middleware' => ['role:CreditManager|CreditTeamManager|CEO']], function () {
+        Route::get('/', [\App\Http\Controllers\BancoMutuanteController::class, 'index'])->name('bancos-mutuantes.index');
+        Route::post('/', [\App\Http\Controllers\BancoMutuanteController::class, 'store'])->name('bancos-mutuantes.store');
+        Route::patch('/{banco}/gestor', [\App\Http\Controllers\BancoMutuanteController::class, 'updateGestor'])->name('bancos-mutuantes.update-gestor');
+        Route::patch('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'update'])->name('bancos-mutuantes.update');
+        Route::delete('/{banco}', [\App\Http\Controllers\BancoMutuanteController::class, 'destroy'])->name('bancos-mutuantes.destroy');
     });
 
     Route::group(['prefix' => 'analise-performance'], function () {
@@ -622,6 +650,7 @@ Route::middleware('auth')->group(function () {
     Route::group(['prefix' => 'admin/definicoes-comissoes'], function () {
         Route::get('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'index'])->name('admin.commission-settings.index');
         Route::post('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'update'])->name('admin.commission-settings.update');
+        Route::post('/excecao-gc', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'storeCreditGcException'])->name('admin.commission-settings.credit-gc-exception');
         Route::get('/historico', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'history'])->name('admin.commission-settings.history');
     });
 

@@ -18,6 +18,7 @@ import PdeadsEligibleCard from "../ResponsibilityCards/PdeadsEligible";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import SincronizacaoRVSCard from "../ResponsibilityCards/SincronizacaoRVS";
 import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
+import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 
 export default function FinancialDirectorResponsibilities() {
     const getExpensesDashboardTitle = () => (
@@ -77,6 +78,7 @@ export default function FinancialDirectorResponsibilities() {
                 specificRoute="payments.internal" 
             />
             <ReviewProposalsCard invertColors />
+            <NationalRankingCard invertColors />
             <DocumentsCard invertColors />
             <VouchersManagementCard invertColors />
             {<StaffEvaluationCard invertColors />}

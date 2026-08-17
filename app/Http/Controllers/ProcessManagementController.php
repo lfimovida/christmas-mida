@@ -1417,6 +1417,41 @@ class ProcessManagementController extends Controller
             });
         }
 
+        // Optional narrowing, used by the dashboard counters so a count of 6
+        // opens a list of 6. Both are opt-in: with neither parameter present the
+        // page behaves exactly as before.
+        //
+        // Same attribution as consultantGrouping() and showByIssuer(): the
+        // processes this person is Responsável for, plus the ones they submitted
+        // that nobody was made responsible for. The dashboard counters use it
+        // too, so a count and this list cannot disagree about whose process it is.
+        // consultant_ids is the same narrowing for a whole team: the Equipa tab
+        // counts the viewer's direct subordinates, which no single consultant_id
+        // can express, so "Todos" opened a list wider than the counter.
+        $consultantIds = null;
+
+        if ($request->filled('consultant_ids')) {
+            $consultantIds = array_values(array_unique(array_filter(
+                array_map('intval', explode(',', (string) $request->input('consultant_ids'))),
+                fn ($id) => $id > 0
+            )));
+        } elseif ($request->filled('consultant_id')) {
+            $consultantIds = [(int) $request->consultant_id];
+        }
+
+        if ($consultantIds !== null) {
+            $query->where(function ($q) use ($consultantIds) {
+                $q->whereIn('assigned_id', $consultantIds)
+                  ->orWhere(fn ($sub) => $sub->whereNull('assigned_id')->whereIn('creator_id', $consultantIds));
+            });
+        }
+
+        // No date filter here on purpose. This page groups the cards into folders
+        // by the deed date, so filtering on created_at put a chip reading
+        // "01 ago 2026 - 31 ago 2026" above a folder headed "Outubro 2026" — two
+        // different dates on one screen. The dashboard's credit counters stay
+        // month-bound; their links carry only the people.
+
         // Eager load relationships
         $proposals = $query->with(['creator', 'assignee'])->get();
 
@@ -1553,6 +1588,7 @@ class ProcessManagementController extends Controller
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'canUseDragAndDrop' => $this->canUseDragAndDrop(),
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
+            'activeFilters' => $this->activeListFilters($request),
         ]);
     }
 
@@ -1747,7 +1783,54 @@ class ProcessManagementController extends Controller
             'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'canUseDragAndDrop' => $canDrag,
+            'activeFilters' => $this->activeListFilters($request),
         ]);
+    }
+
+    /**
+     * The narrowing currently applied by query string, so the page can SHOW it.
+     *
+     * A list silently reduced to a few people reads as the whole truth; these
+     * props let the page display the narrowing as chips the user can clear, the
+     * same way the dashboard flags a block it has filtered.
+     */
+    private function activeListFilters(Request $request): array
+    {
+        // Whoever can only ever see their own processes gets no consultant chip.
+        // getFilteredProposalsQuery() already scopes them to creator/assigned =
+        // themselves, so the consultant_id a dashboard counter sends narrows to
+        // the set they were already going to get. Shown, the chip read "A
+        // mostrar apenas Paulo Reis" over a list that could not have held anyone
+        // else, and — worse — it carries an ✕: clearing it changed nothing,
+        // which tells the consultant there is more behind it than there is.
+        // Directors keep it: for them the page defaults to the whole team, so
+        // the narrowing is real and has to be visible.
+        $selfScopedRoles = ['Consultant', 'AdministrativeCoordinator', 'Trainee'];
+        $seesOnlyOwn = in_array(Auth::user()?->getRoleNames()->first(), $selfScopedRoles, true);
+
+        $consultant = ($request->filled('consultant_id') && !$seesOnlyOwn)
+            ? User::select('id', 'name')->find($request->consultant_id)
+            : null;
+
+        // A narrowing to several people has no single name to show. Saying "a
+        // equipa" would be ambiguous — to a DDJ that means three Diretores de
+        // Equipa — so the chip says what those people are: "3 diretores de equipa".
+        // Built from the ids the query actually used, never from the raw string.
+        $idList = fn ($raw) => $raw
+            ? array_values(array_unique(array_filter(
+                array_map('intval', explode(',', (string) $raw)),
+                fn ($id) => $id > 0
+            )))
+            : [];
+
+        $teamIds = $idList($request->input('consultant_ids'));
+
+        return [
+            'consultant' => $consultant ? ['id' => $consultant->id, 'name' => $consultant->name] : null,
+            // The roots decide the wording: which people the set grew from, and
+            // whether their teams came along.
+            'team' => \App\Services\TeamFilterLabel::for($teamIds, $idList($request->input('team_roots'))),
+        ];
     }
 
     /**
@@ -2095,7 +2178,13 @@ class ProcessManagementController extends Controller
         // directly under the GC, the supervisor card climbs past her and shows
         // her own superior (client decision 2026-07-06, replacing the initial
         // N/A behaviour).
-        $creatorUser = $proposal->creator;
+        //
+        // Base = consultor RESPONSÁVEL (o atribuído; senão o criador). Assim,
+        // quando o processo não tem consultor (ex.: veio do formulário do site)
+        // mas foi atribuído a alguém, o Superior Hierárquico segue a cadeia do
+        // responsável ATUAL, em vez de ficar vazio (cliente 2026-08-14: ao pôr o
+        // Paulo Reis como responsável, o João Marques deve ficar superior).
+        $creatorUser = $proposal->assignee ?? $proposal->creator;
         $directSupervisor = $creatorUser?->supervisor;
 
         // Assignment-driven (LF-148): the GC card shows the Gestor(a) de
@@ -2162,17 +2251,35 @@ class ProcessManagementController extends Controller
         ] : null;
 
         // Load process notes (comments)
+        // Rótulo + código curto (para o avatar) do papel do autor da nota.
+        $noteRoleInfo = function ($user) {
+            $role = $user?->getRoleNames()->first();
+            // Cada autor aparece com o seu cargo real (label) e iniciais (code).
+            return match ($role) {
+                'CEO' => ['label' => 'CEO', 'code' => 'CEO'],
+                'CreditManager' => ['label' => 'Super Gestora de Crédito', 'code' => 'SGC'],
+                'CreditTeamManager' => ['label' => 'Gestora de Crédito', 'code' => 'GC'],
+                'Consultant' => ['label' => 'Consultor', 'code' => 'CO'],
+                default => ['label' => $role ?: 'Utilizador', 'code' => mb_strtoupper(mb_substr($user?->name ?? '?', 0, 2))],
+            };
+        };
+
         $processNotes = \App\Models\ProcessNote::where('proposal_id', $proposal->id)
             ->with('user')
             ->orderBy('created_at', 'desc')
             ->get()
-            ->map(function ($note) {
+            ->map(function ($note) use ($noteRoleInfo) {
+                $info = $noteRoleInfo($note->user);
                 return [
                     'id' => $note->id,
                     'note' => $note->note,
+                    'assigned_to' => $note->assigned_to,
+                    'delivery_channels' => $note->delivery_channels ?? [],
                     'user' => [
                         'id' => $note->user->id,
                         'name' => $note->user->name,
+                        'role_label' => $info['label'],
+                        'role_code' => $info['code'],
                     ],
                     'created_at' => $note->created_at->toISOString(),
                     'created_at_formatted' => $note->created_at->format('d-m-Y H:i'),
@@ -2530,10 +2637,20 @@ class ProcessManagementController extends Controller
                     ->get();
                 $typeNames = \App\Models\EmailNotificationType::whereIn('key', $logs->pluck('email_type_key')->unique())
                     ->pluck('name', 'key');
+                // Alguns emails são registados diretamente (não via
+                // email_notification_types), logo não têm nome nessa tabela.
+                // Damos-lhes um rótulo legível; qualquer outra key desconhecida
+                // é humanizada para nunca aparecer em snake_case cru.
+                $fallbackNames = [
+                    'documents_sent_to_bank' => 'Documentação enviada ao banco',
+                    'client_report_sent'     => 'Relatório enviado ao cliente',
+                ];
                 return $logs->map(fn ($log) => [
                     'id'                => $log->id,
                     'type_key'          => $log->email_type_key,
-                    'type_name'         => $typeNames[$log->email_type_key] ?? $log->email_type_key,
+                    'type_name'         => $typeNames[$log->email_type_key]
+                        ?? $fallbackNames[$log->email_type_key]
+                        ?? \Illuminate\Support\Str::headline($log->email_type_key),
                     'recipient_email'   => $log->recipient_email,
                     'recipient_name'    => $log->recipient_name,
                     'subject'           => $log->subject,
@@ -2654,8 +2771,11 @@ class ProcessManagementController extends Controller
             'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'permissions' => $permissions,
+            // Cadastro global dos bancos. As colunas cobrem os dois consumidores:
+            // a box "Comunicação com os Bancos" (horário/canal preferencial) e o
+            // card "Bancos Mutuantes" (id/logo).
             'bankContacts' => \App\Models\BankContact::orderBy('bank_name')
-                ->get(['bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial']),
+                ->get(['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo']),
             'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
             'scheduledBankSends' => \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
                 ->where('status', 'pending')
@@ -2678,6 +2798,38 @@ class ProcessManagementController extends Controller
             'banksRespondedByName' => $proposal->banks_responded_by
                 ? \App\Models\User::find($proposal->banks_responded_by)?->name
                 : null,
+            // Dados do Gestor Responsável POR PROCESSO (preenchidos à mão na secção
+            // por baixo do mapa de simulações). As colunas/ordem vêm da lista de
+            // bancos; os valores são deste processo — vazios se ainda não foram
+            // preenchidos. NÃO usa nem altera o cadastro global do banco.
+            'processBankManagers' => (function () use ($proposal) {
+                $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
+                    ->get()->keyBy('bank_name');
+                return \App\Models\BankContact::orderBy('bank_name')
+                    ->get(['id', 'bank_name'])
+                    ->map(fn ($bc) => [
+                        'id' => $bc->id,
+                        'bank_name' => $bc->bank_name,
+                        'gestor_nome' => $pm[$bc->bank_name]->gestor_nome ?? '',
+                        'email' => $pm[$bc->bank_name]->email ?? '',
+                        'gestor_contacto' => $pm[$bc->bank_name]->gestor_contacto ?? '',
+                    ])->values();
+            })(),
+            'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
+                ->orderBy('created_at')
+                ->get(['id', 'bank_contact_id', 'bank_name', 'original_name', 'path', 'created_at'])
+                ->map(fn ($f) => [
+                    'id' => $f->id,
+                    'bank_contact_id' => $f->bank_contact_id,
+                    'bank_name' => $f->bank_name,
+                    'original_name' => $f->original_name,
+                    'url' => \Illuminate\Support\Facades\Storage::url($f->path),
+                    'created_at' => $f->created_at,
+                ])->values(),
+            'clientReport' => (function () use ($proposal) {
+                $r = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
+                return $r ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at] : ['body' => '', 'status' => null, 'sent_at' => null];
+            })(),
             'ccDocuments' => $ccDocuments,
             'sharedRequiredDocuments' => $sharedChecklist,
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
@@ -2697,9 +2849,6 @@ class ProcessManagementController extends Controller
         ]);
     }
 
-    /**
-     * Generate proposal number in format LFS.{month}.{number}
-     */
     /** @deprecated Numbering lives on the model now — Proposal::generateNumber(). */
     private function generateProposalNumber(): string
     {
@@ -3603,6 +3752,9 @@ class ProcessManagementController extends Controller
 
         $validated = $request->validate([
             'note' => 'required|string|max:5000',
+            'assigned_to' => 'nullable|in:consultor,cliente,ambos',
+            'delivery_channels' => 'nullable|array',
+            'delivery_channels.*' => 'in:email,site',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -3615,6 +3767,8 @@ class ProcessManagementController extends Controller
             'proposal_id' => $proposal->id,
             'user_id' => Auth::id(),
             'note' => $validated['note'],
+            'assigned_to' => $validated['assigned_to'] ?? null,
+            'delivery_channels' => !empty($validated['delivery_channels']) ? array_values($validated['delivery_channels']) : null,
         ]);
 
         // Load the user relationship
@@ -3644,6 +3798,79 @@ class ProcessManagementController extends Controller
             Log::warning('Failed to send process note added notification: ' . $e->getMessage());
         }
 
+        // Alerta por email ao destinatário escolhido (consultor / cliente), quando
+        // o canal "Email" está marcado. O "Site" é in-app (a nota fica visível no
+        // processo); o "Whatsapp" fica pendente de fornecedor.
+        $channels = $processNote->delivery_channels ?? [];
+        $assigned = $processNote->assigned_to;
+        // O slot "consultor" é o interlocutor interno e depende de quem escreve:
+        // Consultor → Gestora de Crédito (credit_manager_id); Gestora/CEO →
+        // Consultor (criador da proposta).
+        $authorRole = Auth::user()?->getRoleNames()->first();
+        $authorIsConsultant = $authorRole === 'Consultant';
+        if (in_array('email', $channels, true) && $assigned) {
+            try {
+                // proposalDetails carrega-se via método próprio (não é uma relação
+                // eager-loadable normal — loadMissing('proposalDetails...') rebenta).
+                $proposal->loadMissing('creator');
+                $proposal->loadProposalDetails();
+                $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
+
+                $authorLabel = in_array($authorRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)
+                    ? 'Gestora de Crédito'
+                    : ($authorRole === 'Consultant' ? 'Consultor' : ($authorRole ?: null));
+
+                $recipients = [];
+                if (in_array($assigned, ['consultor', 'ambos'], true)) {
+                    // Interlocutor interno: Consultor → Gestora de Crédito;
+                    // Gestora/CEO → Consultor (criador da proposta).
+                    $internal = $authorIsConsultant ? $proposal->creditManager()->first() : $proposal->creator;
+                    if ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
+                        $recipients[] = ['email' => $internal->email, 'name' => $internal->name];
+                    }
+                }
+                if (in_array($assigned, ['cliente', 'ambos'], true)) {
+                    $holders = $proposal->proposalDetails?->accountHolders;
+                    $holder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+                    if ($holder && filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
+                        $recipients[] = ['email' => $holder->email, 'name' => $holder->name];
+                    }
+                }
+
+                foreach ($recipients as $r) {
+                    \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessNoteAlertMail(
+                        noteText: $processNote->note,
+                        processNumber: $processNumber,
+                        recipientName: $r['name'],
+                        authorLabel: $authorLabel,
+                    ));
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Failed to send process note email alert: ' . $e->getMessage());
+            }
+        }
+
+        // Alerta "Site" (in-app / sino) — para o interlocutor interno, que tem
+        // conta na app (Consultor → Gestora de Crédito; Gestora/CEO →
+        // Consultor). O cliente não tem login, por isso o "Site" para o cliente
+        // resume-se à nota ficar visível no processo.
+        if (in_array('site', $channels, true) && in_array($assigned, ['consultor', 'ambos'], true)) {
+            try {
+                $proposal->loadMissing('creator');
+                $internal = $authorIsConsultant ? $proposal->creditManager()->first() : $proposal->creator;
+                if ($internal && (int) $internal->id !== (int) Auth::id()) {
+                    $internal->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
+                        'proposal_id' => $proposal->id,
+                        'proposal_number' => $proposal->number,
+                        'author_name' => $processNote->user->name,
+                        'note' => mb_substr($processNote->note, 0, 140),
+                    ], $proposal));
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Failed to send process note site alert: ' . $e->getMessage());
+            }
+        }
+
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
             return redirect()->back();
@@ -3663,6 +3890,38 @@ class ProcessManagementController extends Controller
                 'created_at' => $processNote->created_at,
             ],
         ]);
+    }
+
+    /**
+     * Guardar os "Dados do Gestor Responsável" de um banco NESTE processo
+     * (secção por baixo do mapa de simulações). É por processo — não toca no
+     * cadastro global do banco (bank_contacts). Um campo por chamada (onBlur).
+     */
+    public function updateBankManager(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'bank_name' => ['required', 'string', 'max:255'],
+            'gestor_nome' => ['sometimes', 'nullable', 'string', 'max:255'],
+            'email' => ['sometimes', 'nullable', 'email', 'max:255'],
+            'gestor_contacto' => ['sometimes', 'nullable', 'string', 'max:255'],
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        $fields = array_intersect_key($data, array_flip(['gestor_nome', 'email', 'gestor_contacto']));
+
+        \App\Models\ProposalBankManager::updateOrCreate(
+            ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
+            $fields
+        );
+
+        return redirect()->back()->with('success', 'Gestor do processo atualizado.');
     }
 
     /**
@@ -3931,6 +4190,287 @@ class ProcessManagementController extends Controller
         $proposal->save();
 
         return redirect()->back()->with('success', 'Canal de comunicação com os bancos reaberto.');
+    }
+
+    /**
+     * Gestão dos Bancos Mutuantes (Fase 3) — only the credit management roles may
+     * manage FINES / the client report on a process.
+     */
+    private function checkBankManagerAccess(): void
+    {
+        $this->checkAccess();
+        MockModeService::ensureNotMockMode();
+
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão para gerir os bancos mutuantes deste processo.');
+        }
+    }
+
+    /**
+     * Upload a FINE PDF submitted to a specific bank for this process.
+     */
+    public function uploadFine(Request $request, $id)
+    {
+        $this->checkBankManagerAccess();
+
+        $data = $request->validate([
+            'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+            'file' => ['required', 'file', 'mimes:pdf', 'max:20480'],
+        ], [
+            'file.mimes' => 'A FINE tem de ser um ficheiro PDF.',
+            'file.max' => 'A FINE não pode exceder 20MB.',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
+
+        $file = $request->file('file');
+        $path = $file->store('fines/' . $proposal->id, 'public');
+
+        \App\Models\BankFine::create([
+            'proposal_id' => $proposal->id,
+            'bank_contact_id' => $bank?->id,
+            'bank_name' => $bank?->bank_name,
+            'path' => $path,
+            'original_name' => $file->getClientOriginalName(),
+            'size' => $file->getSize(),
+            'uploaded_by' => Auth::id(),
+        ]);
+
+        return redirect()->back()->with('success', 'FINE submetida.');
+    }
+
+    /**
+     * Remove a submitted FINE (file + row).
+     */
+    public function deleteFine($fineId)
+    {
+        $this->checkBankManagerAccess();
+
+        $fine = \App\Models\BankFine::findOrFail($fineId);
+        if ($fine->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($fine->path)) {
+            \Illuminate\Support\Facades\Storage::disk('public')->delete($fine->path);
+        }
+        $fine->delete();
+
+        return redirect()->back()->with('success', 'FINE removida.');
+    }
+
+    /**
+     * Superior hierárquico de um processo para o relatório ao cliente: parte do
+     * consultor responsável (atribuído → criador) e sobe a cadeia, saltando a
+     * Gestora de Crédito (CreditTeamManager), que tem o seu próprio papel. Igual
+     * ao cartão "Superior Hierárquico" do detalhe, mas a partir do responsável
+     * (não só do criador) para funcionar em processos reatribuídos, sem consultor
+     * (vindos do site) ou quando o superior está acima de uma GC. NULL quando não
+     * há superior na cadeia.
+     */
+    private function resolveReportSuperior(Proposal $proposal): ?User
+    {
+        $base = $proposal->responsibleConsultant(); // atribuído ?? criador
+        $superior = $base?->supervisor;
+        $visited = [];
+        while ($superior
+            && $superior->getRoleNames()->first() === 'CreditTeamManager'
+            && !in_array($superior->id, $visited, true)) {
+            $visited[] = $superior->id;
+            $superior = $superior->supervisor_id ? User::find($superior->supervisor_id) : null;
+        }
+
+        return $superior;
+    }
+
+    /**
+     * Save (draft) or send the client report for this process. When action is
+     * "send" the report is emailed to the process's first account holder.
+     */
+    public function saveClientReport(Request $request, $id)
+    {
+        $this->checkBankManagerAccess();
+
+        $data = $request->validate([
+            'body' => ['nullable', 'string', 'max:20000'],
+            'action' => ['required', 'in:draft,send'],
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
+        $report->body = $data['body'] ?? '';
+        $report->updated_by = Auth::id();
+
+        if ($data['action'] === 'draft') {
+            if (!$report->status) {
+                $report->status = 'draft';
+            }
+            $report->save();
+            return redirect()->back()->with('success', 'Rascunho guardado.');
+        }
+
+        // action === 'send'
+        if (trim((string) $report->body) === '') {
+            return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
+        }
+
+        $request->validate([
+            'map_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:20480'],
+        ]);
+
+        $proposal->loadProposalDetails();
+        $holders = $proposal->proposalDetails?->accountHolders;
+        $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+
+        if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+            return redirect()->back()->withErrors(['body' => 'O cliente não tem um email válido para receber o relatório.']);
+        }
+
+        $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
+
+        // Anexos: PDF do mapa de simulações (gerado no browser, enviado no pedido)
+        // + todas as FINES submetidas neste processo.
+        $attachments = [];
+        $tempMapPath = null;
+        if ($request->hasFile('map_pdf')) {
+            $tempMapPath = $request->file('map_pdf')->store('temp');
+            $attachments[] = [
+                'path' => Storage::disk('local')->path($tempMapPath),
+                'name' => 'Mapa de Simulacoes.pdf',
+                'mime' => 'application/pdf',
+            ];
+        }
+        foreach (\App\Models\BankFine::where('proposal_id', $proposal->id)->get() as $fine) {
+            if ($fine->path && Storage::disk('public')->exists($fine->path)) {
+                $attachments[] = [
+                    'path' => Storage::disk('public')->path($fine->path),
+                    'name' => $fine->original_name ?: ('FINE-' . $fine->id . '.pdf'),
+                    'mime' => 'application/pdf',
+                ];
+            }
+        }
+
+        // Destinatários: o cliente (1º titular) recebe o relatório do "seu"
+        // processo; e, em emails INDIVIDUAIS (cada um o seu, não em Bcc), as
+        // cópias internas configuradas na página de Configurações de Emails
+        // (tipo "client_report_sent" — por defeito CEO, consultor e superior).
+        // Todos recebem o mesmo relatório + anexos, mas com a saudação adaptada
+        // (cliente vs interno). Um admin altera os destinatários pela página.
+        $recipients = [
+            strtolower($firstHolder->email) => [
+                'email' => $firstHolder->email,
+                'name' => $firstHolder->name,
+                'audience' => 'client',
+            ],
+        ];
+        $reportSetting = \App\Models\EmailNotificationType::where('key', 'client_report_sent')
+            ->first()?->setting;
+        if ($reportSetting && $reportSetting->is_enabled) {
+            // O consultor responsável E o superior hierárquico são resolvidos de
+            // forma ROBUSTA a partir do RESPONSÁVEL (atribuído → criador), para
+            // funcionarem em processos vindos do site (sem criador) e reatribuídos,
+            // e com o superior acima de uma Gestora de Crédito. Por isso desligamos
+            // as versões genéricas do serviço (superior direto do criador;
+            // user_related = criador) APENAS nesta chamada (em memória; não é
+            // gravado na config) e ficamos só com funções + emails específicos.
+            $wantSuperior = (bool) $reportSetting->include_supervisor;
+            $wantConsultant = !empty($reportSetting->user_related_field)
+                && $reportSetting->user_related_field !== 'form_email';
+            $origSupervisor = $reportSetting->include_supervisor;
+            $origField = $reportSetting->user_related_field;
+            $reportSetting->include_supervisor = false;
+            $reportSetting->user_related_field = null;
+            $configRecipients = \App\Services\EmailNotificationService::getRecipients($reportSetting, $proposal);
+            $reportSetting->include_supervisor = $origSupervisor;
+            $reportSetting->user_related_field = $origField;
+
+            foreach ($configRecipients as $rec) {
+                $email = $rec instanceof User ? $rec->email : (is_string($rec) ? $rec : null);
+                $name = $rec instanceof User ? $rec->name : $email;
+                $key = $email ? strtolower($email) : null;
+                // Não duplicar quem já está na lista (ex.: o próprio cliente).
+                if ($key && filter_var($email, FILTER_VALIDATE_EMAIL) && !isset($recipients[$key])) {
+                    $recipients[$key] = ['email' => $email, 'name' => $name, 'audience' => 'internal'];
+                }
+            }
+
+            // Consultor responsável (se o "Utilizador Relacionado" estiver definido
+            // na config): o atribuído → senão o criador. Garante que em processos
+            // do site (sem criador) o responsável atribuído também recebe.
+            if ($wantConsultant) {
+                $consultant = $proposal->responsibleConsultant();
+                if ($consultant && filter_var($consultant->email, FILTER_VALIDATE_EMAIL)) {
+                    $key = strtolower($consultant->email);
+                    if (!isset($recipients[$key])) {
+                        $recipients[$key] = ['email' => $consultant->email, 'name' => $consultant->name, 'audience' => 'internal'];
+                    }
+                }
+            }
+
+            // Responsável hierárquico (se ligado na config): superior do consultor
+            // responsável (atribuído → criador), subindo a cadeia e saltando a
+            // Gestora de Crédito.
+            if ($wantSuperior) {
+                $superior = $this->resolveReportSuperior($proposal);
+                if ($superior && filter_var($superior->email, FILTER_VALIDATE_EMAIL)) {
+                    $key = strtolower($superior->email);
+                    if (!isset($recipients[$key])) {
+                        $recipients[$key] = ['email' => $superior->email, 'name' => $superior->name, 'audience' => 'internal'];
+                    }
+                }
+            }
+        }
+        $internalCopies = array_values(array_map(
+            fn ($r) => $r['name'],
+            array_filter($recipients, fn ($r) => $r['audience'] === 'internal')
+        ));
+
+        try {
+            foreach ($recipients as $r) {
+                \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ClientReportMail(
+                    bodyText: $report->body,
+                    processNumber: $processNumber,
+                    clientName: $firstHolder->name,
+                    attachmentFiles: $attachments,
+                    recipientName: $r['name'],
+                    audience: $r['audience'],
+                ));
+            }
+        } catch (\Throwable $e) {
+            if ($tempMapPath) {
+                Storage::disk('local')->delete($tempMapPath);
+            }
+            Log::error('Falha ao enviar relatório ao cliente', [
+                'proposal_id' => $proposal->id,
+                'error' => $e->getMessage(),
+            ]);
+            return redirect()->back()->withErrors(['body' => 'Falha no envio do relatório. Tente novamente.']);
+        }
+
+        if ($tempMapPath) {
+            Storage::disk('local')->delete($tempMapPath);
+        }
+
+        $report->status = 'sent';
+        $report->sent_at = now();
+        $report->save();
+
+        try {
+            \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insert([
+                'proposal_id'     => $proposal->id,
+                'email_type_key'  => 'client_report_sent',
+                'recipient_email' => $firstHolder->email,
+                'recipient_name'  => $firstHolder->name,
+                'subject'         => "Relatório do seu processo de crédito {$processNumber}",
+                'context'         => json_encode(['internal_copies' => array_values($internalCopies)]),
+                'sent_at'         => now(),
+                'created_at'      => now(),
+                'updated_at'      => now(),
+            ]);
+        } catch (\Throwable $e) {
+            // Never let the log table shape block the send.
+        }
+
+        return redirect()->back()->with('success', 'Relatório enviado ao cliente.');
     }
 
     /**
@@ -4583,6 +5123,7 @@ class ProcessManagementController extends Controller
                     'requested_capital' => $validated['requested_capital'],
                     'priority' => $validated['priority'] ?? 'media',
                     'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
                     // Name of whoever submitted the process (may be a consultant or
                     // any other role, e.g. a coordinator creating on someone's behalf).
                     'submitted_by' => $proposal->creator?->name ?? 'N/A',

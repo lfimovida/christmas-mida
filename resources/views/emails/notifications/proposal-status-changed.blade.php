@@ -16,8 +16,8 @@
 
         <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
             <h3 style="color: #333; margin-top: 0;">Detalhes:</h3>
-            @if(isset($data['proposal_id']))
-            <p style="margin: 10px 0;"><strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}</p>
+            @if(!empty($data['proposal_number']) || isset($data['proposal_id']))
+            <p style="margin: 10px 0;"><strong>Número da Proposta:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}</p>
             @endif
             @if(isset($data['proposal_number']))
             <p style="margin: 10px 0;"><strong>Número da Proposta:</strong> {{ $data['proposal_number'] }}</p>

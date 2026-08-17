@@ -1,20 +1,30 @@
-import { useState } from "react";
 import { router } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
+// Kept: the "Produção Pessoal Mensal" charts are hidden further down, ready to
+// be switched back on.
 import MonthlyProductionChart from "@/Components/Dashboard/MonthlyProductionChard";
 import TopWorkers from "@/Components/Dashboard/TopWorkers";
 import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PoliciesStatusCounter from "@/Components/Dashboard/PoliciesStatusCounter";
 import PolicyStatusCounter from "./PolicyStatusCounter";
+import SegmentedToggle, { PERIOD_OPTIONS } from "@/Components/Dashboard/SegmentedToggle";
+import {
+    SECTOR_INSURANCES,
+    SECTOR_OPTIONS,
+    TwoColumns,
+    useSector,
+} from "@/Components/Dashboard/sectorLayout";
 import { IoIosCheckmarkCircle } from "react-icons/io";
 import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
-import CardObjective from "./CardObjective";
-import { format } from "date-fns";
+import { format, startOfMonth, endOfMonth } from "date-fns";
+import FilterBadge from "@/Components/Dashboard/FilterBadge";
 
 export default function PersonalDashboard({ resultados }) {
     const urlParams = new URLSearchParams(window.location.search);
+    const [sector, changeSector] = useSector();
+
     const handleDateRangeChange = (type, range) => {
         const params = new URLSearchParams(window.location.search);
         
@@ -70,285 +80,546 @@ export default function PersonalDashboard({ resultados }) {
             only: ['resultados']
         });
     };
-    const currentValueAPI = resultados?.api?.current ?? 0;
-    const maxValueAPI = resultados?.api?.max ?? 20000;
+    // Page-level scope. Default (no param) is the current month; "all" drops the
+    // date bounds on every block that has no range of its own.
+    const allTime = urlParams.get('period') === 'all';
+
+    const setScope = (scope) => {
+        const params = new URLSearchParams(window.location.search);
+
+        // Switching scope resets the per-block ranges, otherwise a block left on
+        // a custom period would silently ignore the choice just made.
+        ['policies', 'insurance_proposals', 'fundings', 'funding_proposals'].forEach((p) => {
+            params.delete(`${p}_start_date`);
+            params.delete(`${p}_end_date`);
+        });
+
+        if (scope === 'all') {
+            params.set('period', 'all');
+        } else {
+            params.delete('period');
+        }
+
+        router.get(route('dashboard'), Object.fromEntries(params), {
+            preserveState: true,
+            preserveScroll: true,
+            only: ['resultados'],
+        });
+    };
+
+    // Every destination list keeps its own date filter, defaulting to the
+    // current month, so the dashboard's period has to travel with the link —
+    // otherwise a counter of 96 opens a list showing none of them. The wide
+    // lower bound mirrors the list's own "Mostrar todas" button.
+    const periodParams = (prefix) => {
+        const start = urlParams.get(`${prefix}_start_date`);
+        const end = urlParams.get(`${prefix}_end_date`);
+
+        if (start && end) return { start_date: start, end_date: end };
+        // "Desde sempre" drops the bounds on the counter entirely, so the link
+        // must not cap at today: a policy can start next month, and closing the
+        // range on the current date made a counter of 6 open a list of 4.
+        if (allTime) return { start_date: '2000-01-01', end_date: '2100-12-31' };
+
+        // The default is the current month and the counters DO apply it, so the
+        // link has to say so out loud. Sending nothing worked by luck on the
+        // insurance lists, which default to this month too, but the credit lists
+        // have no date default — a counter of 0 opened a list of everything.
+        const today = new Date();
+        return {
+            start_date: format(startOfMonth(today), 'yyyy-MM-dd'),
+            end_date: format(endOfMonth(today), 'yyyy-MM-dd'),
+        };
+    };
+
+    // user_id keeps the list on the person the counter is about: for a director
+    // it defaults to the whole team, so a personal count of 5 opened a list of 6.
+    // The status id pre-selects the list's own status filter, so "Canceladas"
+    // lands on cancelled policies rather than on everything.
+    const policiesLink = (policyStatusId = null) => route('proposal.review', {
+        view: 'policies',
+        user_id: resultados?.viewer_id,
+        ...(policyStatusId ? { policy_status_id: policyStatusId } : {}),
+        ...periodParams('policies'),
+    });
+
+    // The status id pre-selects the list's own filter. "pending" is a group of
+    // six statuses rather than one, so it travels as a sentinel the backend
+    // expands — see ProposalStatus::PENDING_FILTER_VALUE. Like every other
+    // counter here it carries the period, which periodParams() renders as the
+    // month or as the unbounded range the picker labels "Desde sempre".
+    const proposalsLink = (statusId = null) => route('proposal.review', {
+        user_id: resultados?.viewer_id,
+        ...(statusId ? { status_id: statusId } : {}),
+        ...periodParams('insurance_proposals'),
+    });
+
+
+    // The credit lists take the same narrowing the counters use — one person —
+    // but deliberately NO period. The process pages date-filter on created_at
+    // while grouping the cards by the deed date, so a link carrying the
+    // counter's month put a chip reading "01 ago - 31 ago 2026" above a folder
+    // headed "Outubro 2026": two different dates on one screen, which reads as
+    // a bug. Decided 5 Aug — the period stays on the counter, the process list
+    // shows every process in that state. The trade-off is accepted: a
+    // month-bound counter can open a longer list.
+    //
+    // Every destination is a state the process area already has, and each end
+    // state has its own counter. "Pendentes" is the exception: it spans every
+    // open stage and no single page shows that, so it opens the process index.
+    const creditLink = (routeName, params) => route(routeName, {
+        ...params,
+        consultant_id: resultados?.viewer_id,
+    });
+
+    // SUM() comes back as a string from the driver — coerce before formatting.
+    const currentValueAPI = Number(resultados?.api?.current ?? 0);
+    const maxValueAPI = Number(resultados?.api?.max ?? 20000);
     const percentageAPI = Math.min(maxValueAPI > 0 ? (currentValueAPI / maxValueAPI) * 100 : 0, 100);
     const walletUnlocked = resultados?.api?.wallet_unlocked ?? false;
 
     const currentValueFunding = Number(resultados?.funding?.current ?? 0);
     const maxValueFunding = Number(resultados?.funding?.max ?? 375000);
     const percentageFunding = Math.min(maxValueFunding > 0 ? (currentValueFunding / maxValueFunding) * 100 : 0, 100);
+    // Compared on the raw values, not on the percentage: that one is capped at
+    // 100 by Math.min, so it can only ever say "full", never "past it".
+    const fundingReached = maxValueFunding > 0 && currentValueFunding >= maxValueFunding;
+
+    // "Navegar por objetivo" is the shared NavigatePerObjective now — client
+    // request of 11 Aug: the cards should follow what the user actually uses.
+    // The first three (this tab's core actions) are pinned; the other three
+    // are earned by use, and these defaults keep day one identical to the
+    // hand-written list this replaced.
+    const objectiveFixed = ["simulate", "proposal-review", "processes"];
+    const objectiveDefaults = ["leads", "at-risk", "calendar"];
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
             <div className="w-full h-full flex flex-col items-center">
+                {/* Both states are STATEMENTS, deliberately — not the question
+                    this used to ask ("Quanto falta para o desbloqueio da tua
+                    carteira?"). That question can sit on top of a FULL bar,
+                    because the two sides measure different things: the bar is
+                    `visiblePolicies()->whereNull('cancel_date')->sum(...)`, all
+                    time, while the unlock reads users.wallet_unlocked, written
+                    only during commission generation over the 12 months from
+                    unlock_start_date. Reproduced with 42.924,82 API against a
+                    20.000 threshold — bar at 100%, asking how much was missing,
+                    and never answering.
+                    The "Quanto te falta para…" wording (the shape used on the
+                    fundings bar below) can only come back once the sum is
+                    scoped to that same 12-month window. */}
+                {/* Once unlocked the threshold moves OFF the bar and into this
+                    sentence. On a full bar it was printed at the right-hand end
+                    as a second figure — "42.924,82 API … 20.000 API" — which
+                    reads as a target still to be met, and a smaller one than the
+                    number beside it. As a fact about the past it is unambiguous,
+                    and the bar is left with one number on it.
+                    While it is still a target it stays on the bar, because
+                    that is the only place it is shown. */}
                 {walletUnlocked ? (
-                    <span className="text-center text-xs text-green-600 font-bold">✓ Carteira Pessoal Desbloqueada</span>
+                    <span className="text-center text-xs text-green-600 font-bold">
+                        ✓ Carteira pessoal desbloqueada aos {maxValueAPI.toLocaleString("de-DE")} API
+                    </span>
                 ) : (
                     <span className="text-center text-xs">
-                        Quanto falta para o desbloqueio da tua carteira?
+                        Carteira pessoal por desbloquear
                     </span>
                 )}
-                <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-primary-light">
+                <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-secondary">
                     <div
                         className="absolute top-0 left-0 h-full"
                         style={{ width: `${percentageAPI}%` }}
                     >
-                        <div className="w-full h-full bg-primary opacity-50 rounded-full" />
-                        <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
-                            <span className="truncate">
-                                {currentValueAPI.toLocaleString("de-DE")} API
-                            </span>
-                        </div>
+                        <div className="w-full h-full bg-accent rounded-full" />
+                        {/* Whoever is starting out has a sliver of a bar, and the
+                            figure printed inside it came out as "8…". Below a
+                            quarter it moves outside, in dark text. */}
+                        {percentageAPI >= 25 && (
+                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
+                                <span className="truncate">
+                                    {currentValueAPI.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} API
+                                </span>
+                            </div>
+                        )}
                     </div>
 
-                    {/* Text inside the progress bar */}
-                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
-                        <span className="text-primary truncate">
-                            {maxValueAPI.toLocaleString("de-DE")} API
-                        </span>
-                    </div>
+                    {percentageAPI < 25 && (
+                        <div
+                            className="absolute inset-y-0 flex items-center pointer-events-none"
+                            style={{ left: `calc(${percentageAPI}% + 0.75rem)` }}
+                        >
+                            <span className="text-primary font-bold text-sm sm:text-lg md:text-xl whitespace-nowrap">
+                                {currentValueAPI.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} API
+                            </span>
+                        </div>
+                    )}
+
+                    {/* The threshold, at the right-hand end — only while it is
+                        still a threshold. Once unlocked the sentence above says
+                        it instead. */}
+                    {!walletUnlocked && (
+                        <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
+                            <span className="text-primary truncate">
+                                {maxValueAPI.toLocaleString("de-DE")} API
+                            </span>
+                        </div>
+                    )}
                 </div>
             </div>
 
             <div className="mt-6 sm:mt-8 md:mt-10 w-full h-full flex flex-col items-center">
-                <span className="text-center text-xs">Financiamentos</span>
-                <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-primary-light">
+                {/* Deliberately NOT "meta anual", though the setting behind the
+                    375.000 is called annual_amount and resolved by
+                    getFundingAnnualTarget(): the value on the left is
+                    `$user->fundings()->sum('deed_amount')` with NO date filter,
+                    so it is every deed ever, not this year's. The two agree only
+                    because the database has no deeds before 2026 — from January
+                    2027 the bar starts adding last year's production to a
+                    one-year target. Say "anual" only after the sum is scoped to
+                    the year. */}
+                {/* Same rule as the wallet bar: once the target is met it stops
+                    being a target, so it moves off the bar and into the
+                    sentence. Left where it was, the question "quanto te falta?"
+                    would sit on top of a full bar and never be answered — the
+                    exact fault the wallet caption had. */}
+                {fundingReached ? (
+                    <span className="text-center text-xs text-green-600 font-bold">
+                        ✓ Meta da L&amp;F de financiamentos atingida — {maxValueFunding.toLocaleString("de-DE")} €
+                    </span>
+                ) : (
+                    <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos</span>
+                )}
+                <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-secondary">
                     <div
                         className="absolute top-0 left-0 h-full"
                         style={{ width: `${percentageFunding}%` }}
                     >
-                        <div className="w-full h-full bg-primary opacity-50 rounded-full" />
-                        <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
-                            <span className="truncate">
-                                {currentValueFunding.toFixed(2).replace('.', ',')} API
-                            </span>
-                        </div>
+                        <div className="w-full h-full bg-accent rounded-full" />
+                        {/* Same reason as the wallet bar above. */}
+                        {percentageFunding >= 25 && (
+                            <div className="text-center absolute inset-0 flex justify-center items-center px-2 sm:px-4 text-white text-sm sm:text-lg md:text-xl font-bold">
+                                <span className="truncate">
+                                    {currentValueFunding.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                                </span>
+                            </div>
+                        )}
                     </div>
 
-                    {/* Text inside the progress bar */}
-                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
-                        <span className="text-primary truncate">
-                            {maxValueFunding.toLocaleString("de-DE")} API
-                        </span>
-                    </div>
+                    {percentageFunding < 25 && (
+                        <div
+                            className="absolute inset-y-0 flex items-center pointer-events-none"
+                            style={{ left: `calc(${percentageFunding}% + 0.75rem)` }}
+                        >
+                            <span className="text-primary font-bold text-sm sm:text-lg md:text-xl whitespace-nowrap">
+                                {currentValueFunding.toLocaleString("de-DE", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €
+                            </span>
+                        </div>
+                    )}
+
+                    {/* The target, at the right-hand end — only while it is still
+                        a target. See the wallet bar above. */}
+                    {!fundingReached && (
+                        <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
+                            <span className="text-primary truncate">
+                                {maxValueFunding.toLocaleString("de-DE")} €
+                            </span>
+                        </div>
+                    )}
                 </div>
             </div>
-            <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col lg:flex-row gap-6 sm:gap-8 lg:gap-x-5">
-                <div className="flex flex-col w-full lg:w-1/2 min-w-0">
-                    <div>
-                        <span className="p-2 pl-4 sm:pl-6 pr-4 sm:pr-6 rounded-tl-2xl rounded-tr-2xl bg-primary-light text-primary font-bold text-sm sm:text-base">SEGUROS</span>
-                    </div>
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 pt-4 sm:pt-6">
-                        <span className="text-primary font-black text-lg sm:text-xl">
-                            Apólices
+            {/* Sector switch on the left, page-level period scope on the right.
+                The same segmented control for both, so they read as the same
+                kind of thing. The sector keeps its words on small screens: a
+                shield and a euro sign are a guess on their own. */}
+            <div className="mt-6 sm:mt-8 md:mt-10 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <SegmentedToggle
+                    value={sector}
+                    onChange={changeSector}
+                    options={SECTOR_OPTIONS}
+                    hintLabel="Que negócio mostrar"
+                    keepLabels
+                />
+                <SegmentedToggle
+                    label="Estatísticas de"
+                    value={allTime ? 'all' : 'month'}
+                    onChange={setScope}
+                    options={PERIOD_OPTIONS}
+                />
+            </div>
+
+            {/* One sector at a time — the switch above replaces the SEGUROS /
+                FINANCIAMENTOS pills that used to head two side-by-side columns.
+                Each sector lays out as two blocks of counters on one row and
+                chart + podium on the next. The old version needed a subgrid to
+                keep the two sectors' rows aligned; with a single sector on
+                screen there is nothing left to align. */}
+            <div className="mt-5 sm:mt-6 flex flex-col gap-8 sm:gap-12">
+                {sector === SECTOR_INSURANCES ? (
+                <>
+                <TwoColumns>
+                    <div className="min-w-0">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
+                        <span className="flex items-center gap-2 flex-wrap">
+                            <span className="text-primary font-black text-xl sm:text-2xl">Apólices</span>
+                            <FilterBadge
+                                startDate={urlParams.get('policies_start_date')}
+                                endDate={urlParams.get('policies_end_date')}
+                                onClear={() => handleDateRangeChange('policies', null)}
+                            />
                         </span>
                         <DateRangePicker 
                             onRangeSelect={(range) => handleDateRangeChange('policies', range)}
                             initialStartDate={urlParams.get('policies_start_date')}
                             initialEndDate={urlParams.get('policies_end_date')}
+                            overrideLabel={allTime ? "Desde sempre" : null}
                         />
                     </div>
                     <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
-                            status="Aprovadas"
+                            status="Ativas"
+                            hint="Apólices ativas e não canceladas. Período pela data de início da apólice."
                             numberOfPolicies={resultados?.policies?.aprovadas ?? 0}
-                            plusHyperLinkRoute={route("policies")}
+                            plusHyperLinkRoute={policiesLink(resultados?.policies?.active_status_id)}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Canceladas"
+                            hint="Apólices com data de cancelamento — é esse o campo que a Real Vida atualiza todos os meses e que as comissões usam. Período pela data de cancelamento."
                             numberOfPolicies={resultados?.policies?.canceladas ?? 0}
-                            plusHyperLinkRoute={route("policies")}
+                            plusHyperLinkRoute={policiesLink(resultados?.policies?.cancelled_status_id)}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                     </div>
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 pt-4 sm:pt-6">
-                        <span className="text-primary font-black text-lg sm:text-xl">
-                            Propostas
+                    </div>
+
+                    <div className="min-w-0">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
+                        <span className="flex items-center gap-2 flex-wrap">
+                            <span className="text-primary font-black text-xl sm:text-2xl">Propostas</span>
+                            <FilterBadge
+                                startDate={urlParams.get('insurance_proposals_start_date')}
+                                endDate={urlParams.get('insurance_proposals_end_date')}
+                                onClear={() => handleDateRangeChange('insurance_proposals', null)}
+                            />
                         </span>
                         <DateRangePicker 
                             onRangeSelect={(range) => handleDateRangeChange('insurance_proposals', range)}
                             initialStartDate={urlParams.get('insurance_proposals_start_date')}
                             initialEndDate={urlParams.get('insurance_proposals_end_date')}
+                            overrideLabel={allTime ? "Desde sempre" : null}
                         />
                     </div>
-                    <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5 mb-6 sm:mb-8">
+                    <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
                         <PolicyStatusCounter
-                            status="Negadas"
+                            status="Recusadas"
+                            hint="Propostas de seguro recusadas. Período pela data de submissão."
                             numberOfPolicies={resultados?.proposals_insurance?.negadas ?? 0}
-                            plusHyperLinkRoute={route("policies")}
+plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_status_id)}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
+                            hint="Propostas de seguro que estão neste momento em alguma fase pendente: validação, aceitação, elementos, informação médica ou pagamento. Período pela data de submissão — para veres todas as que continuam abertas, escolhe «Desde sempre»."
                             numberOfPolicies={resultados?.proposals_insurance?.pendentes ?? 0}
-                            plusHyperLinkRoute={route("policies")}
+                            plusHyperLinkRoute={proposalsLink('pending')}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
-                    <TopWorkers type="Seguros" resultados={resultados} />
+                    </div>
+                </TwoColumns>
 
-                    <div className="mt-6 sm:mt-8 md:mt-10">
-                        <ProductionChart 
-                            inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []} 
+                {/* Chart on the left, podium on the right — the sector is
+                    already named by the switch above, but the title stays
+                    because the two charts differ in unit (API vs €). No rule
+                    down the middle here — the chart is already a card, so its
+                    own edge marks the boundary that the counters above had
+                    nothing to mark theirs with. The gutter is still the same
+                    width, so the two rows line up down the page. */}
+                <TwoColumns rule={false}>
+                    <div className="min-w-0">
+                        <ProductionChart
+                            title="Produção · Seguros"
+                            subtitle="Pessoal"
+                            inputData={resultados?.production?.insurance?.yearly || resultados?.production?.yearly || []}
                             selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
                         />
                     </div>
+                    <div className="min-w-0"><TopWorkers type="Seguros" resultados={resultados} /></div>
+                </TwoColumns>
 
-                    <div className="mt-6 sm:mt-8 md:mt-10">
-                        <MonthlyProductionChart 
-                            inputData={resultados?.production?.insurance?.monthly || resultados?.production?.monthly || []} 
-                            selectedMonth={urlParams.get('production_monthly_month') ? parseInt(urlParams.get('production_monthly_month')) : null}
-                            selectedYear={urlParams.get('production_monthly_year') ? parseInt(urlParams.get('production_monthly_year')) : null}
-                        />
-                    </div>
+                {/* "Produção Pessoal Mensal" (insurances) — hidden: the design
+                    only has one chart per sector. The backend still sends
+                    production.insurance.monthly, so re-enabling this block is
+                    all it takes to bring it back.
+                <div className="mt-6 sm:mt-8 md:mt-10">
+                    <MonthlyProductionChart
+                        inputData={resultados?.production?.insurance?.monthly || resultados?.production?.monthly || []}
+                        selectedMonth={urlParams.get('production_monthly_month') ? parseInt(urlParams.get('production_monthly_month')) : null}
+                        selectedYear={urlParams.get('production_monthly_year') ? parseInt(urlParams.get('production_monthly_year')) : null}
+                    />
                 </div>
-                <div className="flex flex-col w-full lg:w-1/2 min-w-0">
-                    <div>
-                        <span className="p-2 pl-4 sm:pl-6 pr-4 sm:pr-6 rounded-tl-2xl rounded-tr-2xl bg-primary-light text-primary font-bold text-sm sm:text-base">FINANCIAMENTOS</span>
-                    </div>
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 pt-4 sm:pt-6">
-                        <span className="text-primary font-black text-lg sm:text-xl">
-                            Escrituras
+                */}
+                </>
+                ) : (
+                <>
+                <TwoColumns>
+                    <div className="min-w-0">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
+                        <span className="flex items-center gap-2 flex-wrap">
+                            <span className="text-primary font-black text-xl sm:text-2xl">Escrituras</span>
+                            <FilterBadge
+                                startDate={urlParams.get('fundings_start_date')}
+                                endDate={urlParams.get('fundings_end_date')}
+                                onClear={() => handleDateRangeChange('fundings', null)}
+                            />
                         </span>
                         <DateRangePicker 
                             onRangeSelect={(range) => handleDateRangeChange('fundings', range)}
                             initialStartDate={urlParams.get('fundings_start_date')}
                             initialEndDate={urlParams.get('fundings_end_date')}
+                            overrideLabel={allTime ? "Desde sempre" : null}
                         />
                     </div>
-                    <div className="mt-5 grid grid-cols-2 gap-3 sm:gap-x-5">
+                    {/* Three states, because a deed has three: feita e registada,
+                        feita mas por registar, e ainda por fazer. The middle one
+                        used to be a grey line of prose under the block; as a
+                        counter it also makes the two blocks reconcile on screen —
+                        Efetuadas + Por registar equals the "Escriturados" of
+                        Intermediação.
+                        Ordered by how far along the deed is, which puts the two
+                        "already happened" figures side by side and leaves the
+                        one that has not happened yet at the end. */}
+                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
                         <PolicyStatusCounter
                             status="Efetuadas"
+                            hint="Escrituras já realizadas E registadas pela Direção Financeira — são estas que contam para a produção. Período pela data da escritura."
                             numberOfPolicies={resultados?.fundings?.efetuadas ?? 0}
-                            plusHyperLinkRoute={route("policies")}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
+                        {/* Waiting on the Direção Financeira, not a failure. The
+                            link only exists for whoever can open that queue. */}
+                        <PolicyStatusCounter
+                            status="Por registar"
+                            hint="Escrituras já feitas mas ainda por registar pela Direção Financeira. Contam em «Escriturados» na Intermediação, mas ainda não em «Efetuadas» nem na produção, porque o valor da escritura só entra no sistema com o registo. Período pela data da escritura."
+                            numberOfPolicies={resultados?.fundings?.aguardam_registo ?? 0}
+                            plusHyperLinkRoute={resultados?.fundings?.aguardam_registo_route ?? undefined}
+                            Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
+                        />
+                        {/* Scheduled is a waiting state, not a failure — same
+                            clock icon as every other "Pendentes" counter. */}
                         <PolicyStatusCounter
                             status="Agendadas"
+                            hint="Processos na fase «Escrituras Agendada» — escritura marcada, ainda por realizar."
                             numberOfPolicies={resultados?.fundings?.agendadas ?? 0}
-                            plusHyperLinkRoute={route("policies")}
-                            Icon={<MdCancel size="20" color="#FF0000" />}
+                            plusHyperLinkRoute={creditLink("process.stage", { stage: "Escrituras Agendada" })}
+                            Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 pt-4 sm:pt-6">
-                        <span className="text-primary font-black text-lg sm:text-xl">
-                            Propostas
+                    </div>
+
+                    <div className="min-w-0">
+                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
+                        <span className="flex items-center gap-2 flex-wrap">
+                            <span className="text-primary font-black text-xl sm:text-2xl">Intermediação</span>
+                            <FilterBadge
+                                startDate={urlParams.get('funding_proposals_start_date')}
+                                endDate={urlParams.get('funding_proposals_end_date')}
+                                onClear={() => handleDateRangeChange('funding_proposals', null)}
+                            />
                         </span>
-                        <DateRangePicker 
+                        <DateRangePicker
                             onRangeSelect={(range) => handleDateRangeChange('funding_proposals', range)}
                             initialStartDate={urlParams.get('funding_proposals_start_date')}
                             initialEndDate={urlParams.get('funding_proposals_end_date')}
+                            overrideLabel={allTime ? "Desde sempre" : null}
                         />
                     </div>
-                    <div className="mt-5 grid grid-cols-2 md:grid-cols-3 gap-3 sm:gap-x-5 mb-6 sm:mb-8">
+                    {/* Five counters in half the width now, so the third column
+                        only comes in at xl — at lg they were shaving digits. */}
+                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
+                        {/* Credit counters link to the process list, not to the
+                            insurance policies page. "Descontinuados" and
+                            "Pendentes" span several stages, so they open the
+                            full list instead of a single-stage view that would
+                            show fewer rows than the number above it. */}
                         <PolicyStatusCounter
                             status="Escriturados"
+                            hint="Processos na fase «Escriturado». Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.escriturados ?? 0}
-                            plusHyperLinkRoute={route("policies")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "escriturados" })}
                             Icon={<IoIosCheckmarkCircle size="20" color="#39B54A" />}
                         />
                         <PolicyStatusCounter
                             status="Descontinuados"
+                            hint="Processos na fase «Descontinuado». Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.descontinuados ?? 0}
-                            plusHyperLinkRoute={route("policies")}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "descontinuados" })}
+                            Icon={<MdCancel size="20" color="#FF0000" />}
+                        />
+                        <PolicyStatusCounter
+                            status="Cancelados"
+                            hint="Processos na fase «Cancelado». Período pela data de submissão da proposta."
+                            numberOfPolicies={resultados?.proposals_funding?.cancelados ?? 0}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
+                            Icon={<MdCancel size="20" color="#FF0000" />}
+                        />
+                        {/* "RGPD" leads deliberately. The label truncates in a
+                            narrow track, and as "Recusados RGPD" the word that
+                            fell off was the only one identifying it —
+                            "Recusados …" sits one letter from "Recusadas", the
+                            insurance-proposal counter on the other sector.
+                            Leading with RGPD makes the identifying word the
+                            last to go. */}
+                        <PolicyStatusCounter
+                            status="RGPD recusado"
+                            hint="Processos recusados no consentimento RGPD. Período pela data de submissão da proposta."
+                            numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
+                            plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
                         <PolicyStatusCounter
                             status="Pendentes"
+                            hint="Processos que estão neste momento em curso — os que ainda não foram escriturados, descontinuados, cancelados nem recusados por RGPD. Abrange as fases de RGPD, documentos, simulações, crédito aprovado e escritura agendada. Período pela data de submissão da proposta — para veres todos os que continuam em curso, escolhe «Desde sempre»."
                             numberOfPolicies={resultados?.proposals_funding?.pendentes ?? 0}
-                            plusHyperLinkRoute={route("policies")}
+                            plusHyperLinkRoute={route("processes")}
                             Icon={<TbClockHour9Filled size="20" color="#FCEE21" />}
                         />
                     </div>
-                    <TopWorkers type="Financiamentos" resultados={resultados} />
+                    </div>
+                </TwoColumns>
 
-                    <div className="mt-6 sm:mt-8 md:mt-10">
-                        <ProductionChart 
-                            inputData={resultados?.production?.funding?.yearly || []} 
-                            selectedYear={urlParams.get('production_yearly_year') ? parseInt(urlParams.get('production_yearly_year')) : null}
+                {/* Same as the seguros chart row — no rule, matching gutter. */}
+                <TwoColumns rule={false}>
+                    <div className="min-w-0">
+                        <ProductionChart
+                            title="Produção · Financiamentos"
+                            subtitle="Pessoal"
+                            inputData={resultados?.production?.funding?.yearly || []}
+                            yearParam="production_funding_yearly_year"
+                            selectedYear={urlParams.get('production_funding_yearly_year') ? parseInt(urlParams.get('production_funding_yearly_year')) : null}
+                            unit="€"
                         />
                     </div>
+                    <div className="min-w-0"><TopWorkers type="Financiamentos" resultados={resultados} /></div>
+                </TwoColumns>
 
-                    <div className="mt-6 sm:mt-8 md:mt-10">
-                        <MonthlyProductionChart 
-                            inputData={resultados?.production?.funding?.monthly || []} 
-                            selectedMonth={urlParams.get('production_monthly_month') ? parseInt(urlParams.get('production_monthly_month')) : null}
-                            selectedYear={urlParams.get('production_monthly_year') ? parseInt(urlParams.get('production_monthly_year')) : null}
-                        />
-                    </div>
+                {/* "Produção Pessoal Mensal" (fundings) — hidden, see the note
+                    in the insurances branch.
+                <div className="mt-6 sm:mt-8 md:mt-10">
+                    <MonthlyProductionChart
+                        inputData={resultados?.production?.funding?.monthly || []}
+                        selectedMonth={urlParams.get('production_monthly_month') ? parseInt(urlParams.get('production_monthly_month')) : null}
+                        selectedYear={urlParams.get('production_monthly_year') ? parseInt(urlParams.get('production_monthly_year')) : null}
+                        unit="€"
+                    />
                 </div>
+                */}
+                </>
+                )}
             </div>
-            <div className="w-full pt-6 sm:pt-8 md:pt-12 h-full flex flex-col items-center">
-                <span className="text-primary pb-3 sm:pb-4 font-black text-lg sm:text-xl">
-                    Navegar por objectivo
-                </span>
-                <div className="bg-primary-light rounded-3xl w-full p-3 sm:p-5">
-                    {/* Mobile: Grid layout (columns) */}
-                    <div className="grid grid-cols-2 sm:hidden gap-2">
-                        <CardObjective
-                            title="Apoio ao Cliente"
-                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`}
-                        />
-                        <CardObjective
-                            title="Propostas"
-                            route={route("processes")}
-                        />
-                        <CardObjective
-                            title="Simular"
-                            route={route("simulate")}
-                        />
-                        <CardObjective
-                            title="Criar User"
-                            route={route("staff.create")}
-                        />
-                        <CardObjective
-                            title="Cancelados"
-                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Cancelados")}`}
-                        />
-                        <CardObjective
-                            title="Pagamento em Atraso"
-                            route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamento em Atraso")}`}
-                        />
-                        <CardObjective title="Submeter" route={`${route("coming-soon")}?feature=${encodeURIComponent("Submeter")}`} />
-                    </div>
-
-                    {/* Desktop: Horizontal scroll layout */}
-                    <div className="hidden sm:flex items-center h-28">
-                        {/* Mais Button */}
-                        <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4">{`<< Mais`}</span>
-
-                        {/* Cards Container */}
-                        <div className="flex space-x-2 overflow-x-auto flex-1">
-                            <CardObjective
-                                title="Apoio ao Cliente"
-                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`}
-                            />
-                            <CardObjective
-                                title="Propostas"
-                                route={route("processes")}
-                            />
-                            <CardObjective
-                                title="Simular"
-                                route={route("simulate")}
-                            />
-                            <CardObjective
-                                title="Criar User"
-                                route={route("staff.create")}
-                            />
-                            <CardObjective
-                                title="Cancelados"
-                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Cancelados")}`}
-                            />
-                            <CardObjective
-                                title="Pagamento em Atraso"
-                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamento em Atraso")}`}
-                            />
-                            <CardObjective title="Submeter" route={`${route("coming-soon")}?feature=${encodeURIComponent("Submeter")}`} />
-                        </div>
-                    </div>
-                </div>
+            <div className="w-full pt-6 sm:pt-8 md:pt-12">
+                <NavigatePerObjective fixed={objectiveFixed} defaults={objectiveDefaults} centerTitle />
             </div>
         </div>
     );

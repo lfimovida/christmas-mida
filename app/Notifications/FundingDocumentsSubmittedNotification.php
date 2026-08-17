@@ -6,9 +6,10 @@ class FundingDocumentsSubmittedNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        $proposalId = $this->data['proposal_id'] ?? null;
-        return $proposalId
-            ? "Cliente submeteu documentos — Proposta #{$proposalId}"
+        $ref = $this->data['proposal_number']
+            ?? (isset($this->data['proposal_id']) ? '#' . $this->data['proposal_id'] : null);
+        return $ref
+            ? "Cliente submeteu documentos — Proposta {$ref}"
             : 'Cliente submeteu documentos da proposta';
     }
 

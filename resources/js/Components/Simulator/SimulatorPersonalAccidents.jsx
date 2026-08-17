@@ -12,8 +12,7 @@ import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "../ui/tooltip";
-import { FaInfoCircle } from "react-icons/fa";
+import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
 export default function SimulatorPersonalAccidents({ isPublic = false }) {
@@ -677,24 +676,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                                                                             <span className="flex-1">
                                                                                                 {detail.value}
                                                                                                 {detail.hasTooltip && (
-                                                                                                    <TooltipProvider>
-                                                                                                        <Tooltip>
-                                                                                                            <TooltipTrigger asChild>
-                                                                                                                <button
-                                                                                                                    type="button"
-                                                                                                                    className="ml-1.5 text-primary hover:text-primary-dark transition-colors inline-flex items-center"
-                                                                                                                    onClick={(e) => e.preventDefault()}
-                                                                                                                >
-                                                                                                                    <FaInfoCircle size={12} />
-                                                                                                                </button>
-                                                                                                            </TooltipTrigger>
-                                                                                                            <TooltipContent className="max-w-xs">
-                                                                                                                <p className="text-xs">
-                                                                                                                    A garantia do risco encontra-se limitada em cada uma das opções de subscrição, a 50% dos respectivos capitais seguros de Morte ou Invalidez Permanente.
-                                                                                                                </p>
-                                                                                                            </TooltipContent>
-                                                                                                        </Tooltip>
-                                                                                                    </TooltipProvider>
+                                                                                                    <InfoTip className="ml-1.5 text-primary hover:text-primary-dark transition-colors inline-flex items-center">
+                                                                                                        A garantia do risco encontra-se limitada em cada uma das opções de subscrição, a 50% dos respectivos capitais seguros de Morte ou Invalidez Permanente.
+                                                                                                    </InfoTip>
                                                                                                 )}
                                                                                             </span>
                                                                                         </div>

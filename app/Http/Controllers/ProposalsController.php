@@ -34,6 +34,39 @@ use App\Services\MockModeService;
 
 class ProposalsController extends Controller
 {
+    /**
+     * The ids a dashboard team counter was built from, or null when the
+     * parameter is absent.
+     *
+     * The Equipa tab counts the viewer's direct subordinates, while this page's
+     * role scope is the whole structure below them — so "Todos" used to promise
+     * 6 and deliver 22. Sending the ids keeps the two in step. Every caller
+     * applies it as a narrowing on top of the role scope (and the team branches
+     * intersect it with the team), so it can never widen visibility.
+     *
+     * An empty list is a real answer, not a missing one: a director with no
+     * subordinates should see an empty list, not everybody's.
+     */
+    private function requestedUserIds(Request $request): ?array
+    {
+        return self::idList($request->input('user_ids'));
+    }
+
+    /** Comma-separated ids from a query string, or null when absent. */
+    private static function idList($raw): ?array
+    {
+        if ($raw === null || $raw === '') {
+            return null;
+        }
+
+        $ids = array_filter(
+            array_map('intval', explode(',', (string) $raw)),
+            fn ($id) => $id > 0
+        );
+
+        return array_values(array_unique($ids));
+    }
+
     public function reviewProposals(Request $request): Response
     {
         $user = Auth::user();
@@ -127,15 +160,32 @@ class ProposalsController extends Controller
                 ])
                 ->byBusinessSectorSlug($businessSector->slug);
 
+            // The Equipa tab reports on the viewer's DIRECT subordinates, while
+            // this page's own scope is the whole structure below them. On "Todos"
+            // the counter therefore promised 6 and the list opened with 22. The
+            // dashboard now sends the exact ids it counted; narrowing only, so it
+            // can never widen what a role is allowed to see.
+            $requestedUserIds = $this->requestedUserIds($request);
+
             // Apply user filter
             if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
                 // CEO, Coordinator and FinancialDirector can filter by everyone
                 if ($request->has('user_id') && $request->user_id) {
                     $proposalsQuery->where('creator_id', $request->user_id);
+                } elseif ($requestedUserIds !== null) {
+                    $proposalsQuery->where(function ($q) use ($requestedUserIds) {
+                        $q->whereIn('creator_id', $requestedUserIds)
+                          ->orWhereIn('assigned_id', $requestedUserIds);
+                    });
                 }
             } else if ($user_role == 'AdministrativeCoordinator') {
                 if ($request->has('user_id') && $request->user_id) {
                     $proposalsQuery->where('creator_id', $request->user_id);
+                } elseif ($requestedUserIds !== null) {
+                    $proposalsQuery->where(function ($q) use ($requestedUserIds) {
+                        $q->whereIn('creator_id', $requestedUserIds)
+                          ->orWhereIn('assigned_id', $requestedUserIds);
+                    });
                 }
             } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's proposals
@@ -157,6 +207,14 @@ class ProposalsController extends Controller
                               ->orWhereIn('assigned_id', $teamMemberIds);
                         });
                     }
+                } elseif ($requestedUserIds !== null) {
+                    // Intersected with the team, so the parameter can only ever
+                    // narrow. An id from outside simply drops out.
+                    $scoped = array_values(array_intersect($requestedUserIds, $teamMemberIds));
+                    $proposalsQuery->where(function ($q) use ($scoped) {
+                        $q->whereIn('creator_id', $scoped)
+                          ->orWhereIn('assigned_id', $scoped);
+                    });
                 } else {
                     // Show all team members' proposals by default
                     $proposalsQuery->where(function ($q) use ($teamMemberIds) {
@@ -172,15 +230,33 @@ class ProposalsController extends Controller
                 });
             }
 
-            // Filter by status
+            // Filter by status. "pending" is a group, not an id: the dashboard's
+            // "Pendentes" counter spans six statuses and had no single id to
+            // link with, so it sent none at all and this list opened on every
+            // status — approved and refused included. The sentinel keeps the
+            // filter expressible, and the dropdown shows it as its selection.
             if ($request->has('status_id') && $request->status_id) {
-                $proposalsQuery->where('proposal_status_id', $request->status_id);
+                if ($request->status_id === ProposalStatus::PENDING_FILTER_VALUE) {
+                    $proposalsQuery->whereIn('proposal_status_id', ProposalStatus::insurancePendingIds());
+                } else {
+                    $proposalsQuery->where('proposal_status_id', $request->status_id);
+                }
             }
 
             // Filter by date range - default to current calendar month (1st day to last day)
             $startDate = $request->start_date ?? now()->startOfMonth()->format('Y-m-d');
             $endDate = $request->end_date ?? now()->endOfMonth()->format('Y-m-d');
             $isDefaultDateRange = !$request->has('start_date') && !$request->has('end_date');
+
+            // Whether the range on screen IS the current month, however it got
+            // there. Deliberately NOT the same question as the flag above, which
+            // also decides whether older still-pending proposals are pulled in:
+            // a dashboard counter links here with the month spelled out, and its
+            // list must stay strictly the month it counted. This one only drives
+            // the "Repor mês atual" affordance, which offered on a list already
+            // showing the current month reads as if something were narrowed.
+            $isCurrentMonthRange = $startDate === now()->startOfMonth()->format('Y-m-d')
+                && $endDate === now()->endOfMonth()->format('Y-m-d');
 
             if ($hasSearch) {
                 $proposalsQuery->where(function ($q) use ($search) {
@@ -227,15 +303,20 @@ class ProposalsController extends Controller
                     $q->where('business_sector_id', $businessSector->id);
                 });
 
-            // Apply user filter for policies
+            // Apply user filter for policies. See the note on $requestedUserIds
+            // above: same narrowing, so a team counter and this list agree.
             if (in_array($user_role, ['CEO', 'Coordinator', 'FinancialDirector'])) {
                 // CEO, Coordinator and FinancialDirector can filter by everyone
                 if ($request->has('user_id') && $request->user_id) {
                     $policiesQuery->where('user_id', $request->user_id);
+                } elseif ($requestedUserIds !== null) {
+                    $policiesQuery->whereIn('user_id', $requestedUserIds);
                 }
             } else if ($user_role == 'AdministrativeCoordinator') {
                 if ($request->has('user_id') && $request->user_id) {
                     $policiesQuery->where('user_id', $request->user_id);
+                } elseif ($requestedUserIds !== null) {
+                    $policiesQuery->whereIn('user_id', $requestedUserIds);
                 }
             } else if (in_array($user_role, ['TeamDirector', 'JuniorDistrictDirector', 'CreditTeamManager'])) {
                 // DE and DDJ see their own + team's policies
@@ -261,6 +342,11 @@ class ProposalsController extends Controller
                               });
                         });
                     }
+                } elseif ($requestedUserIds !== null) {
+                    // Intersected with the team, so the parameter can only ever
+                    // narrow. An id from outside simply drops out.
+                    $scoped = array_values(array_intersect($requestedUserIds, $teamMemberIds));
+                    $policiesQuery->whereIn('user_id', $scoped);
                 } else {
                     // Show all team members' policies by default
                     $policiesQuery->where(function ($q) use ($teamMemberIds) {
@@ -280,9 +366,33 @@ class ProposalsController extends Controller
                 });
             }
 
-            // Filter policies by status
+            // Filter policies by status.
+            //
+            // Cancellation is decided by cancel_date, not by policy_status_id.
+            // Only the manual cancellation screen writes that status; the monthly
+            // Real Vida import writes cancel_date alone, so most cancelled
+            // policies still read "ativa". cancel_date is what the commission
+            // engine and the dashboard counters use, so the list follows it too —
+            // otherwise "Canceladas: 18" opened a list of 5.
+            // Which date the period applies to. A policy carries two: when it
+            // started and when it was cancelled. "Canceladas: 3" on the dashboard
+            // means three were CANCELLED this month, so a list measuring the same
+            // number has to read the same column — those three started in January
+            // and October, and filtering by start_date returned none of them.
+            $policyDateColumn = 'start_date';
+
             if ($request->has('policy_status_id') && $request->policy_status_id) {
-                $policiesQuery->where('policy_status_id', $request->policy_status_id);
+                $requestedStatus = PolicyStatus::find($request->policy_status_id);
+
+                if ($requestedStatus?->slug === 'cancelled') {
+                    $policiesQuery->whereNotNull('cancel_date');
+                    $policyDateColumn = 'cancel_date';
+                } elseif ($requestedStatus?->slug === 'active') {
+                    $policiesQuery->where('policy_status_id', $requestedStatus->id)
+                        ->whereNull('cancel_date');
+                } else {
+                    $policiesQuery->where('policy_status_id', $request->policy_status_id);
+                }
             }
 
             if ($hasSearch) {
@@ -297,23 +407,21 @@ class ProposalsController extends Controller
 
                 $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
                 $hiddenPoliciesCount = 0;
-                $earliestPolicyDate = null;
             } else {
                 // Clone before date filters to count hidden policies
                 $policiesWithoutDateQuery = clone $policiesQuery;
 
-                // Apply date range filter
-                $policiesQuery->whereDate('start_date', '>=', $startDate);
-                $policiesQuery->whereDate('start_date', '<=', $endDate);
+                // Apply date range filter, on whichever column the period means.
+                $policiesQuery->whereDate($policyDateColumn, '>=', $startDate);
+                $policiesQuery->whereDate($policyDateColumn, '<=', $endDate);
 
-                $policies = $policiesQuery->orderBy('start_date', 'desc')->get();
+                // Sorted by the same column, otherwise the list is ordered by one
+                // date and filtered by another.
+                $policies = $policiesQuery->orderBy($policyDateColumn, 'desc')->get();
 
                 // Detect policies hidden by the date filter
                 $totalPoliciesWithoutDate = $policiesWithoutDateQuery->count();
                 $hiddenPoliciesCount = max(0, $totalPoliciesWithoutDate - $policies->count());
-                $earliestPolicyDate = $hiddenPoliciesCount > 0
-                    ? $policiesWithoutDateQuery->min('start_date')
-                    : null;
             }
 
             // Flatten the client/policyholder name (via the linked proposal) so the
@@ -435,6 +543,15 @@ class ProposalsController extends Controller
             'policyStatuses' => PolicyStatus::all(),
             'selectedStatusId' => $request->status_id,
             'selectedUserId' => $request->user_id,
+            // Sent back parsed, not raw, so what the page announces is what the
+            // query actually matched — a hand-typed URL cannot make the two differ.
+            'selectedUserIds' => $requestedUserIds ? implode(',', $requestedUserIds) : null,
+            // Named by what those people are ("3 diretores de equipa"), because the
+            // consultant dropdown shows this as its own selection: one control,
+            // one truth. The roots also decide whether the note says their teams
+            // came along.
+            'teamFilter' => \App\Services\TeamFilterLabel::for($requestedUserIds, self::idList($request->input('team_roots'))),
+            'selectedTeamRoots' => $request->filled('team_roots') ? implode(',', self::idList($request->input('team_roots')) ?? []) : null,
             'selectedPolicyStatusId' => $request->policy_status_id,
             'search' => $search,
             'startDate' => $startDate,
@@ -443,9 +560,10 @@ class ProposalsController extends Controller
             'mockModeEnabled' => MockModeService::isMockModeEnabled(),
             'view' => $request->view,
             'hiddenPoliciesCount' => $hiddenPoliciesCount ?? 0,
-            'earliestPolicyDate' => $earliestPolicyDate ?? null,
             'oldPendingProposalsGroups' => $oldPendingProposalsGroups ?? [],
             'isDefaultDateRange' => $isDefaultDateRange ?? true,
+            'isCurrentMonthRange' => $isCurrentMonthRange ?? true,
+            'policyDateColumn' => $policyDateColumn ?? 'start_date',
         ]);
     }
 
@@ -1064,6 +1182,7 @@ class ProposalsController extends Controller
                     'base_api' => $validatedData['base_api'],
                     'complementary_api' => $validatedData['complementary_api'],
                     'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
                 ], $policy);
             } catch (\Exception $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to send policy created notification: ' . $e->getMessage());
@@ -1535,24 +1654,8 @@ class ProposalsController extends Controller
 
     public function generateProposalNumber(Request $request)
     {
-        $month = Carbon::now()->format('m');
-        $prefix = "LFS." . $month . ".";
-        $lastProposal = Proposal::where('number', 'like', $prefix . '%')
-            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
-            ->first();
-
-        $nextNumber = 1;
-
-        if ($lastProposal) {
-            $lastNumber = (int) Str::afterLast($lastProposal->number, '.');
-            $nextNumber = $lastNumber + 1;
-        }
-
-        $nextNumberFormat = str_pad($nextNumber, 3, '0', STR_PAD_LEFT);
-        $number = $prefix . $nextNumberFormat;
-
         return response()->json([
-            'number' => $number
+            'number' => Proposal::generateNumber()
         ]);
     }
 
@@ -2225,6 +2328,8 @@ class ProposalsController extends Controller
                 [
                     'old_status' => $oldStatusName,
                     'new_status' => $cancelledStatus->name,
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
                 ],
                 $proposal,
                 null,
@@ -2342,6 +2447,8 @@ class ProposalsController extends Controller
                 [
                     'old_status' => $cancelledStatus->name,
                     'new_status' => $restoredStatus?->name ?? 'N/A',
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
                 ],
                 $proposal,
                 null,

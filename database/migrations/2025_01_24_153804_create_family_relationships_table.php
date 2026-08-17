@@ -11,11 +11,13 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('family_relationships', function (Blueprint $table) {
-            $table->id();
-            $table->string("name");
-            $table->integer("rv_code");
-        });
+        if (! Schema::hasTable('family_relationships')) {
+            Schema::create('family_relationships', function (Blueprint $table) {
+                $table->id();
+                $table->string("name");
+                $table->integer("rv_code");
+            });
+        }
     }
 
     /**

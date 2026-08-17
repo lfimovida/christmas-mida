@@ -102,6 +102,12 @@ class FinancialEscrituradosController extends Controller
                         'consultor' => $funding->user?->name,
                         'deed_date' => Carbon::parse($funding->deed_date)->format('Y-m-d'),
                         'deed_amount' => (float) $funding->deed_amount,
+                        // The month the commission engine pays this funding in —
+                        // may differ from the deed month when the financeira
+                        // picked another one. NULL on legacy fundings (engine
+                        // falls back to the funding-deeded status month).
+                        'commission_month' => $funding->commission_month ? (int) $funding->commission_month : null,
+                        'commission_year' => $funding->commission_year ? (int) $funding->commission_year : null,
                     ])->values(),
                 ];
             })
@@ -332,12 +338,9 @@ class FinancialEscrituradosController extends Controller
     }
 
     /**
-     * Generate proposal number in format LFS.{month}.{number}
-     */
-    /**
      * Fallback for legacy processes that reached the deed unnumbered. Since the
-     * model assigns the number when the stage first leaves "Novo", new processes
-     * arrive here already numbered and this never fires.
+     * model assigns the number on creation, new processes arrive here already
+     * numbered and this never fires.
      */
     private function generateProposalNumber(): string
     {

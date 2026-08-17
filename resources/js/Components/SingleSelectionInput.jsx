@@ -1,8 +1,7 @@
 import { useState, useEffect } from "react";
 import CheckboxInput from "./CheckboxInput";
 import InputError from "./InputError";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "./ui/tooltip";
-import { FaInfoCircle } from "react-icons/fa";
+import InfoTip from "@/Components/InfoTip";
 
 export default function SingleSelectionInput({
     options,
@@ -46,22 +45,13 @@ export default function SingleSelectionInput({
                     </span>
                 )}
                 {tooltipContent && (
-                    <TooltipProvider>
-                        <Tooltip>
-                            <TooltipTrigger asChild>
-                                <button
-                                    type="button"
-                                    className="text-primary hover:text-primary-dark transition-colors"
-                                    onClick={(e) => e.preventDefault()}
-                                >
-                                    <FaInfoCircle size={14} />
-                                </button>
-                            </TooltipTrigger>
-                            <TooltipContent className="max-w-md">
-                                {tooltipContent}
-                            </TooltipContent>
-                        </Tooltip>
-                    </TooltipProvider>
+                    <InfoTip
+                        size={14}
+                        className="text-primary hover:text-primary-dark transition-colors"
+                        contentClassName="max-w-md text-sm"
+                    >
+                        {tooltipContent}
+                    </InfoTip>
                 )}
             </div>
             {errorMessage && (

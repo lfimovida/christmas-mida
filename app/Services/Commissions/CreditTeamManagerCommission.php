@@ -12,14 +12,22 @@ use Illuminate\Support\Facades\Log;
  *
  * Her monthly pay has TWO independent parts:
  *
- *   1. PERSONAL PRODUCTION — CREDIT ONLY. Only her own funding (escriturado)
- *      production counts, at the standard producer funding/royal rates. She
- *      NEVER earns insurance commission, even if she can access the insurance
- *      modules (can_access_insurance) — a Gestora de Crédito is paid on credit.
- *      The retention fund applies to this part exactly like any producer.
+ *   1. PERSONAL PRODUCTION — CREDIT ONLY. ⚠ TEMPORARILY DISABLED (commented
+ *      out in calculate()): while the Gestora de Crédito works with two
+ *      accounts, her own angariação is submitted and paid through her
+ *      Consultant account, so this GC calculator pays the per-process fee
+ *      only. Re-enable when the accounts are merged into one.
+ *      When active: only her own funding (escriturado) production counts, at
+ *      the standard producer funding percentages. The Royal tier bonus
+ *      (Plano de Royals) is a consultant incentive and does NOT apply to a
+ *      Gestora de Crédito. She also NEVER earns insurance commission, even
+ *      if she can access the insurance modules (can_access_insurance) — a
+ *      Gestora de Crédito is paid on credit. The retention fund applies to
+ *      this part exactly like any producer.
  *
  *   2. PER-PROCESS FEE — a flat fee (default 0.25%, configurable under the
- *      "credit_gc_process_fee" category) on the deed amount of every credit
+ *      "credit_gc_process_fee" category, and overridable per GC via an
+ *      exception row in that same category) on the deed amount of every credit
  *      process ASSIGNED to her (proposals.credit_manager_id = her) that hits
  *      the commission trigger in the month. The trigger is the exact same
  *      mechanism the funding commissions use: the explicit
@@ -46,7 +54,8 @@ class CreditTeamManagerCommission extends BaseCommissionCalculator
 
     public function calculate()
     {
-        $rate = CommissionSetting::getCreditGcProcessFeeRate('CreditTeamManager', $this->date);
+        // Role-wide rate unless this GC has an exception configured for her.
+        $rate = CommissionSetting::getCreditGcProcessFeeRate('CreditTeamManager', $this->date, $this->user);
 
         $deededStatus = ProposalStatus::where('slug', 'funding-deeded')->first();
         if (!$deededStatus) {
@@ -107,21 +116,40 @@ class CreditTeamManagerCommission extends BaseCommissionCalculator
             . "({$assignedFundings->count()} funding(s))");
 
         // -------------------------------------------------------------------
-        // Part 1: her own personal production, paid like any other producer.
-        // Run the standard Consultant calculator on herself — it computes only
-        // personal production (no subtree recursion), using the configurable
-        // first-year insurance + funding/royal rates and the retention fund,
-        // exactly as it would for a consultant.
+        // Part 1: her own personal production — DISABLED for now.
+        //
+        // Two-account phase: today the Gestora de Crédito works with two
+        // accounts (one GC, one Consultant), so her own angariação is always
+        // submitted and paid through the Consultant account. The GC account
+        // therefore earns ONLY the per-process fee, and the "Financiamentos
+        // Pessoais" section never shows on her receipt.
+        //
+        // When the client merges the two accounts into one, UNCOMMENT the
+        // block below to restore personal production (paid like any producer,
+        // Royal tier bonus excluded, retention on the personal part only).
         // -------------------------------------------------------------------
-        $personalSummary = (new ConsultantCommission($this->user, $this->month, $this->year))->calculate();
-
-        // Credit only: her personal commission is just her own funding
-        // (escriturado) production — insurance never counts, regardless of the
-        // can_access_insurance flag. A Gestora de Crédito is paid on credit.
-        $personalGross = round($personalSummary->getPersonalFunding()->commission_receivable, 2);
+        // $personalSummary = (new ConsultantCommission($this->user, $this->month, $this->year))->calculate();
+        //
+        // // The Royal tier bonus belongs to the consultants' Plano de Royals —
+        // // a Gestora de Crédito does not participate in it. Strip it from the
+        // // detail so it reaches neither her gross nor her receipt.
+        // $personalFundingDetail = $personalSummary->getPersonalFunding();
+        // if ($personalFundingDetail->royal_receivable != 0.0) {
+        //     $personalFundingDetail->commission_receivable = round(
+        //         $personalFundingDetail->commission_receivable - $personalFundingDetail->royal_receivable,
+        //         2
+        //     );
+        //     $personalFundingDetail->royal_receivable = 0.0;
+        // }
+        //
+        // // Credit only: her personal commission is just her own funding
+        // // (escriturado) production — insurance never counts, regardless of the
+        // // can_access_insurance flag. A Gestora de Crédito is paid on credit.
+        // $personalGross = round($personalSummary->getPersonalFunding()->commission_receivable, 2);
+        $personalGross = 0.0;
 
         // -------------------------------------------------------------------
-        // Total = personal production (full producer rate) + per-process fee.
+        // Total = personal production (0 while disabled) + per-process fee.
         // The retention fund applies ONLY to the personal production — the
         // assignment fee is retention-free.
         // -------------------------------------------------------------------
@@ -139,9 +167,10 @@ class CreditTeamManagerCommission extends BaseCommissionCalculator
         $this->commissionsSummary->retention_fund = $personalRetention;
         $this->commissionsSummary->net_amount = $totalNet;
 
-        // Credit-only receipt detail: carry the funding items only. The
-        // insurance / wallet sub-objects are never part of her commission.
-        $this->commissionsSummary->setPersonalFunding($personalSummary->getPersonalFunding());
+        // Credit-only receipt detail — re-enable together with Part 1 above so
+        // the funding items reach the receipt again. The insurance / wallet
+        // sub-objects are never part of her commission either way.
+        // $this->commissionsSummary->setPersonalFunding($personalSummary->getPersonalFunding());
 
         return $this->commissionsSummary;
     }

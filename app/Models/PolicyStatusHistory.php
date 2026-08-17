@@ -7,6 +7,14 @@ use Illuminate\Database\Eloquent\Model;
 
 class PolicyStatusHistory extends Model
 {
+    /**
+     * Note stamped by rvs:sync-policy-statuses on cancellations it registers.
+     * Cancellations carrying this note come from the PORTAL's authoritative
+     * anuladas list — the receipt-level "false cancellation" self-heal in
+     * RealVidaPaymentWriter must never undo them.
+     */
+    public const NOTE_RVS_LIST_SYNC = 'Anulada — sincronização lista RVS';
+
     protected $guarded = [];
 
     protected $casts = [

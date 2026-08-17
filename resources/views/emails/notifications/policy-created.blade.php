@@ -25,8 +25,8 @@
             @if(isset($data['complementary_api']))
             <p style="margin: 10px 0;"><strong>API Complementar:</strong> {{ number_format($data['complementary_api'], 2, ',', '.') }} €</p>
             @endif
-            @if(isset($data['proposal_id']))
-            <p style="margin: 10px 0;"><strong>ID da Proposta:</strong> #{{ $data['proposal_id'] }}</p>
+            @if(!empty($data['proposal_number']) || isset($data['proposal_id']))
+            <p style="margin: 10px 0;"><strong>Número da Proposta:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}</p>
             @endif
         </div>
 

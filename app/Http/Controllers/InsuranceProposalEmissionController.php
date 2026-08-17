@@ -782,6 +782,7 @@ class InsuranceProposalEmissionController extends Controller
                     'new_insurance_proposal',
                     [
                         'proposal_id' => $freshProposal->id,
+                        'proposal_number' => $freshProposal->number,
                         'insurance_type' => $insuranceTypeName,
                     ],
                     $freshProposal,

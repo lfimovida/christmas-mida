@@ -1,4 +1,3 @@
-import AllDashboard from "./AllDashboard";
 import MonthSelect from "./MonthSelect";
 import {
     BiChevronRight,
@@ -446,7 +445,12 @@ export default function MarketingDashboard({ role, reference, resultados }) {
                             ))}
                         </div>
                         <div className="bg-white p-3 sm:p-4 mb-6 sm:mb-8 rounded-2xl">
-                            <NavigatePerObjective />
+                            {/* Same pinned pair as the Equipa tab — see the
+                                note there for why "Submeter" is gone. */}
+                            <NavigatePerObjective
+                                fixed={["proposal-review", "simulate"]}
+                                defaults={["processes", "leads", "at-risk", "calendar"]}
+                            />
                         </div>
                     </div>
                 </div>

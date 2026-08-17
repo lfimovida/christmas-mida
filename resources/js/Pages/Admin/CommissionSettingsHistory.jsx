@@ -16,6 +16,8 @@ const CATEGORY_LABELS = {
     retention: "Retenção",
     wallet_unlock: "Desbloqueio Carteira",
     funding_global: "Financiamento Global",
+    credit_gc_process_fee: "Comissão GC por Processo",
+    credit_team_override: "Override Gestor(a) de Crédito",
 };
 
 const KEY_LABELS = {
@@ -60,6 +62,8 @@ function formatDate(dateStr) {
 
 function formatValue(key, value) {
     if (value === null || value === undefined) return "—";
+    // Per-user exception rows are emptied rather than deleted, to keep the audit trail.
+    if (typeof value === "string" && value.trim() === "") return "Sem exceção";
 
     // Try to parse JSON (tiers, slugs, etc.)
     try {
@@ -84,7 +88,9 @@ function formatValue(key, value) {
     ];
     if (pctKeys.includes(key)) {
         const num = parseFloat(value);
-        if (!isNaN(num)) return `${(num * 100).toFixed(2)}%`;
+        // Up to 3 decimals, trailing zeros trimmed — rates like 0,225% would
+        // otherwise round away to 0,23%.
+        if (!isNaN(num)) return `${parseFloat((num * 100).toFixed(3))}%`;
     }
 
     return value;
@@ -94,6 +100,8 @@ function settingLabel(audit) {
     const parts = [];
     if (audit.category) parts.push(CATEGORY_LABELS[audit.category] || audit.category);
     if (audit.role) parts.push(ROLE_LABELS[audit.role] || audit.role);
+    // Only present on per-user exception rows.
+    if (audit.target_user_name) parts.push(audit.target_user_name);
     if (audit.insurance_type_slug) parts.push(SLUG_LABELS[audit.insurance_type_slug] || audit.insurance_type_slug);
     if (audit.setting_key) parts.push(KEY_LABELS[audit.setting_key] || audit.setting_key);
     return parts.join(" › ");

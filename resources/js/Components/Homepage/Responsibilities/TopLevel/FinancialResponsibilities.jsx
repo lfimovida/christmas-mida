@@ -13,6 +13,7 @@ import WalletsCard from "../../ResponsibilityCards/Wallets";
 import SincronizacaoRVSCard from "../../ResponsibilityCards/SincronizacaoRVS";
 import ClientAnniversariesCard from "../../ResponsibilityCards/ClientAnniversaries";
 import PoliciesAtRiskCard from "../../ResponsibilityCards/PoliciesAtRisk";
+import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
 
 export default function FinancialResponsibilities({ isOpen, userRole }) {
     const getDashboardTitle = () => (
@@ -45,7 +46,8 @@ export default function FinancialResponsibilities({ isOpen, userRole }) {
                 />
                 <GenerateCommissionsCard />
                 <SincronizacaoRVSCard />
-                <ClientAnniversariesCard />
+                <NationalRankingCard />
+            <ClientAnniversariesCard />
                 <PoliciesAtRiskCard />
                 <CommissionSettingsCard />
                 <PdeadsEligibleCard />
