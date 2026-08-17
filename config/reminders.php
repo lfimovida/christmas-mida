@@ -11,6 +11,6 @@ return [
         'lead_days' => (int) env('REMINDERS_BIRTHDAY_LEAD_DAYS', 7),
 
         // How far ahead the "Aniversários" page lists upcoming birthdays.
-        'upcoming_window_days' => (int) env('REMINDERS_BIRTHDAY_WINDOW_DAYS', 60),
+        'upcoming_window_days' => (int) env('REMINDERS_BIRTHDAY_WINDOW_DAYS', 15),
     ],
 ];
