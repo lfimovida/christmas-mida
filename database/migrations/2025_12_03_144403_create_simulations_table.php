@@ -11,41 +11,43 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('simulations', function (Blueprint $table) {
-            $table->id();
-            $table->string('simulation_type'); // 'vp', 'vh', 'health', 'personal-accidents'
-            $table->boolean('is_public')->default(false);
+        if (! Schema::hasTable('simulations')) {
+            Schema::create('simulations', function (Blueprint $table) {
+                $table->id();
+                $table->string('simulation_type'); // 'vp', 'vh', 'health', 'personal-accidents'
+                $table->boolean('is_public')->default(false);
             
-            // Contact information (for public simulations)
-            $table->string('email')->nullable();
-            $table->string('phone')->nullable();
+                // Contact information (for public simulations)
+                $table->string('email')->nullable();
+                $table->string('phone')->nullable();
             
-            // User information (for authenticated simulations)
-            $table->foreignId('user_id')->nullable()->constrained('users')->onDelete('set null');
+                // User information (for authenticated simulations)
+                $table->foreignId('user_id')->nullable()->constrained('users')->onDelete('set null');
             
-            // Form data (stored as JSON)
-            $table->json('form_data');
+                // Form data (stored as JSON)
+                $table->json('form_data');
             
-            // API response (stored as JSON)
-            $table->json('api_response')->nullable();
+                // API response (stored as JSON)
+                $table->json('api_response')->nullable();
             
-            // Simulation result summary
-            $table->decimal('premium_total', 10, 2)->nullable();
-            $table->decimal('premium_fractioned', 10, 2)->nullable();
-            $table->string('capital')->nullable();
-            $table->string('deadline')->nullable();
+                // Simulation result summary
+                $table->decimal('premium_total', 10, 2)->nullable();
+                $table->decimal('premium_fractioned', 10, 2)->nullable();
+                $table->string('capital')->nullable();
+                $table->string('deadline')->nullable();
             
-            // Unique identifier for public access
-            $table->string('public_token')->unique()->nullable();
+                // Unique identifier for public access
+                $table->string('public_token')->unique()->nullable();
             
-            $table->timestamps();
+                $table->timestamps();
             
-            // Indexes
-            $table->index('simulation_type');
-            $table->index('is_public');
-            $table->index('public_token');
-            $table->index('user_id');
-        });
+                // Indexes
+                $table->index('simulation_type');
+                $table->index('is_public');
+                $table->index('public_token');
+                $table->index('user_id');
+            });
+        }
     }
 
     /**

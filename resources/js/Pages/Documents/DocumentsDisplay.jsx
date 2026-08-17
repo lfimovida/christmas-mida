@@ -184,7 +184,7 @@ const DocumentDisplay = ({ auth, documents }) => {
                         </nav>
                     </div>
                 )}
-                <div className="px-20 py-12 bg-white rounded-3xl">
+                <div className="px-4 sm:px-8 lg:px-20 py-8 lg:py-12 bg-white rounded-3xl">
                     <div className="space-y-5">
                         {Object.keys(currentFolderContents).length === 0 ? (
                             <div className="text-center py-12">
@@ -198,12 +198,12 @@ const DocumentDisplay = ({ auth, documents }) => {
                             </div>
                         ) : (
                             <>
-                        <div className="grid grid-cols-4 gap-4">
+                        <div className="grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4">
                             <span className="text-xs font-black">Name</span>
-                            <span className="text-center text-xs font-black">
+                            <span className="hidden sm:block text-center text-xs font-black">
                                 Data
                             </span>
-                            <span className="text-center text-xs font-black">
+                            <span className="hidden sm:block text-center text-xs font-black">
                                 Size
                             </span>
                             <span className="text-center text-xs font-black">
@@ -217,15 +217,15 @@ const DocumentDisplay = ({ auth, documents }) => {
                                 return (
                                     <div
                                         key={item}
-                                        className="grid grid-cols-4 gap-4 items-center"
+                                        className="grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4 items-center"
                                     >
-                                        <div className="inline-flex items-center space-x-2">
+                                        <div className="inline-flex items-center space-x-2 min-w-0">
                                             <IoDocumentTextSharp
-                                                className="text-accent"
+                                                className="text-accent shrink-0"
                                                 size="40"
                                             />
-                                            <div className="flex flex-col">
-                                                <span className="text-sm">
+                                            <div className="flex flex-col min-w-0">
+                                                <span className="text-sm truncate">
                                                     {itemData.name || getFileNameWithoutExtension(item)}
                                                 </span>
                                                 <span className="text-gray-400 text-xs">
@@ -234,11 +234,11 @@ const DocumentDisplay = ({ auth, documents }) => {
                                             </div>
                                         </div>
 
-                                        <span className="text-sm text-center">
+                                        <span className="hidden sm:block text-sm text-center">
                                             {itemData.updated_date}
                                         </span>
 
-                                        <span className="text-sm text-center">
+                                        <span className="hidden sm:block text-sm text-center">
                                             {formatFileSize(itemData.size)}
                                         </span>
 
@@ -257,12 +257,12 @@ const DocumentDisplay = ({ auth, documents }) => {
                                 return (
                                     <div
                                         key={item}
-                                        className="cursor-pointer grid grid-cols-4 gap-4 items-center"
+                                        className="cursor-pointer grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4 items-center"
                                         onClick={() => enterFolder(item)}
                                     >
-                                        <div className="inline-flex items-center space-x-2">
+                                        <div className="inline-flex items-center space-x-2 min-w-0">
                                             <IoMdFolder
-                                                className="text-accent"
+                                                className="text-accent shrink-0"
                                                 size="40"
                                             />
                                             <div className="flex flex-col">
@@ -274,9 +274,9 @@ const DocumentDisplay = ({ auth, documents }) => {
                                                 </span>
                                             </div>
                                         </div>
-                                        <span></span>
-                                        <span></span>
-                                        <span></span>
+                                        <span className="hidden sm:block"></span>
+                                        <span className="hidden sm:block"></span>
+                                        <span className="hidden sm:block"></span>
                                     </div>
                                 );
                             }

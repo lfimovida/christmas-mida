@@ -1,7 +1,9 @@
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
 import React, { useEffect, useMemo, useRef, useState } from "react";
 import { Link, router } from "@inertiajs/react";
-import { FaExclamationTriangle } from "react-icons/fa";
+import { FaExclamationTriangle, FaSyncAlt } from "react-icons/fa";
+import { BiChevronDown } from "react-icons/bi";
+import InfoTip from "@/Components/InfoTip";
 import SearchableUserSelect from "@/Components/SearchableUserSelect";
 
 // Same order and wording as the Real Vida dashboard, so the two screens can be
@@ -15,6 +17,92 @@ const CARD_STYLES = {
     paid: { bg: "bg-emerald-50", badge: "bg-emerald-100 text-emerald-800" },
     cancelled: { bg: "bg-rose-50", badge: "bg-rose-100 text-rose-800" },
 };
+
+// Labels for the ?priority= filter (the "Por Prioridade" cards on the
+// Cobranças dashboard tab). Buckets defined by AtRiskPolicyService::priorityBucket.
+const PRIORITY_META = {
+    very_high: { label: "Muito Alta", range: "mais de 90 dias" },
+    high: { label: "Alta", range: "61–90 dias" },
+    medium: { label: "Média", range: "31–60 dias" },
+    low: { label: "Baixa", range: "1–30 dias" },
+};
+
+const PRIORITY_HINT =
+    "Prioridade pelo recibo mais atrasado de cada apólice. Baixa: 1–30 dias · Média: 31–60 · Alta: 61–90 · Muito Alta: mais de 90.";
+
+/**
+ * Same pill-and-chevron dress as SearchableUserSelect (the CONSULTOR filter
+ * beside it), minus the search box — five fixed options have nothing to
+ * search. Kept in this file because no other page picks a priority.
+ */
+function PrioritySelect({ value, onChange }) {
+    const [isOpen, setIsOpen] = useState(false);
+    const dropdownRef = useRef(null);
+
+    useEffect(() => {
+        const handleClickOutside = (event) => {
+            if (dropdownRef.current && !dropdownRef.current.contains(event.target)) {
+                setIsOpen(false);
+            }
+        };
+        document.addEventListener("mousedown", handleClickOutside);
+        return () => document.removeEventListener("mousedown", handleClickOutside);
+    }, []);
+
+    const options = [
+        { id: "", name: "Todas" },
+        ...Object.entries(PRIORITY_META).map(([key, meta]) => ({
+            id: key,
+            name: `${meta.label} (${meta.range})`,
+        })),
+    ];
+    const selected = options.find((opt) => opt.id === value);
+
+    return (
+        <div className="flex flex-col" ref={dropdownRef}>
+            <div className="inline-flex items-center gap-1.5">
+                <span className="text-primary uppercase font-bold">Prioridade</span>
+                <InfoTip label="Como é definida a prioridade">{PRIORITY_HINT}</InfoTip>
+            </div>
+
+            <div className="relative mt-2">
+                <button
+                    type="button"
+                    onClick={() => setIsOpen(!isOpen)}
+                    className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2 text-left flex items-center justify-between"
+                >
+                    <span className={selected?.id ? "text-black" : "text-gray-500"}>
+                        {selected ? selected.name : "Todas"}
+                    </span>
+                    <BiChevronDown
+                        className={`text-accent transition-transform ${isOpen ? "transform rotate-180" : ""}`}
+                        size="20"
+                    />
+                </button>
+
+                {isOpen && (
+                    <div className="absolute z-50 w-full mt-1 bg-white border border-gray-300 rounded-lg shadow-lg overflow-hidden">
+                        {options.map((option) => (
+                            <button
+                                key={option.id}
+                                type="button"
+                                onClick={() => {
+                                    onChange(option.id);
+                                    setIsOpen(false);
+                                }}
+                                className={`w-full text-left px-4 py-2 hover:bg-primary-light transition-colors ${
+                                    value === option.id ? "bg-primary-light font-semibold" : ""
+                                }`}
+                            >
+                                {option.name}
+                            </button>
+                        ))}
+                    </div>
+                )}
+            </div>
+        </div>
+    );
+}
 
 const fmtDate = (d) => {
     if (!d) return "—";
@@ -82,17 +170,20 @@ export default function AtRisk({
     activeCard = "overdue",
     search = "",
     owner = "",
+    priority = "",
     consultants = [],
     canSeeAll = false,
     showOwner = false,
+    canSync = false,
 }) {
     const [query, setQuery] = useState(search);
     const [loadingCard, setLoadingCard] = useState(null);
 
     const isSearching = search !== "";
+    const priorityMeta = PRIORITY_META[priority] ?? null;
 
     // "consultants" belongs here because its counts are for the active report.
-    const ONLY = ["policies", "activeCard", "search", "owner", "consultants"];
+    const ONLY = ["policies", "activeCard", "search", "owner", "priority", "consultants"];
 
     const visit = (params, options = {}) =>
         router.get(route("reminders.at-risk"), params, {
@@ -113,8 +204,11 @@ export default function AtRisk({
     // Switching report reloads only the table — the cards all come precomputed.
     // The consultant filter survives (the empty state explains when they have
     // nothing here); the search does not, since it ignores the report by design.
+    // The priority filter does not either: it belongs to the dashboard card
+    // that opened the page, not to the report being switched to — and clicking
+    // the active card again clears it.
     const selectCard = (key) => {
-        if (key === activeCard && !isSearching) return;
+        if (key === activeCard && !isSearching && !priority) return;
         setLoadingCard(key);
         clearTimeout(debounce.current);
         submittedSearch.current = "";
@@ -122,7 +216,13 @@ export default function AtRisk({
         visit({ card: key, owner }, { onFinish: () => setLoadingCard(null) });
     };
 
-    const selectOwner = (id) => visit({ card: activeCard, search, owner: id || "" });
+    const selectOwner = (id) =>
+        visit({ card: activeCard, search, owner: id || "", ...(priority ? { priority } : {}) });
+
+    const clearPriority = () => visit({ card: activeCard, owner });
+
+    const selectPriority = (value) =>
+        visit({ card: activeCard, owner, ...(value ? { priority: value } : {}) });
 
     // Resync the box when the search changes from outside it: browser
     // back/forward, or a card click. Without this the box and the table drift.
@@ -182,7 +282,7 @@ export default function AtRisk({
         if (target === (requestedPage.current ?? currentPage)) return;
         requestedPage.current = target;
         visit(
-            { card: activeCard, search, owner, page: target },
+            { card: activeCard, search, owner, page: target, ...(priority ? { priority } : {}) },
             {
                 // Clear only if this is still the latest request: on rapid clicks
                 // Inertia cancels the previous visit but still runs its onFinish,
@@ -197,6 +297,12 @@ export default function AtRisk({
     const stepPage = (delta) => goToPage((requestedPage.current ?? currentPage) + delta);
 
     const activeLabel = cards[activeCard]?.label ?? "";
+
+    // Which reports this viewer gets, in the canonical order. The server decides
+    // (RemindersController: the whole company sees five, everyone else the three
+    // that are risk) and sends only those, so the page follows what it is given
+    // instead of holding a second copy of the rule.
+    const visibleCards = useMemo(() => CARD_ORDER.filter((key) => cards[key]), [cards]);
     // "Dias em atraso" e "Posição SDD" não se aplicam a recibos cobrados; numa
     // pesquisa há linhas de todos os relatórios, por isso mostram-se sempre.
     const showOverdueColumns = isSearching || activeCard !== "paid";
@@ -212,16 +318,29 @@ export default function AtRisk({
                             {canSeeAll ? " A ver toda a empresa." : showOwner ? " A ver a sua equipa." : " A ver a sua carteira."}
                         </p>
                     </div>
-                    <p className="text-xs text-gray-500">
-                        Dados atualizados a{" "}
-                        <span className="font-semibold text-gray-700">{fmtDateTime(lastSync)}</span>
-                    </p>
+                    <div className="flex items-center gap-3">
+                        <p className="text-xs text-gray-500">
+                            Dados atualizados a{" "}
+                            <span className="font-semibold text-gray-700">{fmtDateTime(lastSync)}</span>
+                        </p>
+                        {/* Only for whoever may open the sync page (rvs.sync is
+                            CEO/FinancialDirector) — the escape hatch when the
+                            date on the left reads as stale. */}
+                        {canSync && (
+                            <Link
+                                href={route("rvs.sync")}
+                                className="inline-flex items-center gap-2 bg-accent text-white px-3 py-1.5 rounded-lg text-xs font-bold hover:bg-accent/90 transition-colors"
+                            >
+                                <FaSyncAlt className="w-3 h-3" />
+                                Sincronizar dados
+                            </Link>
+                        )}
+                    </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-3 xl:grid-cols-5 gap-4 mb-4">
-                    {CARD_ORDER.map((key) => {
+                <div className={`grid grid-cols-1 sm:grid-cols-3 gap-4 mb-4 ${visibleCards.length > 3 ? "xl:grid-cols-5" : ""}`}>
+                    {visibleCards.map((key) => {
                         const card = cards[key];
-                        if (!card) return null;
                         const style = CARD_STYLES[key] || {};
                         // No card is active during a search: the table spans all
                         // five reports, not the selected one.
@@ -284,17 +403,22 @@ export default function AtRisk({
                     })}
                 </div>
 
-                <p className="text-xs text-gray-500 mb-6">
-                    {/* Named for what it measures, not for the RVS card: early
-                        payments are excluded, so this is the delay among receipts
-                        collected on or after the due date. */}
-                    <span title="Média de dias entre o vencimento e a cobrança, nos recibos cobrados na data ou depois dela.">
-                        Atraso médio na cobrança:{" "}
-                        <span className="font-semibold text-gray-700">
-                            {avgDays === null ? "—" : `${fmtNumber(avgDays)} dias`}
+                {/* Only where "Recibos cobrados" is on screen: it is the average
+                    over that report, and a figure whose base is not shown cannot
+                    be checked against anything. */}
+                {cards.paid && (
+                    <p className="text-xs text-gray-500 mb-6">
+                        {/* Named for what it measures, not for the RVS card: early
+                            payments are excluded, so this is the delay among receipts
+                            collected on or after the due date. */}
+                        <span title="Média de dias entre o vencimento e a cobrança, nos recibos cobrados na data ou depois dela.">
+                            Atraso médio na cobrança:{" "}
+                            <span className="font-semibold text-gray-700">
+                                {avgDays === null ? "—" : `${fmtNumber(avgDays)} dias`}
+                            </span>
                         </span>
-                    </span>
-                </p>
+                    </p>
+                )}
 
                 <div className="flex flex-wrap justify-between items-end gap-3 mb-4">
                     <p className="text-sm text-gray-600">
@@ -309,6 +433,21 @@ export default function AtRisk({
                         ) : (
                             <>
                                 A mostrar <span className="font-semibold">«{activeLabel}»</span>
+                                {priorityMeta && (
+                                    <>
+                                        {" "}com prioridade{" "}
+                                        <span className="font-semibold">{priorityMeta.label}</span> ({priorityMeta.range})
+                                        <button
+                                            type="button"
+                                            onClick={clearPriority}
+                                            aria-label="Limpar o filtro de prioridade"
+                                            title="Limpar o filtro de prioridade"
+                                            className="ml-1.5 inline-flex items-center justify-center w-5 h-5 rounded-full bg-gray-200 text-gray-600 hover:bg-gray-300 text-xs font-bold align-middle"
+                                        >
+                                            ✕
+                                        </button>
+                                    </>
+                                )}
                                 {ownerLabel && <> de <span className="font-semibold">{ownerLabel}</span></>} —{" "}
                                 {plural(total, "apólice", "apólices")}
                                 {lastPage > 1 && <> (página {currentPage} de {lastPage})</>}.
@@ -320,6 +459,15 @@ export default function AtRisk({
                         consultant hint can grow underneath without pushing the
                         search field out of line. */}
                     <div className="flex flex-wrap items-start gap-3">
+                        {/* Priority only exists on the "atraso de pagamento"
+                            report (days_overdue is 0 everywhere else) and a
+                            search spans all reports, so the control hides in
+                            both cases instead of sitting dead on screen. */}
+                        {!isSearching && activeCard === "overdue" && (
+                            <div className="w-56">
+                                <PrioritySelect value={priority} onChange={selectPriority} />
+                            </div>
+                        )}
                         {showOwner && (
                             <div className="w-64">
                                 <SearchableUserSelect
@@ -347,13 +495,19 @@ export default function AtRisk({
                                     Pesquisar
                                 </label>
                             </div>
+                            {/* The placeholder offers "consultor" only where there is
+                                more than one to tell apart: to someone who sees a
+                                single book — their own — it names a way to search
+                                that answers nothing. It matches what the query
+                                actually does, since the server drops the owner-name
+                                clause in that same case. */}
                             <div className="relative mt-2">
                                 <input
                                     id="at-risk-search"
                                     type="text"
                                     value={query}
                                     onChange={(e) => setQuery(e.target.value)}
-                                    placeholder="Apólice, cliente, NIF ou consultor..."
+                                    placeholder={showOwner ? "Apólice, cliente, NIF ou consultor..." : "Apólice, cliente ou NIF..."}
                                     className="w-full rounded-3xl bg-primary-light text-black border-none focus:border-none focus:ring-0 px-4 py-2"
                                 />
                             </div>

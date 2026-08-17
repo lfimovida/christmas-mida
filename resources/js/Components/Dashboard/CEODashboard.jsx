@@ -8,7 +8,7 @@ import ContractsDirectorFinancal from "@/Components/Dashboard/ContractsDirectorF
 import AnalyseDashboard from "@/Components/Dashboard/Analyze";
 import LeadsDashboard from "@/Components/Dashboard/Leads";
 import ContractsDashboard from "@/Components/Dashboard/Contracts";
-import ChargesPanel from "@/Components/Dashboard/ChargesPanel";
+import CollectionsPanel from "@/Components/Dashboard/CollectionsPanel";
 import MarketingDashboard from "@/Components/Dashboard/MarketingDashboard";
 import WalletsDashboard from "@/Components/Dashboard/WalletsDashboard";
 import CreditPanel from "@/Components/Dashboard/CreditPanel";
@@ -42,7 +42,7 @@ export default function CEODashboard({ role, reference, resultados }) {
             {reference === "analyse" && <AnalyseDashboard resultados={resultados} />}
             {reference === "leads" && <LeadsDashboard resultados={resultados} />}
             {reference === "contracts" && <ContractsDashboard resultados={resultados} />}
-            {reference === "charges" && <ChargesPanel resultados={resultados} />}
+            {reference === "charges" && <CollectionsPanel resultados={resultados} />}
             {reference === "payments" && <PaymentsDashboard resultados={resultados} />}
             {reference === "expenses" && <ExpensesDashboard resultados={resultados} />}
             {reference === "total" && <TotalDashboard resultados={resultados} />}

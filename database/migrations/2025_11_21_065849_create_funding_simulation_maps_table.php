@@ -12,28 +12,30 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('funding_simulation_maps', function (Blueprint $table) {
-            $table->id();
-            $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');
-            $table->string('bank_name'); // CGD, BPI, SANTANDER, etc.
+        if (! Schema::hasTable('funding_simulation_maps')) {
+            Schema::create('funding_simulation_maps', function (Blueprint $table) {
+                $table->id();
+                $table->foreignIdFor(Proposal::class)->constrained()->onDelete('cascade');
+                $table->string('bank_name'); // CGD, BPI, SANTANDER, etc.
             
-            // Expenses
-            $table->string('mensalidade')->nullable();
-            $table->string('duracao')->nullable();
-            $table->string('seguro_vida')->nullable();
-            $table->string('multirriscos')->nullable();
-            $table->string('outras_obrigacoes')->nullable();
-            $table->string('custos_operacao')->nullable();
-            $table->string('despesas_totais')->nullable();
+                // Expenses
+                $table->string('mensalidade')->nullable();
+                $table->string('duracao')->nullable();
+                $table->string('seguro_vida')->nullable();
+                $table->string('multirriscos')->nullable();
+                $table->string('outras_obrigacoes')->nullable();
+                $table->string('custos_operacao')->nullable();
+                $table->string('despesas_totais')->nullable();
             
-            // Rates
-            $table->string('spread')->nullable();
-            $table->string('euribor')->nullable();
+                // Rates
+                $table->string('spread')->nullable();
+                $table->string('euribor')->nullable();
             
-            $table->timestamps();
+                $table->timestamps();
             
-            $table->unique(['proposal_id', 'bank_name']);
-        });
+                $table->unique(['proposal_id', 'bank_name']);
+            });
+        }
     }
 
     /**

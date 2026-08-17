@@ -16,21 +16,23 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('policies', function (Blueprint $table) {
-            $table->id();
-            $table->string("number");
-            $table->date('start_date');
-            $table->date('cancel_date')->nullable();
-            $table->decimal('base_api', 10, 4);
-            $table->decimal('complementary_api', 10, 4);
-            $table->string("taxpayer_number");
-            $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
-            $table->foreignIdFor(PolicyStatus::class)->constrained()->onDelete('cascade');
-            $table->foreignIdFor(PaymentSplitting::class)->nullable()->constrained()->onDelete('cascade');
-            $table->foreignIdFor(User::class)->nullable()->constrained()->onDelete('set null');
-            $table->foreignIdFor(Proposal::class)->nullable()->constrained()->onDelete('cascade');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('policies')) {
+            Schema::create('policies', function (Blueprint $table) {
+                $table->id();
+                $table->string("number");
+                $table->date('start_date');
+                $table->date('cancel_date')->nullable();
+                $table->decimal('base_api', 10, 4);
+                $table->decimal('complementary_api', 10, 4);
+                $table->string("taxpayer_number");
+                $table->foreignIdFor(InsuranceType::class)->constrained()->onDelete('cascade');
+                $table->foreignIdFor(PolicyStatus::class)->constrained()->onDelete('cascade');
+                $table->foreignIdFor(PaymentSplitting::class)->nullable()->constrained()->onDelete('cascade');
+                $table->foreignIdFor(User::class)->nullable()->constrained()->onDelete('set null');
+                $table->foreignIdFor(Proposal::class)->nullable()->constrained()->onDelete('cascade');
+                $table->timestamps();
+            });
+        }
     }
 
     /**

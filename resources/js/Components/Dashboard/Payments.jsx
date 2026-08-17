@@ -1,5 +1,4 @@
 import React from "react";
-import CardObjective from "@/Components/Dashboard/CardObjective";
 import { IoCaretDownOutline, IoCaretUpOutline } from "react-icons/io5";
 import RankingTeam from "./RankingTeam";
 import CampanhaSelect from "./CampanhaSelect";
@@ -265,78 +264,11 @@ export default function PaymentsDashboard({ resultados }) {
                     </div>
                 </div>
                 {/* Navegar por Objetivo */}
-                {/* TODO: Commented out for now - will be re-enabled in the future */}
-                {/* <div className="w-full pt-4 sm:pt-6">
-                    <div className="text-primary mb-4 sm:mb-6 font-black text-lg sm:text-xl">
-                        Navegar por objetivo
-                    </div>
-                    <div className="bg-primary-light rounded-3xl p-3 sm:p-5">
-                        <div className="grid grid-cols-2 sm:hidden gap-2">
-                            <CardObjective
-                                title="Calendário"
-                                route={route("calendar")}
-                            />
-                            <CardObjective
-                                title="Documentos"
-                                route={route("documents")}
-                            />
-                            <CardObjective
-                                title="Pagamentos"
-                                route={route("dashboard.payments")}
-                            />
-                            <CardObjective
-                                title="Vouchers"
-                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Vouchers")}`}
-                            />
-                            <CardObjective
-                                title="Carteiras"
-                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
-                            />
-                            <CardObjective
-                                title="Avaliar"
-                                route={route("performance.analysis.personal")}
-                            />
-                            <CardObjective
-                                title="Efetuar Pagamentos"
-                                route={route("payments.internal")}
-                            />
-                        </div>
+                {/* "Navegar por objetivo" was a commented-out copy here (cards
+    pointing at /em-breve). It is now the shared
+    <NavigatePerObjective fixed={...} defaults={...} /> — one line
+    to bring back if this dashboard ever wants it. */}
 
-                        <div className="hidden sm:flex items-center min-h-[7rem]">
-                            <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
-                            <div className="flex space-x-2 overflow-x-auto flex-1">
-                                <CardObjective
-                                    title="Calendário"
-                                    route={route("calendar")}
-                                />
-                                <CardObjective
-                                    title="Documentos"
-                                    route={route("documents")}
-                                />
-                                <CardObjective
-                                    title="Pagamentos"
-                                    route={route("dashboard.payments")}
-                                />
-                                <CardObjective
-                                    title="Vouchers"
-                                    route={`${route("coming-soon")}?feature=${encodeURIComponent("Vouchers")}`}
-                                />
-                                <CardObjective
-                                    title="Carteiras"
-                                    route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
-                                />
-                                <CardObjective
-                                    title="Avaliar"
-                                    route={route("performance.analysis.personal")}
-                                />
-                                <CardObjective
-                                    title="Efetuar Pagamentos"
-                                    route={route("payments.internal")}
-                                />
-                            </div>
-                        </div>
-                    </div>
-                </div> */}
             </div>
         </section>
     );

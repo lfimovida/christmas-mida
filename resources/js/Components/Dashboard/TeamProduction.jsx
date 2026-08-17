@@ -1,7 +1,6 @@
 import UserAvatar from "../UserAvatar";
 import { IoPerson, IoPeople } from "react-icons/io5";
-import { FaInfoCircle } from "react-icons/fa";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
+import InfoTip from "@/Components/InfoTip";
 
 /**
  * The team, ordered by production — a sub-section of the counter block it lives
@@ -16,13 +15,21 @@ import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Comp
  * four are 2–3, and over the last twelve months that podium held fewer than
  * three names in ten of them.
  *
- * It sits INSIDE its block on purpose. It sums exactly the rows that block's
- * counter counts and obeys that block's date picker, not the page scope. As a
- * section of its own it had to spell that out in a subtitle, and the two columns
- * still carried the same title over different windows. Under the picker that
- * drives it, there is nothing left to disambiguate.
+ * It used to sit INSIDE its counter block, directly under the date picker that
+ * drives it — it sums exactly the rows that block's counter counts and obeys
+ * that block's picker, not the page scope. Two things were true then: as a
+ * section of its own it had to spell the window out in a subtitle, and with
+ * both sectors on screen at once two identically titled lists covered different
+ * windows.
+ *
+ * The sector switch retired the second problem — one sector shows at a time, so
+ * there is only ever one of these on screen — and the list moved out to sit
+ * beside the production chart. The first problem is real again and is paid for
+ * here: `periodLabel` names the window, because from the chart row nothing else
+ * says whether it follows the first block's picker or the second's (it is the
+ * first).
  */
-export default function TeamProduction({ type, resultados }) {
+export default function TeamProduction({ type, resultados, periodLabel }) {
     const sector = type.toLowerCase();
     const rows = resultados?.teamProduction?.[sector] ?? [];
 
@@ -54,39 +61,31 @@ export default function TeamProduction({ type, resultados }) {
     const scopeAvailable = resultados?.teamProduction?.scope_available ?? false;
     const ScopeIcon = scope === "team" ? IoPeople : IoPerson;
 
-    // No period in here any more: the picker that decides it is at the top of
-    // this same block.
-    const hint = `Reparte a produção deste bloco pelas pessoas do carrossel, da maior para a menor.${
+    // Which counter block this breaks down. Standing on its own beside the
+    // chart, it has to name the block by hand — it is no longer sitting under
+    // that block's heading.
+    const sourceBlock = isFunding ? "Escrituras" : "Apólices";
+
+    const hint = `Reparte a produção de «${sourceBlock}» pelas pessoas do carrossel, da maior para a menor. Segue o período escolhido nesse bloco, não o da página.${
         scopeAvailable
             ? ' Em "Com equipa", cada pessoa conta também com a produção da respetiva equipa.'
             : ""
     }`;
 
     return (
-        <div className="mt-6 sm:mt-8 pt-4 sm:pt-5 border-t border-gray-200">
+        <div>
             <div className="flex items-center gap-1.5">
-                {/* A sub-heading, not a section title: the block above owns the
-                    name, the period and the counters this breaks down. */}
+                {/* Now a section title in its own right: it no longer has the
+                    counter block's heading directly above it to borrow from. */}
                 <span className="text-primary font-bold text-sm sm:text-base">
                     Produção por {memberSingular}
                 </span>
-                <TooltipProvider>
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <button
-                                type="button"
-                                aria-label="Como é feita esta lista"
-                                className="text-gray-400 hover:text-accent transition-colors shrink-0"
-                                onClick={(e) => e.preventDefault()}
-                            >
-                                <FaInfoCircle size={12} />
-                            </button>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-xs text-xs leading-relaxed">
-                            {hint}
-                        </TooltipContent>
-                    </Tooltip>
-                </TooltipProvider>
+                <InfoTip
+                    label="Como é feita esta lista"
+                    className="text-gray-400 hover:text-accent transition-colors shrink-0"
+                >
+                    {hint}
+                </InfoTip>
                 {scope && scopeAvailable && (
                     <span className="ml-auto inline-flex items-center gap-1 text-[11px] font-medium text-primary shrink-0">
                         <ScopeIcon size={10} className="text-accent" />
@@ -94,6 +93,15 @@ export default function TeamProduction({ type, resultados }) {
                     </span>
                 )}
             </div>
+
+            {/* The window this covers. Says the block by name because the two
+                blocks of a sector have independent pickers and this one follows
+                only the first. */}
+            {periodLabel && (
+                <span className="mt-0.5 block text-xs text-gray-500">
+                    {sourceBlock} · {periodLabel}
+                </span>
+            )}
 
             <div className="mt-3">
                 {rows.length > 0 ? (

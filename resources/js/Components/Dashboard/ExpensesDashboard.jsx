@@ -8,7 +8,6 @@ import {
     IoWifi,
 } from "react-icons/io5";
 import { ChartDuoLine } from "./ChartDuoLine";
-import CardObjective from "./CardObjective";
 import { FaLightbulb } from "react-icons/fa";
 import { IoIosPhonePortrait, IoIosWater } from "react-icons/io";
 import { FaHouseChimney } from "react-icons/fa6";
@@ -157,54 +156,11 @@ export default function ExpensesDashboard({ resultados }) {
                         </div>
                     </div>
 
-                    {/* TODO: Commented out for now - will be re-enabled in the future */}
-                    {/* <div className="p-2 sm:p-4">
-                        <p className="font-black text-lg sm:text-xl pb-2 sm:pb-4 text-primary">
-                            Navegar por objetivo
-                        </p>
-                    </div>
-                    <div className="bg-primary-light rounded-3xl p-3 sm:p-5">
-                        <div className="grid grid-cols-2 sm:hidden gap-2">
-                            <CardObjective
-                                title="Calendário"
-                                route={route("calendar")}
-                            />
-                            <CardObjective
-                                title="Documentos"
-                                route={route("documents")}
-                            />
-                            <CardObjective
-                                title="Carteiras"
-                                route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
-                            />
-                            <CardObjective
-                                title="Efetuar Pagamentos"
-                                route={route("payments.internal")}
-                            />
-                        </div>
+                    {/* "Navegar por objetivo" was a commented-out copy here (cards
+    pointing at /em-breve). It is now the shared
+    <NavigatePerObjective fixed={...} defaults={...} /> — one line
+    to bring back if this dashboard ever wants it. */}
 
-                        <div className="hidden sm:flex items-center min-h-[7rem]">
-                            <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent">{`<< Mais`}</span>
-                            <div className="flex space-x-2 overflow-x-auto flex-1">
-                                <CardObjective
-                                    title="Calendário"
-                                    route={route("calendar")}
-                                />
-                                <CardObjective
-                                    title="Documentos"
-                                    route={route("documents")}
-                                />
-                                <CardObjective
-                                    title="Carteiras"
-                                    route={`${route("coming-soon")}?feature=${encodeURIComponent("Carteiras")}`}
-                                />
-                                <CardObjective
-                                    title="Efetuar Pagamentos"
-                                    route={route("payments.internal")}
-                                />
-                            </div>
-                        </div>
-                    </div> */}
                 </div>
             </div>
         </div>

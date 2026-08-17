@@ -1,6 +1,5 @@
-import { FaInfoCircle } from "react-icons/fa";
 import { IoCalendar, IoInfinite } from "react-icons/io5";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
+import InfoTip from "@/Components/InfoTip";
 
 /**
  * The period switch, identical on the Pessoal and Equipa tabs. Shared as a
@@ -71,23 +70,12 @@ export default function SegmentedToggle({ label, options, value, onChange, hint,
             </div>
 
             {hint && (
-                <TooltipProvider>
-                    <Tooltip>
-                        <TooltipTrigger asChild>
-                            <button
-                                type="button"
-                                aria-label={hintLabel || "O que isto muda"}
-                                className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
-                                onClick={(e) => e.preventDefault()}
-                            >
-                                <FaInfoCircle size={12} />
-                            </button>
-                        </TooltipTrigger>
-                        <TooltipContent className="max-w-xs text-xs leading-relaxed">
-                            {hint}
-                        </TooltipContent>
-                    </Tooltip>
-                </TooltipProvider>
+                <InfoTip
+                    label={hintLabel || "O que isto muda"}
+                    className="text-gray-400 hover:text-accent transition-colors flex-shrink-0"
+                >
+                    {hint}
+                </InfoTip>
             )}
         </div>
     );

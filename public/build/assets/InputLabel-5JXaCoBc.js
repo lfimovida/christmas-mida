@@ -1,1 +1,0 @@
-import{j as s}from"./app-Bw65SJgE.js";function o({value:t,className:e="",children:m,...r}){return s.jsx("label",{...r,className:"block font-medium text-sm text-gray-700 mb-1 "+e,children:t||m})}export{o as I};

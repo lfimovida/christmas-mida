@@ -124,7 +124,7 @@ export default function Display({
             headerTitle="Staff"
             title={isCreditTeamManager ? "A tua equipa" : "A nossa rede"}
         >
-            <div className="mt-10 flex justify-between">
+            <div className="mt-10 flex flex-col gap-4 sm:flex-row sm:justify-between">
                 <div className="flex justify-between gap-x-5 align-items-center">
                     <SimpleDropdown
                         text="Filtrar por cargo"

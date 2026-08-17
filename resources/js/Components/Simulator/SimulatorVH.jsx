@@ -12,8 +12,7 @@ import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
-import { FaInfoCircle } from "react-icons/fa";
+import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
 
 
@@ -432,22 +431,13 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 <div className="pt-2 md:pt-4 pb-2 md:pb-4 flex items-center gap-2">
                                     Prazo{" "}
                                     <span className="text-red-500">*</span>
-                                    <TooltipProvider>
-                                        <Tooltip>
-                                            <TooltipTrigger asChild>
-                                                <button
-                                                    type="button"
-                                                    className="text-primary hover:text-primary-dark transition-colors"
-                                                    onClick={(e) => e.preventDefault()}
-                                                >
-                                                    <FaInfoCircle size={14} />
-                                                </button>
-                                            </TooltipTrigger>
-                                            <TooltipContent className="max-w-xs">
-                                                <p>Insira o periodo até termo do contrato de crédito habitação</p>
-                                            </TooltipContent>
-                                        </Tooltip>
-                                    </TooltipProvider>
+                                    <InfoTip
+                                        size={14}
+                                        className="text-primary hover:text-primary-dark transition-colors"
+                                        contentClassName="text-sm"
+                                    >
+                                        <p>Insira o periodo até termo do contrato de crédito habitação</p>
+                                    </InfoTip>
                                 </div>
                                 <div className="w-full md:w-3/4 relative">
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-primary font-semibold">
@@ -465,22 +455,13 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 <div className="pt-2 md:pt-4 pb-2 md:pb-4 flex items-center gap-2">
                                     Projeção{" "}
                                     <span className="text-red-500">*</span>
-                                    <TooltipProvider>
-                                        <Tooltip>
-                                            <TooltipTrigger asChild>
-                                                <button
-                                                    type="button"
-                                                    className="text-primary hover:text-primary-dark transition-colors"
-                                                    onClick={(e) => e.preventDefault()}
-                                                >
-                                                    <FaInfoCircle size={14} />
-                                                </button>
-                                            </TooltipTrigger>
-                                            <TooltipContent className="max-w-xs">
-                                                <p>Número de anos do Seguro</p>
-                                            </TooltipContent>
-                                        </Tooltip>
-                                    </TooltipProvider>
+                                    <InfoTip
+                                        size={14}
+                                        className="text-primary hover:text-primary-dark transition-colors"
+                                        contentClassName="text-sm"
+                                    >
+                                        <p>Número de anos do Seguro</p>
+                                    </InfoTip>
                                 </div>
                                 <div className="w-full md:w-3/4 relative">
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-primary font-semibold">
