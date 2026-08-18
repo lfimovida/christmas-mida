@@ -90,6 +90,43 @@ abstract class BaseNotification extends Notification implements ShouldQueue
     abstract protected function getTypeKey(): string;
 
     /**
+     * Nome do cliente (1º titular) de um processo de financiamento — usado para
+     * identificar a quem o email diz respeito. Prefere o valor já em $data;
+     * senão vai buscar o 1º titular ao processo. NULL quando não resolve.
+     *
+     * Usa queries explícitas (não acesso lazy) porque preventLazyLoading está
+     * ativo fora de produção e o construtor faz unsetRelations() antes da queue.
+     */
+    protected function resolveClientName(): ?string
+    {
+        if (!empty($this->data['client_name'])) {
+            return $this->data['client_name'];
+        }
+
+        $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
+        $details = $proposal?->proposalDetails()?->first();
+        if (!$details || !method_exists($details, 'accountHolders')) {
+            return null;
+        }
+
+        $holder = $details->accountHolders()->where('first_holder', true)->first()
+            ?? $details->accountHolders()->first();
+
+        return $holder?->name;
+    }
+
+    /**
+     * Nome do consultor responsável (atribuído → criador) de um processo de
+     * seguro — usado para identificar quem o produziu. NULL quando não resolve.
+     */
+    protected function resolveConsultantName(): ?string
+    {
+        $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
+
+        return $proposal?->responsibleConsultant()?->name;
+    }
+
+    /**
      * Public accessors used by the NotificationSent listener that writes the
      * per-proposal email ledger (proposal_email_logs). They just expose the
      * protected template methods/state — no behaviour change.
