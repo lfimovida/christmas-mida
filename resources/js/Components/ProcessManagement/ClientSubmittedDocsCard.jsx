@@ -591,6 +591,15 @@ export default function ClientSubmittedDocsCard({
 
     const openHistory = (tab) => { setHistoryTab(tab); setExpandedReturn(0); };
 
+    // Open on the first tab that has content, so the dialog never lands on an
+    // empty list when another one has something to show. Submissions first: it
+    // is the one people come here for.
+    const defaultHistoryTab = submissionHistory.length > 0
+        ? 'submissions'
+        : (pastReturns.length > 0
+            ? 'returns'
+            : (downloadHistory.length > 0 ? 'downloads' : 'submissions'));
+
     const btnGold = 'rounded-full bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 transition-colors';
 
     return (
@@ -626,19 +635,13 @@ export default function ClientSubmittedDocsCard({
                             </>
                         )}
                         <div className="mt-2 flex flex-wrap gap-2 justify-end">
-                            <button type="button" onClick={() => openHistory('submissions')} className={btnGold}>
-                                {/* Legacy processes predate the history rows, so the
-                                    count is dropped rather than shown as "(0)". */}
-                                Histórico de Submissões{submissionHistory.length > 0 ? ` (${submissionHistory.length})` : ''}
+                            {/* One way in, three tabs. Submissions, devolutions and
+                                downloads all open the same dialog on a different tab,
+                                so a button each was three doors to one room — and the
+                                third never got one. The counts live on the tabs. */}
+                            <button type="button" onClick={() => openHistory(defaultHistoryTab)} className={btnGold}>
+                                Histórico do processo
                             </button>
-                            {/* Only where there is something to show — keeps the past
-                                devolutions out of the way instead of printing them
-                                under every state of the panel. */}
-                            {pastReturns.length > 0 && (
-                                <button type="button" onClick={() => openHistory('returns')} className={btnGold}>
-                                    {isReturned ? 'Devoluções anteriores' : 'Histórico de devoluções'} ({pastReturns.length})
-                                </button>
-                            )}
                             {/* The devolution email carries the link and the notes, so
                                 it is the message to repeat here — not the original
                                 document request, which says nothing about the fixes.
@@ -951,7 +954,13 @@ export default function ClientSubmittedDocsCard({
                             <div className="flex gap-2 border-b border-gray-200">
                                 {[
                                     { key: 'submissions', label: `Submissões (${submissionHistory.length})` },
-                                    ...(pastReturns.length > 0 ? [{ key: 'returns', label: `Devoluções (${pastReturns.length})` }] : []),
+                                    ...(pastReturns.length > 0 ? [{
+                                        // With a devolution still open, the one the client is
+                                        // acting on lives in the amber block above — this tab
+                                        // holds only the earlier ones, and says so.
+                                        key: 'returns',
+                                        label: `${isReturned ? 'Devoluções anteriores' : 'Devoluções'} (${pastReturns.length})`,
+                                    }] : []),
                                     ...(downloadHistory.length > 0 ? [{ key: 'downloads', label: `Downloads (${downloadHistory.length})` }] : []),
                                 ].map((tab) => (
                                     <button
