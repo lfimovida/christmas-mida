@@ -40,8 +40,15 @@ class FineExtractionService
             throw new RuntimeException('Não foi possível extrair texto do PDF da FINE (documento vazio ou digitalizado sem OCR).');
         }
 
-        // Keep the prompt within budget — a FINE is a few pages; guard anyway.
-        $text = mb_substr($text, 0, 24000);
+        // Real bank FINEs are 18–29 pages / ~50k–125k chars and the offer table,
+        // seguros (Secção 8) and reembolso antecipado (Secção 9) sit deep in the
+        // document, so send the whole thing — a hard cap only guards against
+        // pathological uploads. gpt-4o's 128k-token window swallows this easily
+        // (~50k tokens at the 200k-char default). Tunable via FINE_MAX_CHARS.
+        $maxChars = (int) config('services.fine.max_chars', 200000);
+        if ($maxChars > 0) {
+            $text = mb_substr($text, 0, $maxChars);
+        }
 
         $response = $this->provider->chat([
             ['role' => 'system', 'content' => $this->systemPrompt()],
