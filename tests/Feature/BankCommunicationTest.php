@@ -454,6 +454,199 @@ class BankCommunicationTest extends TestCase
         $this->assertSame('GC', Proposal::pendingSideForStage('Crédito Aprovado'));
     }
 
+    // -- Daily reminder + per-bank replies (LF-118) --------------------------
+
+    /** Insert a documents_sent_to_bank log row — "this bank was contacted". */
+    private function logBankSend(Proposal $proposal, string $bank, string $email): void
+    {
+        DB::table('proposal_email_logs')->insert([
+            'proposal_id'     => $proposal->id,
+            'email_type_key'  => 'documents_sent_to_bank',
+            'recipient_email' => $email,
+            'recipient_name'  => $bank,
+            'subject'         => 'Processo de crédito — Documentação',
+            'sent_at'         => now(),
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ]);
+    }
+
+    public function test_the_first_send_switches_on_the_daily_reminder(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Documentação em anexo.',
+                'recipients' => $this->recipients(),
+            ]);
+
+        $this->assertSame('09:00', $proposal->fresh()->banks_daily_reminder_time);
+    }
+
+    public function test_the_daily_reminder_goes_only_to_banks_without_a_reply_and_has_no_attachment(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['stage' => 'Simulação banco', 'banks_daily_reminder_time' => '09:00'])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+        $this->logBankSend($proposal, 'CGD', 'gestor@cgd-teste.pt');
+        \App\Models\ProposalBankResponse::create([
+            'proposal_id'  => $proposal->id,
+            'bank_name'    => 'CGD',
+            'responded_at' => now(),
+        ]);
+
+        \Illuminate\Support\Carbon::setTestNow(now()->setTime(9, 30));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, function ($mail) {
+            return $mail->hasTo('gestor@bpi-teste.pt')
+                && $mail->isReminder
+                && $mail->zipPath === null;
+        });
+        $this->assertSame(now()->toDateString(), $proposal->fresh()->banks_daily_reminder_last_sent_on->toDateString());
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_the_daily_reminder_sends_at_most_once_per_day(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['stage' => 'Simulação banco', 'banks_daily_reminder_time' => '09:00'])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+
+        \Illuminate\Support\Carbon::setTestNow(now()->setTime(9, 30));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_the_daily_reminder_waits_for_the_chosen_hour(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['stage' => 'Simulação banco', 'banks_daily_reminder_time' => '09:00'])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+
+        \Illuminate\Support\Carbon::setTestNow(now()->setTime(8, 0));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertNothingSent();
+        $this->assertNull($proposal->fresh()->banks_daily_reminder_last_sent_on);
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_the_daily_reminder_stops_when_the_channel_is_closed(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                      => 'Simulação banco',
+            'banks_daily_reminder_time'  => '09:00',
+            'banks_responded_at'         => now(),
+            'banks_responded_by'         => $this->creditManager->id,
+        ])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+
+        \Illuminate\Support\Carbon::setTestNow(now()->setTime(9, 30));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertNothingSent();
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_marking_the_last_contacted_bank_as_responded_closes_the_channel(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+        $this->logBankSend($proposal, 'CGD', 'gestor@cgd-teste.pt');
+
+        $pending = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Lembrete',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->addDay(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        // First bank: channel stays open.
+        $this->actingAs($this->creditManager)
+            ->post(route('process.bank-responded', ['id' => $proposal->id]), [
+                'bank_name' => 'BPI',
+                'responded' => true,
+            ]);
+        $this->assertNull($proposal->fresh()->banks_responded_at);
+
+        // Last bank: channel closes and pending schedules are cancelled.
+        $this->actingAs($this->creditManager)
+            ->post(route('process.bank-responded', ['id' => $proposal->id]), [
+                'bank_name' => 'CGD',
+                'responded' => true,
+            ]);
+
+        $this->assertNotNull($proposal->fresh()->banks_responded_at);
+        $this->assertSame('cancelled', $pending->fresh()->status);
+    }
+
+    public function test_a_bank_reply_can_be_unmarked(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+        \App\Models\ProposalBankResponse::create([
+            'proposal_id'  => $proposal->id,
+            'bank_name'    => 'BPI',
+            'responded_at' => now(),
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.bank-responded', ['id' => $proposal->id]), [
+                'bank_name' => 'BPI',
+                'responded' => false,
+            ]);
+
+        $this->assertDatabaseMissing('proposal_bank_responses', [
+            'proposal_id' => $proposal->id,
+            'bank_name'   => 'BPI',
+        ]);
+    }
+
+    public function test_the_daily_reminder_hour_can_be_changed_and_switched_off(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['banks_daily_reminder_time' => '09:00'])->save();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.banks-daily-reminder', ['id' => $proposal->id]), ['time' => '14:30'])
+            ->assertRedirect();
+        $this->assertSame('14:30', $proposal->fresh()->banks_daily_reminder_time);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.banks-daily-reminder', ['id' => $proposal->id]), ['time' => null])
+            ->assertRedirect();
+        $this->assertNull($proposal->fresh()->banks_daily_reminder_time);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.banks-daily-reminder', ['id' => $proposal->id]), ['time' => '25:99'])
+            ->assertSessionHasErrors('time');
+    }
+
     public function test_a_consultant_cannot_close_the_channel(): void
     {
         $proposal = $this->makeProcess();
