@@ -64,6 +64,38 @@
         </td>
     </tr>
 
+    {{-- ============ ESCOLHA DO BANCO (LF-100065; só no email do cliente) ============ --}}
+    @if (!empty($choiceUrl))
+        <tr>
+            <td style="padding: 22px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                <p style="margin: 0;">Para avançarmos com o processo, compara as propostas dos bancos e indica-nos a tua decisão:</p>
+            </td>
+        </tr>
+        <tr>
+            <td align="center" style="padding: 18px 32px 0;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                    <tr>
+                        <td style="background-color: #E2A90C; border-radius: 30px;">
+                            <a href="{{ $choiceUrl }}" style="display: inline-block; padding: 14px 32px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Escolher o banco</a>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+        <tr>
+            <td align="center" style="padding: 14px 32px 0;">
+                <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto; background-color: #F2F2F2; border-radius: 12px;">
+                    <tr>
+                        <td style="padding: 10px 16px; font-size: 12px; color: #555555; line-height: 1.5;">
+                            Se o botão não funcionar, copia e cola este endereço no navegador:<br>
+                            <a href="{{ $choiceUrl }}" style="color: #7A5B00; word-break: break-all;">{{ $choiceUrl }}</a>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
+
     {{-- ============ DESPEDIDA ============ --}}
     <tr>
         <td style="padding: 20px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">

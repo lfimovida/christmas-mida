@@ -1,0 +1,197 @@
+// simulationMap.js
+//
+// Shared simulation-map logic: row/view definitions, PT number parsing and the
+// Mensal / Anual / Até-ao-fim computations. Single source of truth for the
+// staff detail page (SimulationMapCard + the PDF) AND the public bank-choice
+// page (LF-100065) — the client must see exactly the numbers the GC sees.
+// ---- Simulation Map helpers (shared with the PDF generator) ----
+export const SIM_DEFAULT_BANKS = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+
+// Expense rows. kind:
+//  - 'principal' → money, unchanged across views, NOT in Despesas Totais (Valor do crédito)
+//  - 'duration'  → years, unchanged across views, NOT in Despesas Totais
+//  - 'monthly'   → recurring money, ×12 (anual) / ×12×duração (final)
+//  - 'onetime'   → one-off escritura cost (Outras Obrigações / Custos da operação):
+//                  só aparece/conta na vista "1º Mês" (a escritura); zero nas restantes.
+// A prestação (Mensalidade) não é paga no 1º mês (só começa depois da escritura).
+export const SIM_EXPENSE_ROWS = [
+    { key: "valorAquisicao", label: "Valor de Aquisição", kind: "principal" },
+    { key: "valorEmprestimo", label: "Valor do empréstimo", kind: "principal" },
+    { key: "prestacao", label: "Mensalidade", kind: "monthly" },
+    { key: "duracao", label: "Duração", kind: "duration" },
+    { key: "seguroVida", label: "Seguro de Vida", kind: "monthly" },
+    { key: "multirriscos", label: "Multirriscos", kind: "monthly" },
+    { key: "outrasObrigacoes", label: "Custos Contratuais", kind: "onetime" },
+    { key: "custosOperacao", label: "DPA (Documento particular autenticado)", kind: "onetime" },
+];
+export const SIM_EXPENSE_KEYS = SIM_EXPENSE_ROWS.map(r => r.key);
+// Despesas mensais recorrentes (mensalidade + seguros) e custos únicos da escritura.
+export const SIM_TOTAL_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "monthly").map(r => r.key);
+export const SIM_ONETIME_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "onetime").map(r => r.key);
+export const SIM_RATE_ROWS = [
+    { key: "spread", label: "Spread" },
+    { key: "euribor", label: "TAN" },
+];
+export const SIM_VIEWS = [
+    { key: "primeiroMes", label: "1º Mês", title: "Custos de escritura — a pagar no início do processo" },
+    { key: "mensal", label: "Mensal", title: "Poupança Mensal" },
+    { key: "anual", label: "Anual", title: "Poupança Anual" },
+    { key: "final", label: "Até fim do empréstimo", title: "Poupança Até ao Fim do Empréstimo" },
+];
+
+// Linhas de despesa visíveis em cada vista:
+//  - 1º mês  → esconde as recorrentes (Mensalidade / seguros); mostra valores, duração e os custos únicos
+//  - período → mostra tudo (os custos únicos reaparecem, "uma vez, na escritura")
+//  - mensal/anual → escondem os custos únicos da escritura
+export function simRowsForView(viewKey) {
+    if (viewKey === "primeiroMes") return SIM_EXPENSE_ROWS.filter(r => r.kind !== "monthly");
+    if (viewKey === "final") return SIM_EXPENSE_ROWS;
+    return SIM_EXPENSE_ROWS.filter(r => r.kind !== "onetime");
+}
+
+// Parse a PT-formatted number ("1.234,56 €", "3", "3,5") into a float.
+export function simParseNum(v) {
+    if (v == null || v === "") return 0;
+    if (typeof v === "number") return v;
+    let s = String(v).trim().replace(/[€\s]/g, "");
+    if (s.includes(",") && s.includes(".")) {
+        s = s.replace(/\./g, "").replace(",", ".");
+    } else if (s.includes(",")) {
+        s = s.replace(",", ".");
+    }
+    const n = parseFloat(s.replace(/[^0-9.\-]/g, ""));
+    return isNaN(n) ? 0 : n;
+}
+
+export function simFmtMoney(n) {
+    return `${(Math.round(n * 100) / 100).toFixed(2).replace(".", ",")}€`;
+}
+
+// Append "%" to a rate, preserving whatever decimals the user typed.
+export function simFmtPct(v) {
+    if (v == null) return "";
+    const raw = String(v).replace(/%/g, "").trim();
+    return raw === "" ? "" : `${raw}%`;
+}
+
+// Computed value of an expense cell for a given view (1º mês / mensal / anual / final).
+export function simCellValue(scenario, key, kind, bankIdx, view) {
+    const base = simParseNum(scenario.expenses[key][bankIdx]);
+    // Principal, duração e custos únicos da escritura não escalam com a vista
+    // (o custo único é sempre o valor simples — uma vez, na escritura).
+    if (kind === "principal" || kind === "duration" || kind === "onetime") return base;
+    // Despesas mensais recorrentes (prestação + seguros):
+    if (view === "anual") return base * 12;
+    if (view === "final") return base * 12 * simParseNum(scenario.expenses.duracao[bankIdx]);
+    return base; // mensal
+}
+
+// Total das despesas recorrentes, escalado conforme a vista.
+export function simRecurringTotal(scenario, bankIdx, view) {
+    const num = (k) => simParseNum(scenario.expenses[k][bankIdx]);
+    const recurring = SIM_TOTAL_KEYS.reduce((acc, k) => acc + num(k), 0);
+    if (view === "anual") return recurring * 12;
+    if (view === "final") return recurring * 12 * num("duracao");
+    return recurring; // mensal
+}
+
+// Soma dos custos únicos da escritura (uma vez — nunca ×12/duração).
+export function simOnetimeTotal(scenario, bankIdx) {
+    return SIM_ONETIME_KEYS.reduce((acc, k) => acc + simParseNum(scenario.expenses[k][bankIdx]), 0);
+}
+
+// "Grand total" de uma vista (quando é preciso um único número):
+//  - 1º mês  → só custos de escritura
+//  - período → recorrentes (período completo) + custos de escritura
+//  - mensal/anual → só recorrentes
+export function simTotalValue(scenario, bankIdx, view) {
+    if (view === "primeiroMes") return simOnetimeTotal(scenario, bankIdx);
+    if (view === "final") return simRecurringTotal(scenario, bankIdx, "final") + simOnetimeTotal(scenario, bankIdx);
+    return simRecurringTotal(scenario, bankIdx, view);
+}
+
+// Build a fully-computed, string-formatted table for one view (used by the PDF).
+export function simBuildView(scenario, viewKey) {
+    const view = SIM_VIEWS.find(v => v.key === viewKey) || SIM_VIEWS[0];
+    const rows = simRowsForView(viewKey);
+    const expenseRows = rows.map(row => ({
+        label: viewKey === "final" && row.kind === "onetime"
+            ? `${row.label} (uma vez, na escritura)`
+            : row.label,
+        values: scenario.banks.map((_, i) => {
+            const val = simCellValue(scenario, row.key, row.kind, i, viewKey);
+            return row.kind === "duration" ? (val ? String(val) : "") : simFmtMoney(val);
+        }),
+    }));
+    // Total(s). No "período completo" a decomposição vem em 3 linhas.
+    const totalRows = viewKey === "final"
+        ? [
+            { label: "Despesas recorrentes (período completo)", values: scenario.banks.map((_, i) => simFmtMoney(simRecurringTotal(scenario, i, "final"))), highlight: false },
+            { label: "Custos de escritura (uma vez)", values: scenario.banks.map((_, i) => simFmtMoney(simOnetimeTotal(scenario, i))), highlight: false },
+            { label: "Custo total da operação", values: scenario.banks.map((_, i) => simFmtMoney(simTotalValue(scenario, i, "final"))), highlight: true },
+        ]
+        : [
+            { label: "Despesas Totais", values: scenario.banks.map((_, i) => simFmtMoney(simTotalValue(scenario, i, viewKey))), highlight: true },
+        ];
+    // Backward-compat: totalRow = grand-total values (última linha).
+    const totalRow = totalRows[totalRows.length - 1].values;
+    const rateRows = SIM_RATE_ROWS.map(row => ({
+        label: row.label,
+        values: scenario.banks.map((_, i) => scenario.rates[row.key][i] || ""),
+    }));
+    return { title: view.title, banks: scenario.banks, expenseRows, totalRows, totalRow, rateRows };
+}
+
+// Map a backend scenario (simulationScenarios prop) into editor state shape.
+export function simScenarioFromBackend(sc, capital, acquisition = "") {
+    const banks = (sc.banks || []).map(b => b.bank_name);
+    const col = (getter) => banks.map((_, i) => getter(sc.banks[i]) || "");
+    const acqFmt = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
+    return {
+        name: sc.name || "",
+        banks,
+        expenses: {
+            // "Valor de Aquisição" por banco — pré-preenchido com o valor submetido
+            // no processo, editável pela GC.
+            valorAquisicao: col(b => (b.valor_aquisicao ?? acqFmt)),
+            // "Valor do empréstimo" por banco — guardado na coluna loan_amount de
+            // cada linha (pode diferir entre bancos: propostas de empréstimo diferentes).
+            valorEmprestimo: col(b => (b.loan_amount ?? (sc.loan_amount || capital))),
+            prestacao: col(b => b.prestacao),
+            duracao: col(b => b.duracao),
+            seguroVida: col(b => b.seguro_vida),
+            multirriscos: col(b => b.multirriscos),
+            outrasObrigacoes: col(b => b.outras_obrigacoes),
+            custosOperacao: col(b => b.custos_operacao),
+        },
+        rates: {
+            spread: col(b => b.spread),
+            euribor: col(b => b.euribor),
+        },
+    };
+}
+
+export function simBlankScenario(indexForName, capital, isTransfer = false, acquisition = "") {
+    const cap = capital ? simFmtMoney(simParseNum(capital)) : "";
+    const acq = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
+    // Transferência: 1ª coluna "ATUAL" (situação atual do empréstimo do cliente)
+    // + os bancos-opção para onde ele pode transferir.
+    const banks = isTransfer ? ["ATUAL", ...SIM_DEFAULT_BANKS] : [...SIM_DEFAULT_BANKS];
+    const n = banks.length;
+    return {
+        name: `Cenário ${indexForName + 1}`,
+        banks,
+        expenses: {
+            valorAquisicao: Array(n).fill(acq),
+            valorEmprestimo: Array(n).fill(cap),
+            prestacao: Array(n).fill(""),
+            duracao: Array(n).fill(""),
+            seguroVida: Array(n).fill(""),
+            multirriscos: Array(n).fill(""),
+            outrasObrigacoes: Array(n).fill(""),
+            custosOperacao: Array(n).fill(""),
+        },
+        rates: { spread: Array(n).fill(""), euribor: Array(n).fill("") },
+    };
+}
+

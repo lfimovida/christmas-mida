@@ -70,7 +70,12 @@ class DocumentUploadController extends Controller
 
         $isSubmitted = $proposal->docs_submitted_at !== null;
         $isApproved = $proposal->docs_approved_at !== null;
-        $wasRejected = $proposal->docs_last_rejection_at !== null;
+        // A devolução só continua em aberto enquanto o cliente não voltar a
+        // submeter. reject() limpa docs_submitted_at, por isso qualquer submissão
+        // posterior é necessariamente mais recente do que a devolução.
+        $rejectionPending = $proposal->docs_last_rejection_at !== null
+            && ($proposal->docs_submitted_at === null
+                || $proposal->docs_submitted_at->lt($proposal->docs_last_rejection_at));
         // Partial submission with staging: the client may submit with at least
         // one document and keep adding more until the staff approves. Uploads
         // only reach the credit team when the client clicks "Submeter", so the
@@ -96,6 +101,11 @@ class DocumentUploadController extends Controller
         $viewUrl = fn ($id) => route('public.docs.view', ['token' => $token, 'documentId' => $id]);
 
         // Map a collection of uploaded docs for one slot into the payload shape.
+        //
+        // review_status/review_note travel with each file so the page can mark
+        // exactly which one has to be replaced. Without them the client only had
+        // the note at the top of the page and had to match it to the files by
+        // hand — the whole point of a devolution is telling him what to fix.
         $mapUploads = fn ($docs) => ($docs ?? collect())->map(fn ($d) => [
             'id'   => $d->id,
             'submitted' => $d->submitted_at !== null,
@@ -104,6 +114,8 @@ class DocumentUploadController extends Controller
             'name' => $d->name,
             'view_url' => $viewUrl($d->id),
             'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+            'review_status' => $d->review_status ?: 'pending',
+            'review_note'   => $d->review_note,
         ])->values()->all();
 
         $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
@@ -124,6 +136,8 @@ class DocumentUploadController extends Controller
                             'name' => $d->name,
                             'view_url' => $viewUrl($d->id),
                             'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
+                            'review_status' => $d->review_status ?: 'pending',
+                            'review_note'   => $d->review_note,
                         ])->values()->all();
                         $uploaded = array_merge($ccItems, $uploaded);
                     }
@@ -163,7 +177,7 @@ class DocumentUploadController extends Controller
             'financingType'  => $financingType,
             'isSubmitted'    => $isSubmitted,
             'isApproved'     => $isApproved,
-            'wasRejected'    => $wasRejected,
+            'rejectionPending' => $rejectionPending,
             'canSubmit'      => $canSubmit,
             'hasPending'     => $hasPending,
             'ccMissing'      => !$ccMet,
@@ -304,6 +318,16 @@ class DocumentUploadController extends Controller
 
         if (!$document) {
             return back()->withErrors(['file' => 'Documento não encontrado.']);
+        }
+
+        // A document the credit team has already approved is a decision taken on
+        // this side: removing it here is a hard delete, the slot would go back to
+        // "Não submetido" and nobody would be told. Rejected ones stay removable
+        // on purpose — replacing them is exactly what the client was asked to do.
+        if ($document->review_status === 'approved') {
+            return back()->withErrors([
+                'file' => 'Este ficheiro já está em análise pela nossa equipa e não pode ser removido. Se precisares de enviar outra versão, usa «Adicionar mais».',
+            ]);
         }
 
         DocumentStorageService::deleteDocument($document);

@@ -1,0 +1,190 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\BankFine;
+use App\Models\Proposal;
+use App\Services\EmailNotificationService;
+use App\Services\SimulationMapService;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Storage;
+use Inertia\Inertia;
+
+/**
+ * Public bank-choice page (LF-100065) — "Simulações e Comparações".
+ *
+ * The client report email carries a tokenized link here; the client compares
+ * the banks of the simulation-map scenario the GC sent, opens each bank's
+ * FINE, and confirms "Avançar com a escolha do banco X". Confirming records
+ * the choice on the process and moves the stage to "Banco Selecionado"
+ * (pending side follows via the stage sync on Proposal::booted()).
+ *
+ * Token pattern mirrors the public documents page: plain unique column on
+ * proposals, no expiry — the page locks itself by process state (choice made
+ * or terminal stage). Mutations re-resolve the proposal by token; CSRF is the
+ * normal web-session XSRF (like publico/docs/*).
+ */
+class BankChoiceController extends Controller
+{
+    private const TERMINAL_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
+    /** Stages the choice may advance FROM — never regress anything else. */
+    private const ADVANCE_FROM = ['Simulação banco', 'Simulação de Bancos Enviada'];
+
+    /** The pseudo-bank column of Transferência scenarios (the client's current loan). */
+    private const PSEUDO_BANK = 'ATUAL';
+
+    public function show(string $token)
+    {
+        $proposal = Proposal::where('bank_choice_token', $token)->firstOrFail();
+
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        $holders = $details?->accountHolders;
+        $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+
+        $scenario = $this->scenario($proposal);
+
+        // FINEs matched to scenario banks by name (rows may carry NULL names —
+        // those simply get no link).
+        $fines = BankFine::where('proposal_id', $proposal->id)
+            ->whereNotNull('bank_name')
+            ->get(['id', 'bank_name'])
+            ->groupBy(fn ($f) => mb_strtoupper(trim($f->bank_name)))
+            ->map(fn ($rows) => $rows->first()->id);
+
+        return Inertia::render('Public/BankChoice', [
+            'token'             => $token,
+            'processNumber'     => $proposal->number ?: ('GC ' . $proposal->id),
+            'clientName'        => $firstHolder?->name,
+            'financingType'     => $details?->financing_type,
+            'analysisDate'      => $proposal->bank_choice_sent_at?->format('d-m-Y'),
+            'scenario'          => $scenario,
+            'finesByBank'       => $fines,
+            'selectedBankName'  => $proposal->selected_bank_name,
+            'selectedAt'        => $proposal->bank_selected_at?->format('d-m-Y H:i'),
+            'isClosed'          => in_array($proposal->stage, self::TERMINAL_STAGES, true),
+            'pseudoBank'        => self::PSEUDO_BANK,
+        ]);
+    }
+
+    public function choose(Request $request, string $token)
+    {
+        $proposal = Proposal::where('bank_choice_token', $token)->firstOrFail();
+
+        $data = $request->validate([
+            'bank_name' => ['required', 'string', 'max:255'],
+        ]);
+        $bankName = trim($data['bank_name']);
+
+        if ($proposal->selected_bank_name) {
+            return back()->withErrors(['bank_name' => 'A escolha já foi registada. Para a alterar, contacta a tua Gestora de Crédito.']);
+        }
+        if (in_array($proposal->stage, self::TERMINAL_STAGES, true)) {
+            return back()->withErrors(['bank_name' => 'Este processo já foi concluído — a escolha já não está disponível.']);
+        }
+
+        $scenario = $this->scenario($proposal);
+        $bankNames = collect($scenario['banks'] ?? [])->pluck('bank_name')->map(fn ($b) => mb_strtoupper(trim($b)));
+        if (mb_strtoupper($bankName) === self::PSEUDO_BANK || !$bankNames->contains(mb_strtoupper($bankName))) {
+            return back()->withErrors(['bank_name' => 'Escolhe um dos bancos apresentados.']);
+        }
+
+        DB::transaction(function () use ($proposal, $bankName, $request) {
+            $proposal->selected_bank_name = $bankName;
+            $proposal->bank_selected_at = now();
+            $proposal->bank_selected_confirmed_ip = $request->ip();
+            // The client's own confirmation is the platform event that moves the
+            // process to "Banco Selecionado" — only forward, never a regression.
+            $advanced = in_array($proposal->stage, self::ADVANCE_FROM, true);
+            if ($advanced) {
+                $proposal->stage = 'Banco Selecionado';
+            }
+            $proposal->save();
+
+            // Public page: no authenticated user — history rows carry the
+            // creator, same convention as the documents submission.
+            \App\Models\ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $proposal->creator_id,
+                'description'        => "Cliente escolheu o banco {$bankName}."
+                    . ($advanced ? ' Processo avançou para Banco Selecionado.' : ''),
+            ]);
+        });
+
+        // Staff notification outside the transaction — never blocks the choice.
+        try {
+            $proposal->loadProposalDetails();
+            $holders = $proposal->proposalDetails?->accountHolders;
+            $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+
+            EmailNotificationService::send(
+                'funding_bank_selected',
+                [
+                    'client_name'         => $firstHolder?->name,
+                    'bank_name'           => $bankName,
+                    'proposal_id'         => $proposal->id,
+                    'proposal_number'     => $proposal->number ?: ('GC ' . $proposal->id),
+                    'financing_type'      => $proposal->proposalDetails?->financing_type,
+                    'selected_at'         => now()->format('d-m-Y H:i'),
+                    'proposal_detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                ],
+                $proposal
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Falha ao notificar a equipa da escolha do banco', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        return back();
+    }
+
+    /**
+     * Stream one of this process's FINE PDFs inline, scoped to the token.
+     */
+    public function viewFine(string $token, int $fineId)
+    {
+        $proposal = Proposal::where('bank_choice_token', $token)->firstOrFail();
+
+        $fine = BankFine::where('id', $fineId)
+            ->where('proposal_id', $proposal->id)
+            ->firstOrFail();
+
+        if (!$fine->path || !Storage::disk('public')->exists($fine->path)) {
+            abort(404);
+        }
+
+        $contents = Storage::disk('public')->get($fine->path);
+
+        return response()->stream(function () use ($contents) {
+            echo $contents;
+        }, 200, [
+            'Content-Type'           => 'application/pdf',
+            'Content-Length'         => strlen($contents),
+            'Content-Disposition'    => 'inline; filename="' . addslashes($fine->original_name ?: ('FINE-' . $fine->id . '.pdf')) . '"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
+        ]);
+    }
+
+    /** The scenario the GC sent (bank_choice_scenario_index, falling back to the first). */
+    private function scenario(Proposal $proposal): ?array
+    {
+        $scenarios = SimulationMapService::scenariosFor($proposal);
+        if (empty($scenarios)) {
+            return null;
+        }
+        $wanted = (int) ($proposal->bank_choice_scenario_index ?? 0);
+        foreach ($scenarios as $sc) {
+            if ($sc['index'] === $wanted) {
+                return $sc;
+            }
+        }
+        return $scenarios[0];
+    }
+}

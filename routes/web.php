@@ -135,6 +135,11 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
+
+    // Bank choice — "Simulações e Comparações" (token-based, no auth; LF-100065)
+    Route::get('/escolha/{token}', [\App\Http\Controllers\BankChoiceController::class, 'show'])->name('public.bank-choice.show');
+    Route::post('/escolha/{token}/confirmar', [\App\Http\Controllers\BankChoiceController::class, 'choose'])->name('public.bank-choice.choose');
+    Route::get('/escolha/{token}/fine/{fineId}', [\App\Http\Controllers\BankChoiceController::class, 'viewFine'])->name('public.bank-choice.fine');
 });
 
 Route::middleware('auth')->group(function () {
@@ -362,11 +367,24 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/docs-request/resend-type-change', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsForTypeChange'])
             ->name('process.docs-request.resend-type-change');
 
-        // Approve / reject the client's docs submission (CreditManager + CEO only)
-        Route::post('/{proposalId}/docs/approve', [\App\Http\Controllers\ProcessManagementController::class, 'approveDocs'])
-            ->name('process.docs.approve');
-        Route::post('/{proposalId}/docs/reject', [\App\Http\Controllers\ProcessManagementController::class, 'rejectDocs'])
-            ->name('process.docs.reject');
+        // Fecho do ciclo de validação: aprova ou devolve ao cliente conforme o
+        // estado por documento, e é o único ponto que notifica o cliente.
+        Route::post('/{proposalId}/docs/finalizar', [\App\Http\Controllers\ProcessManagementController::class, 'finalizeDocsValidation'])
+            ->name('process.docs.finalize');
+        // Reenviar o email da última devolução, sem mexer no estado do processo.
+        Route::post('/{proposalId}/docs/reenviar-devolucao', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRejection'])
+            ->name('process.docs.resend-rejection');
+        // Lembrete manual dos documentos ainda em falta — o mesmo email que o
+        // cron envia, disparado pela equipa (1 por processo por dia).
+        Route::post('/{proposalId}/docs/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocsReminder'])
+            ->name('process.docs.reminder');
+        // Painel "Documentos Submetidos pelo Cliente" — ações por seleção (estado por documento).
+        Route::post('/{proposalId}/docs/approve-selected', [\App\Http\Controllers\ProcessManagementController::class, 'approveSelectedDocs'])
+            ->name('process.docs.approve-selected');
+        Route::post('/{proposalId}/docs/reject-selected', [\App\Http\Controllers\ProcessManagementController::class, 'rejectSelectedDocs'])
+            ->name('process.docs.reject-selected');
+        Route::get('/{proposalId}/docs/download-selected', [\App\Http\Controllers\ProcessManagementController::class, 'downloadSelectedDocs'])
+            ->name('process.docs.download-selected');
 
         // CC Document routes for existing proposals
         Route::post('/{proposalId}/cc-documents', [\App\Http\Controllers\CCDocumentController::class, 'uploadForExistingProposal'])->name('proposals.cc-documents.upload');
@@ -376,8 +394,6 @@ Route::middleware('auth')->group(function () {
             ->name('process.upload-document');
 
 
-        Route::get('/{proposalId}/documents/download-all', [\App\Http\Controllers\ProcessManagementController::class, 'downloadAllDocuments'])
-            ->name('process.download-all');
 
         Route::delete('/documents/{documentId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteDocument'])
             ->name('process.delete-document');
@@ -387,6 +403,18 @@ Route::middleware('auth')->group(function () {
 
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
             ->name('process.send-documents-to-banks');
+        Route::post('/{id}/enviar-aos-bancos/agendar', [\App\Http\Controllers\ProcessManagementController::class, 'scheduleBankSend'])
+            ->name('process.schedule-bank-send');
+        Route::post('/{id}/enviar-aos-bancos/rascunho', [\App\Http\Controllers\ProcessManagementController::class, 'saveBankSendDraft'])
+            ->name('process.bank-send-draft');
+        Route::post('/{id}/bancos-responderam', [\App\Http\Controllers\ProcessManagementController::class, 'markBanksResponded'])
+            ->name('process.mark-banks-responded');
+        Route::post('/{id}/banco-respondeu', [\App\Http\Controllers\ProcessManagementController::class, 'markBankResponded'])
+            ->name('process.bank-responded');
+        Route::post('/{id}/lembrete-diario-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'setBanksDailyReminder'])
+            ->name('process.banks-daily-reminder');
+        Route::post('/{id}/escolha-banco/reabrir', [\App\Http\Controllers\ProcessManagementController::class, 'reopenBankChoice'])
+            ->name('process.bank-choice.reopen');
 
         // Dados do Gestor Responsável por banco, POR PROCESSO (secção do mapa).
         Route::patch('/{id}/gestor-banco', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManager'])
@@ -810,6 +838,15 @@ if (app()->environment('local')) {
             })(),
             'funding-documents-reminder' => (function () {
                 $day = (int) request('day', 5);
+                // ?partial=1 previews the variant sent to a client who already
+                // submitted part of the set: lists what is missing and never
+                // mentions the deadline (those processes are not cancelled).
+                $partial = (bool) request('partial');
+                // ?returned=1 previews the variant sent while a devolution is
+                // open: repeats the corrections instead of asking for a
+                // submission, and keeps the deadline copy (those processes do
+                // get cancelled). Combine with &day=30 for the ultimatum.
+                $returned = (bool) request('returned');
                 return [
                     'client_name'       => 'Maria Silva',
                     'financing_type'    => request('type', 'Crédito Pessoal'),
@@ -818,11 +855,29 @@ if (app()->environment('local')) {
                     'proposal_id'       => 9999,
                     'reminder_day'      => $day,
                     'reminder_window'   => 'docs',
-                    'days_left'         => max(0, 30 - $day),
-                    'is_final_day'      => $day >= 30,
+                    'days_left'         => $partial ? null : max(0, 30 - $day),
+                    'is_final_day'      => !$partial && $day >= 30,
+                    'is_partial'        => $partial,
+                    'is_returned'       => $returned,
+                    'rejection_lines'   => $returned ? [
+                        'João Silva — Recibos de vencimento, Extratos bancários: Os ficheiros estão ilegíveis. Volta a submeter com melhor qualidade.',
+                        'João Silva — Cartão de Cidadão (frente): A frente do Cartão de Cidadão está cortada no canto inferior direito.',
+                        'Maria Santos — Declaração de efetividade: O documento está fora do prazo de validade.',
+                    ] : [],
                     'deadline_date'     => now()->addDays(max(0, 30 - $day))->format('d-m-Y'),
-                    'documents_filled'  => request('filled'),
-                    'documents_total'   => request('total'),
+                    'documents_filled'  => request('filled', $partial ? 4 : null),
+                    'documents_total'   => request('total', $partial ? 12 : null),
+                    // Um processo devolvido normalmente já tem tudo preenchido:
+                    // ?returned=1 sozinho mostra só as correções, &missing=1
+                    // acrescenta a segunda lista para ver os dois blocos.
+                    'missing_documents' => ($returned && !request('missing')) ? [] : [
+                        'Declaração de IRS + Nota de Liquidação — 2º Titular',
+                        'Mapa de Responsabilidades do Banco de Portugal — 1º Titular',
+                        'Recibos de vencimento — 1º Titular',
+                        'Recibos de vencimento — 2º Titular',
+                        'Extratos bancários — 1º Titular',
+                    ],
+                    'has_pending_uploads' => (bool) request('pending'),
                 ];
             })(),
             'funding-documents-expired' => [
@@ -847,6 +902,36 @@ if (app()->environment('local')) {
                 'proposal_detail_url' => url('/processos/detalhe/9999'),
             ],
         ];
+
+        // The client report also lives outside emails.notifications. ?internal=1
+        // previews the staff copy (no choice button).
+        if ($view === 'client-report') {
+            $internal = request()->boolean('internal');
+            return view('emails.client-report', [
+                'bodyText'      => "Analisámos as propostas dos bancos para o teu financiamento.\nEm anexo segue o mapa de simulações e as FINEs para comparação.",
+                'processNumber' => '5010',
+                'clientName'    => 'Maria Silva',
+                'recipientName' => $internal ? 'Liliana Maio Meireles' : 'Maria Silva',
+                'audience'      => $internal ? 'internal' : 'client',
+                'choiceUrl'     => $internal ? null : url('/publico/escolha/preview-token-1234'),
+            ]);
+        }
+
+        // The bank email lives outside emails.notifications and takes direct
+        // variables. ?reminder=1 previews the no-attachment daily reminder.
+        if ($view === 'process-documents-to-banks') {
+            $isReminder = request()->boolean('reminder');
+            return view('emails.process-documents-to-banks', [
+                'bankName'      => 'Bankinter',
+                'noteText'      => $isReminder
+                    ? \App\Console\Commands\SendDailyBankReminders::REMINDER_TEXT
+                    : "Enviamos em anexo a documentação do processo para a vossa análise.\nAgradecemos o envio da vossa proposta de simulação.",
+                // Current numbering is the plain 5000-series (e.g. 5006).
+                'processNumber' => '5010',
+                'clientName'    => 'Maria Silva',
+                'hasAttachment' => !$isReminder,
+            ]);
+        }
 
         abort_unless(isset($samples[$view]), 404, 'No sample data for view: ' . $view);
 

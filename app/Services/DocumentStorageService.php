@@ -359,6 +359,17 @@ class DocumentStorageService
             'created_by' => auth()->id(),
         ]);
 
+        // Remember the chosen type on the titular itself. The documents alone are
+        // not a reliable home for it: deleting them would lose the choice, and the
+        // UI would fall back to Cartão de Cidadão (front/back) for someone who
+        // actually carries a passport. It also records that this titular was
+        // registered with identification at all.
+        if ($titular instanceof \App\Models\AccountHolder
+            && $titular->identity_document_type !== $documentType) {
+            $titular->identity_document_type = $documentType;
+            $titular->save();
+        }
+
         return $document;
     }
 

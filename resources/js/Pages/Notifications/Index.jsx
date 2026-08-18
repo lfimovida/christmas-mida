@@ -71,6 +71,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_documents_request': 'Pedido de Documentos',
             'funding_documents_reminder': 'Lembrete de Documentos',
             'funding_documents_submitted': 'Documentos em validação',
+            'funding_bank_selected': 'Banco selecionado',
             'funding_documents_approved': 'Documentos Aprovados',
             'funding_documents_rejected': 'Documentos Devolvidos',
             'funding_documents_rejected_consultant': 'Documentação Devolvida ao Cliente',
@@ -150,6 +151,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
                 const who = data.client_name ? ` — ${data.client_name}` : '';
                 return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}`;
+            }
+            case 'funding_bank_selected': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const who = data.client_name ? ` ${data.client_name}` : '';
+                const bank = data.bank_name ? ` — escolheu o banco ${data.bank_name}` : ' escolheu o banco';
+                return `Cliente${who}${bank} no processo ${ref}`;
             }
             case 'funding_documents_submitted': {
                 const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
@@ -370,6 +377,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'rgpd_consent_confirmed':
             case 'rgpd_consent_rejected':
             case 'funding_documents_submitted':
+            case 'funding_bank_selected':
             case 'funding_documents_approved':
             case 'funding_documents_rejected':
             case 'funding_documents_rejected_consultant':

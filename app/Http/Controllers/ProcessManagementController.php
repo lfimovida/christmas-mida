@@ -13,7 +13,9 @@ use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
 use App\Models\Role;
 use App\Models\User;
+use App\Console\Commands\SendCreditProcessReminders;
 use App\Services\DocumentStorageService;
+use App\Services\EmailNotificationService;
 use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
@@ -638,62 +640,617 @@ class ProcessManagementController extends Controller
         return false;
     }
 
-    public function approveDocs(Request $request, $proposalId)
+    /**
+     * Close the validation cycle and notify the client — the single moment an
+     * email about the documentation goes out. Which verdict applies is decided
+     * from the stored per-document state, never from the request: everything
+     * validated with a rejection means the documentation goes back to the
+     * client; everything validated and complete means it is approved.
+     */
+    public function finalizeDocsValidation(Request $request, $proposalId)
     {
         $this->checkAccess();
 
         $proposal = Proposal::findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
-            abort(403, 'Apenas a gestão de crédito pode aprovar a documentação.');
+            abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
+        }
+
+        $proposal->loadProposalDetails();
+        $summary = $proposal->fundingValidationSummary();
+
+        if ($summary['ready'] === 'reject') {
+            $ok = \App\Services\FundingDocumentRequestService::reject(
+                $proposal,
+                Auth::user(),
+                $this->buildRejectionNote($summary['rejected_items'])
+            );
+
+            return $ok
+                ? back()->with('success', 'Documentação devolvida ao cliente. Cliente foi notificado.')
+                : back()->withErrors(['docs_validate' => 'Não foi possível devolver a documentação.']);
+        }
+
+        if ($summary['ready'] === 'approve') {
+            $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user());
+
+            return $ok
+                ? back()->with('success', 'Documentação aprovada. Cliente foi notificado.')
+                : back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
         }
 
         if (!$proposal->docs_submitted_at) {
             return back()->withErrors(['docs_validate' => 'O cliente ainda não submeteu a documentação.']);
         }
-        // Partial approval is allowed — the GC may approve with documents still
-        // missing (e.g. drip-fed processes) to keep things moving. The frontend
-        // shows a confirmation when incomplete; here we only require a submission.
-
-        $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user());
-
-        if (!$ok) {
-            return back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
+        if ($summary['pending'] > 0) {
+            return back()->withErrors([
+                'docs_validate' => 'Ainda há ' . $summary['pending'] . ' documento(s) por validar.',
+            ]);
         }
 
-        return back()->with('success', 'Documentação aprovada. Cliente foi notificado.');
+        return back()->withErrors([
+            'docs_validate' => 'Ainda faltam documentos por submeter — a documentação só pode ser aprovada quando estiver completa.',
+        ]);
     }
 
-    public function rejectDocs(Request $request, $proposalId)
+    /**
+     * Put the last "documentação devolvida" email back in the client's inbox,
+     * unchanged. Clients lose emails and that message carries the only
+     * explanation of what has to be corrected; re-sending it must not touch the
+     * proposal state, so the deadline and history stay as they were.
+     */
+    public function resendDocsRejection(Request $request, $proposalId)
     {
         $this->checkAccess();
 
         $proposal = Proposal::findOrFail($proposalId);
         if (!$this->canManageDocsValidation($proposal)) {
-            abort(403, 'Apenas a gestão de crédito pode rejeitar a documentação.');
+            abort(403, 'Apenas a gestão de crédito pode reenviar a devolução.');
         }
 
-        $validated = $request->validate([
-            'note' => 'required|string|min:5|max:1000',
-        ], [
-            'note.required' => 'A nota é obrigatória para o cliente saber o que corrigir.',
-            'note.min'      => 'A nota é demasiado curta (mínimo 5 caracteres).',
-            'note.max'      => 'A nota não pode exceder 1000 caracteres.',
-        ]);
-
-        if (!$proposal->docs_submitted_at) {
-            return back()->withErrors(['docs_validate' => 'O cliente ainda não submeteu a documentação.']);
+        if (!$proposal->docs_last_rejection_at || !trim((string) $proposal->docs_last_rejection_note)) {
+            return back()->withErrors(['docs_validate' => 'Não há nenhuma devolução registada para reenviar.']);
         }
         if ($proposal->docs_approved_at) {
-            return back()->withErrors(['docs_validate' => 'A documentação já foi aprovada — não pode ser rejeitada.']);
+            return back()->withErrors(['docs_validate' => 'A documentação já foi aprovada.']);
         }
 
-        $ok = \App\Services\FundingDocumentRequestService::reject($proposal, Auth::user(), $validated['note']);
+        $ok = \App\Services\FundingDocumentRequestService::notifyRejection(
+            $proposal,
+            $proposal->docs_last_rejection_note
+        );
+
+        return $ok
+            ? back()->with('success', 'Email de devolução reenviado ao cliente.')
+            : back()->withErrors(['docs_validate' => 'Não foi possível reenviar — verifica o email do 1º titular.']);
+    }
+
+    /**
+     * Staff-triggered "documentos em falta" reminder — the same email the daily
+     * cron sends, on demand. It exists because a partial submission can sit for
+     * weeks: the client sent some documents, the process moved to validation and
+     * he simply forgot the rest.
+     *
+     * Throttled to one manual reminder per process per day through the same
+     * dedupe_key ledger the cron uses, so a double click never mails the client
+     * twice. It deliberately does NOT touch the automatic schedule: the two
+     * channels are independent.
+     */
+    public function sendDocsReminder(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode enviar lembretes ao cliente.');
+        }
+
+        if (empty($proposal->docs_request_token)) {
+            return back()->withErrors(['docs_reminder' => 'Este processo ainda não tem pedido de documentos enviado.']);
+        }
+        if ($proposal->docs_approved_at) {
+            return back()->withErrors(['docs_reminder' => 'A documentação já foi aprovada.']);
+        }
+        // Returned to the client: what he has to do is correct what was
+        // rejected, and that message has its own email with the notes.
+        if (!$proposal->docs_submitted_at && $proposal->docs_last_rejection_at) {
+            return back()->withErrors(['docs_reminder' => 'A documentação está devolvida ao cliente — usa «Reenviar email de devolução».']);
+        }
+        if (!$proposal->rgpdFullyAccepted()) {
+            return back()->withErrors(['docs_reminder' => 'O RGPD não está aceite por todos os titulares — não é possível contactar o cliente.']);
+        }
+
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        $missing = $proposal->fundingMissingDocumentSlots(true);
+
+        if (empty($missing)) {
+            return back()->withErrors(['docs_reminder' => 'Não há documentos em falta neste processo.']);
+        }
+
+        $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
+            ?? $details?->accountHolders()->first();
+        if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+            return back()->withErrors(['docs_reminder' => 'O 1º titular não tem um email válido.']);
+        }
+
+        // Two layers on purpose. The log row is the durable ledger, but it is
+        // written by the NotificationSent listener — inside the queue worker
+        // when the mailer is queued, so it can lag behind a second click. The
+        // cache claim is an atomic same-day lock that closes that window.
+        $dedupeKey = 'docs_manual_reminder:proposal:' . $proposal->id . ':date:' . today()->format('Ymd');
+        $claimKey = 'docs_manual_reminder_claim:' . $proposal->id . ':' . today()->toDateString();
+        if (\App\Models\ProposalEmailLog::where('dedupe_key', $dedupeKey)->exists()
+            || !\Illuminate\Support\Facades\Cache::add($claimKey, true, now()->endOfDay())) {
+            return back()->withErrors(['docs_reminder' => 'Já foi enviado um lembrete a este cliente hoje.']);
+        }
+
+        $day = $proposal->docs_request_sent_at
+            ? (int) $proposal->docs_request_sent_at->copy()->startOfDay()->diffInDays(today())
+            : 0;
+
+        // The claim is already held at this point, so anything that goes wrong
+        // from here has to release it — otherwise the process stays blocked for
+        // the rest of the day behind "Já foi enviado um lembrete", which is a
+        // lie when nothing was sent.
+        try {
+            $ok = EmailNotificationService::send(
+                'funding_documents_reminder',
+                SendCreditProcessReminders::documentsReminderPayload(
+                    $proposal,
+                    $firstHolder,
+                    $details,
+                    $day,
+                    $proposal->docs_submitted_at !== null,
+                    $missing
+                ) + ['is_manual' => true, '_dedupe_key' => $dedupeKey],
+                $proposal,
+                $firstHolder->email
+            );
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Cache::forget($claimKey);
+            Log::error('Manual docs reminder failed', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+            return back()->withErrors(['docs_reminder' => 'Não foi possível enviar o lembrete. Tenta novamente.']);
+        }
 
         if (!$ok) {
-            return back()->withErrors(['docs_validate' => 'Não foi possível rejeitar a documentação.']);
+            // Nothing went out — release the claim so it can be retried today.
+            \Illuminate\Support\Facades\Cache::forget($claimKey);
+            return back()->withErrors(['docs_reminder' => 'Não foi possível enviar o lembrete. Verifica em Definições › Emails se o tipo «Lembrete de Documentos em Falta» está ativo.']);
         }
 
-        return back()->with('success', 'Documentação devolvida ao cliente com a tua nota.');
+        // Unlike the devolution resend, this one gets a history row: an email to
+        // the client fired by a person should carry that person's name.
+        try {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => Auth::id(),
+                'description'        => 'Lembrete de documentos em falta enviado ao cliente ('
+                    . count($missing) . ' ' . (count($missing) === 1 ? 'documento' : 'documentos') . ').',
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write docs reminder history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        return back()->with('success', 'Lembrete enviado a ' . $firstHolder->name . '.');
+    }
+
+    /**
+     * The email the client receives carries a single note, so the per-document
+     * rejection notes are folded into one list. A rejected document with no note
+     * still has to be named — otherwise the client cannot tell what to fix.
+     */
+    private function buildRejectionNote(array $rejectedItems): string
+    {
+        // Documents sharing a justification are listed together — repeating the
+        // same sentence once per document reads like a broken template.
+        //
+        // Grouped by holder as well, and the holder comes first on the line.
+        // With two holders the same category exists twice ("Recibos de
+        // vencimento" for each), so a note that only lists categories is both
+        // ambiguous and wrong: array_unique used to collapse the two holders'
+        // identical labels into one, and the client read it as a single set.
+        // With a single holder there is nothing to disambiguate and the prefix
+        // is left out.
+        $groups = [];
+        foreach ($rejectedItems as $item) {
+            $note = trim((string) ($item['note'] ?? ''));
+            if ($note === '') {
+                $note = 'documento rejeitado — é necessário voltar a submeter.';
+            }
+            $holder = trim((string) ($item['holder'] ?? ''));
+            $key = $note . "\0" . $holder;
+
+            if (!isset($groups[$key])) {
+                $groups[$key] = [
+                    'note'   => $note,
+                    'holder' => $holder,
+                    'order'  => $item['holder_order'] ?? PHP_INT_MAX,
+                    'labels' => [],
+                ];
+            }
+            $groups[$key]['labels'][] = $item['label'];
+        }
+
+        // 1st holder first; usort is stable in PHP 8, so documents keep the
+        // order the panel showed them in within each group.
+        $groups = array_values($groups);
+        usort($groups, fn ($a, $b) => $a['order'] <=> $b['order']);
+
+        $lines = [];
+        foreach ($groups as $group) {
+            $lines[] = '• '
+                . ($group['holder'] !== '' ? $group['holder'] . ' — ' : '')
+                . implode(', ', array_unique($group['labels']))
+                . ': ' . $group['note'];
+        }
+
+        $note = implode("\n", $lines);
+
+        return mb_strlen($note) > 1000 ? mb_substr($note, 0, 997) . '...' : $note;
+    }
+
+    /**
+     * Aprovar documentos selecionados (novo painel "Documentos Submetidos pelo
+     * Cliente"). Estado POR documento — não altera o estado global do processo.
+     */
+    public function approveSelectedDocs(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
+        }
+        $data = $request->validate([
+            'document_ids' => 'required|array|min:1',
+            'document_ids.*' => 'integer',
+        ]);
+
+        Document::where('proposal_id', $proposal->id)
+            ->whereIn('id', $data['document_ids'])
+            ->update([
+                'review_status' => 'approved',
+                'reviewed_at' => now(),
+                'reviewed_by' => Auth::id(),
+                'review_note' => null,
+            ]);
+
+        return back()->with('success', 'Documentos aprovados.');
+    }
+
+    /**
+     * Rejeitar documentos selecionados (estado por documento).
+     */
+    public function rejectSelectedDocs(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode validar a documentação.');
+        }
+        // One justification PER document: it is what the client reads to know
+        // what to fix, and two documents rejected together rarely fail for the
+        // same reason. The panel may fill them all from a common note, but what
+        // arrives here is always per document.
+        $data = $request->validate([
+            'document_ids' => 'required|array|min:1',
+            'document_ids.*' => 'integer',
+            'notes' => 'required|array',
+            'notes.*' => 'required|string|min:5|max:1000',
+        ], [
+            'notes.required' => 'A justificação é obrigatória — é o que o cliente recebe para saber o que corrigir.',
+            'notes.*.required' => 'Falta a justificação de um dos documentos.',
+            'notes.*.min'      => 'Há uma justificação demasiado curta (mínimo 5 caracteres).',
+            'notes.*.max'      => 'Uma justificação não pode exceder 1000 caracteres.',
+        ]);
+
+        $missing = array_diff($data['document_ids'], array_keys($data['notes']));
+        if (!empty($missing)) {
+            return back()->withErrors(['notes' => 'Todos os documentos selecionados precisam de justificação.']);
+        }
+
+        foreach ($data['document_ids'] as $documentId) {
+            Document::where('proposal_id', $proposal->id)
+                ->where('id', $documentId)
+                ->update([
+                    'review_status' => 'rejected',
+                    'reviewed_at' => now(),
+                    'reviewed_by' => Auth::id(),
+                    'review_note' => trim($data['notes'][$documentId]),
+                ]);
+        }
+
+        return back()->with('success', 'Documentos marcados como rejeitados.');
+    }
+
+    /**
+     * Descarregar os documentos selecionados no painel de documentos.
+     *
+     * One file comes down as itself; several are grouped into a ZIP with one
+     * folder per holder, because the entry names alone cannot tell two holders
+     * apart — presentationFilename() is built from the category, which repeats
+     * per holder, so a flat archive of a 2-holder process is a pile of
+     * "Cartao de Cidadao (2).pdf".
+     */
+    public function downloadSelectedDocs(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        MockModeService::ensureNotMockMode();
+        set_time_limit(300);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+
+        // Same gate as the panel itself: if the user can open these documents
+        // one by one, they can take them together.
+        if (!$this->canViewProposalDocuments($proposal)) {
+            abort(403);
+        }
+
+        $ids = array_filter(array_map('intval', explode(',', (string) $request->query('ids', ''))));
+        if (empty($ids)) {
+            abort(400, 'Nenhum documento selecionado.');
+        }
+
+        // Scoped to this proposal, so an id from another process is dropped
+        // rather than served. The slot relation is eager-loaded because
+        // presentationFilename() reads its title for every entry, and lazy
+        // loading is off app-wide — without this it is one query per document.
+        $documents = Document::where('proposal_id', $proposal->id)
+            ->whereIn('id', $ids)
+            ->with('fundingRequiredDocument')
+            ->get();
+        if ($documents->isEmpty()) {
+            abort(404, 'Documentos não encontrados.');
+        }
+
+        if ($documents->count() === 1) {
+            return $this->downloadSingleDocument($proposal, $documents->first());
+        }
+
+        return $this->downloadDocumentsAsZip($proposal, $documents);
+    }
+
+    /**
+     * A single selected document, under the name the panel shows for it. No
+     * archive: asking someone to unzip one file is a step for nothing.
+     */
+    private function downloadSingleDocument(Proposal $proposal, Document $document)
+    {
+        $name = $document->presentationFilename();
+
+        if ($document->path && Storage::disk('private')->exists($document->path)) {
+            try {
+                $contents = DocumentStorageService::getDecryptedContents($document);
+                $this->logDocumentsDownloaded($proposal, 1);
+
+                return response()->streamDownload(function () use ($contents) {
+                    echo $contents;
+                }, $name);
+            } catch (\Throwable $e) {
+                \Log::warning('Download documento: falha ao desencriptar', [
+                    'document_id' => $document->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        if ($document->path && Storage::disk('public')->exists($document->path)) {
+            $this->logDocumentsDownloaded($proposal, 1);
+
+            return Storage::disk('public')->download($document->path, $name);
+        }
+
+        \Log::warning('Download documento: ficheiro não encontrado', [
+            'document_id' => $document->id,
+            'path'        => $document->path,
+            'url'         => $document->url,
+        ]);
+
+        abort(404, 'O documento selecionado não está disponível para download.');
+    }
+
+    /**
+     * Several documents, one folder per holder inside the archive.
+     */
+    private function downloadDocumentsAsZip(Proposal $proposal, $documents)
+    {
+        $folders = $this->documentFolderLabels($proposal);
+
+        $zipTempPath = tempnam(sys_get_temp_dir(), 'lf_seldocs_');
+        if (!$zipTempPath) {
+            abort(500, 'Não foi possível criar o ZIP.');
+        }
+
+        $tempFiles = [];
+        $zip = new \ZipArchive();
+        if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
+            @unlink($zipTempPath);
+            abort(500, 'Não foi possível criar o ZIP.');
+        }
+
+        try {
+            // Names collide within a folder, not across the archive: two holders
+            // may each own a "Recibos de vencimento.pdf" and both keep the name.
+            $addedByFolder = [];
+            $added = 0;
+
+            foreach ($documents as $document) {
+                $folder = $folders[$document->account_holder_id] ?? $folders[null];
+                $addedByFolder[$folder] ??= [];
+
+                $name = $this->uniqueEntryName($document->presentationFilename(), $addedByFolder[$folder]);
+                $entry = $folder . '/' . $name;
+
+                if ($document->path && Storage::disk('private')->exists($document->path)) {
+                    try {
+                        $zip->addFromString($entry, DocumentStorageService::getDecryptedContents($document));
+                        $addedByFolder[$folder][] = $name;
+                        $added++;
+                        continue;
+                    } catch (\Throwable $e) {
+                        \Log::warning('Download ZIP: falha ao desencriptar', [
+                            'document_id' => $document->id,
+                            'error'       => $e->getMessage(),
+                        ]);
+                    }
+                }
+
+                // Unencrypted files go in by path, so they never sit in memory.
+                if ($document->path && Storage::disk('public')->exists($document->path)) {
+                    $zip->addFile(Storage::disk('public')->path($document->path), $entry);
+                    $addedByFolder[$folder][] = $name;
+                    $added++;
+                    continue;
+                }
+
+                if ($document->url) {
+                    try {
+                        $content = @file_get_contents($document->url);
+                        if ($content !== false) {
+                            $tempFile = tempnam(sys_get_temp_dir(), 'lf_doc_');
+                            if ($tempFile && file_put_contents($tempFile, $content) !== false) {
+                                unset($content);
+                                $zip->addFile($tempFile, $entry);
+                                $tempFiles[] = $tempFile;
+                                $addedByFolder[$folder][] = $name;
+                                $added++;
+                                continue;
+                            }
+                            unset($content);
+                            if ($tempFile) { @unlink($tempFile); }
+                        }
+                    } catch (\Throwable $e) {
+                        // Falls through to the skip below.
+                    }
+                }
+
+                \Log::warning('Download ZIP: ficheiro não encontrado', [
+                    'document_id' => $document->id,
+                    'path'        => $document->path,
+                    'url'         => $document->url,
+                ]);
+            }
+
+            // Closing an empty archive makes ZipArchive delete the temp file, so
+            // the cleanup has to be guarded.
+            if ($added === 0) {
+                $zip->close();
+                if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
+                foreach ($tempFiles as $tf) { @unlink($tf); }
+                abort(404, 'Os documentos selecionados não estão disponíveis para download.');
+            }
+
+            $zip->close();
+            foreach ($tempFiles as $tf) { @unlink($tf); }
+
+            $this->logDocumentsDownloaded($proposal, $added);
+
+            $downloadName = 'documentos_' . ($proposal->number ?: $proposal->id) . '.zip';
+
+            return response()->download($zipTempPath, $downloadName, [
+                'Content-Type' => 'application/zip',
+            ])->deleteFileAfterSend(true);
+        } catch (\Throwable $e) {
+            foreach ($tempFiles as $tf) { @unlink($tf); }
+            if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException) {
+                throw $e;
+            }
+            \Log::error('Download ZIP da seleção falhou', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+            throw $e;
+        }
+    }
+
+    /**
+     * Folder name per account holder id, plus a null key for the documents that
+     * belong to the process rather than to a holder. Ordered exactly like the
+     * panel (first holder first), so "1º Titular" means the same on both sides.
+     */
+    private function documentFolderLabels(Proposal $proposal): array
+    {
+        $proposal->loadProposalDetails();
+
+        $holders = $proposal->proposalDetails?->accountHolders()
+            ->orderByDesc('first_holder')
+            ->orderBy('id')
+            ->get() ?? collect();
+
+        $labels = [null => 'Documentos Comuns'];
+
+        foreach ($holders->values() as $idx => $holder) {
+            $name = trim((string) $holder->name);
+            $label = ($idx + 1) . 'º Titular' . ($name !== '' ? ' - ' . $name : '');
+            $labels[$holder->id] = $this->sanitizeZipFolderName($label);
+        }
+
+        return $labels;
+    }
+
+    /**
+     * Strip the characters that would either split the entry into extra folders
+     * or make the archive unextractable on Windows. Accents are fine.
+     */
+    private function sanitizeZipFolderName(string $name): string
+    {
+        $clean = trim(preg_replace('#[/\\\\:*?"<>|]+#u', '-', $name));
+
+        return $clean !== '' ? $clean : 'Documentos';
+    }
+
+    /**
+     * "Recibos de vencimento.pdf" → "Recibos de vencimento (2).pdf" → " (3)".
+     * The base is computed once, from the original name: recomputing it from the
+     * already-suffixed one produces "X (2) (3).pdf" on a third collision.
+     */
+    private function uniqueEntryName(string $name, array $taken): string
+    {
+        if (!in_array($name, $taken, true)) {
+            return $name;
+        }
+
+        $ext = pathinfo($name, PATHINFO_EXTENSION);
+        $base = pathinfo($name, PATHINFO_FILENAME);
+        $i = 2;
+        do {
+            $candidate = $base . ' (' . $i . ')' . ($ext ? '.' . $ext : '');
+            $i++;
+        } while (in_array($candidate, $taken, true));
+
+        return $candidate;
+    }
+
+    /**
+     * Audit trail. Client documentation is personal data, and until now nothing
+     * recorded who took a copy of it. Best-effort: a failure here must never
+     * cost the user the download they asked for.
+     */
+    private function logDocumentsDownloaded(Proposal $proposal, int $count): void
+    {
+        try {
+            $actor = Auth::user();
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $actor?->id,
+                'description'        => $count . ' ' . ($count === 1 ? 'documento descarregado' : 'documentos descarregados')
+                    . ' por ' . ($actor?->name ?: 'utilizador desconhecido') . '.',
+            ]);
+        } catch (\Throwable $e) {
+            \Log::warning('Failed to write document download history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -1877,28 +2434,52 @@ class ProcessManagementController extends Controller
                 ->whereNotNull('submitted_at')
                 ->get()
                 ->groupBy(fn ($d) => $d->funding_required_document_id . ':' . ($d->account_holder_id ?? 'null'));
-            // Identity Cartão de Cidadão docs given at creation — they also satisfy
-            // (and show in) the CC slot, where staff can view/remove them. Legacy
-            // docs: null = cc.
-            $ccIdentityDocsByHolder = Document::whereIn('account_holder_id', $slotHolderIds)
+            // Identity documents given at creation. They ride on the CC checklist
+            // row because that row is what renders the identification panel before
+            // the client submits — so EVERY type has to be here, not just the CC.
+            //
+            // Passports and títulos de residência used to be filtered out, copying
+            // the rule in Proposal::fundingDocumentSlotStates where the filter is
+            // right (they do not satisfy the CC requirement). Here the purpose is
+            // only to display, and the exclusion made them invisible on the whole
+            // page: they carry no funding_required_document_id, so the slot list
+            // misses them, and $holderDocuments skips document_type = 'cc', which
+            // every identity document has. Nothing showed them anywhere.
+            //
+            // Legacy docs: null identity_document_type = cc.
+            $identityDocsByHolder = Document::whereIn('account_holder_id', $slotHolderIds)
                 ->where('document_type', 'cc')
                 ->where('is_sensitive', true)
-                ->where(fn ($q) => $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type'))
                 ->get()
                 ->groupBy('account_holder_id');
 
-            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $ccIdentityDocsByHolder) {
+            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder) {
                 $key = $req->id . ':' . ($holderId ?? 'null');
                 $files = [];
 
-                // CC slot: include the identity CC (frente/verso) given at creation.
+                // CC slot: include the identification given at creation.
                 if ($req->title === 'Cartão de Cidadão' && $holderId) {
-                    foreach (($ccIdentityDocsByHolder->get($holderId) ?? collect()) as $idDoc) {
+                    foreach (($identityDocsByHolder->get($holderId) ?? collect()) as $idDoc) {
+                        $idType = $idDoc->identity_document_type ?: 'cc';
                         $files[] = [
                             'id'     => $idDoc->id,
                             'name'   => $idDoc->name,
                             'label'  => $idDoc->identityLabel(),
                             'purged' => $idDoc->purged_at !== null,
+                            'review_status' => $idDoc->review_status ?: 'pending',
+                            'review_note'   => $idDoc->review_note,
+                            // Identification: the side (front/back/single) and the
+                            // type let the UI show what is missing and offer the
+                            // upload in the right place. Legacy: no type = CC.
+                            'document_side' => $idDoc->document_side ?: $idDoc->cc_side,
+                            'identity_document_type' => $idType,
+                            // A passport or título de residência is shown here so it
+                            // is not lost, but it does NOT satisfy the Cartão de
+                            // Cidadão the client is still asked for, and so it is not
+                            // part of the validation cycle either — the category
+                            // status below ignores it, and fundingValidationSummary
+                            // never picked it up.
+                            'identity_only' => $idType !== 'cc',
                         ];
                     }
                 }
@@ -1909,11 +2490,34 @@ class ProcessManagementController extends Controller
                 foreach ($docs as $idx => $d) {
                     $base = $d->fieldLabel() ?: $d->name;
                     $files[] = [
-                        'id'     => $d->id,
-                        'name'   => $d->name,
+                        'id'         => $d->id,
+                        'created_by' => $d->created_by, // não-null = carregado pela staff via "Outros Documentos"
+                        'name'   => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base,
                         'label'  => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base,
                         'purged' => $d->purged_at !== null,
+                        'review_status' => $d->review_status ?: 'pending',
+                        'review_note'   => $d->review_note,
                     ];
+                }
+
+                // Estado agregado da categoria. Documentos de identificação que não
+                // são Cartão de Cidadão ficam de fora: são identificação em arquivo,
+                // não satisfazem o requisito nem entram na validação, por isso não
+                // podem dar a categoria por preenchida.
+                $active = array_values(array_filter(
+                    $files,
+                    fn ($f) => empty($f['purged']) && empty($f['identity_only'])
+                ));
+                $catStatus = 'nao_submetido';
+                if (!empty($active)) {
+                    $statuses = array_column($active, 'review_status');
+                    if (in_array('rejected', $statuses, true)) {
+                        $catStatus = 'rejected';
+                    } elseif (!in_array('pending', $statuses, true)) {
+                        $catStatus = 'approved';
+                    } else {
+                        $catStatus = 'pending';
+                    }
                 }
 
                 return [
@@ -1924,7 +2528,8 @@ class ProcessManagementController extends Controller
                     'is_per_holder' => (bool) $req->is_per_holder,
                     'is_required'  => (bool) $req->is_required,
                     'files'        => $files,
-                    'satisfied'    => !empty($files),
+                    'satisfied'    => !empty($active),
+                    'category_status' => $catStatus,
                 ];
             };
 
@@ -2015,6 +2620,11 @@ class ProcessManagementController extends Controller
                         'titular_name' => $holder->name,
                         'titular_type' => 'account_holder',
                         'titular_id' => $holder->id,
+                        // Set once identification is stored for this titular, and it
+                        // survives deleting the files. Drives both whether the
+                        // identification panel shows at all and how many upload slots
+                        // it offers (CC = front/back, anything else = single).
+                        'identity_document_type' => $holder->identity_document_type,
                         'documents' => $holderCCs,
                     ];
 
@@ -2439,6 +3049,12 @@ class ProcessManagementController extends Controller
                 $rejectedByUser = $proposal->docs_last_rejection_by_user_id
                     ? \App\Models\User::find($proposal->docs_last_rejection_by_user_id)
                     : null;
+                // First holder — the single recipient of every client email on
+                // a funding process (one token per proposal, sent to him).
+                $docsFirstHolder = $proposal->proposalDetails instanceof FundingProposal
+                    ? ($proposal->proposalDetails->accountHolders()->where('first_holder', true)->first()
+                        ?? $proposal->proposalDetails->accountHolders()->first())
+                    : null;
                 // Full rejection history (each "devolver ao cliente"), newest first.
                 // reject() records one ProposalStatusHistory row per rejection with
                 // the note embedded in the description.
@@ -2452,8 +3068,49 @@ class ProcessManagementController extends Controller
                         'by_name'      => $h->user?->name,
                         'note'         => \Illuminate\Support\Str::after($h->description, 'Nota: '),
                     ])->values()->all();
+                // Every time the client pressed "Submeter documentos", newest first.
+                // submitForReview() writes one row per submission (first one and
+                // each re-submission), with the slot count in the description.
+                $submissionHistory = ProposalStatusHistory::where('proposal_id', $proposal->id)
+                    ->where(function ($q) {
+                        $q->where('description', 'like', 'Cliente submeteu documenta%')
+                          ->orWhere('description', 'like', 'Cliente adicionou mais documentos%');
+                    })
+                    ->orderByDesc('created_at')
+                    ->get()
+                    ->map(function ($h) {
+                        preg_match('/\((\d+\/\d+)\)/', $h->description, $counts);
+                        $isFirst = str_starts_with($h->description, 'Cliente submeteu');
+                        return [
+                            'date'  => $h->created_at?->format('d-m-Y H:i'),
+                            'label' => ($isFirst ? 'Submissão inicial' : 'Nova submissão')
+                                . (isset($counts[1]) ? " — {$counts[1]} documentos" : ''),
+                        ];
+                    })->values()->all();
+                // Who took a copy of the client's documents, newest first.
+                // History rows only ever reach the UI through these LIKE
+                // filters, so without this the audit trail would be written and
+                // never seen.
+                $downloadHistory = ProposalStatusHistory::where('proposal_id', $proposal->id)
+                    ->where(function ($q) {
+                        $q->where('description', 'like', '%documentos descarregados%')
+                          ->orWhere('description', 'like', '%documento descarregado%');
+                    })
+                    ->with('user')
+                    ->orderByDesc('created_at')
+                    ->get()
+                    ->map(function ($h) {
+                        preg_match('/^(\d+) /', $h->description, $m);
+                        return [
+                            'date'    => $h->created_at?->format('d-m-Y H:i'),
+                            'by_name' => $h->user?->name,
+                            'count'   => isset($m[1]) ? (int) $m[1] : null,
+                        ];
+                    })->values()->all();
                 return [
                     'rejection_history'           => $rejectionHistory,
+                    'submission_history'          => $submissionHistory,
+                    'download_history'            => $downloadHistory,
                     // Boolean only — the actual token never leaves the backend
                     // (it's a sensitive credential that should only live in
                     // the client's inbox). The UI uses `has_token` to decide
@@ -2470,6 +3127,21 @@ class ProcessManagementController extends Controller
                     'last_rejection_note'         => $proposal->docs_last_rejection_note,
                     'last_rejection_by_name'      => $rejectedByUser?->name,
                     'can_validate'                => $this->canManageDocsValidation($proposal),
+                    // What the client still owes, in the exact words the
+                    // reminder email uses — the panel shows the same list in
+                    // the confirmation dialog so nobody sends blind.
+                    'missing_documents'           => array_map(
+                        fn ($slot) => $slot['label'],
+                        $proposal->fundingMissingDocumentSlots(true)
+                    ),
+                    // Recipient of every client-facing email on this process.
+                    'client_name'                 => $docsFirstHolder?->name,
+                    'client_email'                => $docsFirstHolder?->email,
+                    'reminder_sent_today'         => \App\Models\ProposalEmailLog::where('dedupe_key',
+                        'docs_manual_reminder:proposal:' . $proposal->id . ':date:' . today()->format('Ymd'))->exists(),
+                    'last_reminder_at_formatted'  => \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+                        ->where('email_type_key', 'funding_documents_reminder')
+                        ->latest('sent_at')->first()?->sent_at?->format('d-m-Y H:i'),
                 ];
             })(),
             // Legacy processes (no RGPD consent records) aren't driven by the
@@ -2544,40 +3216,14 @@ class ProcessManagementController extends Controller
                     'reminder_window'   => $log->context['reminder_window'] ?? null,
                     'days_left'         => $log->context['days_left'] ?? null,
                     'is_final_day'      => (bool) ($log->context['is_final_day'] ?? false),
+                    'is_manual'         => (bool) ($log->context['is_manual'] ?? false),
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
-            // Grouped by scenario ("multiopções") — each scenario has its own
-            // editable loan amount and set of banks. "mensalidade" column holds
-            // the "Valor do crédito"; "prestacao" is the monthly instalment.
-            'simulationScenarios' => \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
-                ->orderBy('scenario_index')
-                ->orderBy('id')
-                ->get()
-                ->groupBy('scenario_index')
-                ->map(function ($rows, $idx) {
-                    $first = $rows->first();
-                    return [
-                        'index' => (int) $idx,
-                        'name' => $first->scenario_name,
-                        'loan_amount' => $first->loan_amount,
-                        'banks' => $rows->map(fn ($m) => [
-                            'bank_name' => $m->bank_name,
-                            // "Valor do empréstimo" por banco (loan_amount da linha).
-                            'loan_amount' => $m->loan_amount,
-                            'valor_aquisicao' => $m->valor_aquisicao,
-                            'valor_credito' => $m->mensalidade,
-                            'prestacao' => $m->prestacao,
-                            'duracao' => $m->duracao,
-                            'seguro_vida' => $m->seguro_vida,
-                            'multirriscos' => $m->multirriscos,
-                            'outras_obrigacoes' => $m->outras_obrigacoes,
-                            'custos_operacao' => $m->custos_operacao,
-                            'spread' => $m->spread,
-                            'euribor' => $m->euribor,
-                        ])->values()->all(),
-                    ];
-                })->values()->all(),
+            // Grouped by scenario ("multiopções") — shared with the public
+            // bank-choice page via SimulationMapService so both render the
+            // exact same data.
+            'simulationScenarios' => \App\Services\SimulationMapService::scenariosFor($proposal),
         ];
 
         $sideMenuData = $this->getSideMenuData();
@@ -2664,6 +3310,43 @@ class ProcessManagementController extends Controller
         // "X/Y submetidos" badge and the partial-approval confirmation.
         $docsSlotSummary = $proposal->fundingDocumentSlotSummary(true);
 
+        // Validation cycle: how much of the submitted documentation already has a
+        // verdict, and whether the panel may offer to close it (notifying the
+        // client). See Proposal::fundingValidationSummary.
+        $docsValidation = $proposal->fundingValidationSummary();
+
+        // Window for the "Outros Documentos" card (free-form attachments): opens once
+        // RGPD is accepted — the process moves to "Documentos requisitados" — and
+        // closes on terminal stages, where there is nothing left to attach. The order
+        // comes from the model's map, the single source of the stage sequence;
+        // terminal stages are the ones mapping to null there (Escriturado, Cancelado,
+        // Descontinuado, Recusado RGPD).
+        $stageOrder = array_keys(Proposal::STAGE_TO_PENDING_SIDE);
+        $stageIndex = array_search($proposal->stage, $stageOrder, true);
+        $stageIsTerminal = $stageIndex === false
+            || Proposal::STAGE_TO_PENDING_SIDE[$proposal->stage] === null;
+        // Only after the client submits: uploading into a required-document slot is
+        // rejected before that (see uploadDocument), so offering the card earlier
+        // would promise something the backend refuses. Closed on terminal stages,
+        // where there is nothing left to attach.
+        $showOtherDocuments = !$stageIsTerminal && $proposal->docs_submitted_at !== null;
+
+        // Simulation map + Bancos Mutuantes: asking banks for simulations only
+        // starts once the documentation is approved, so the card has no place
+        // before that. On a closed process the stage no longer tells how far it
+        // got (a Descontinuado may have been negotiated, a Recusado RGPD never
+        // was), so there we go by whether a map was actually filled in — it is a
+        // record worth keeping visible, unlike an action.
+        $showSimulationMap = $stageIsTerminal
+            ? \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
+                ->where(function ($q) {
+                    foreach (['mensalidade', 'prestacao', 'spread', 'duracao', 'euribor'] as $col) {
+                        $q->orWhereNotNull($col);
+                    }
+                })->exists()
+            : $stageIndex !== false
+                && $stageIndex >= array_search('Documentos Aprovados', $stageOrder, true);
+
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
             'proposal' => $proposalData,
@@ -2676,23 +3359,70 @@ class ProcessManagementController extends Controller
             'showCreditManagers' => $sideMenuData['showCreditManagers'] ?? false,
             'unassignedCount' => $sideMenuData['unassignedCount'] ?? 0,
             'permissions' => $permissions,
+            // Global bank registry. The columns cover both consumers: the
+            // "Comunicação com os Bancos" box (horário/canal preferencial) and the
+            // "Bancos Mutuantes" card (id/logo).
             'bankContacts' => \App\Models\BankContact::orderBy('bank_name')
-                ->get(['id', 'bank_name', 'gestor_nome', 'gestor_contacto', 'email', 'logo']),
-            // Dados do Gestor Responsável POR PROCESSO (preenchidos à mão na secção
-            // por baixo do mapa de simulações). As colunas/ordem vêm da lista de
-            // bancos; os valores são deste processo — vazios se ainda não foram
-            // preenchidos. NÃO usa nem altera o cadastro global do banco.
+                ->get(['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo']),
+            'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
+            // scheduled_at is formatted here on purpose: Eloquent's JSON
+            // serialization converts datetimes to UTC ISO strings, so a reminder
+            // scheduled for 09:00 Lisbon rendered as 08:00 in the box.
+            'scheduledBankSends' => \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+                ->where('status', 'pending')
+                ->orderBy('scheduled_at')
+                ->get()
+                ->map(fn ($s) => [
+                    'id' => $s->id,
+                    'status' => $s->status,
+                    'scheduled_at' => $s->scheduled_at?->format('Y-m-d H:i:s'),
+                ])->values(),
+            // Histórico de emails enviados aos bancos (para a box "Comunicação com
+            // os Bancos"). Newest first.
+            'bankEmailLogs' => \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+                ->where('email_type_key', 'documents_sent_to_bank')
+                ->orderByDesc('sent_at')
+                ->get(['recipient_name', 'recipient_email', 'subject', 'context', 'sent_at'])
+                ->map(fn ($l) => [
+                    'bank_name' => $l->recipient_name,
+                    'recipient_email' => $l->recipient_email,
+                    'subject' => $l->subject,
+                    // context is cast to array on the model — handle both shapes.
+                    'is_reminder' => is_array($l->context)
+                        ? (bool) ($l->context['daily_reminder'] ?? false)
+                        : str_contains((string) $l->context, '"daily_reminder":true'),
+                    'sent_at_formatted' => $l->sent_at?->format('d-m-Y H:i'),
+                ])->values(),
+            // Respostas por banco (LF-118): quem já respondeu sai dos lembretes
+            // diários; o último a responder fecha o canal.
+            'bankResponses' => \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+                ->get()
+                ->mapWithKeys(fn ($r) => [$r->bank_name => [
+                    'responded_at' => $r->responded_at?->format('d-m-Y H:i'),
+                ]]),
+            'banksDailyReminderTime' => $proposal->banks_daily_reminder_time,
+            // Estado "Todos os bancos responderam" (fecha o canal → só histórico).
+            'banksRespondedAt' => $proposal->banks_responded_at?->format('d-m-Y H:i'),
+            'banksRespondedByName' => $proposal->banks_responded_by
+                ? \App\Models\User::find($proposal->banks_responded_by)?->name
+                : null,
+            // Dados do Gestor Responsável POR PROCESSO (secção por baixo do mapa
+            // de simulações). As colunas/ordem vêm da lista de bancos. Cada campo
+            // mostra o valor deste processo quando existe; caso contrário cai no
+            // cadastro global (o que a GC preencheu na box "Comunicação com os
+            // Bancos") — pedido do cliente 14/08: pré-preenchido, sempre editável.
+            // Editar aqui continua a gravar APENAS o registo do processo.
             'processBankManagers' => (function () use ($proposal) {
                 $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
                     ->get()->keyBy('bank_name');
                 return \App\Models\BankContact::orderBy('bank_name')
-                    ->get(['id', 'bank_name'])
+                    ->get(['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
                     ->map(fn ($bc) => [
                         'id' => $bc->id,
                         'bank_name' => $bc->bank_name,
-                        'gestor_nome' => $pm[$bc->bank_name]->gestor_nome ?? '',
-                        'email' => $pm[$bc->bank_name]->email ?? '',
-                        'gestor_contacto' => $pm[$bc->bank_name]->gestor_contacto ?? '',
+                        'gestor_nome' => ($pm[$bc->bank_name]->gestor_nome ?? null) ?: ($bc->gestor_nome ?? ''),
+                        'email' => ($pm[$bc->bank_name]->email ?? null) ?: ($bc->email ?? ''),
+                        'gestor_contacto' => ($pm[$bc->bank_name]->gestor_contacto ?? null) ?: ($bc->gestor_contacto ?? ''),
                     ])->values();
             })(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
@@ -2710,13 +3440,45 @@ class ProcessManagementController extends Controller
                 $r = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
                 return $r ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at] : ['body' => '', 'status' => null, 'sent_at' => null];
             })(),
+            // Public bank choice (LF-100065): what the client picked on the
+            // "Simulações e Comparações" page, plus the link the report email
+            // carried (for the GC to copy while the choice is pending).
+            'bankChoice' => [
+                'sent_at' => $proposal->bank_choice_sent_at?->format('d-m-Y H:i'),
+                'url' => $proposal->bank_choice_token
+                    ? route('public.bank-choice.show', ['token' => $proposal->bank_choice_token])
+                    : null,
+                'selected_bank_name' => $proposal->selected_bank_name,
+                'selected_at' => $proposal->bank_selected_at?->format('d-m-Y H:i'),
+            ],
             'ccDocuments' => $ccDocuments,
             'sharedRequiredDocuments' => $sharedChecklist,
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
             'docsApproved' => $proposal->docs_approved_at !== null,
+            'showOtherDocuments' => $showOtherDocuments,
+            'showSimulationMap' => $showSimulationMap,
+            // The "Comunicação com os Bancos" box only exists once the GC has
+            // interacted with the banks on this process (sent, scheduled, saved
+            // a draft, or closed the channel). Until then the entry point is the
+            // "Enviar para os bancos" button in the documents panel — which in
+            // turn only shows in "Documentos Aprovados" and disappears the
+            // moment the box takes over (client flow decision 18/08).
+            // Hidden whenever the process sits in the pre-approval phases (a
+            // devolution regressed it): nothing on the page should invite the
+            // bank flow outside its stage (user decision 18/08).
+            'showBanksCommunication' => !in_array($proposal->stage, [
+                    'Novo', 'RGPD enviado', 'RGPD Submetido',
+                    'Documentos requisitados', 'Documentos em validação',
+                ], true)
+                && ($proposal->banks_responded_at !== null
+                    || \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->exists()
+                    || \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)->exists()
+                    || \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+                        ->where('email_type_key', 'documents_sent_to_bank')->exists()),
+            'stageIsTerminal' => $stageIsTerminal,
             'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
-            'docsFilledCount' => $docsSlotSummary['filled'],
             'docsTotalCount' => $docsSlotSummary['total'],
+            'docsValidation' => $docsValidation,
             'isCoordinator' => $isCoordinator, // Pass flag to frontend
             'assignableUsers' => $assignableUsers,
             'gcOptions' => $gcOptions,
@@ -3263,12 +4025,19 @@ class ProcessManagementController extends Controller
             $holderId = $requiredDoc->is_per_holder ? ($validated['holder_id'] ?? null) : null;
 
             try {
-                FundingDocumentRequestService::storeUploadedDocument(
+                $slotDoc = FundingDocumentRequestService::storeUploadedDocument(
                     $request->file('file'),
                     $proposal,
                     $requiredDoc,
                     $holderId
                 );
+                // Upload feito pela staff num processo já submetido → publica-o de
+                // imediato (submitted_at) para aparecer no painel "Documentos
+                // Submetidos pelo Cliente" e poder ser validado. Sem isto, o
+                // documento ficava invisível (o painel só mostra submitted_at).
+                // created_by marca-o como carregado pela staff (via "Outros
+                // Documentos"), para o distinguir dos submetidos pelo cliente.
+                $slotDoc->update(['submitted_at' => now(), 'created_by' => Auth::id()]);
             } catch (\Throwable $e) {
                 Log::error('Failed to store staff slot document', [
                     'proposal_id'  => $proposal->id,
@@ -3315,6 +4084,7 @@ class ProcessManagementController extends Controller
             'url' => $url,
             'proposal_id' => $proposal->id,
             'account_holder_id' => $validated['holder_id'] ?? null,
+            'created_by' => Auth::id(),
             'document_type' => $validated['document_type'] ?? 'other',
         ]);
 
@@ -3439,181 +4209,6 @@ class ProcessManagementController extends Controller
             'success' => true,
             'message' => 'Document deleted successfully',
         ]);
-    }
-
-    /**
-     * Download all documents for a proposal as a ZIP file
-     */
-    public function downloadAllDocuments(Request $request, $proposalId)
-    {
-        $this->checkAccess();
-
-        // Mock mode not supported for download
-        MockModeService::ensureNotMockMode();
-
-        set_time_limit(300); // Allow up to 5 minutes for large downloads
-
-        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
-
-        if (!$this->canViewProposalDocuments($proposal)) {
-            abort(403);
-        }
-
-        // The "Descarregar todos" button lives inside each titular's card, so it
-        // scopes the download to that holder's documents. Without a holder_id it
-        // falls back to every document in the process.
-        $holderId = $request->query('holder_id');
-        // Single-holder processes fold the "Documentos comuns" into the holder's
-        // card, so that holder's "Descarregar todos" should include them too.
-        $includeShared = $request->boolean('include_shared');
-        $sharedReqIds = FundingRequiredDocument::where('is_per_holder', false)->pluck('id');
-        // "Documentos comuns" download: scope to the non-per-holder required
-        // documents only (account_holder_id null + linked to a shared required
-        // doc), so it doesn't pull every holder's files or free-form attachments.
-        $documents = Document::where('proposal_id', $proposal->id)
-            // Staging: never bundle slot uploads the client hasn't submitted yet.
-            // Ad-hoc attachments (no slot) and identity docs are always included.
-            ->where(fn ($q) => $q->whereNull('funding_required_document_id')->orWhereNotNull('submitted_at'))
-            ->when($holderId, function ($q) use ($holderId, $includeShared, $sharedReqIds) {
-                $q->where(function ($inner) use ($holderId, $includeShared, $sharedReqIds) {
-                    $inner->where('account_holder_id', $holderId);
-                    if ($includeShared) {
-                        $inner->orWhere(fn ($s) => $s
-                            ->whereNull('account_holder_id')
-                            ->whereIn('funding_required_document_id', $sharedReqIds));
-                    }
-                });
-            })
-            ->when(!$holderId && $request->boolean('shared'), fn ($q) => $q
-                ->whereNull('account_holder_id')
-                ->whereIn('funding_required_document_id', $sharedReqIds))
-            ->with('fundingRequiredDocument')
-            ->get();
-
-        if ($documents->isEmpty()) {
-            abort(404, 'Sem documentos para descarregar.');
-        }
-
-        $holderName = $holderId ? optional(AccountHolder::find($holderId))->name : null;
-        $zipFileName = $holderName
-            ? 'documentos-' . \Illuminate\Support\Str::slug($holderName) . '-processo-' . $proposalId . '.zip'
-            : ($request->boolean('shared')
-                ? 'documentos-comuns-processo-' . $proposalId . '.zip'
-                : 'documentos-processo-' . $proposalId . '.zip');
-        $zipTempPath = tempnam(sys_get_temp_dir(), 'lf_zip_');
-
-        if (!$zipTempPath) {
-            abort(500, 'Não foi possível criar ficheiro temporário.');
-        }
-
-        try {
-            $zip = new \ZipArchive();
-            if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
-                abort(500, 'Não foi possível criar o ficheiro ZIP.');
-            }
-
-            $addedNames = [];
-            $skipped = 0;
-            $tempFiles = []; // Track temp files for remote downloads
-
-            foreach ($documents as $document) {
-                // Use the system field name for slot-linked client uploads (not the
-                // filename the client picked); ad-hoc docs keep their filename.
-                // Several files in the same slot share a name, so number repeats:
-                // "Comprovativo de Morada.pdf", "Comprovativo de Morada (2).pdf", …
-                $name = $document->presentationFilename();
-                if (in_array($name, $addedNames)) {
-                    $ext = pathinfo($name, PATHINFO_EXTENSION);
-                    $base = pathinfo($name, PATHINFO_FILENAME);
-                    $i = 2;
-                    do {
-                        $name = $base . ' (' . $i . ')' . ($ext ? '.' . $ext : '');
-                        $i++;
-                    } while (in_array($name, $addedNames));
-                }
-
-                // Sensitive identity documents and client-submitted required
-                // documents live encrypted on the private disk — decrypt them
-                // in-memory before adding to the archive.
-                if ($document->path && Storage::disk('private')->exists($document->path)) {
-                    try {
-                        $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
-                        $addedNames[] = $name;
-                        continue;
-                    } catch (\Throwable $e) {
-                        \Log::warning('Download ZIP: falha ao desencriptar', [
-                            'document_id' => $document->id,
-                            'error' => $e->getMessage(),
-                        ]);
-                    }
-                }
-
-                // Try local storage first — use addFile() to avoid loading into memory
-                if ($document->path && Storage::disk('public')->exists($document->path)) {
-                    $localPath = Storage::disk('public')->path($document->path);
-                    $zip->addFile($localPath, $name);
-                    $addedNames[] = $name;
-                    continue;
-                }
-
-                // Fallback: fetch from URL (e.g., production DB with remote files)
-                if ($document->url) {
-                    try {
-                        $content = @file_get_contents($document->url);
-                        if ($content !== false) {
-                            // Save to temp file to use addFile() instead of addFromString()
-                            $tempFile = tempnam(sys_get_temp_dir(), 'lf_doc_');
-                            if ($tempFile && file_put_contents($tempFile, $content) !== false) {
-                                unset($content);
-                                $zip->addFile($tempFile, $name);
-                                $tempFiles[] = $tempFile;
-                                $addedNames[] = $name;
-                                continue;
-                            }
-                            unset($content);
-                            if ($tempFile) @unlink($tempFile);
-                        }
-                    } catch (\Throwable $e) {
-                        // Fall through to skipped
-                    }
-                }
-
-                $skipped++;
-                \Log::warning('Download ZIP: ficheiro não encontrado', [
-                    'document_id' => $document->id,
-                    'path' => $document->path,
-                    'url' => $document->url,
-                ]);
-            }
-
-            if (empty($addedNames)) {
-                // Closing an archive with no entries makes ZipArchive delete the
-                // temp file, so guard the cleanup to avoid an unlink() warning.
-                $zip->close();
-                if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
-                foreach ($tempFiles as $tf) { @unlink($tf); }
-                abort(404, 'Nenhum ficheiro disponível para descarregar.');
-            }
-
-            $zip->close();
-
-            // Clean up remote temp files after ZIP is built
-            foreach ($tempFiles as $tf) { @unlink($tf); }
-
-            return response()->download($zipTempPath, $zipFileName, [
-                'Content-Type' => 'application/zip',
-            ])->deleteFileAfterSend(true);
-        } catch (\Throwable $e) {
-            foreach ($tempFiles ?? [] as $tf) { @unlink($tf); }
-            if (file_exists($zipTempPath)) {
-                unlink($zipTempPath);
-            }
-            \Log::error('Download ZIP falhou', [
-                'proposal_id' => $proposalId,
-                'error' => $e->getMessage(),
-            ]);
-            throw $e;
-        }
     }
 
     /**
@@ -3879,6 +4474,10 @@ class ProcessManagementController extends Controller
             'recipients' => 'required|array|min:1',
             'recipients.*.bank_name' => 'required|string|max:255',
             'recipients.*.email' => 'required|email|max:255',
+            'recipients.*.gestor_nome' => 'nullable|string|max:255',
+            'recipients.*.gestor_contacto' => 'nullable|string|max:255',
+            'document_ids' => 'nullable|array',
+            'document_ids.*' => 'integer',
         ], [
             'note.required' => 'Escreva a nota a enviar aos bancos.',
             'recipients.required' => 'Selecione pelo menos um banco com email.',
@@ -3888,18 +4487,50 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
-        // Persist bank emails so they are reused next time.
-        foreach ($validated['recipients'] as $r) {
+        [$sent, $failed, $noDocs] = $this->dispatchBankDocuments(
+            $proposal,
+            $validated['note'],
+            $validated['recipients'],
+            $validated['document_ids'] ?? null
+        );
+
+        if ($noDocs) {
+            return redirect()->back()->withErrors(['recipients' => 'Não há documentos selecionados para enviar.']);
+        }
+
+        if (!empty($failed)) {
+            return redirect()->back()->withErrors([
+                'recipients' => 'Falha no envio para: ' . implode(', ', $failed) . '.',
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Documentos enviados a ' . count($sent) . ' banco(s).');
+    }
+
+    /**
+     * Envia o ZIP (dos documentos indicados, ou todos se null) a cada banco, com
+     * a nota. Reutilizado pelo envio imediato e pelo comando de agendamento.
+     *
+     * @return array{0: array<string>, 1: array<string>, 2: bool}  [sent, failed, noDocs]
+     */
+    public function dispatchBankDocuments(Proposal $proposal, string $note, array $recipients, ?array $documentIds = null): array
+    {
+        // Persist bank contacts (email + dados do gestor) so they are reused next
+        // time. Não sobrescreve com null: só atualiza os campos que vieram.
+        foreach ($recipients as $r) {
             \App\Models\BankContact::updateOrCreate(
                 ['bank_name' => $r['bank_name']],
-                ['email' => $r['email']]
+                array_filter([
+                    'email' => $r['email'],
+                    'gestor_nome' => $r['gestor_nome'] ?? null,
+                    'gestor_contacto' => $r['gestor_contacto'] ?? null,
+                ], fn ($v) => $v !== null && $v !== '')
             );
         }
 
-        // Build the documents ZIP once and attach it to every bank email.
-        $zip = $this->zipProcessDocuments($proposal);
+        $zip = $this->zipProcessDocuments($proposal, $documentIds);
         if (!$zip) {
-            return redirect()->back()->withErrors(['recipients' => 'Não há documentos submetidos para enviar.']);
+            return [[], [], true];
         }
 
         $proposal->loadProposalDetails();
@@ -3908,18 +4539,28 @@ class ProcessManagementController extends Controller
         $clientName = $firstHolder?->name;
         $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
 
+        // Sender: the process's credit manager (user decision 18/08), so the
+        // bank's reply lands in her inbox — that is how she learns a bank
+        // answered and marks it. Falls back to the app-wide sender when the
+        // process has no GC assigned.
+        $gc = $proposal->creditManager;
+
         $sent = [];
         $failed = [];
-        foreach ($validated['recipients'] as $r) {
+        foreach ($recipients as $r) {
             try {
-                \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessDocumentsToBanksMail(
+                $mail = new \App\Mail\ProcessDocumentsToBanksMail(
                     bankName: $r['bank_name'],
-                    noteText: $validated['note'],
+                    noteText: $note,
                     processNumber: $processNumber,
                     clientName: $clientName,
                     zipPath: $zip['path'],
                     zipName: $zip['name'],
-                ));
+                );
+                if ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
+                    $mail->from($gc->email, $gc->name)->replyTo($gc->email, $gc->name);
+                }
+                \Illuminate\Support\Facades\Mail::to($r['email'])->send($mail);
                 $sent[] = $r['bank_name'];
 
                 try {
@@ -3951,13 +4592,302 @@ class ProcessManagementController extends Controller
             @unlink($zip['path']);
         }
 
-        if (!empty($failed)) {
-            return redirect()->back()->withErrors([
-                'recipients' => 'Falha no envio para: ' . implode(', ', $failed) . '.',
+        // First real send to the banks moves the process forward: the ball is
+        // now in the banks' court, so the stage becomes "Simulação banco" and
+        // pending_side flips to Banco via the stage sync on Proposal::booted().
+        // Only from "Documentos Aprovados" — reminders and re-sends on a
+        // process already past that stage must not touch it, and neither a
+        // draft nor a not-yet-fired schedule reaches this point (client
+        // decision 18/08: the stage moves when the email actually goes out).
+        if (!empty($sent) && $proposal->stage === 'Documentos Aprovados') {
+            $proposal->stage = 'Simulação banco';
+            // The first real send also switches on the daily reminder (LF-118):
+            // fixed cadence, default hour, editable in the box, running until
+            // each bank replies or the channel closes.
+            if (!$proposal->banks_daily_reminder_time) {
+                $proposal->banks_daily_reminder_time = '09:00';
+            }
+            $proposal->save();
+
+            try {
+                \App\Models\ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => Auth::id() ?? $proposal->creator_id,
+                    'description'        => 'Documentos enviados aos bancos (' . count($sent) . ') — processo avançou para Simulação banco.',
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write bank-send stage history', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return [$sent, $failed, false];
+    }
+
+    /**
+     * Guardar rascunho do envio aos bancos (persistente, 1 por processo).
+     */
+    public function saveBankSendDraft(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'note' => 'nullable|string|max:5000',
+            'recipients' => 'nullable|array',
+            'recipients.*.bank_name' => 'required_with:recipients|string|max:255',
+            'recipients.*.email' => 'nullable|email|max:255',
+            'document_ids' => 'nullable|array',
+            'document_ids.*' => 'integer',
+            'scheduled_at' => 'nullable|date',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        \App\Models\BankSendDraft::updateOrCreate(
+            ['proposal_id' => $proposal->id],
+            [
+                'note' => $data['note'] ?? null,
+                'recipients' => $data['recipients'] ?? [],
+                'document_ids' => $data['document_ids'] ?? [],
+                'scheduled_at' => $data['scheduled_at'] ?? null,
+                'updated_by' => Auth::id(),
+            ]
+        );
+
+        return redirect()->back()->with('success', 'Rascunho guardado.');
+    }
+
+    /**
+     * Agendar o envio aos bancos para uma data/hora futura. Um comando agendado
+     * (SendScheduledBankDocuments) trata do envio quando chega a altura.
+     */
+    public function scheduleBankSend(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão para enviar documentos aos bancos.');
+        }
+
+        $data = $request->validate([
+            'note' => 'required|string|max:5000',
+            'recipients' => 'required|array|min:1',
+            'recipients.*.bank_name' => 'required|string|max:255',
+            'recipients.*.email' => 'required|email|max:255',
+            'recipients.*.gestor_nome' => 'nullable|string|max:255',
+            'recipients.*.gestor_contacto' => 'nullable|string|max:255',
+            'document_ids' => 'nullable|array',
+            'document_ids.*' => 'integer',
+            'scheduled_at' => 'required|date|after:now',
+        ], [
+            'scheduled_at.after' => 'A data/hora do agendamento tem de ser no futuro.',
+            'recipients.min' => 'Selecione pelo menos um banco com email.',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // Guarda os contactos (email + dados do gestor) para reutilização futura.
+        foreach ($data['recipients'] as $r) {
+            \App\Models\BankContact::updateOrCreate(
+                ['bank_name' => $r['bank_name']],
+                array_filter([
+                    'email' => $r['email'],
+                    'gestor_nome' => $r['gestor_nome'] ?? null,
+                    'gestor_contacto' => $r['gestor_contacto'] ?? null,
+                ], fn ($v) => $v !== null && $v !== '')
+            );
+        }
+
+        \App\Models\ScheduledBankSend::create([
+            'proposal_id' => $proposal->id,
+            'note' => $data['note'],
+            'recipients' => $data['recipients'],
+            'document_ids' => $data['document_ids'] ?? [],
+            'scheduled_at' => $data['scheduled_at'],
+            'status' => 'pending',
+            'created_by' => Auth::id(),
+        ]);
+
+        // Limpa o rascunho depois de agendado.
+        \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
+
+        return redirect()->back()->with('success', 'Envio agendado com sucesso.');
+    }
+
+    /**
+     * Marcar "Todos os bancos responderam": fecha o canal de comunicação com os
+     * bancos (a box passa a mostrar apenas o histórico de emails). A partir daqui
+     * segue-se o envio das simulações ao cliente. Cancela também os envios
+     * agendados pendentes, já que não faz sentido continuarem a sair lembretes.
+     * Gestora de Crédito / Super Gestora / CEO apenas.
+     */
+    public function markBanksResponded(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'responded' => 'nullable|boolean',
+        ]);
+        $responded = $data['responded'] ?? true;
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if ($responded) {
+            $proposal->banks_responded_at = now();
+            $proposal->banks_responded_by = Auth::id();
+            $proposal->save();
+
+            // Já não faz sentido continuarem a sair lembretes agendados.
+            \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+                ->where('status', 'pending')
+                ->update(['status' => 'cancelled']);
+
+            return redirect()->back()->with('success', 'Marcado: todos os bancos responderam.');
+        }
+
+        // Reabrir o canal (desfazer, em caso de engano).
+        $proposal->banks_responded_at = null;
+        $proposal->banks_responded_by = null;
+        $proposal->save();
+
+        return redirect()->back()->with('success', 'Canal de comunicação com os bancos reaberto.');
+    }
+
+    /**
+     * Mark (or unmark) ONE bank as having replied on this process (LF-118).
+     * A responded bank stops receiving the daily reminders; when the last
+     * contacted bank is marked, the channel closes automatically — same effect
+     * as the global "Todos os bancos responderam" button.
+     */
+    public function markBankResponded(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'bank_name' => 'required|string|max:255',
+            'responded' => 'nullable|boolean',
+        ]);
+        $responded = $data['responded'] ?? true;
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (!$responded) {
+            \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+                ->where('bank_name', $data['bank_name'])
+                ->delete();
+
+            return redirect()->back()->with('success', 'Resposta do banco desmarcada.');
+        }
+
+        \App\Models\ProposalBankResponse::updateOrCreate(
+            ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
+            ['responded_at' => now(), 'responded_by' => Auth::id()]
+        );
+
+        // Last contacted bank without a reply just got one → close the channel.
+        $contacted = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->distinct()->pluck('recipient_name');
+        $respondedNames = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+            ->pluck('bank_name');
+
+        if ($contacted->isNotEmpty() && $contacted->diff($respondedNames)->isEmpty()) {
+            $proposal->banks_responded_at = now();
+            $proposal->banks_responded_by = Auth::id();
+            $proposal->save();
+
+            \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+                ->where('status', 'pending')
+                ->update(['status' => 'cancelled']);
+
+            return redirect()->back()->with('success', 'Todos os bancos responderam — canal de comunicação fechado.');
+        }
+
+        return redirect()->back()->with('success', 'Banco marcado como respondido.');
+    }
+
+    /**
+     * Change (or switch off, with null) the hour of the daily bank reminder.
+     */
+    public function setBanksDailyReminder(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'time' => ['nullable', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'],
+        ], [
+            'time.regex' => 'A hora do lembrete diário é inválida.',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $proposal->banks_daily_reminder_time = $data['time'] ?? null;
+        $proposal->save();
+
+        return redirect()->back()->with('success', $data['time'] ?? false
+            ? 'Lembrete diário atualizado para as ' . $data['time'] . '.'
+            : 'Lembrete diário desativado.');
+    }
+
+    /**
+     * Reopen the client's bank choice (LF-100065): clears the recorded pick so
+     * the public page accepts a new one. The stage is deliberately left alone —
+     * whether to move the process back is the GC's call, made in the stage
+     * selector like any other manual override.
+     */
+    public function reopenBankChoice(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (!$proposal->selected_bank_name) {
+            return redirect()->back()->withErrors(['bank_choice' => 'Este processo não tem nenhuma escolha registada.']);
+        }
+
+        $previous = $proposal->selected_bank_name;
+        $proposal->selected_bank_name = null;
+        $proposal->bank_selected_at = null;
+        $proposal->bank_selected_confirmed_ip = null;
+        $proposal->save();
+
+        try {
+            \App\Models\ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => Auth::id() ?? $proposal->creator_id,
+                'description'        => "Escolha do banco reaberta (o cliente tinha escolhido {$previous}).",
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write bank-choice reopen history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
             ]);
         }
 
-        return redirect()->back()->with('success', 'Documentos enviados a ' . count($sent) . ' banco(s).');
+        return redirect()->back()->with('success', 'Escolha do banco reaberta — o cliente pode escolher de novo.');
     }
 
     /**
@@ -4083,7 +5013,23 @@ class ProcessManagementController extends Controller
 
         $request->validate([
             'map_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:20480'],
+            'scenario_index' => ['nullable', 'integer', 'min:0'],
         ]);
+
+        // Public bank-choice link (LF-100065): the report email carries the
+        // tokenized URL where the client compares the banks and confirms one.
+        // Token generated once (a re-send reuses the same link, like the docs
+        // request); the scenario the GC had active is what the page shows.
+        if (empty($proposal->bank_choice_token)) {
+            do {
+                $token = \Illuminate\Support\Str::random(64);
+            } while (Proposal::where('bank_choice_token', $token)->exists());
+            $proposal->bank_choice_token = $token;
+        }
+        $proposal->bank_choice_sent_at = now();
+        $proposal->bank_choice_scenario_index = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
+        $proposal->save();
+        $choiceUrl = route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]);
 
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
@@ -4201,6 +5147,9 @@ class ProcessManagementController extends Controller
                     attachmentFiles: $attachments,
                     recipientName: $r['name'],
                     audience: $r['audience'],
+                    // Only the client gets the choice button — internal copies
+                    // must not carry the client's action link.
+                    choiceUrl: $r['audience'] === 'client' ? $choiceUrl : null,
                 ));
             }
         } catch (\Throwable $e) {
@@ -4238,6 +5187,29 @@ class ProcessManagementController extends Controller
             // Never let the log table shape block the send.
         }
 
+        // Sending the simulations report to the client is the event that moves
+        // the process to "Simulação de Bancos Enviada" (pending side flips to
+        // Cliente via the stage sync). Only forward from the two stages that
+        // precede it — a re-send on a process further along must not regress it.
+        if (in_array($proposal->stage, ['Documentos Aprovados', 'Simulação banco'], true)) {
+            $proposal->stage = 'Simulação de Bancos Enviada';
+            $proposal->save();
+
+            try {
+                \App\Models\ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => Auth::id() ?? $proposal->creator_id,
+                    'description'        => 'Relatório enviado ao cliente — processo avançou para Simulação de Bancos Enviada.',
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write client-report stage history', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
         return redirect()->back()->with('success', 'Relatório enviado ao cliente.');
     }
 
@@ -4246,10 +5218,19 @@ class ProcessManagementController extends Controller
      * "Descarregar todos" download). Returns ['path' => tempFile, 'name' => zip]
      * or null when there is nothing to send. Caller must unlink the temp file.
      */
-    private function zipProcessDocuments(Proposal $proposal): ?array
+    private function zipProcessDocuments(Proposal $proposal, ?array $onlyIds = null): ?array
     {
         $documents = Document::where('proposal_id', $proposal->id)
-            ->where(fn ($q) => $q->whereNull('funding_required_document_id')->orWhereNotNull('submitted_at'))
+            ->when(
+                !empty($onlyIds),
+                // Seleção explícita: confia nos IDs escolhidos na checklist (que já
+                // são documentos submetidos válidos) — sem re-filtrar por
+                // submitted_at, que excluiria p.ex. o Cartão de Cidadão dado na
+                // criação.
+                fn ($q) => $q->whereIn('id', $onlyIds),
+                // Sem seleção: todos os submetidos (comportamento antigo).
+                fn ($q) => $q->where(fn ($w) => $w->whereNull('funding_required_document_id')->orWhereNotNull('submitted_at'))
+            )
             ->with('fundingRequiredDocument')
             ->get();
 

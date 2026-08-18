@@ -28,6 +28,11 @@ class Proposal extends Model
         'docs_request_send_failed' => 'boolean',
         'pending_side_manual' => 'boolean',
         'escriturado_at' => 'datetime',
+        'banks_responded_at' => 'datetime',
+        'banks_daily_reminder_last_sent_on' => 'date',
+        'bank_choice_sent_at' => 'datetime',
+        'bank_selected_at' => 'datetime',
+        'banks_responded_by' => 'integer',
     ];
 
     /**
@@ -46,7 +51,9 @@ class Proposal extends Model
         'Simulação banco'               => 'Banco',
         'Simulação de Bancos Enviada'   => 'Cliente',
         'Banco Selecionado'             => 'Banco',
-        'Crédito Aprovado'              => 'Cliente',
+        // Client decision 18/08 (LF-346): after the bank approves the credit the
+        // next move is the GC's, not the client's.
+        'Crédito Aprovado'              => 'GC',
         'Escrituras Agendada'           => 'Banco',
         'Escriturado'                   => null,
         'Cancelado'                     => null,
@@ -415,9 +422,53 @@ class Proposal extends Model
      */
     public function fundingDocumentSlotSummary(bool $submittedOnly = false): array
     {
+        $filled = 0;
+        $total = 0;
+
+        foreach ($this->fundingDocumentSlotStates($submittedOnly) as $slot) {
+            $total++;
+            $filled += $slot['filled'] ? 1 : 0;
+        }
+
+        return ['filled' => $filled, 'total' => $total];
+    }
+
+    /**
+     * The required-document slots still empty, in the order the checklist shows
+     * them. Same traversal as fundingDocumentSlotSummary() — see
+     * fundingDocumentSlotStates() — so the list can never disagree with the
+     * counter. Each row carries a `label` ready for the client: the document
+     * title, suffixed with the holder when the proposal has more than one.
+     */
+    public function fundingMissingDocumentSlots(bool $submittedOnly = true): array
+    {
+        $slots = $this->fundingDocumentSlotStates($submittedOnly);
+        $multiHolder = collect($slots)->pluck('account_holder_id')->filter()->unique()->count() > 1;
+
+        return collect($slots)
+            ->reject(fn ($slot) => $slot['filled'])
+            ->map(function ($slot) use ($multiHolder) {
+                $slot['label'] = $slot['title']
+                    . ($multiHolder && $slot['holder_name'] ? ' — ' . $slot['holder_name'] : '');
+                return $slot;
+            })
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Per-slot state of the funding checklist: one row per upload target, with
+     * whether it already holds a file. The single source of truth behind both
+     * fundingDocumentSlotSummary() (counts) and fundingMissingDocumentSlots()
+     * (what to ask the client for), so the two can never drift apart.
+     *
+     * Returns [['required_document_id','title','account_holder_id','holder_name','filled'], ...].
+     */
+    private function fundingDocumentSlotStates(bool $submittedOnly = false): array
+    {
         $details = $this->proposalDetails;
         if (!$details || !($details instanceof FundingProposal)) {
-            return ['filled' => 0, 'total' => 0];
+            return [];
         }
 
         $financingType = $details->financing_type;
@@ -436,11 +487,18 @@ class Proposal extends Model
                 ->get();
         }
         if ($requiredDocs->isEmpty()) {
-            return ['filled' => 0, 'total' => 0];
+            return [];
         }
 
-        $holderIds = $details->accountHolders()->pluck('id');
-        $perHolderCount = $holderIds->count();
+        // Ordered so the slots come out in the order the panel and the client's
+        // page render them — the unordered pluck() this replaced was harmless
+        // for counting but would shuffle the labels in the reminder email.
+        $holders = $details->accountHolders()
+            ->orderByDesc('first_holder')
+            ->orderBy('id')
+            ->get(['id', 'name', 'first_holder']);
+        $holderIds = $holders->pluck('id');
+        $holderLabels = $this->fundingHolderLabels($holders);
 
         // All funding-required uploads for this proposal (a slot may now hold
         // several files), grouped by required-doc id. Includes shared docs,
@@ -465,35 +523,218 @@ class Proposal extends Model
             ->pluck('account_holder_id')
             ->unique();
 
-        $total = 0;
-        $filled = 0;
+        $slots = [];
 
         foreach ($requiredDocs as $req) {
             $uploadedForReq = $uploaded->get($req->id) ?? collect();
+            $isCC = $req->title === 'Cartão de Cidadão';
 
-            if ($req->title === 'Cartão de Cidadão') {
-                // One slot per holder; satisfied by a CC upload OR a CC on file.
-                $total += $perHolderCount;
-                $filled += $holderIds->filter(function ($hid) use ($uploadedForReq, $identityHolderIds) {
-                    return $uploadedForReq->contains('account_holder_id', $hid) || $identityHolderIds->contains($hid);
-                })->count();
+            if ($isCC || $req->is_per_holder) {
+                // One slot per holder. The CC is satisfied by a slot upload OR
+                // by a CC given at creation; every other per-holder document
+                // needs at least one file in the slot.
+                foreach ($holderIds as $hid) {
+                    $slots[] = [
+                        'required_document_id' => $req->id,
+                        'title'                => $req->title,
+                        'account_holder_id'    => $hid,
+                        'holder_name'          => $holderLabels[$hid] ?? null,
+                        'filled'               => $uploadedForReq->contains('account_holder_id', $hid)
+                            || ($isCC && $identityHolderIds->contains($hid)),
+                    ];
+                }
                 continue;
             }
 
+            // Shared document — single slot, satisfied by at least one file.
+            $slots[] = [
+                'required_document_id' => $req->id,
+                'title'                => $req->title,
+                'account_holder_id'    => null,
+                'holder_name'          => null,
+                'filled'               => $uploadedForReq->isNotEmpty(),
+            ];
+        }
+
+        return $slots;
+    }
+
+    /**
+     * How each holder is named when a per-holder document has to be
+     * disambiguated. The client reads these in the reminder email, so the
+     * holder's own name beats "2º Titular" — it is instantly recognisable.
+     * Falls back to the ordinal when the name is missing.
+     */
+    private function fundingHolderLabels($holders): array
+    {
+        return $holders->values()->mapWithKeys(fn ($holder, $idx) => [
+            $holder->id => trim((string) $holder->name) ?: (($idx + 1) . 'º Titular'),
+        ])->all();
+    }
+
+    /**
+     * State of the validation cycle for the "Documentos Submetidos pelo Cliente"
+     * panel: how many of the documents the credit team can act on already carry
+     * a verdict, and whether the cycle can be closed.
+     *
+     * The file set MIRRORS $buildChecklistRow in ProcessManagementController —
+     * submitted slot uploads whose slot still belongs to the current financing
+     * type, plus the Cartão de Cidadão given at creation. Anything the panel does
+     * not render must not be counted here, or the cycle could never be closed.
+     *
+     * 'ready' is the verdict the cycle is waiting for:
+     *   'reject'  — everything has a verdict and at least one was rejected;
+     *   'approve' — everything has a verdict, none rejected, no required slot left;
+     *   null      — nothing to close yet.
+     */
+    public function fundingValidationSummary(): array
+    {
+        $empty = [
+            'total' => 0, 'pending' => 0, 'approved' => 0, 'rejected' => 0,
+            'missing_slots' => 0, 'ready' => null, 'rejected_items' => [],
+        ];
+
+        $details = $this->proposalDetails;
+        if (!$details || !($details instanceof FundingProposal)) {
+            return $empty;
+        }
+
+        $requiredDocs = FundingRequiredDocument::forType((string) $details->financing_type)->get();
+        if ($requiredDocs->isEmpty()) {
+            $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
+        }
+        if ($requiredDocs->isEmpty()) {
+            return $empty;
+        }
+
+        // Ordered so the rejection note lists the 1st holder first. With more
+        // than one holder every document has to say WHOSE it is: the same
+        // category exists once per holder, and without the name the client
+        // cannot tell which of the two he has to correct.
+        $holders = $details->accountHolders()
+            ->orderByDesc('first_holder')
+            ->orderBy('id')
+            ->get(['id', 'name', 'first_holder']);
+        $holderIds = $holders->pluck('id');
+        $holderLabels = $this->fundingHolderLabels($holders);
+        $holderOrder = $holderIds->values()->flip()->all();
+        $multiHolder = $holders->count() > 1;
+        $titleById = $requiredDocs->pluck('title', 'id');
+
+        // The slot keys the panel actually renders a row for. An upload that
+        // matches no row (e.g. the financing type changed after it was sent)
+        // lives in "Outros Documentos" and is outside the validation cycle.
+        $renderedKeys = [];
+        foreach ($requiredDocs as $req) {
             if ($req->is_per_holder) {
-                // One slot per holder; satisfied by at least one file.
-                $total += $perHolderCount;
-                $filled += $holderIds->filter(
-                    fn ($hid) => $uploadedForReq->contains('account_holder_id', $hid)
-                )->count();
+                foreach ($holderIds as $hid) {
+                    $renderedKeys[] = $req->id . ':' . $hid;
+                }
             } else {
-                // Shared document — single slot, satisfied by at least one file.
-                $total += 1;
-                $filled += $uploadedForReq->isEmpty() ? 0 : 1;
+                $renderedKeys[] = $req->id . ':null';
+            }
+        }
+        $renderedKeys = array_flip($renderedKeys);
+
+        $files = [];
+
+        foreach (Document::where('proposal_id', $this->id)
+            ->whereNotNull('funding_required_document_id')
+            ->whereNotNull('submitted_at')
+            ->whereNull('purged_at')
+            ->get() as $doc) {
+            $key = $doc->funding_required_document_id . ':' . ($doc->account_holder_id ?? 'null');
+            if (!isset($renderedKeys[$key])) {
+                continue;
+            }
+            $files[$doc->id] = [
+                'label'  => self::composeDocumentLabel(
+                    $titleById[$doc->funding_required_document_id] ?? 'Documento',
+                    $doc->fieldLabel() ?: $doc->name
+                ),
+                'holder' => $multiHolder ? ($holderLabels[$doc->account_holder_id] ?? null) : null,
+                'holder_order' => $holderOrder[$doc->account_holder_id] ?? PHP_INT_MAX,
+                'status' => $doc->review_status ?: 'pending',
+                'note'   => $doc->review_note,
+            ];
+        }
+
+        // Identity CC given at creation shows in the CC slot, so it is validated
+        // there too. Same condition as the checklist: a per-holder CC slot.
+        $ccReq = $requiredDocs->firstWhere('title', 'Cartão de Cidadão');
+        if ($ccReq && $ccReq->is_per_holder && $holderIds->isNotEmpty()) {
+            foreach (Document::whereIn('account_holder_id', $holderIds)
+                ->where('document_type', 'cc')
+                ->where('is_sensitive', true)
+                ->where(function ($q) {
+                    $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type');
+                })
+                ->whereNull('purged_at')
+                ->get() as $doc) {
+                $files[$doc->id] = [
+                    'label'  => self::composeDocumentLabel($ccReq->title, $doc->identityLabel()),
+                    'holder' => $multiHolder ? ($holderLabels[$doc->account_holder_id] ?? null) : null,
+                    'holder_order' => $holderOrder[$doc->account_holder_id] ?? PHP_INT_MAX,
+                    'status' => $doc->review_status ?: 'pending',
+                    'note'   => $doc->review_note,
+                ];
             }
         }
 
-        return ['filled' => $filled, 'total' => $total];
+        $pending = 0;
+        $approved = 0;
+        $rejectedItems = [];
+        foreach ($files as $f) {
+            if ($f['status'] === 'approved') {
+                $approved++;
+            } elseif ($f['status'] === 'rejected') {
+                $rejectedItems[] = [
+                    'label'        => $f['label'],
+                    'holder'       => $f['holder'],
+                    'holder_order' => $f['holder_order'],
+                    'note'         => $f['note'],
+                ];
+            } else {
+                $pending++;
+            }
+        }
+
+        $slots = $this->fundingDocumentSlotSummary(true);
+        $missingSlots = max(0, $slots['total'] - $slots['filled']);
+
+        $ready = null;
+        if ($this->docs_submitted_at && !$this->docs_approved_at && count($files) > 0 && $pending === 0) {
+            if (count($rejectedItems) > 0) {
+                $ready = 'reject';
+            } elseif ($missingSlots === 0) {
+                $ready = 'approve';
+            }
+        }
+
+        return [
+            'total'          => count($files),
+            'pending'        => $pending,
+            'approved'       => $approved,
+            'rejected'       => count($rejectedItems),
+            'missing_slots'  => $missingSlots,
+            'ready'          => $ready,
+            'rejected_items' => $rejectedItems,
+        ];
+    }
+
+    /**
+     * Name a document for the client: the category plus the file, unless the
+     * file label already carries the category ("Cartão de Cidadão (frente)"),
+     * which would otherwise read "Cartão de Cidadão — Cartão de Cidadão (frente)".
+     */
+    private static function composeDocumentLabel(string $title, ?string $fileLabel): string
+    {
+        $fileLabel = trim((string) $fileLabel);
+        if ($fileLabel === '') {
+            return $title;
+        }
+
+        return str_starts_with($fileLabel, $title) ? $fileLabel : $title . ' — ' . $fileLabel;
     }
 
     public function proposalDetails()

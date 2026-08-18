@@ -20,6 +20,30 @@ use Illuminate\Support\Facades\Log;
  * Calendar-day arithmetic, matching reminders:credit-process — day 30 gets the
  * "último dia" reminder, expiry fires from day 31 on. A "devolver ao cliente"
  * rejection restarts the clock (reject() re-stamps docs_request_sent_at).
+ *
+ * A PARTIAL submission (docs_submitted_at set, slots still empty) deliberately
+ * escapes this command: the client already sent something and the team may
+ * already be validating it, so the process is never cancelled behind their
+ * back. Those processes keep getting weekly reminders instead — see
+ * SendCreditProcessReminders::DOCS_PARTIAL_TAIL_EVERY_DAYS.
+ *
+ * Read that exclusion literally: the filter is docs_submitted_at, NOT "the
+ * client ever sent anything". A devolution clears docs_submitted_at, so a
+ * process that submitted 8 of 10 documents, was returned and then went silent
+ * DOES expire 31 days after the devolution. That is intended, not an oversight
+ * of the "never cancel after a submission" rule:
+ *
+ *  - the devolution email tells the client exactly what to correct, and
+ *    reject() re-stamps docs_request_sent_at, opening a full fresh window;
+ *  - he then gets the whole reminder ladder (days 5-25, then daily 26-30),
+ *    whose 25+ copy truthfully warns the process will be discontinued —
+ *    truthful precisely because this command WILL cancel it;
+ *  - a single new file re-stamps docs_submitted_at and puts the process back
+ *    on the protected track, weekly reminders and all.
+ *
+ * So only total silence after being told what to fix ends in cancellation, and
+ * nothing is destroyed by it: the documents, the verdicts and the history all
+ * stay, only the stage changes and both sides are emailed.
  */
 class CheckExpiredDocsRequests extends Command
 {

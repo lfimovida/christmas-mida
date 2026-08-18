@@ -41,3 +41,20 @@ Schedule::command('reminders:send-birthdays')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// Envios agendados de documentos aos bancos. Corre a cada minuto para respeitar
+// a hora escolhida pela GC; só processa agendamentos "pending" já vencidos.
+Schedule::command('banks:send-scheduled')
+    ->everyMinute()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
+// Lembrete diário aos bancos que ainda não responderam (LF-118). Corre a cada
+// minuto para respeitar a hora diária de cada processo; o dedupe é a coluna
+// banks_daily_reminder_last_sent_on (1 envio por processo por dia).
+Schedule::command('banks:send-daily-reminders')
+    ->everyMinute()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();

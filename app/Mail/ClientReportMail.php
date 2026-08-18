@@ -31,6 +31,7 @@ class ClientReportMail extends Mailable
         public array $attachmentFiles = [],
         public ?string $recipientName = null,
         public string $audience = 'client',
+        public ?string $choiceUrl = null,
     ) {}
 
     public function envelope(): Envelope
@@ -52,6 +53,7 @@ class ClientReportMail extends Mailable
                 'clientName' => $this->clientName,
                 'recipientName' => $this->recipientName,
                 'audience' => $this->audience,
+                'choiceUrl' => $this->choiceUrl,
             ],
         );
     }
