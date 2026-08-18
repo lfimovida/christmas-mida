@@ -27,6 +27,9 @@ const STATUS = {
     approved:      { label: 'Aprovado',      dot: 'bg-green-500', badge: 'bg-green-100 text-green-700' },
     rejected:      { label: 'Rejeitado',     dot: 'bg-red-500',   badge: 'bg-red-100 text-red-500' },
     nao_submetido: { label: 'Não submetido', dot: 'bg-amber-400', badge: 'bg-red-500 text-white' },
+    // Identification collected at registration that is not a Cartão de Cidadão:
+    // on file, outside the validation cycle, so it carries no verdict.
+    arquivo:       { label: 'Em arquivo',     dot: 'bg-gray-300',  badge: 'bg-gray-100 text-gray-600' },
 };
 
 // Title of the checklist slot the identification lands in (see
@@ -210,6 +213,41 @@ function IdentitySlots({ files = [], proposalId, holderId, identityType, canUplo
     );
 }
 
+/**
+ * Identification that is not a Cartão de Cidadão rides on the CC checklist row,
+ * because that row is what renders the identification before the client submits
+ * (see IdentitySlots). Once the validation chrome is on, the row becomes the
+ * client's CC category — and a passport sitting inside it reads as if it were a
+ * Cartão de Cidadão, and inflates the category's count.
+ *
+ * So from that point it gets a row of its own, right after, under its real name.
+ * Nothing moves on the server: the payload is the same, the split is only how it
+ * is presented once the two things stop meaning the same.
+ */
+function splitIdentityOnly(cats) {
+    const out = [];
+    for (const cat of cats) {
+        const onFile = cat.activeFiles.filter((f) => f.identity_only);
+        if (!onFile.length) {
+            out.push(cat);
+            continue;
+        }
+        const rest = cat.activeFiles.filter((f) => !f.identity_only);
+        out.push({ ...cat, files: rest, activeFiles: rest });
+        out.push({
+            ...cat,
+            // One row per identity type — a holder only ever has one.
+            title: IDENTITY_TYPE_LABELS[onFile[0].identity_document_type] || 'Documento de Identificação',
+            files: onFile,
+            activeFiles: onFile,
+            category_status: 'arquivo',
+            satisfied: false,
+            identityOnlyRow: true,
+        });
+    }
+    return out;
+}
+
 function StatusBadge({ status }) {
     const s = STATUS[status] || STATUS.pending;
     return (
@@ -294,7 +332,7 @@ export default function ClientSubmittedDocsCard({
                 // client yet — listing them as "Não submetido" would be noise in a
                 // phase where he has not even been asked to submit.
                 categories: showDocsChrome
-                    ? cats
+                    ? splitIdentityOnly(cats)
                     : cats.filter((c) => c.activeFiles.length > 0
                         || (c.title === IDENTITY_CATEGORY && canManageIdentity && g.holderId)),
             };
@@ -302,8 +340,11 @@ export default function ClientSubmittedDocsCard({
     }, [groupsProp, categories, showDocsChrome, canManageIdentity]);
 
     const allCats = useMemo(() => groups.flatMap((g) => g.categories), [groups]);
-    const totalCats = allCats.length;
-    const validatedCats = allCats.filter((c) => c.category_status === 'approved').length;
+    // The identification row is a presentation split, not a checklist category —
+    // counting it would make the client owe one document more than he does.
+    const checklistCats = useMemo(() => allCats.filter((c) => !c.identityOnlyRow), [allCats]);
+    const totalCats = checklistCats.length;
+    const validatedCats = checklistCats.filter((c) => c.category_status === 'approved').length;
     const allFiles = useMemo(() => allCats.flatMap((c) => c.activeFiles), [allCats]);
     const totalFiles = allFiles.length;
 
@@ -943,12 +984,7 @@ export default function ClientSubmittedDocsCard({
                                                     className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer"
                                                 />
                                             )}
-                                            <span className="flex-1 min-w-0 truncate text-sm text-gray-700 pl-1" title={f.name}>
-                                                {f.name}
-                                                {f.identity_only && (
-                                                    <span className="ml-2 text-xs text-gray-400">· {f.label}</span>
-                                                )}
-                                            </span>
+                                            <span className="flex-1 min-w-0 truncate text-sm text-gray-700 pl-1" title={f.name}>{f.name}</span>
                                             {showDocsChrome && (
                                                 <div className="w-24 shrink-0">
                                                     {/* Identification kept on file is not validated here — it
