@@ -720,10 +720,10 @@ export default function ClientSubmittedDocsCard({
                 </div>
             )}
 
-            {/* Barra de ações em massa. Cada ação tem o seu próprio gate: validar
-                e enviar para bancos só enquanto o ciclo está aberto, descarregar
-                sempre que a pessoa possa ver os documentos — que é justamente
-                depois de aprovados que faz mais falta. */}
+            {/* Bulk action bar. Each action gates itself: validating and sending
+                to the banks only while the cycle is open, downloading whenever the
+                user may see the documents — which is precisely after approval,
+                when the team needs the file set to send it onwards. */}
             {selectable && (
                 <div className="rounded-t-xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
                     <span className="text-white font-semibold text-sm mr-2">{selectedIds.length}/{totalFiles} Selecionados</span>
@@ -1236,11 +1236,11 @@ export default function ClientSubmittedDocsCard({
                 >
                     <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
                         <h3 className="text-lg font-black text-primary mb-3">
-                            {selectedIds.length === 1 ? 'Descarregar documento?' : `Descarregar ${selectedIds.length} documentos?`}
+                            {selectedIds.length === 1 ? 'Download do documento?' : `Download de ${selectedIds.length} documentos?`}
                         </h3>
                         <p className="text-sm text-gray-600 mb-3">
                             {selectedIds.length === 1
-                                ? 'O ficheiro é descarregado com o nome com que aparece no painel.'
+                                ? 'O ficheiro é transferido com o nome com que aparece no painel.'
                                 : 'Os ficheiros são agrupados num ficheiro .zip, numa pasta por titular.'}
                         </p>
                         <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-2">
@@ -1268,7 +1268,7 @@ export default function ClientSubmittedDocsCard({
                                 onClick={confirmBulkDownload}
                                 className="px-6 py-2 rounded-lg bg-accent text-white font-bold inline-flex items-center gap-2 hover:bg-accent-hover"
                             >
-                                Descarregar
+                                Download
                             </button>
                         </div>
                     </div>
