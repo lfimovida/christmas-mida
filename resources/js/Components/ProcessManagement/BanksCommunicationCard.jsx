@@ -74,6 +74,7 @@ export default function BanksCommunicationCard({
     }, [bankEmailLogs]);
 
     const initialBanks = useMemo(() => (bankContacts || []).map((b) => ({
+        id: b.id,
         bank_name: b.bank_name,
         label: SHORT[b.bank_name] || b.bank_name,
         gestor_nome: b.gestor_nome || '',
@@ -103,6 +104,24 @@ export default function BanksCommunicationCard({
         }));
 
     const scheduledAt = () => (date && time ? `${date} ${time}:00` : null);
+
+    // Os três campos da grelha (gestor, email, contacto) alimentam o cadastro
+    // GLOBAL do banco — o mesmo que um envio persiste e que o mapa de simulação
+    // usa para pré-preencher "Dados do Gestor Responsável". Sem isto o que a GC
+    // escreve aqui só sobrevive se houver um envio a seguir: escrever o nome do
+    // gestor e recarregar a página perdia-o em silêncio.
+    const persistBankField = (idx, field) => {
+        const bank = banks[idx];
+        if (!bank?.id || !canManage) return;
+        const saved = (bankContacts || []).find((c) => c.bank_name === bank.bank_name);
+        const current = (bank[field] || '').trim();
+        if (((saved?.[field] || '')) === current) return; // sem alteração
+        router.patch(route('bancos-mutuantes.update-gestor', { banco: bank.id }), { [field]: current || null }, {
+            preserveScroll: true,
+            preserveState: true,
+            onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+        });
+    };
 
     const post = (routeName, payload, successMsg) => {
         setBusy(true);
@@ -241,6 +260,7 @@ export default function BanksCommunicationCard({
                         type="text"
                         value={b.gestor_nome}
                         onChange={(e) => setBank(idx, { gestor_nome: e.target.value })}
+                        onBlur={() => persistBankField(idx, 'gestor_nome')}
                         placeholder="Nome do Gestor Responsável"
                         className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`}
                     />
@@ -248,6 +268,7 @@ export default function BanksCommunicationCard({
                         type="email"
                         value={b.email}
                         onChange={(e) => setBank(idx, { email: e.target.value })}
+                        onBlur={() => persistBankField(idx, 'email')}
                         placeholder="Email"
                         className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent ${
                             showEmailErrors && b.include && !b.email.trim()
@@ -259,6 +280,7 @@ export default function BanksCommunicationCard({
                         type="text"
                         value={b.gestor_contacto}
                         onChange={(e) => setBank(idx, { gestor_contacto: e.target.value })}
+                        onBlur={() => persistBankField(idx, 'gestor_contacto')}
                         placeholder="Contacto"
                         className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`}
                     />
