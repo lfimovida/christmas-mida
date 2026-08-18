@@ -3201,37 +3201,10 @@ class ProcessManagementController extends Controller
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
-            // Grouped by scenario ("multiopções") — each scenario has its own
-            // editable loan amount and set of banks. "mensalidade" column holds
-            // the "Valor do crédito"; "prestacao" is the monthly instalment.
-            'simulationScenarios' => \App\Models\FundingSimulationMap::where('proposal_id', $proposal->id)
-                ->orderBy('scenario_index')
-                ->orderBy('id')
-                ->get()
-                ->groupBy('scenario_index')
-                ->map(function ($rows, $idx) {
-                    $first = $rows->first();
-                    return [
-                        'index' => (int) $idx,
-                        'name' => $first->scenario_name,
-                        'loan_amount' => $first->loan_amount,
-                        'banks' => $rows->map(fn ($m) => [
-                            'bank_name' => $m->bank_name,
-                            // "Valor do empréstimo" por banco (loan_amount da linha).
-                            'loan_amount' => $m->loan_amount,
-                            'valor_aquisicao' => $m->valor_aquisicao,
-                            'valor_credito' => $m->mensalidade,
-                            'prestacao' => $m->prestacao,
-                            'duracao' => $m->duracao,
-                            'seguro_vida' => $m->seguro_vida,
-                            'multirriscos' => $m->multirriscos,
-                            'outras_obrigacoes' => $m->outras_obrigacoes,
-                            'custos_operacao' => $m->custos_operacao,
-                            'spread' => $m->spread,
-                            'euribor' => $m->euribor,
-                        ])->values()->all(),
-                    ];
-                })->values()->all(),
+            // Grouped by scenario ("multiopções") — shared with the public
+            // bank-choice page via SimulationMapService so both render the
+            // exact same data.
+            'simulationScenarios' => \App\Services\SimulationMapService::scenariosFor($proposal),
         ];
 
         $sideMenuData = $this->getSideMenuData();
@@ -3429,6 +3402,17 @@ class ProcessManagementController extends Controller
                 $r = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
                 return $r ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at] : ['body' => '', 'status' => null, 'sent_at' => null];
             })(),
+            // Public bank choice (LF-100065): what the client picked on the
+            // "Simulações e Comparações" page, plus the link the report email
+            // carried (for the GC to copy while the choice is pending).
+            'bankChoice' => [
+                'sent_at' => $proposal->bank_choice_sent_at?->format('d-m-Y H:i'),
+                'url' => $proposal->bank_choice_token
+                    ? route('public.bank-choice.show', ['token' => $proposal->bank_choice_token])
+                    : null,
+                'selected_bank_name' => $proposal->selected_bank_name,
+                'selected_at' => $proposal->bank_selected_at?->format('d-m-Y H:i'),
+            ],
             'ccDocuments' => $ccDocuments,
             'sharedRequiredDocuments' => $sharedChecklist,
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
@@ -4763,6 +4747,49 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Reopen the client's bank choice (LF-100065): clears the recorded pick so
+     * the public page accepts a new one. The stage is deliberately left alone —
+     * whether to move the process back is the GC's call, made in the stage
+     * selector like any other manual override.
+     */
+    public function reopenBankChoice(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (!$proposal->selected_bank_name) {
+            return redirect()->back()->withErrors(['bank_choice' => 'Este processo não tem nenhuma escolha registada.']);
+        }
+
+        $previous = $proposal->selected_bank_name;
+        $proposal->selected_bank_name = null;
+        $proposal->bank_selected_at = null;
+        $proposal->bank_selected_confirmed_ip = null;
+        $proposal->save();
+
+        try {
+            \App\Models\ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => Auth::id() ?? $proposal->creator_id,
+                'description'        => "Escolha do banco reaberta (o cliente tinha escolhido {$previous}).",
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write bank-choice reopen history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        return redirect()->back()->with('success', 'Escolha do banco reaberta — o cliente pode escolher de novo.');
+    }
+
+    /**
      * Gestão dos Bancos Mutuantes (Fase 3) — only the credit management roles may
      * manage FINES / the client report on a process.
      */
@@ -4885,7 +4912,23 @@ class ProcessManagementController extends Controller
 
         $request->validate([
             'map_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:20480'],
+            'scenario_index' => ['nullable', 'integer', 'min:0'],
         ]);
+
+        // Public bank-choice link (LF-100065): the report email carries the
+        // tokenized URL where the client compares the banks and confirms one.
+        // Token generated once (a re-send reuses the same link, like the docs
+        // request); the scenario the GC had active is what the page shows.
+        if (empty($proposal->bank_choice_token)) {
+            do {
+                $token = \Illuminate\Support\Str::random(64);
+            } while (Proposal::where('bank_choice_token', $token)->exists());
+            $proposal->bank_choice_token = $token;
+        }
+        $proposal->bank_choice_sent_at = now();
+        $proposal->bank_choice_scenario_index = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
+        $proposal->save();
+        $choiceUrl = route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]);
 
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
@@ -5003,6 +5046,9 @@ class ProcessManagementController extends Controller
                     attachmentFiles: $attachments,
                     recipientName: $r['name'],
                     audience: $r['audience'],
+                    // Only the client gets the choice button — internal copies
+                    // must not carry the client's action link.
+                    choiceUrl: $r['audience'] === 'client' ? $choiceUrl : null,
                 ));
             }
         } catch (\Throwable $e) {

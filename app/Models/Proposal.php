@@ -29,6 +29,8 @@ class Proposal extends Model
         'escriturado_at' => 'datetime',
         'banks_responded_at' => 'datetime',
         'banks_daily_reminder_last_sent_on' => 'date',
+        'bank_choice_sent_at' => 'datetime',
+        'bank_selected_at' => 'datetime',
         'banks_responded_by' => 'integer',
     ];
 

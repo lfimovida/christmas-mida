@@ -286,6 +286,20 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'funding_bank_selected',
+                'name' => 'Cliente Escolheu o Banco (Notificação ao Staff)',
+                'description' => 'Dispara quando o cliente confirma a escolha do banco na página pública de Simulações e Comparações — o processo avança para "Banco Selecionado".',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CreditManager', 'CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
                 'key' => 'funding_documents_rejected',
                 'name' => 'Documentação Rejeitada (Notificação ao Cliente)',
                 'description' => 'Email ao cliente quando a equipa de crédito rejeita a documentação submetida. Inclui a nota explicativa para o cliente saber o que corrigir.',
@@ -799,6 +813,7 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_deeded',
             'funding_created',
             'funding_documents_submitted',
+            'funding_bank_selected',
             'funding_documents_rejected_consultant',
             'rgpd_consent_expired',
             'process_note_added',

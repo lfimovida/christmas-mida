@@ -135,6 +135,11 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'upload'])->name('public.docs.upload');
     Route::delete('/docs/{token}/upload', [\App\Http\Controllers\DocumentUploadController::class, 'deleteUpload'])->name('public.docs.delete');
     Route::post('/docs/{token}/submit', [\App\Http\Controllers\DocumentUploadController::class, 'submit'])->name('public.docs.submit');
+
+    // Bank choice — "Simulações e Comparações" (token-based, no auth; LF-100065)
+    Route::get('/escolha/{token}', [\App\Http\Controllers\BankChoiceController::class, 'show'])->name('public.bank-choice.show');
+    Route::post('/escolha/{token}/confirmar', [\App\Http\Controllers\BankChoiceController::class, 'choose'])->name('public.bank-choice.choose');
+    Route::get('/escolha/{token}/fine/{fineId}', [\App\Http\Controllers\BankChoiceController::class, 'viewFine'])->name('public.bank-choice.fine');
 });
 
 Route::middleware('auth')->group(function () {
@@ -408,6 +413,8 @@ Route::middleware('auth')->group(function () {
             ->name('process.bank-responded');
         Route::post('/{id}/lembrete-diario-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'setBanksDailyReminder'])
             ->name('process.banks-daily-reminder');
+        Route::post('/{id}/escolha-banco/reabrir', [\App\Http\Controllers\ProcessManagementController::class, 'reopenBankChoice'])
+            ->name('process.bank-choice.reopen');
 
         // Dados do Gestor Responsável por banco, POR PROCESSO (secção do mapa).
         Route::patch('/{id}/gestor-banco', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManager'])
@@ -869,6 +876,20 @@ if (app()->environment('local')) {
                 'proposal_detail_url' => url('/processos/detalhe/9999'),
             ],
         ];
+
+        // The client report also lives outside emails.notifications. ?internal=1
+        // previews the staff copy (no choice button).
+        if ($view === 'client-report') {
+            $internal = request()->boolean('internal');
+            return view('emails.client-report', [
+                'bodyText'      => "Analisámos as propostas dos bancos para o teu financiamento.\nEm anexo segue o mapa de simulações e as FINEs para comparação.",
+                'processNumber' => '5010',
+                'clientName'    => 'Maria Silva',
+                'recipientName' => $internal ? 'Liliana Maio Meireles' : 'Maria Silva',
+                'audience'      => $internal ? 'internal' : 'client',
+                'choiceUrl'     => $internal ? null : url('/publico/escolha/preview-token-1234'),
+            ]);
+        }
 
         // The bank email lives outside emails.notifications and takes direct
         // variables. ?reminder=1 previews the no-attachment daily reminder.

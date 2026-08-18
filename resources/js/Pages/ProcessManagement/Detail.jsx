@@ -16,6 +16,26 @@ import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import AssignmentCard from "@/Components/AssignmentCard";
 import axios from "axios";
+import {
+    SIM_DEFAULT_BANKS,
+    SIM_EXPENSE_ROWS,
+    SIM_EXPENSE_KEYS,
+    SIM_TOTAL_KEYS,
+    SIM_ONETIME_KEYS,
+    SIM_RATE_ROWS,
+    SIM_VIEWS,
+    simRowsForView,
+    simParseNum,
+    simFmtMoney,
+    simFmtPct,
+    simCellValue,
+    simRecurringTotal,
+    simOnetimeTotal,
+    simTotalValue,
+    simBuildView,
+    simScenarioFromBackend,
+    simBlankScenario,
+} from '@/lib/simulationMap';
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
@@ -1461,196 +1481,8 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false 
     );
 }
 
-// ---- Simulation Map helpers (shared with the PDF generator) ----
-const SIM_DEFAULT_BANKS = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
-
-// Expense rows. kind:
-//  - 'principal' → money, unchanged across views, NOT in Despesas Totais (Valor do crédito)
-//  - 'duration'  → years, unchanged across views, NOT in Despesas Totais
-//  - 'monthly'   → recurring money, ×12 (anual) / ×12×duração (final)
-//  - 'onetime'   → one-off escritura cost (Outras Obrigações / Custos da operação):
-//                  só aparece/conta na vista "1º Mês" (a escritura); zero nas restantes.
-// A prestação (Mensalidade) não é paga no 1º mês (só começa depois da escritura).
-const SIM_EXPENSE_ROWS = [
-    { key: "valorAquisicao", label: "Valor de Aquisição", kind: "principal" },
-    { key: "valorEmprestimo", label: "Valor do empréstimo", kind: "principal" },
-    { key: "prestacao", label: "Mensalidade", kind: "monthly" },
-    { key: "duracao", label: "Duração", kind: "duration" },
-    { key: "seguroVida", label: "Seguro de Vida", kind: "monthly" },
-    { key: "multirriscos", label: "Multirriscos", kind: "monthly" },
-    { key: "outrasObrigacoes", label: "Custos Contratuais", kind: "onetime" },
-    { key: "custosOperacao", label: "DPA (Documento particular autenticado)", kind: "onetime" },
-];
-const SIM_EXPENSE_KEYS = SIM_EXPENSE_ROWS.map(r => r.key);
-// Despesas mensais recorrentes (mensalidade + seguros) e custos únicos da escritura.
-const SIM_TOTAL_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "monthly").map(r => r.key);
-const SIM_ONETIME_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "onetime").map(r => r.key);
-const SIM_RATE_ROWS = [
-    { key: "spread", label: "Spread" },
-    { key: "euribor", label: "TAN" },
-];
-const SIM_VIEWS = [
-    { key: "primeiroMes", label: "1º Mês", title: "Custos de escritura — a pagar no início do processo" },
-    { key: "mensal", label: "Mensal", title: "Poupança Mensal" },
-    { key: "anual", label: "Anual", title: "Poupança Anual" },
-    { key: "final", label: "Até fim do empréstimo", title: "Poupança Até ao Fim do Empréstimo" },
-];
-
-// Linhas de despesa visíveis em cada vista:
-//  - 1º mês  → esconde as recorrentes (Mensalidade / seguros); mostra valores, duração e os custos únicos
-//  - período → mostra tudo (os custos únicos reaparecem, "uma vez, na escritura")
-//  - mensal/anual → escondem os custos únicos da escritura
-function simRowsForView(viewKey) {
-    if (viewKey === "primeiroMes") return SIM_EXPENSE_ROWS.filter(r => r.kind !== "monthly");
-    if (viewKey === "final") return SIM_EXPENSE_ROWS;
-    return SIM_EXPENSE_ROWS.filter(r => r.kind !== "onetime");
-}
-
-// Parse a PT-formatted number ("1.234,56 €", "3", "3,5") into a float.
-function simParseNum(v) {
-    if (v == null || v === "") return 0;
-    if (typeof v === "number") return v;
-    let s = String(v).trim().replace(/[€\s]/g, "");
-    if (s.includes(",") && s.includes(".")) {
-        s = s.replace(/\./g, "").replace(",", ".");
-    } else if (s.includes(",")) {
-        s = s.replace(",", ".");
-    }
-    const n = parseFloat(s.replace(/[^0-9.\-]/g, ""));
-    return isNaN(n) ? 0 : n;
-}
-
-function simFmtMoney(n) {
-    return `${(Math.round(n * 100) / 100).toFixed(2).replace(".", ",")}€`;
-}
-
-// Append "%" to a rate, preserving whatever decimals the user typed.
-function simFmtPct(v) {
-    if (v == null) return "";
-    const raw = String(v).replace(/%/g, "").trim();
-    return raw === "" ? "" : `${raw}%`;
-}
-
-// Computed value of an expense cell for a given view (1º mês / mensal / anual / final).
-function simCellValue(scenario, key, kind, bankIdx, view) {
-    const base = simParseNum(scenario.expenses[key][bankIdx]);
-    // Principal, duração e custos únicos da escritura não escalam com a vista
-    // (o custo único é sempre o valor simples — uma vez, na escritura).
-    if (kind === "principal" || kind === "duration" || kind === "onetime") return base;
-    // Despesas mensais recorrentes (prestação + seguros):
-    if (view === "anual") return base * 12;
-    if (view === "final") return base * 12 * simParseNum(scenario.expenses.duracao[bankIdx]);
-    return base; // mensal
-}
-
-// Total das despesas recorrentes, escalado conforme a vista.
-function simRecurringTotal(scenario, bankIdx, view) {
-    const num = (k) => simParseNum(scenario.expenses[k][bankIdx]);
-    const recurring = SIM_TOTAL_KEYS.reduce((acc, k) => acc + num(k), 0);
-    if (view === "anual") return recurring * 12;
-    if (view === "final") return recurring * 12 * num("duracao");
-    return recurring; // mensal
-}
-
-// Soma dos custos únicos da escritura (uma vez — nunca ×12/duração).
-function simOnetimeTotal(scenario, bankIdx) {
-    return SIM_ONETIME_KEYS.reduce((acc, k) => acc + simParseNum(scenario.expenses[k][bankIdx]), 0);
-}
-
-// "Grand total" de uma vista (quando é preciso um único número):
-//  - 1º mês  → só custos de escritura
-//  - período → recorrentes (período completo) + custos de escritura
-//  - mensal/anual → só recorrentes
-function simTotalValue(scenario, bankIdx, view) {
-    if (view === "primeiroMes") return simOnetimeTotal(scenario, bankIdx);
-    if (view === "final") return simRecurringTotal(scenario, bankIdx, "final") + simOnetimeTotal(scenario, bankIdx);
-    return simRecurringTotal(scenario, bankIdx, view);
-}
-
-// Build a fully-computed, string-formatted table for one view (used by the PDF).
-function simBuildView(scenario, viewKey) {
-    const view = SIM_VIEWS.find(v => v.key === viewKey) || SIM_VIEWS[0];
-    const rows = simRowsForView(viewKey);
-    const expenseRows = rows.map(row => ({
-        label: viewKey === "final" && row.kind === "onetime"
-            ? `${row.label} (uma vez, na escritura)`
-            : row.label,
-        values: scenario.banks.map((_, i) => {
-            const val = simCellValue(scenario, row.key, row.kind, i, viewKey);
-            return row.kind === "duration" ? (val ? String(val) : "") : simFmtMoney(val);
-        }),
-    }));
-    // Total(s). No "período completo" a decomposição vem em 3 linhas.
-    const totalRows = viewKey === "final"
-        ? [
-            { label: "Despesas recorrentes (período completo)", values: scenario.banks.map((_, i) => simFmtMoney(simRecurringTotal(scenario, i, "final"))), highlight: false },
-            { label: "Custos de escritura (uma vez)", values: scenario.banks.map((_, i) => simFmtMoney(simOnetimeTotal(scenario, i))), highlight: false },
-            { label: "Custo total da operação", values: scenario.banks.map((_, i) => simFmtMoney(simTotalValue(scenario, i, "final"))), highlight: true },
-        ]
-        : [
-            { label: "Despesas Totais", values: scenario.banks.map((_, i) => simFmtMoney(simTotalValue(scenario, i, viewKey))), highlight: true },
-        ];
-    // Backward-compat: totalRow = grand-total values (última linha).
-    const totalRow = totalRows[totalRows.length - 1].values;
-    const rateRows = SIM_RATE_ROWS.map(row => ({
-        label: row.label,
-        values: scenario.banks.map((_, i) => scenario.rates[row.key][i] || ""),
-    }));
-    return { title: view.title, banks: scenario.banks, expenseRows, totalRows, totalRow, rateRows };
-}
-
-// Map a backend scenario (simulationScenarios prop) into editor state shape.
-function simScenarioFromBackend(sc, capital, acquisition = "") {
-    const banks = (sc.banks || []).map(b => b.bank_name);
-    const col = (getter) => banks.map((_, i) => getter(sc.banks[i]) || "");
-    const acqFmt = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
-    return {
-        name: sc.name || "",
-        banks,
-        expenses: {
-            // "Valor de Aquisição" por banco — pré-preenchido com o valor submetido
-            // no processo, editável pela GC.
-            valorAquisicao: col(b => (b.valor_aquisicao ?? acqFmt)),
-            // "Valor do empréstimo" por banco — guardado na coluna loan_amount de
-            // cada linha (pode diferir entre bancos: propostas de empréstimo diferentes).
-            valorEmprestimo: col(b => (b.loan_amount ?? (sc.loan_amount || capital))),
-            prestacao: col(b => b.prestacao),
-            duracao: col(b => b.duracao),
-            seguroVida: col(b => b.seguro_vida),
-            multirriscos: col(b => b.multirriscos),
-            outrasObrigacoes: col(b => b.outras_obrigacoes),
-            custosOperacao: col(b => b.custos_operacao),
-        },
-        rates: {
-            spread: col(b => b.spread),
-            euribor: col(b => b.euribor),
-        },
-    };
-}
-
-function simBlankScenario(indexForName, capital, isTransfer = false, acquisition = "") {
-    const cap = capital ? simFmtMoney(simParseNum(capital)) : "";
-    const acq = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
-    // Transferência: 1ª coluna "ATUAL" (situação atual do empréstimo do cliente)
-    // + os bancos-opção para onde ele pode transferir.
-    const banks = isTransfer ? ["ATUAL", ...SIM_DEFAULT_BANKS] : [...SIM_DEFAULT_BANKS];
-    const n = banks.length;
-    return {
-        name: `Cenário ${indexForName + 1}`,
-        banks,
-        expenses: {
-            valorAquisicao: Array(n).fill(acq),
-            valorEmprestimo: Array(n).fill(cap),
-            prestacao: Array(n).fill(""),
-            duracao: Array(n).fill(""),
-            seguroVida: Array(n).fill(""),
-            multirriscos: Array(n).fill(""),
-            outrasObrigacoes: Array(n).fill(""),
-            custosOperacao: Array(n).fill(""),
-        },
-        rates: { spread: Array(n).fill(""), euribor: Array(n).fill("") },
-    };
-}
+// ---- Simulation Map helpers — moved to @/lib/simulationMap (shared with the
+// public bank-choice page). Imported below with the same names.
 
 // Simulation Map Card Component
 function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null }) {
@@ -1800,7 +1632,9 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     // relatório ao cliente o poder anexar. Reregista a cada render para usar
     // sempre o estado atual (cenário/edições).
     useEffect(() => {
-        if (onRegisterPdf) onRegisterPdf(getPdfBlob);
+        // The active scenario index rides along: the client report records it
+        // so the public bank-choice page shows the scenario the GC sent.
+        if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx);
     });
 
     const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
@@ -2823,7 +2657,7 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
     );
 }
 
-function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, canManage = false, getMapPdfBlob = null }) {
+function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null }) {
     const [showReport, setShowReport] = useState(false);
     const [body, setBody] = useState(clientReport?.body || "");
     const [busy, setBusy] = useState(false);
@@ -2856,9 +2690,25 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         });
     };
 
+    // Reabrir a escolha do banco (LF-100065) — dialog da app, nunca window.confirm.
+    const [reopenChoiceOpen, setReopenChoiceOpen] = useState(false);
+    const reopenChoice = () => {
+        setReopenChoiceOpen(false);
+        router.post(route('process.bank-choice.reopen', { id: proposalId }), {}, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'Escolha do banco reaberta.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível reabrir', description: Object.values(e)[0], type: 'error' }),
+        });
+    };
+
     const saveReport = async (action) => {
         setBusy(true);
         const payload = { body, action };
+        if (action === 'send') {
+            // O cenário ativo do mapa fica registado no processo: é o que a
+            // página pública de escolha do banco vai mostrar ao cliente.
+            payload.scenario_index = getActiveScenarioIndex ? (getActiveScenarioIndex() ?? 0) : 0;
+        }
         // Ao ENVIAR, anexa o PDF do mapa de simulações (gerado no browser). As FINES
         // são anexadas pelo backend (já estão no servidor).
         if (action === 'send' && getMapPdfBlob) {
@@ -2962,6 +2812,57 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                     {clientReport?.status === 'sent' && (
                         <p className="text-xs text-green-600 mt-2 font-semibold text-center">✓ Relatório já enviado ao cliente.</p>
                     )}
+
+                    {/* Escolha do banco pelo cliente (página pública — LF-100065). */}
+                    {bankChoice?.selected_bank_name ? (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+                            <span className="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" />
+                            <p className="text-sm text-green-800 flex-1 min-w-0">
+                                Cliente escolheu <strong>{bankChoice.selected_bank_name}</strong>
+                                {bankChoice.selected_at ? <> em <strong>{bankChoice.selected_at}</strong></> : null}.
+                            </p>
+                            <button type="button" onClick={() => setReopenChoiceOpen(true)}
+                                className="text-xs font-semibold text-green-700 hover:underline shrink-0">
+                                Reabrir escolha
+                            </button>
+                        </div>
+                    ) : bankChoice?.sent_at ? (
+                        <div className="mt-3 flex flex-wrap items-center gap-2 bg-gray-50 border border-gray-200 rounded-xl px-4 py-3">
+                            <p className="text-sm text-gray-600 flex-1 min-w-0">
+                                Aguarda a escolha do banco pelo cliente (link enviado em {bankChoice.sent_at}).
+                            </p>
+                            {bankChoice.url && (
+                                <button type="button"
+                                    onClick={() => { navigator.clipboard?.writeText(bankChoice.url); handleToast({ message: 'Link de escolha copiado.', type: 'success' }); }}
+                                    className="text-xs font-semibold text-gray-700 hover:underline shrink-0">
+                                    Copiar link
+                                </button>
+                            )}
+                        </div>
+                    ) : null}
+                </div>
+            )}
+
+            {/* Confirmação de reabertura da escolha do banco. */}
+            {reopenChoiceOpen && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setReopenChoiceOpen(false)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-3">Reabrir a escolha do banco?</h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            A escolha registada (<strong>{bankChoice?.selected_bank_name}</strong>) é apagada e a página pública volta a
+                            aceitar uma nova escolha do cliente. A etapa do processo não é alterada — ajusta-a no seletor de etapas se for preciso.
+                        </p>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={() => setReopenChoiceOpen(false)}
+                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
+                                Cancelar
+                            </button>
+                            <button type="button" onClick={reopenChoice}
+                                className="px-6 py-2 rounded-lg bg-primary text-white font-bold hover:bg-primary/90">
+                                Reabrir escolha
+                            </button>
+                        </div>
+                    </div>
                 </div>
             )}
             </div>
@@ -2992,7 +2893,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -3389,6 +3290,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // Guarda a função que gera o PDF do mapa (registada pelo SimulationMapCard),
     // para o relatório ao cliente o poder anexar.
     const mapPdfBlobRef = useRef(null);
+    const mapScenarioIdxRef = useRef(0);
     const detailsData = {
         financingType: fundingProposal.financing_type || "",
         notes: fundingProposal.notes || "",
@@ -4452,7 +4354,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                     financingType={fundingProposal.financing_type || ""}
                                     defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
-                                    onRegisterPdf={(fn) => { mapPdfBlobRef.current = fn; }}
+                                    onRegisterPdf={(fn, idx) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; }}
                                 />
                                 {effectivePermissions.canSendToBanks && (
                                     <BanksProcessCard
@@ -4461,6 +4363,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         fines={bankFines}
                                         clientReport={clientReport}
                                         getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
+                                        getActiveScenarioIndex={() => mapScenarioIdxRef.current ?? 0}
+                                        bankChoice={bankChoice}
                                         canManage={effectivePermissions.canSendToBanks}
                                     />
                                 )}
