@@ -4421,6 +4421,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     onSendReminder={handleSendDocsReminder}
                                     canManageIdentity={canManageIdentity}
                                     canManage={!!docsRequest.can_validate && !docsApproved}
+                                    // Downloading is not validating: it follows whoever can
+                                    // already see the documents and outlives the cycle.
+                                    canDownload={!!effectivePermissions.canViewDocuments}
+                                    downloadHistory={docsRequest.download_history || []}
                                     canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
                                     lastSubmission={docsRequest.submitted_at_formatted || null}
                                     submissionHistory={docsRequest.submission_history || []}

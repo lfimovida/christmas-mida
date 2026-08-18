@@ -244,15 +244,27 @@ export default function ClientSubmittedDocsCard({
     reminderSentToday = false,
     lastReminderAt = null,
     onSendReminder = null,
+    // Taking a copy of the documents is not validating them: it stays available
+    // after the cycle closes, which is exactly when the team needs the file set
+    // to send onwards. Same permission that already governs seeing them.
+    canDownload = false,
+    downloadHistory = [],
 }) {
     const isReturned = !!returnedAt && !showSubmissionChrome;
     // Everything that shows a document's verdict — statuses, dots, column header.
     // Present both while validating and while the documentation sits with the
     // client, since the verdicts are precisely what he was asked to fix.
     const showDocsChrome = showSubmissionChrome || isReturned;
-    // Selection drives the validation actions, so it only exists while there is
-    // something to validate.
-    const selectable = showSubmissionChrome && canManage;
+    // Selection drives the validation actions AND the download, and the download
+    // outlives the validation cycle — so the checkboxes cannot die with
+    // canManage, which goes false the moment the documentation is approved.
+    // Each action gates itself below.
+    const selectable = showDocsChrome && (canManage || canDownload);
+    // Validation is over once the documentation sits with the client: he has
+    // been told what to correct, and nothing on this side may change until he
+    // submits again. Before, the read-only rule came for free from `selectable`;
+    // now that selection also serves the download, it has to be said out loud.
+    const canValidate = canManage && !isReturned;
 
     // Aceita `groups` [{label, categories}] (dividido por titular) ou, em
     // retrocompatibilidade, `categories` (lista única → um grupo sem rótulo).
@@ -304,6 +316,7 @@ export default function ClientSubmittedDocsCard({
     const [rejectNotes, setRejectNotes] = useState({});
     // Closing the cycle: offered as soon as no document is left to validate.
     const [finalizeOpen, setFinalizeOpen] = useState(false);
+    const [downloadOpen, setDownloadOpen] = useState(false);
     const [finalizing, setFinalizing] = useState(false);
 
     const toggleFile = (id) => setSelected((prev) => {
@@ -335,10 +348,26 @@ export default function ClientSubmittedDocsCard({
     );
     const pendingSet = useMemo(() => new Set(pendingIds), [pendingIds]);
     const hasJudged = totalFiles > pendingIds.length;
-    const bulkIds = pendingIds.length > 0 ? pendingIds : allFiles.map((f) => f.id);
+
+    // "Selecionar todos" means all of them: the download needs the approved ones
+    // too, and a checkbox that quietly skips rows is worse than an action that
+    // says what it will touch. The protection above moved into the validation
+    // handlers, which narrow the selection to the pending documents and say so
+    // on their own labels.
+    const bulkIds = allFiles.map((f) => f.id);
 
     const allSelected = bulkIds.length > 0 && bulkIds.every((id) => selected.has(id));
     const toggleAll = () => setSelected(allSelected ? new Set() : new Set(bulkIds));
+
+    // What a validation action would actually act on. Derived from the Set
+    // rather than from selectedIds, which is declared further down.
+    const selectedPendingIds = useMemo(
+        () => pendingIds.filter((id) => selected.has(id)),
+        [pendingIds, selected]
+    );
+    // True when the selection carries documents a bulk verdict will skip, so the
+    // buttons can name the real number instead of the selection count.
+    const selectionHasJudged = selectedPendingIds.length !== selected.size;
 
     const toggleGroupSel = (ids, allSel) => setSelected((prev) => {
         const next = new Set(prev);
@@ -366,10 +395,13 @@ export default function ClientSubmittedDocsCard({
         return true;
     };
 
+    // Bulk verdicts never touch a document that already has one: re-deciding is
+    // deliberate, one document at a time. The selection may hold judged files
+    // because it also feeds the download.
     const bulkApprove = () => {
-        if (!selectedIds.length) return;
+        if (!selectedPendingIds.length) return;
         setBusy(true);
-        router.post(route('process.docs.approve-selected', { proposalId }), { document_ids: selectedIds }, {
+        router.post(route('process.docs.approve-selected', { proposalId }), { document_ids: selectedPendingIds }, {
             preserveScroll: true,
             onSuccess: (page) => {
                 clearSelection();
@@ -380,14 +412,16 @@ export default function ClientSubmittedDocsCard({
         });
     };
 
-    // What the rejection dialog lists: every selected file, named the way the
-    // client will see it in the email, with the titular it belongs to.
+    // What the rejection dialog lists: every selected file still awaiting a
+    // verdict, named the way the client will see it in the email, with the
+    // titular it belongs to. Files that already have a verdict are filtered out
+    // here, so the dialog, the notes map and the request all agree.
     const selectedForReject = useMemo(() => {
         const rows = [];
         for (const g of groups) {
             for (const c of g.categories) {
                 for (const f of c.activeFiles) {
-                    if (!selected.has(f.id)) continue;
+                    if (!selected.has(f.id) || !pendingSet.has(f.id)) continue;
                     // The label already names the category when it is specific
                     // ("Cartão de Cidadão (frente)"); otherwise fall back to the
                     // category and let the file name disambiguate underneath.
@@ -403,13 +437,13 @@ export default function ClientSubmittedDocsCard({
             }
         }
         return rows;
-    }, [groups, selected]);
+    }, [groups, selected, pendingSet]);
 
     const rejectNotesReady = selectedForReject.length > 0
         && selectedForReject.every((r) => (rejectNotes[r.id] || '').trim().length >= 5);
 
     const bulkReject = () => {
-        if (!selectedIds.length) return;
+        if (!selectedPendingIds.length) return;
         setRejectCommonNote('');
         setRejectNotes({});
         setRejectOpen(true);
@@ -478,9 +512,43 @@ export default function ClientSubmittedDocsCard({
         });
     };
 
+    // What the download dialog lists, in the shape the archive will have: one
+    // block per titular, so the summary promises exactly what comes out. Built
+    // from the same walk as selectedForReject, minus the pending filter — every
+    // selected file is downloadable, whatever its verdict.
+    const selectedForDownload = useMemo(() => {
+        const blocks = [];
+        for (const g of groups) {
+            const rows = [];
+            for (const c of g.categories) {
+                for (const f of c.activeFiles) {
+                    if (!selected.has(f.id)) continue;
+                    const label = f.label || f.name || '';
+                    rows.push(label.startsWith(c.title) ? label : c.title);
+                }
+            }
+            // g.label is null on a single-holder process, where the titular bar
+            // is not drawn — but the group still HAS a holderId, and the archive
+            // will file it under "1º Titular - Nome". Only the shared group has
+            // no holder, and that is the one that is really "Documentos Comuns";
+            // labelling the single-holder group that way promised an arrangement
+            // the server does not produce.
+            if (rows.length) blocks.push({ label: g.holderId ? g.label : 'Documentos Comuns', rows });
+        }
+        return blocks;
+    }, [groups, selected]);
+
     const bulkDownload = () => {
         if (!selectedIds.length) return;
+        setDownloadOpen(true);
+    };
+
+    // A single file comes down as itself; the server decides, from the same id
+    // list, whether to build an archive.
+    const confirmBulkDownload = () => {
+        if (!selectedIds.length) return;
         window.location.href = route('process.docs.download-selected', { proposalId }) + '?ids=' + selectedIds.join(',');
+        setDownloadOpen(false);
     };
 
     const bulkSendToBanks = () => {
@@ -652,17 +720,52 @@ export default function ClientSubmittedDocsCard({
                 </div>
             )}
 
-            {/* Barra de ações em massa (sempre visível para quem valida) */}
-            {showSubmissionChrome && canManage && (
+            {/* Barra de ações em massa. Cada ação tem o seu próprio gate: validar
+                e enviar para bancos só enquanto o ciclo está aberto, descarregar
+                sempre que a pessoa possa ver os documentos — que é justamente
+                depois de aprovados que faz mais falta. */}
+            {selectable && (
                 <div className="rounded-t-xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
                     <span className="text-white font-semibold text-sm mr-2">{selectedIds.length}/{totalFiles} Selecionados</span>
                     <div className="flex flex-wrap gap-2 sm:ml-auto">
-                        <button type="button" onClick={bulkApprove} disabled={busy || !selectedIds.length} className={btnGold}>
-                            {busy ? <FaSpinner className="animate-spin inline" /> : 'Aprovar Seleção'}
-                        </button>
-                        <button type="button" onClick={bulkReject} disabled={busy || !selectedIds.length} className={btnGold}>Rejeitar Seleção</button>
-                        <button type="button" onClick={bulkDownload} disabled={!selectedIds.length} className={btnGold}>Download Seleção</button>
-                        <button type="button" onClick={bulkSendToBanks} disabled={!selectedIds.length} className={btnGold}>Enviar seleção para bancos</button>
+                        {canValidate && (
+                            <>
+                                {/* Com documentos já validados dentro da seleção, o botão
+                                    diz quantos é que a ação vai mesmo apanhar. */}
+                                <button
+                                    type="button"
+                                    onClick={bulkApprove}
+                                    disabled={busy || !selectedPendingIds.length}
+                                    title={selectionHasJudged ? 'Só os documentos por validar são aprovados' : undefined}
+                                    className={btnGold}
+                                >
+                                    {busy ? <FaSpinner className="animate-spin inline" /> : (
+                                        selectionHasJudged && selectedPendingIds.length
+                                            ? `Aprovar ${selectedPendingIds.length}`
+                                            : 'Aprovar Seleção'
+                                    )}
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={bulkReject}
+                                    disabled={busy || !selectedPendingIds.length}
+                                    title={selectionHasJudged ? 'Só os documentos por validar são devolvidos' : undefined}
+                                    className={btnGold}
+                                >
+                                    {selectionHasJudged && selectedPendingIds.length
+                                        ? `Rejeitar ${selectedPendingIds.length}`
+                                        : 'Rejeitar Seleção'}
+                                </button>
+                            </>
+                        )}
+                        {canDownload && (
+                            <button type="button" onClick={bulkDownload} disabled={!selectedIds.length} className={btnGold}>
+                                Descarregar seleção
+                            </button>
+                        )}
+                        {canValidate && (
+                            <button type="button" onClick={bulkSendToBanks} disabled={!selectedIds.length} className={btnGold}>Enviar seleção para bancos</button>
+                        )}
                     </div>
                 </div>
             )}
@@ -676,16 +779,14 @@ export default function ClientSubmittedDocsCard({
                             type="checkbox"
                             checked={allSelected}
                             onChange={toggleAll}
-                            title={hasJudged && pendingIds.length > 0
-                                ? 'Seleciona apenas os documentos por validar. Para mudar um veredicto já dado, seleciona esse documento.'
+                            title={canValidate && hasJudged
+                                ? 'Seleciona todos os documentos. As ações de validação atuam apenas sobre os que ainda estão por validar.'
                                 : 'Seleciona todos os documentos'}
                             className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer"
                         />
                     )}
                     <span className="font-bold text-primary text-sm flex-1 min-w-0">
-                        {selectable
-                            ? (hasJudged && pendingIds.length > 0 ? 'Selecionar todos por validar' : 'Selecionar todos')
-                            : 'Documento'}
+                        {selectable ? 'Selecionar todos' : 'Documento'}
                     </span>
                     <span className="w-24 shrink-0 text-sm font-bold text-primary">Estado</span>
                     <span className="w-[168px] shrink-0 text-sm font-bold text-primary">Ações</span>
@@ -698,9 +799,10 @@ export default function ClientSubmittedDocsCard({
                     const groupKey = `group::${group.label ?? '_'}::${gi}`;
                     const groupCollapsed = collapsed.has(groupKey);
                     const groupIds = group.categories.flatMap((c) => c.activeFiles.map((f) => f.id));
-                    // Same rule as the header checkbox — see bulkIds.
-                    const groupPending = groupIds.filter((id) => pendingSet.has(id));
-                    const groupBulkIds = groupPending.length > 0 ? groupPending : groupIds;
+                    // Same rule as the header checkbox — see bulkIds: marking a
+                    // titular marks everything of his, and the validation actions
+                    // are the ones that skip the documents already judged.
+                    const groupBulkIds = groupIds;
                     const groupAllSel = groupBulkIds.length > 0 && groupBulkIds.every((id) => selected.has(id));
 
                     return (
@@ -850,6 +952,7 @@ export default function ClientSubmittedDocsCard({
                                 {[
                                     { key: 'submissions', label: `Submissões (${submissionHistory.length})` },
                                     ...(pastReturns.length > 0 ? [{ key: 'returns', label: `Devoluções (${pastReturns.length})` }] : []),
+                                    ...(downloadHistory.length > 0 ? [{ key: 'downloads', label: `Downloads (${downloadHistory.length})` }] : []),
                                 ].map((tab) => (
                                     <button
                                         key={tab.key}
@@ -886,6 +989,26 @@ export default function ClientSubmittedDocsCard({
                                         {lastSubmission ? `Submissão registada em ${lastSubmission}.` : 'Sem histórico de submissões registado.'}
                                     </p>
                                 )
+                            )}
+
+                            {/* Quem tirou cópia da documentação do cliente. São dados
+                                pessoais: sem este registo, uma exportação não deixava
+                                rasto nenhum. */}
+                            {historyTab === 'downloads' && (
+                                <ul className="space-y-3">
+                                    {downloadHistory.map((h, i) => (
+                                        <li key={i} className="flex items-start gap-3">
+                                            <span className="mt-1.5 w-2 h-2 rounded-full bg-accent shrink-0" />
+                                            <div className="min-w-0">
+                                                <p className="text-sm font-bold text-gray-800">{h.date}</p>
+                                                <p className="text-xs text-gray-500">
+                                                    {h.by_name || 'Utilizador desconhecido'}
+                                                    {h.count ? ` — ${h.count} ${h.count === 1 ? 'documento' : 'documentos'}` : ''}
+                                                </p>
+                                            </div>
+                                        </li>
+                                    ))}
+                                </ul>
                             )}
 
                             {historyTab === 'returns' && (
@@ -1104,6 +1227,54 @@ export default function ClientSubmittedDocsCard({
 
             {/* Confirmação do lembrete — mostra o destinatário e a lista exata
                 que o email vai levar, para ninguém enviar às cegas. */}
+            {/* Confirmação do download da seleção. Mostra o que vai sair já
+                agrupado por titular, que é a arrumação que o ZIP vai ter. */}
+            {downloadOpen && (
+                <div
+                    className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4"
+                    onClick={() => setDownloadOpen(false)}
+                >
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-3">
+                            {selectedIds.length === 1 ? 'Descarregar documento?' : `Descarregar ${selectedIds.length} documentos?`}
+                        </h3>
+                        <p className="text-sm text-gray-600 mb-3">
+                            {selectedIds.length === 1
+                                ? 'O ficheiro é descarregado com o nome com que aparece no painel.'
+                                : 'Os ficheiros são agrupados num ficheiro .zip, numa pasta por titular.'}
+                        </p>
+                        <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-2">
+                            {selectedForDownload.map((block, i) => (
+                                <div key={i} className="text-xs">
+                                    {block.label ? (
+                                        <p className="font-semibold text-accent">{block.label}</p>
+                                    ) : null}
+                                    {block.rows.map((row, j) => (
+                                        <p key={j} className="text-gray-700">• {row}</p>
+                                    ))}
+                                </div>
+                            ))}
+                        </div>
+                        <div className="flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setDownloadOpen(false)}
+                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmBulkDownload}
+                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold inline-flex items-center gap-2 hover:bg-accent-hover"
+                            >
+                                Descarregar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
             {reminderOpen && (
                 <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !reminding && setReminderOpen(false)}>
                     <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">

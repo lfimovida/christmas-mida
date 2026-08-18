@@ -971,60 +971,286 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Descarregar (ZIP) os documentos selecionados.
+     * Descarregar os documentos selecionados no painel de documentos.
+     *
+     * One file comes down as itself; several are grouped into a ZIP with one
+     * folder per holder, because the entry names alone cannot tell two holders
+     * apart — presentationFilename() is built from the category, which repeats
+     * per holder, so a flat archive of a 2-holder process is a pile of
+     * "Cartao de Cidadao (2).pdf".
      */
     public function downloadSelectedDocs(Request $request, $proposalId)
     {
         $this->checkAccess();
-        $proposal = Proposal::findOrFail($proposalId);
+        MockModeService::ensureNotMockMode();
+        set_time_limit(300);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+
+        // Same gate as downloadAllDocuments and as the panel itself: if the user
+        // can open these documents one by one, they can take them together.
+        if (!$this->canViewProposalDocuments($proposal)) {
+            abort(403);
+        }
 
         $ids = array_filter(array_map('intval', explode(',', (string) $request->query('ids', ''))));
         if (empty($ids)) {
             abort(400, 'Nenhum documento selecionado.');
         }
 
-        $documents = Document::where('proposal_id', $proposal->id)->whereIn('id', $ids)->get();
+        // Scoped to this proposal, so an id from another process is dropped
+        // rather than served. The slot relation is eager-loaded because
+        // presentationFilename() reads its title for every entry, and lazy
+        // loading is off app-wide — without this it is one query per document.
+        $documents = Document::where('proposal_id', $proposal->id)
+            ->whereIn('id', $ids)
+            ->with('fundingRequiredDocument')
+            ->get();
         if ($documents->isEmpty()) {
             abort(404, 'Documentos não encontrados.');
         }
 
+        if ($documents->count() === 1) {
+            return $this->downloadSingleDocument($proposal, $documents->first());
+        }
+
+        return $this->downloadDocumentsAsZip($proposal, $documents);
+    }
+
+    /**
+     * A single selected document, under the name the panel shows for it. No
+     * archive: asking someone to unzip one file is a step for nothing.
+     */
+    private function downloadSingleDocument(Proposal $proposal, Document $document)
+    {
+        $name = $document->presentationFilename();
+
+        if ($document->path && Storage::disk('private')->exists($document->path)) {
+            try {
+                $contents = DocumentStorageService::getDecryptedContents($document);
+                $this->logDocumentsDownloaded($proposal, 1);
+
+                return response()->streamDownload(function () use ($contents) {
+                    echo $contents;
+                }, $name);
+            } catch (\Throwable $e) {
+                \Log::warning('Download documento: falha ao desencriptar', [
+                    'document_id' => $document->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        if ($document->path && Storage::disk('public')->exists($document->path)) {
+            $this->logDocumentsDownloaded($proposal, 1);
+
+            return Storage::disk('public')->download($document->path, $name);
+        }
+
+        \Log::warning('Download documento: ficheiro não encontrado', [
+            'document_id' => $document->id,
+            'path'        => $document->path,
+            'url'         => $document->url,
+        ]);
+
+        abort(404, 'O documento selecionado não está disponível para download.');
+    }
+
+    /**
+     * Several documents, one folder per holder inside the archive.
+     */
+    private function downloadDocumentsAsZip(Proposal $proposal, $documents)
+    {
+        $folders = $this->documentFolderLabels($proposal);
+
         $zipTempPath = tempnam(sys_get_temp_dir(), 'lf_seldocs_');
+        if (!$zipTempPath) {
+            abort(500, 'Não foi possível criar o ZIP.');
+        }
+
+        $tempFiles = [];
         $zip = new \ZipArchive();
         if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
             @unlink($zipTempPath);
             abort(500, 'Não foi possível criar o ZIP.');
         }
 
-        $addedNames = [];
-        foreach ($documents as $document) {
-            $name = $document->presentationFilename();
-            $i = 2;
-            while (in_array($name, $addedNames, true)) {
-                $ext = pathinfo($name, PATHINFO_EXTENSION);
-                $base = pathinfo($name, PATHINFO_FILENAME);
-                $name = $base . ' (' . $i++ . ')' . ($ext ? '.' . $ext : '');
-            }
-            if ($document->path && Storage::disk('private')->exists($document->path)) {
-                try {
-                    $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
-                    $addedNames[] = $name;
-                } catch (\Throwable $e) {
-                    // ignora o ficheiro ilegível
+        try {
+            // Names collide within a folder, not across the archive: two holders
+            // may each own a "Recibos de vencimento.pdf" and both keep the name.
+            $addedByFolder = [];
+            $added = 0;
+
+            foreach ($documents as $document) {
+                $folder = $folders[$document->account_holder_id] ?? $folders[null];
+                $addedByFolder[$folder] ??= [];
+
+                $name = $this->uniqueEntryName($document->presentationFilename(), $addedByFolder[$folder]);
+                $entry = $folder . '/' . $name;
+
+                if ($document->path && Storage::disk('private')->exists($document->path)) {
+                    try {
+                        $zip->addFromString($entry, DocumentStorageService::getDecryptedContents($document));
+                        $addedByFolder[$folder][] = $name;
+                        $added++;
+                        continue;
+                    } catch (\Throwable $e) {
+                        \Log::warning('Download ZIP: falha ao desencriptar', [
+                            'document_id' => $document->id,
+                            'error'       => $e->getMessage(),
+                        ]);
+                    }
                 }
+
+                // Unencrypted files go in by path, so they never sit in memory.
+                if ($document->path && Storage::disk('public')->exists($document->path)) {
+                    $zip->addFile(Storage::disk('public')->path($document->path), $entry);
+                    $addedByFolder[$folder][] = $name;
+                    $added++;
+                    continue;
+                }
+
+                if ($document->url) {
+                    try {
+                        $content = @file_get_contents($document->url);
+                        if ($content !== false) {
+                            $tempFile = tempnam(sys_get_temp_dir(), 'lf_doc_');
+                            if ($tempFile && file_put_contents($tempFile, $content) !== false) {
+                                unset($content);
+                                $zip->addFile($tempFile, $entry);
+                                $tempFiles[] = $tempFile;
+                                $addedByFolder[$folder][] = $name;
+                                $added++;
+                                continue;
+                            }
+                            unset($content);
+                            if ($tempFile) { @unlink($tempFile); }
+                        }
+                    } catch (\Throwable $e) {
+                        // Falls through to the skip below.
+                    }
+                }
+
+                \Log::warning('Download ZIP: ficheiro não encontrado', [
+                    'document_id' => $document->id,
+                    'path'        => $document->path,
+                    'url'         => $document->url,
+                ]);
             }
-        }
-        $zip->close();
 
-        // Nenhum ficheiro legível — o ZIP fica vazio e o ZipArchive não escreve
-        // o ficheiro no disco (em Windows), pelo que o download rebentaria com
-        // 500. Devolve antes uma mensagem clara.
-        if (empty($addedNames) || !is_file($zipTempPath)) {
-            @unlink($zipTempPath);
-            abort(404, 'Os documentos selecionados não estão disponíveis para download.');
+            // Closing an empty archive makes ZipArchive delete the temp file, so
+            // the cleanup has to be guarded.
+            if ($added === 0) {
+                $zip->close();
+                if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
+                foreach ($tempFiles as $tf) { @unlink($tf); }
+                abort(404, 'Os documentos selecionados não estão disponíveis para download.');
+            }
+
+            $zip->close();
+            foreach ($tempFiles as $tf) { @unlink($tf); }
+
+            $this->logDocumentsDownloaded($proposal, $added);
+
+            $downloadName = 'documentos_' . ($proposal->number ?: $proposal->id) . '.zip';
+
+            return response()->download($zipTempPath, $downloadName, [
+                'Content-Type' => 'application/zip',
+            ])->deleteFileAfterSend(true);
+        } catch (\Throwable $e) {
+            foreach ($tempFiles as $tf) { @unlink($tf); }
+            if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
+            if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException) {
+                throw $e;
+            }
+            \Log::error('Download ZIP da seleção falhou', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+            throw $e;
+        }
+    }
+
+    /**
+     * Folder name per account holder id, plus a null key for the documents that
+     * belong to the process rather than to a holder. Ordered exactly like the
+     * panel (first holder first), so "1º Titular" means the same on both sides.
+     */
+    private function documentFolderLabels(Proposal $proposal): array
+    {
+        $proposal->loadProposalDetails();
+
+        $holders = $proposal->proposalDetails?->accountHolders()
+            ->orderByDesc('first_holder')
+            ->orderBy('id')
+            ->get() ?? collect();
+
+        $labels = [null => 'Documentos Comuns'];
+
+        foreach ($holders->values() as $idx => $holder) {
+            $name = trim((string) $holder->name);
+            $label = ($idx + 1) . 'º Titular' . ($name !== '' ? ' - ' . $name : '');
+            $labels[$holder->id] = $this->sanitizeZipFolderName($label);
         }
 
-        $downloadName = 'documentos_' . ($proposal->number ?: $proposal->id) . '.zip';
-        return response()->download($zipTempPath, $downloadName)->deleteFileAfterSend(true);
+        return $labels;
+    }
+
+    /**
+     * Strip the characters that would either split the entry into extra folders
+     * or make the archive unextractable on Windows. Accents are fine.
+     */
+    private function sanitizeZipFolderName(string $name): string
+    {
+        $clean = trim(preg_replace('#[/\\\\:*?"<>|]+#u', '-', $name));
+
+        return $clean !== '' ? $clean : 'Documentos';
+    }
+
+    /**
+     * "Recibos de vencimento.pdf" → "Recibos de vencimento (2).pdf" → " (3)".
+     * The base is computed once, from the original name: recomputing it from the
+     * already-suffixed one produces "X (2) (3).pdf" on a third collision.
+     */
+    private function uniqueEntryName(string $name, array $taken): string
+    {
+        if (!in_array($name, $taken, true)) {
+            return $name;
+        }
+
+        $ext = pathinfo($name, PATHINFO_EXTENSION);
+        $base = pathinfo($name, PATHINFO_FILENAME);
+        $i = 2;
+        do {
+            $candidate = $base . ' (' . $i . ')' . ($ext ? '.' . $ext : '');
+            $i++;
+        } while (in_array($candidate, $taken, true));
+
+        return $candidate;
+    }
+
+    /**
+     * Audit trail. Client documentation is personal data, and until now nothing
+     * recorded who took a copy of it. Best-effort: a failure here must never
+     * cost the user the download they asked for.
+     */
+    private function logDocumentsDownloaded(Proposal $proposal, int $count): void
+    {
+        try {
+            $actor = Auth::user();
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $actor?->id,
+                'description'        => $count . ' ' . ($count === 1 ? 'documento descarregado' : 'documentos descarregados')
+                    . ' por ' . ($actor?->name ?: 'utilizador desconhecido') . '.',
+            ]);
+        } catch (\Throwable $e) {
+            \Log::warning('Failed to write document download history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -2819,9 +3045,30 @@ class ProcessManagementController extends Controller
                                 . (isset($counts[1]) ? " — {$counts[1]} documentos" : ''),
                         ];
                     })->values()->all();
+                // Who took a copy of the client's documents, newest first.
+                // History rows only ever reach the UI through these LIKE
+                // filters, so without this the audit trail would be written and
+                // never seen.
+                $downloadHistory = ProposalStatusHistory::where('proposal_id', $proposal->id)
+                    ->where(function ($q) {
+                        $q->where('description', 'like', '%documentos descarregados%')
+                          ->orWhere('description', 'like', '%documento descarregado%');
+                    })
+                    ->with('user')
+                    ->orderByDesc('created_at')
+                    ->get()
+                    ->map(function ($h) {
+                        preg_match('/^(\d+) /', $h->description, $m);
+                        return [
+                            'date'    => $h->created_at?->format('d-m-Y H:i'),
+                            'by_name' => $h->user?->name,
+                            'count'   => isset($m[1]) ? (int) $m[1] : null,
+                        ];
+                    })->values()->all();
                 return [
                     'rejection_history'           => $rejectionHistory,
                     'submission_history'          => $submissionHistory,
+                    'download_history'            => $downloadHistory,
                     // Boolean only — the actual token never leaves the backend
                     // (it's a sensitive credential that should only live in
                     // the client's inbox). The UI uses `has_token` to decide
