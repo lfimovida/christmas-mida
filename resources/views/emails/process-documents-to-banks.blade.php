@@ -4,26 +4,27 @@
 @section('preheader', 'Documentação do processo de crédito ' . $processNumber . ' para análise')
 
 @section('content')
-    {{-- ============ TÍTULO ============ --}}
+    {{-- ============ TÍTULO (XD "Documentos do Processo para Banco") ============ --}}
     <tr>
         <td align="center" style="padding: 4px 32px 0;">
-            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Gestão de Crédito</span></p>
-            <p style="margin: 0; color: #000000; font-size: 20px; font-weight: 900;">Documentação do Processo</p>
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Financiamento</span></p>
+            <p style="margin: 0; color: #000000; font-size: 20px; font-weight: 900;">Documentos do Processo</p>
         </td>
     </tr>
 
-    {{-- ============ CARD DE INTRO (número do processo + cliente) ============ --}}
+    {{-- ============ NÚMERO DO PROCESSO — pill dourado, como no XD ============ --}}
     <tr>
-        <td style="padding: 22px 32px 0;">
-            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+        <td align="center" style="padding: 18px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
                 <tr>
-                    <td align="center" style="padding: 22px 28px;">
-                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            Processo de crédito <strong>{{ $processNumber }}</strong>{!! $clientName ? '<br>Cliente: <strong>'.e($clientName).'</strong>' : '' !!}
-                        </p>
+                    <td align="center" style="background-color: #E2A90C; border-radius: 999px; padding: 14px 28px; color: #000000; font-size: 22px; font-weight: 900;">
+                        {{ $processNumber }}
                     </td>
                 </tr>
             </table>
+            @if ($clientName)
+                <p style="margin: 10px 0 0; color: #000000; font-size: 13px;">Cliente: <strong>{{ $clientName }}</strong></p>
+            @endif
         </td>
     </tr>
 

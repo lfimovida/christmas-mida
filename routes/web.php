@@ -870,6 +870,22 @@ if (app()->environment('local')) {
             ],
         ];
 
+        // The bank email lives outside emails.notifications and takes direct
+        // variables. ?reminder=1 previews the no-attachment daily reminder.
+        if ($view === 'process-documents-to-banks') {
+            $isReminder = request()->boolean('reminder');
+            return view('emails.process-documents-to-banks', [
+                'bankName'      => 'Bankinter',
+                'noteText'      => $isReminder
+                    ? \App\Console\Commands\SendDailyBankReminders::REMINDER_TEXT
+                    : "Enviamos em anexo a documentação do processo para a vossa análise.\nAgradecemos o envio da vossa proposta de simulação.",
+                // Current numbering is the plain 5000-series (e.g. 5006).
+                'processNumber' => '5010',
+                'clientName'    => 'Maria Silva',
+                'hasAttachment' => !$isReminder,
+            ]);
+        }
+
         abort_unless(isset($samples[$view]), 404, 'No sample data for view: ' . $view);
 
         return view('emails.notifications.' . $view, ['data' => $samples[$view]]);
