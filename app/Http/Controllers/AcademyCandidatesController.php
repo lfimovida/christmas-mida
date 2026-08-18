@@ -34,6 +34,7 @@ class AcademyCandidatesController extends Controller
             'NationalCoordinator',
             'Coordinator',
             'AdministrativeCoordinator',
+            'TeamDirector',
         ]);
     }
 

@@ -39,6 +39,12 @@ php artisan seed:commission-settings --no-interaction || true
 php artisan seed:role-history --no-interaction || true
 php artisan db:seed --class=EmailNotificationTypesSeeder --force --no-interaction || true
 php artisan db:seed --class=ProposalStatusSeeder --force --no-interaction || true
+# User manual: create the per-feature stubs (firstOrCreate, keeps existing edits)
+# then fill in the authored bodies + screenshots and publish them.
+php artisan db:seed --class=ManualArticlesSeeder --force --no-interaction || true
+php artisan db:seed --class=ManualArticlesContentSeeder --force --no-interaction || true
+# Re-index the published manual into Mida's knowledge base (no-op if Mida off).
+php artisan mida:ingest-manual --no-interaction || true
 
 # Clear all caches so the live env from Coolify takes effect.
 # Match the team's deploy.sh: clear only, never cache. route:cache in particular

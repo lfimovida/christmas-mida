@@ -19,3 +19,6 @@ yarn-error.log
 /.vscode
 # Local throwaway scripts (one-off DB ops, validations against PII data)
 /tmp/
+
+# Vite build output — built inside the Docker image since PR #171
+/public/build

@@ -619,6 +619,26 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
     });
 
+    // User manual (Manual / Ajuda) — visible to every authenticated user; the
+    // controller filters articles by the viewer's roles (with a "ver tudo"
+    // toggle for privileged roles).
+    Route::middleware('verified')->group(function () {
+        Route::get('/manual', [\App\Http\Controllers\ManualController::class, 'index'])->name('manual.index');
+        Route::get('/manual/{slug}', [\App\Http\Controllers\ManualController::class, 'show'])->name('manual.show');
+    });
+
+    // Manual management (content owners only)
+    Route::group(['prefix' => 'admin/manual', 'middleware' => [\App\Http\Middleware\ManualManagementAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\ManualController::class, 'index'])->name('admin.manual.index');
+        Route::get('/criar', [\App\Http\Controllers\Admin\ManualController::class, 'create'])->name('admin.manual.create');
+        Route::post('/', [\App\Http\Controllers\Admin\ManualController::class, 'store'])->name('admin.manual.store');
+        Route::post('/imagens', [\App\Http\Controllers\Admin\ManualController::class, 'uploadImage'])->name('admin.manual.images.upload');
+        Route::get('/{id}/editar', [\App\Http\Controllers\Admin\ManualController::class, 'edit'])->name('admin.manual.edit');
+        Route::match(['put', 'post'], '/{id}', [\App\Http\Controllers\Admin\ManualController::class, 'update'])->name('admin.manual.update');
+        Route::delete('/{id}', [\App\Http\Controllers\Admin\ManualController::class, 'destroy'])->name('admin.manual.destroy');
+        Route::patch('/{id}/alternar-estado', [\App\Http\Controllers\Admin\ManualController::class, 'toggleStatus'])->name('admin.manual.toggle-status');
+    });
+
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
     Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index');
 

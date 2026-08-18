@@ -6,6 +6,25 @@
 # Vite output is trusted (the team builds locally and commits per deploy.sh),
 # so no Node build stage is needed.
 
+# Vite assets are built INSIDE the image — the committed public/build is no
+# longer the source of truth (it can be removed from the repo once this has
+# baked). VITE_* values arrive as build args from docker-compose.yml.
+FROM node:20-alpine AS assets
+WORKDIR /app
+ARG VITE_APP_NAME
+ARG VITE_SENTRY_DSN
+ARG VITE_SENTRY_ENVIRONMENT
+ARG VITE_SENTRY_TRACES_SAMPLE_RATE
+ENV VITE_APP_NAME=$VITE_APP_NAME \
+    VITE_SENTRY_DSN=$VITE_SENTRY_DSN \
+    VITE_SENTRY_ENVIRONMENT=$VITE_SENTRY_ENVIRONMENT \
+    VITE_SENTRY_TRACES_SAMPLE_RATE=$VITE_SENTRY_TRACES_SAMPLE_RATE
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY vite.config.js tailwind.config.js postcss.config.js jsconfig.json components.json ./
+COPY resources/ ./resources/
+RUN npm run build
+
 FROM composer:2 AS vendor
 WORKDIR /app
 COPY composer.json composer.lock ./
@@ -111,6 +130,8 @@ WORKDIR /var/www/html
 # App code first, then vendored deps and final autoload optimization.
 COPY --chown=www-data:www-data . /var/www/html
 COPY --from=vendor --chown=www-data:www-data /app/vendor /var/www/html/vendor
+# In-image Vite build wins over whatever public/build the repo carries.
+COPY --from=assets --chown=www-data:www-data /app/public/build /var/www/html/public/build
 
 # Patch public/.htaccess force-HTTPS rule to also check X-Forwarded-Proto.
 # %{HTTPS} is only set by mod_ssl on direct SSL connections; behind Traefik

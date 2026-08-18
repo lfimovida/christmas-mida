@@ -109,16 +109,16 @@ class FundingDocumentRequestService
         // Notify creator about the consolidated transition (RGPD Submetido → Documentos requisitados),
         // collapsing two stage notifications into one for inbox sanity.
         try {
-            $creator = $proposal->creator;
-            if ($creator) {
-                $creator->notify(new \App\Notifications\FundingStageChangedNotification([
-                    'old_stage'       => 'RGPD enviado',
-                    'new_stage'       => 'Documentos requisitados',
-                    'proposal_id'     => $proposal->id,
-                    'proposal_number' => $proposal->number ?? null,
-                    'client_name'     => $firstHolder->name,
-                ], $proposal));
-            }
+            // Encaminha pela gestão central de Definições de Email: o serviço
+            // resolve o criador (creator_id) e outros destinatários configurados
+            // e respeita o toggle is_enabled do tipo 'funding_stage_changed'.
+            EmailNotificationService::send('funding_stage_changed', [
+                'old_stage'       => 'RGPD enviado',
+                'new_stage'       => 'Documentos requisitados',
+                'proposal_id'     => $proposal->id,
+                'proposal_number' => $proposal->number ?? null,
+                'client_name'     => $firstHolder->name,
+            ], $proposal);
         } catch (\Throwable $e) {
             Log::warning('Failed to notify creator of Documentos requisitados stage', [
                 'proposal_id' => $proposal->id,
