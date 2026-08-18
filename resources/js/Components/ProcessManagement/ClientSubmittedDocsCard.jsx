@@ -51,7 +51,20 @@ const IDENTITY_TYPE_LABELS = {
 // it from there. A free attachment (no category) never reaches the client — the
 // controller filters on funding_required_document_id — and saying otherwise
 // would be false.
-function deleteDocumentDescription(name, clientVisible = true) {
+/**
+ * Copy for the delete confirmation.
+ *
+ * `clientVisible` — whether the file really is on the client's submission page.
+ * Only a Cartão de Cidadão is merged there (DocumentUploadController filters
+ * identity_document_type to cc/null), so a passport or título de residência is
+ * internal and must not be described as disappearing from a page it never
+ * reached.
+ *
+ * `canReject` — whether "Rejeitar Seleção" is on screen at all. Before the
+ * client submits there is no validation chrome, so pointing at it would send
+ * the user looking for a button that is not there.
+ */
+function deleteDocumentDescription(name, { clientVisible = true, canReject = true } = {}) {
     return (
         <>
             <span className="block">
@@ -71,7 +84,7 @@ function deleteDocumentDescription(name, clientVisible = true) {
                     </>
                 )}
             </span>
-            {clientVisible && (
+            {clientVisible && canReject && (
                 <span className="block mt-3 text-sm">
                     Para pedir uma correção, o caminho normal é <strong>Rejeitar Seleção</strong>:
                     o documento fica marcado como rejeitado e o cliente recebe a tua justificação
@@ -620,6 +633,19 @@ export default function ClientSubmittedDocsCard({
                     {isReturned && (
                         <p className="text-amber-700 font-bold text-sm mt-1">Devolvida ao cliente — aguarda nova submissão</p>
                     )}
+                    {/* Before the client submits, this panel is the identification the
+                        agent collected when registering the process — nothing here came
+                        from the client, and the section only exists because someone
+                        uploaded it. Saying so avoids it being read as a checklist the
+                        client failed to fill. */}
+                    {!showDocsChrome && (
+                        <p className="text-sm text-gray-500 mt-1 max-w-xl">
+                            Identificação recolhida pelo agente no registo do processo. Esta secção só
+                            aparece quando foi carregado algum documento de identificação — o cliente
+                            nunca a preenche. A checklist de validação aparece quando ele submeter a
+                            documentação.
+                        </p>
+                    )}
                 </div>
                 {showDocsChrome && (
                     <div className="text-right">
@@ -855,7 +881,15 @@ export default function ClientSubmittedDocsCard({
                                 identityType={group.identityType}
                                 canUpload={canManageIdentity}
                                 canDelete={canDelete}
-                                onDelete={(f) => setDeleteTarget({ id: f.id, name: f.name })}
+                                onDelete={(f) => setDeleteTarget({
+                                    id: f.id,
+                                    name: f.name,
+                                    isIdentity: true,
+                                    // Only the Cartão de Cidadão reaches the client's page.
+                                    clientVisible: (f.identity_document_type || 'cc') === 'cc',
+                                    // No validation has started in this state.
+                                    canReject: false,
+                                })}
                             />
                         );
                     }
@@ -937,7 +971,20 @@ export default function ClientSubmittedDocsCard({
                                                 {canDelete && (
                                                     <button
                                                         type="button"
-                                                        onClick={() => setDeleteTarget({ id: f.id, name: f.name })}
+                                                        onClick={() => setDeleteTarget({
+                                                            id: f.id,
+                                                            name: f.name,
+                                                            isIdentity: !!f.identity_only,
+                                                            // Identification that is not a CC never
+                                                            // reaches the client and is not part of
+                                                            // the cycle, so neither sentence applies.
+                                                            clientVisible: !f.identity_only,
+                                                            // Only point at "Rejeitar Seleção" where
+                                                            // the button is actually on screen — it is
+                                                            // gone once the documentation is returned
+                                                            // or approved.
+                                                            canReject: canValidate && !f.identity_only,
+                                                        })}
                                                         className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                                     >
                                                         <Trash2 size={13} className="text-accent" /> Eliminar
@@ -1095,8 +1142,13 @@ export default function ClientSubmittedDocsCard({
                 isOpen={!!deleteTarget}
                 onClose={() => !deleting && setDeleteTarget(null)}
                 onConfirm={confirmDeleteFile}
-                title="Eliminar documento do cliente"
-                description={deleteDocumentDescription(deleteTarget?.name)}
+                // "do cliente" is only true for what he submitted; the
+                // identification came from the agent at registration.
+                title={deleteTarget?.isIdentity ? 'Eliminar documento de identificação' : 'Eliminar documento do cliente'}
+                description={deleteDocumentDescription(deleteTarget?.name, {
+                    clientVisible: deleteTarget?.clientVisible !== false,
+                    canReject: deleteTarget?.canReject !== false,
+                })}
                 confirmText="Eliminar mesmo assim"
                 loading={deleting}
             />
@@ -1780,7 +1832,9 @@ export function OtherDocumentsCard({
                 onClose={() => !deleting && setDeleteTarget(null)}
                 onConfirm={confirmDeleteExisting}
                 title="Eliminar documento"
-                description={deleteDocumentDescription(deleteTarget?.name, deleteTarget?.clientVisible !== false)}
+                description={deleteDocumentDescription(deleteTarget?.name, {
+                    clientVisible: deleteTarget?.clientVisible !== false,
+                })}
                 confirmText="Eliminar mesmo assim"
                 loading={deleting}
             />
