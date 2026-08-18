@@ -47,7 +47,9 @@ class Proposal extends Model
         'Simulação banco'               => 'Banco',
         'Simulação de Bancos Enviada'   => 'Cliente',
         'Banco Selecionado'             => 'Banco',
-        'Crédito Aprovado'              => 'Cliente',
+        // Client decision 18/08 (LF-346): after the bank approves the credit the
+        // next move is the GC's, not the client's.
+        'Crédito Aprovado'              => 'GC',
         'Escrituras Agendada'           => 'Banco',
         'Escriturado'                   => null,
         'Cancelado'                     => null,
