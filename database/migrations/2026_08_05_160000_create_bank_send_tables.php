@@ -15,16 +15,25 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('bank_send_drafts', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('proposal_id')->unique()->constrained('proposals')->cascadeOnDelete();
-            $table->text('note')->nullable();
-            $table->json('recipients')->nullable();   // [{bank_name, email}]
-            $table->json('document_ids')->nullable(); // ids dos documentos selecionados
-            $table->timestamp('scheduled_at')->nullable();
-            $table->unsignedBigInteger('updated_by')->nullable();
-            $table->timestamps();
-        });
+        // Guarded: the dev server's DB already carries these tables from when
+        // the branch was exercised there, without the matching migrations rows
+        // — an unguarded create would (and did) bring the deploy down.
+        if (!Schema::hasTable('bank_send_drafts')) {
+            Schema::create('bank_send_drafts', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('proposal_id')->unique()->constrained('proposals')->cascadeOnDelete();
+                $table->text('note')->nullable();
+                $table->json('recipients')->nullable();   // [{bank_name, email}]
+                $table->json('document_ids')->nullable(); // ids dos documentos selecionados
+                $table->timestamp('scheduled_at')->nullable();
+                $table->unsignedBigInteger('updated_by')->nullable();
+                $table->timestamps();
+            });
+        }
+
+        if (Schema::hasTable('scheduled_bank_sends')) {
+            return;
+        }
 
         Schema::create('scheduled_bank_sends', function (Blueprint $table) {
             $table->id();

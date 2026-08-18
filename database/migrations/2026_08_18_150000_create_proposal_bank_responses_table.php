@@ -18,20 +18,28 @@ return new class extends Migration
 {
     public function up(): void
     {
-        Schema::create('proposal_bank_responses', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('proposal_id')->constrained()->cascadeOnDelete();
-            $table->string('bank_name');
-            $table->timestamp('responded_at');
-            $table->foreignId('responded_by')->nullable()->constrained('users')->nullOnDelete();
-            $table->timestamps();
+        // Guarded: the dev server's DB may already carry the table/columns
+        // from when the branch was exercised there, without the migrations row.
+        if (!Schema::hasTable('proposal_bank_responses')) {
+            Schema::create('proposal_bank_responses', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('proposal_id')->constrained()->cascadeOnDelete();
+                $table->string('bank_name');
+                $table->timestamp('responded_at');
+                $table->foreignId('responded_by')->nullable()->constrained('users')->nullOnDelete();
+                $table->timestamps();
 
-            $table->unique(['proposal_id', 'bank_name']);
-        });
+                $table->unique(['proposal_id', 'bank_name']);
+            });
+        }
 
         Schema::table('proposals', function (Blueprint $table) {
-            $table->string('banks_daily_reminder_time', 5)->nullable()->after('banks_responded_by');
-            $table->date('banks_daily_reminder_last_sent_on')->nullable()->after('banks_daily_reminder_time');
+            if (!Schema::hasColumn('proposals', 'banks_daily_reminder_time')) {
+                $table->string('banks_daily_reminder_time', 5)->nullable()->after('banks_responded_by');
+            }
+            if (!Schema::hasColumn('proposals', 'banks_daily_reminder_last_sent_on')) {
+                $table->date('banks_daily_reminder_last_sent_on')->nullable()->after('banks_daily_reminder_time');
+            }
         });
     }
 
