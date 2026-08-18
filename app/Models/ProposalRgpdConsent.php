@@ -208,16 +208,16 @@ class ProposalRgpdConsent extends Model
             $proposal->save();
 
             try {
-                $creator = $proposal->creator;
-                if ($creator) {
-                    $creator->notify(new \App\Notifications\FundingStageChangedNotification([
-                        'old_stage'       => 'Novo',
-                        'new_stage'       => 'RGPD enviado',
-                        'proposal_id'     => $proposal->id,
-                        'proposal_number' => $proposal->number,
-                        'client_name'     => $firstHolderRecord?->name,
-                    ], $proposal));
-                }
+                // Encaminha pela gestão central de Definições de Email: o serviço
+                // resolve o criador (creator_id) e outros destinatários configurados
+                // e respeita o toggle is_enabled do tipo 'funding_stage_changed'.
+                \App\Services\EmailNotificationService::send('funding_stage_changed', [
+                    'old_stage'       => 'Novo',
+                    'new_stage'       => 'RGPD enviado',
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'client_name'     => $firstHolderRecord?->name,
+                ], $proposal);
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to notify creator of RGPD enviado stage', [
                     'proposal_id' => $proposal->id,
