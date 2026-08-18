@@ -368,6 +368,92 @@ class BankCommunicationTest extends TestCase
         $this->assertNull($fresh->banks_responded_by);
     }
 
+    // -- Automatic stage advance --------------------------------------------
+
+    public function test_sending_to_the_banks_moves_the_stage_to_simulacao_banco(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Documentação segue em anexo.',
+                'recipients' => $this->recipients(),
+            ]);
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('Simulação banco', $fresh->stage);
+        $this->assertSame('Banco', $fresh->pending_side);
+        $this->assertDatabaseHas('proposal_status_histories', [
+            'proposal_id' => $proposal->id,
+            'description' => 'Documentos enviados aos bancos (1) — processo avançou para Simulação banco.',
+        ]);
+    }
+
+    public function test_a_later_send_does_not_touch_a_stage_already_past(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+        $proposal->forceFill(['stage' => 'Simulação de Bancos Enviada'])->save();
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Reforço do pedido.',
+                'recipients' => $this->recipients(),
+            ]);
+
+        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+    }
+
+    public function test_a_draft_or_a_pending_schedule_do_not_move_the_stage(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.bank-send-draft', ['id' => $proposal->id]), [
+                'note' => 'rascunho',
+            ]);
+        $this->actingAs($this->creditManager)
+            ->post(route('process.schedule-bank-send', ['id' => $proposal->id]), [
+                'note'         => 'Agendado',
+                'recipients'   => $this->recipients(),
+                'scheduled_at' => now()->addDay()->format('Y-m-d H:i:s'),
+            ]);
+
+        $this->assertSame('Documentos Aprovados', $proposal->fresh()->stage);
+    }
+
+    public function test_the_scheduled_command_moves_the_stage_when_it_fires(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+
+        ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Envio agendado',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+    }
+
+    public function test_credito_aprovado_pending_side_is_the_gc(): void
+    {
+        $this->assertSame('GC', Proposal::pendingSideForStage('Crédito Aprovado'));
+    }
+
     public function test_a_consultant_cannot_close_the_channel(): void
     {
         $proposal = $this->makeProcess();
