@@ -404,6 +404,10 @@ Route::middleware('auth')->group(function () {
             ->name('process.bank-send-draft');
         Route::post('/{id}/bancos-responderam', [\App\Http\Controllers\ProcessManagementController::class, 'markBanksResponded'])
             ->name('process.mark-banks-responded');
+        Route::post('/{id}/banco-respondeu', [\App\Http\Controllers\ProcessManagementController::class, 'markBankResponded'])
+            ->name('process.bank-responded');
+        Route::post('/{id}/lembrete-diario-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'setBanksDailyReminder'])
+            ->name('process.banks-daily-reminder');
 
         // Dados do Gestor Responsável por banco, POR PROCESSO (secção do mapa).
         Route::patch('/{id}/gestor-banco', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManager'])

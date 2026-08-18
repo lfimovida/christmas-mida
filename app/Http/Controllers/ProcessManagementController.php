@@ -3378,6 +3378,14 @@ class ProcessManagementController extends Controller
                     'subject' => $l->subject,
                     'sent_at_formatted' => $l->sent_at?->format('d-m-Y H:i'),
                 ])->values(),
+            // Respostas por banco (LF-118): quem já respondeu sai dos lembretes
+            // diários; o último a responder fecha o canal.
+            'bankResponses' => \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+                ->get()
+                ->mapWithKeys(fn ($r) => [$r->bank_name => [
+                    'responded_at' => $r->responded_at?->format('d-m-Y H:i'),
+                ]]),
+            'banksDailyReminderTime' => $proposal->banks_daily_reminder_time,
             // Estado "Todos os bancos responderam" (fecha o canal → só histórico).
             'banksRespondedAt' => $proposal->banks_responded_at?->format('d-m-Y H:i'),
             'banksRespondedByName' => $proposal->banks_responded_by
@@ -4487,6 +4495,12 @@ class ProcessManagementController extends Controller
         // decision 18/08: the stage moves when the email actually goes out).
         if (!empty($sent) && $proposal->stage === 'Documentos Aprovados') {
             $proposal->stage = 'Simulação banco';
+            // The first real send also switches on the daily reminder (LF-118):
+            // fixed cadence, default hour, editable in the box, running until
+            // each bank replies or the channel closes.
+            if (!$proposal->banks_daily_reminder_time) {
+                $proposal->banks_daily_reminder_time = '09:00';
+            }
             $proposal->save();
 
             try {
@@ -4642,6 +4656,89 @@ class ProcessManagementController extends Controller
         $proposal->save();
 
         return redirect()->back()->with('success', 'Canal de comunicação com os bancos reaberto.');
+    }
+
+    /**
+     * Mark (or unmark) ONE bank as having replied on this process (LF-118).
+     * A responded bank stops receiving the daily reminders; when the last
+     * contacted bank is marked, the channel closes automatically — same effect
+     * as the global "Todos os bancos responderam" button.
+     */
+    public function markBankResponded(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'bank_name' => 'required|string|max:255',
+            'responded' => 'nullable|boolean',
+        ]);
+        $responded = $data['responded'] ?? true;
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (!$responded) {
+            \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+                ->where('bank_name', $data['bank_name'])
+                ->delete();
+
+            return redirect()->back()->with('success', 'Resposta do banco desmarcada.');
+        }
+
+        \App\Models\ProposalBankResponse::updateOrCreate(
+            ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
+            ['responded_at' => now(), 'responded_by' => Auth::id()]
+        );
+
+        // Last contacted bank without a reply just got one → close the channel.
+        $contacted = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->distinct()->pluck('recipient_name');
+        $respondedNames = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+            ->pluck('bank_name');
+
+        if ($contacted->isNotEmpty() && $contacted->diff($respondedNames)->isEmpty()) {
+            $proposal->banks_responded_at = now();
+            $proposal->banks_responded_by = Auth::id();
+            $proposal->save();
+
+            \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+                ->where('status', 'pending')
+                ->update(['status' => 'cancelled']);
+
+            return redirect()->back()->with('success', 'Todos os bancos responderam — canal de comunicação fechado.');
+        }
+
+        return redirect()->back()->with('success', 'Banco marcado como respondido.');
+    }
+
+    /**
+     * Change (or switch off, with null) the hour of the daily bank reminder.
+     */
+    public function setBanksDailyReminder(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'time' => ['nullable', 'regex:/^([01]\d|2[0-3]):[0-5]\d$/'],
+        ], [
+            'time.regex' => 'A hora do lembrete diário é inválida.',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $proposal->banks_daily_reminder_time = $data['time'] ?? null;
+        $proposal->save();
+
+        return redirect()->back()->with('success', $data['time'] ?? false
+            ? 'Lembrete diário atualizado para as ' . $data['time'] . '.'
+            : 'Lembrete diário desativado.');
     }
 
     /**

@@ -28,6 +28,7 @@ class Proposal extends Model
         'pending_side_manual' => 'boolean',
         'escriturado_at' => 'datetime',
         'banks_responded_at' => 'datetime',
+        'banks_daily_reminder_last_sent_on' => 'date',
         'banks_responded_by' => 'integer',
     ];
 

@@ -25,12 +25,15 @@ class ProcessDocumentsToBanksMail extends Mailable
         public ?string $clientName = null,
         public ?string $zipPath = null,
         public ?string $zipName = null,
+        public bool $isReminder = false,
     ) {}
 
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: "Processo de crédito {$this->processNumber} — Documentação",
+            subject: $this->isReminder
+                ? "Lembrete: Processo de crédito {$this->processNumber} — pedido de simulação"
+                : "Processo de crédito {$this->processNumber} — Documentação",
         );
     }
 

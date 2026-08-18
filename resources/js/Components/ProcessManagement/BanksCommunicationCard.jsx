@@ -35,6 +35,8 @@ export default function BanksCommunicationCard({
     bankContacts = [],
     scheduledBankSends = [],
     bankEmailLogs = [],
+    bankResponses = {},
+    banksDailyReminderTime = null,
     banksRespondedAt = null,
     banksRespondedByName = null,
     canManage = false,
@@ -49,20 +51,31 @@ export default function BanksCommunicationCard({
         return pend.length ? pend[0] : null;
     }, [scheduledBankSends]);
 
+    // Banks this process actually emailed, and which of them already replied.
+    const contactedBankNames = useMemo(
+        () => new Set((bankEmailLogs || []).map((l) => l.bank_name)),
+        [bankEmailLogs]
+    );
+    const responses = bankResponses || {};
+    const hasContactedBanks = contactedBankNames.size > 0;
+
     const initialBanks = useMemo(() => (bankContacts || []).map((b) => ({
         bank_name: b.bank_name,
         label: SHORT[b.bank_name] || b.bank_name,
         gestor_nome: b.gestor_nome || '',
         email: b.email || '',
         gestor_contacto: b.gestor_contacto || '',
-        include: true,
-    })), [bankContacts]);
+        // A bank that already replied is out of the next sends by default.
+        include: !(bankResponses && bankResponses[b.bank_name]),
+    })), [bankContacts, bankResponses]);
 
     const [banks, setBanks] = useState(initialBanks);
     const [note, setNote] = useState('');
-    const [reschedule, setReschedule] = useState(false);
     const [date, setDate] = useState('');
     const [time, setTime] = useState('');
+    // Daily reminder hour editor (LF-118).
+    const [dailyTime, setDailyTime] = useState(banksDailyReminderTime || '09:00');
+    const [editDaily, setEditDaily] = useState(false);
 
     const setBank = (idx, patch) => setBanks((prev) => prev.map((b, i) => (i === idx ? { ...b, ...patch } : b)));
 
@@ -119,11 +132,22 @@ export default function BanksCommunicationCard({
         post('process.send-documents-to-banks', { note: DEFAULT_REMINDER, recipients: recipients(), document_ids: [] }, 'Lembrete enviado aos bancos.');
     };
 
-    // Reagendar o lembrete automático.
-    const handleReschedule = () => {
-        if (!validateBanks()) return;
-        if (!scheduledAt()) return handleToast({ message: 'Escolhe a data e a hora do lembrete.', type: 'error' });
-        post('process.schedule-bank-send', { note: DEFAULT_REMINDER, recipients: recipients(), document_ids: [], scheduled_at: scheduledAt() }, 'Lembrete reagendado.');
+    // Daily reminder (LF-118): fixed cadence, only the hour is editable.
+    const saveDailyTime = () => {
+        if (!dailyTime) return handleToast({ message: 'Escolhe a hora do lembrete diário.', type: 'error' });
+        setEditDaily(false);
+        post('process.banks-daily-reminder', { time: dailyTime }, `Lembrete diário atualizado para as ${dailyTime}.`);
+    };
+    const disableDaily = () => {
+        setEditDaily(false);
+        post('process.banks-daily-reminder', { time: null }, 'Lembrete diário desativado.');
+    };
+
+    // Per-bank "already replied" (LF-118). Marking the last contacted bank
+    // closes the channel server-side.
+    const toggleBankResponded = (bankName, responded) => {
+        post('process.bank-responded', { bank_name: bankName, responded },
+            responded ? 'Banco marcado como respondido.' : 'Resposta do banco desmarcada.');
     };
 
     // Aba "Personalizar Email": enviar já.
@@ -224,6 +248,38 @@ export default function BanksCommunicationCard({
                         placeholder="Contacto"
                         className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`}
                     />
+                    {/* Per-bank reply tracking (LF-118) — the column has a fixed
+                        width on every row so the grid stays aligned; the button
+                        only exists for banks this process actually emailed. A
+                        responded bank leaves the daily reminders; the last one
+                        closes the channel. */}
+                    {hasContactedBanks && (
+                        <div className="sm:w-[138px] shrink-0 flex sm:justify-end">
+                            {contactedBankNames.has(b.bank_name) && (
+                                responses[b.bank_name] ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleBankResponded(b.bank_name, false)}
+                                        disabled={!canManage || busy}
+                                        title={`Respondeu em ${responses[b.bank_name].responded_at}. Clica para desmarcar.`}
+                                        className="text-xs font-bold text-green-700 bg-green-50 border border-green-200 rounded-full px-3 py-1.5 hover:bg-green-100 disabled:opacity-60 whitespace-nowrap"
+                                    >
+                                        ✓ Respondeu
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleBankResponded(b.bank_name, true)}
+                                        disabled={!canManage || busy}
+                                        title="Marca que este banco já respondeu — deixa de receber os lembretes."
+                                        className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50 disabled:opacity-60 whitespace-nowrap"
+                                    >
+                                        Marcar resposta
+                                    </button>
+                                )
+                            )}
+                        </div>
+                    )}
                 </div>
             ))}
         </div>
@@ -278,39 +334,56 @@ export default function BanksCommunicationCard({
 
                             {tab === 'lembrete' ? (
                                 <>
-                                    {/* Banner do próximo lembrete agendado */}
-                                    {nextScheduled ? (
+                                    {/* Lembrete automático DIÁRIO (LF-118): sai todos os
+                                        dias à hora definida, só aos bancos sem resposta. */}
+                                    {banksDailyReminderTime ? (
                                         <div className="flex flex-wrap items-center gap-2 bg-accent/90 text-black rounded-xl px-4 py-3 mb-4">
                                             <FaExclamationTriangle className="shrink-0" />
                                             <p className="text-sm">
-                                                O próximo lembrete está agendado para sair no dia{' '}
-                                                <strong>{String(nextScheduled.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
-                                                às <strong>{String(nextScheduled.scheduled_at).slice(11, 19)}</strong>.
+                                                O lembrete automático sai <strong>todos os dias às {banksDailyReminderTime}</strong>,
+                                                apenas para os bancos que ainda não responderam.
                                             </p>
                                             {canManage && (
-                                                <button type="button" onClick={() => setReschedule((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">
+                                                <button type="button" onClick={() => setEditDaily((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">
                                                     Alterar horário
                                                 </button>
                                             )}
                                         </div>
                                     ) : (
-                                        <p className="text-sm text-gray-500 mb-4">Não há lembrete agendado. Podes disparar já um lembrete ou agendar um.</p>
+                                        <p className="text-sm text-gray-500 mb-4">
+                                            O lembrete automático diário está desativado. Define uma hora para o ativar,
+                                            ou dispara já um lembrete manual.
+                                        </p>
                                     )}
 
-                                    {(reschedule || !nextScheduled) && (
-                                        <div className="flex flex-wrap gap-3 mb-4">
-                                            <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
-                                                <FaRegCalendarAlt className="text-accent" />
-                                                <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
-                                            </label>
+                                    {(editDaily || !banksDailyReminderTime) && canManage && (
+                                        <div className="flex flex-wrap items-center gap-3 mb-4">
                                             <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
                                                 <FaRegClock className="text-accent" />
-                                                <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
+                                                <input type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
                                             </label>
-                                            <button type="button" onClick={handleReschedule} disabled={busy || !canManage}
+                                            <button type="button" onClick={saveDailyTime} disabled={busy}
                                                 className="bg-primary text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
-                                                Agendar lembrete
+                                                {banksDailyReminderTime ? 'Guardar horário' : 'Ativar lembrete diário'}
                                             </button>
+                                            {banksDailyReminderTime && (
+                                                <button type="button" onClick={disableDaily} disabled={busy}
+                                                    className="text-sm font-bold text-red-600 underline disabled:opacity-60">
+                                                    Desativar lembrete diário
+                                                </button>
+                                            )}
+                                        </div>
+                                    )}
+
+                                    {/* Envio pontual agendado na aba "Personalizar Email". */}
+                                    {nextScheduled && (
+                                        <div className="flex flex-wrap items-center gap-2 bg-gray-100 text-gray-700 rounded-xl px-4 py-3 mb-4">
+                                            <FaRegCalendarAlt className="shrink-0 text-accent" />
+                                            <p className="text-sm">
+                                                Há um envio personalizado agendado para o dia{' '}
+                                                <strong>{String(nextScheduled.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
+                                                às <strong>{String(nextScheduled.scheduled_at).slice(11, 16)}</strong>.
+                                            </p>
                                         </div>
                                     )}
 
