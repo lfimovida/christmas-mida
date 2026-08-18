@@ -3,6 +3,7 @@ import Dropdown from "@/Components/Dropdown";
 import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import { BellIcon } from "@/Components/Icons";
+import { BookOpen } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
 import { useEffect, useState } from "react";
@@ -50,6 +51,14 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                         </Link>
                         <div className="inline-flex items-center gap-3 sm:hidden">
                             <Link
+                                href={route("manual.index")}
+                                className="text-white"
+                                title="Manual"
+                                aria-label="Manual"
+                            >
+                                <BookOpen className="w-6 h-6" />
+                            </Link>
+                            <Link
                                 href={route("notifications.index")}
                                 className="relative text-white"
                             >
@@ -92,6 +101,14 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
                     {/* Hamburger for desktop */}
                     <div className="hidden sm:inline-flex items-center space-x-4 sm:space-x-6">
+                        <Link
+                            href={route("manual.index")}
+                            className="text-white hover:text-primary transition-colors"
+                            title="Manual"
+                            aria-label="Manual"
+                        >
+                            <BookOpen className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
+                        </Link>
                         <Link
                             href={route("notifications.index")}
                             className="relative text-white hover:text-primary transition-colors"

@@ -6,6 +6,7 @@ import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import DocumentsCard from "../ResponsibilityCards/Documents";
 import CalendarCard from "../ResponsibilityCards/Calendar";
 import RecruitmentCard from "../ResponsibilityCards/Recruitment";
+import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
 import PerformanceEvaluationCard from "../ResponsibilityCards/PerformanceEvaluation";
@@ -35,6 +36,7 @@ export default function TeamDirectorResponsibilities({ user }) {
             {<CalendarCard invertColors />}
             {<ProductionCard invertColors />}
             {<RecruitmentCard invertColors />}
+            <AcademyCandidatesCard onClick={route("academy.candidates.index")} invertColors />
             {<OrganizationalChartCard invertColors />}
             <PerformanceEvaluationCard invertColors />
             {<NationalRankingCard invertColors />}

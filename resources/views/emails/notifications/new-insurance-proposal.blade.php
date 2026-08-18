@@ -22,6 +22,7 @@
             @if(isset($data['insurance_type']))
             <p style="margin: 10px 0;"><strong>Tipo de Seguro:</strong> {{ $data['insurance_type'] }}</p>
             @endif
+            @include('emails.partials.consultant-info', ['paragraph' => true])
         </div>
 
         <p style="margin-top: 30px; color: #333;">

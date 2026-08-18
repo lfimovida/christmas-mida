@@ -68,6 +68,12 @@ return [
             'min_score' => (float) env('MIDA_KNOWLEDGE_MIN_SCORE', 0.25),
         ],
 
+        // User-manual (how-to articles) retrieval tuning.
+        'manual' => [
+            'top_k' => (int) env('MIDA_MANUAL_TOP_K', 4),
+            'min_score' => (float) env('MIDA_MANUAL_MIN_SCORE', 0.25),
+        ],
+
         'max_tokens' => (int) env('MIDA_MAX_TOKENS', 2048),
         'temperature' => (float) env('MIDA_TEMPERATURE', 0.4),
         // Hard ceilings on the agentic tool loop (mirrors TheCalendar guardrails).
