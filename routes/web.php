@@ -448,6 +448,12 @@ Route::middleware('auth')->group(function () {
             ->middleware('role:CreditManager,CEO,JuniorDistrictDirector')
             ->name('process.update-credit-manager');
 
+        // Associar/alterar/remover o Parceiro(a) de Negócio de um processo de
+        // crédito. Equipa de crédito (permissão validada no controller).
+        Route::post('/{id}/parceiro-negocio', [\App\Http\Controllers\ProcessManagementController::class, 'updateBusinessPartner'])
+            ->middleware('role:CreditManager,CEO,CreditTeamManager')
+            ->name('process.update-business-partner');
+
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
             ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.assignable-users');
@@ -639,6 +645,26 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'index'])->name('admin.general-settings.index');
         Route::put('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
         Route::post('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
+    });
+
+    // User manual (Manual / Ajuda) — visible to every authenticated user; the
+    // controller filters articles by the viewer's roles (with a "ver tudo"
+    // toggle for privileged roles).
+    Route::middleware('verified')->group(function () {
+        Route::get('/manual', [\App\Http\Controllers\ManualController::class, 'index'])->name('manual.index');
+        Route::get('/manual/{slug}', [\App\Http\Controllers\ManualController::class, 'show'])->name('manual.show');
+    });
+
+    // Manual management (content owners only)
+    Route::group(['prefix' => 'admin/manual', 'middleware' => [\App\Http\Middleware\ManualManagementAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\ManualController::class, 'index'])->name('admin.manual.index');
+        Route::get('/criar', [\App\Http\Controllers\Admin\ManualController::class, 'create'])->name('admin.manual.create');
+        Route::post('/', [\App\Http\Controllers\Admin\ManualController::class, 'store'])->name('admin.manual.store');
+        Route::post('/imagens', [\App\Http\Controllers\Admin\ManualController::class, 'uploadImage'])->name('admin.manual.images.upload');
+        Route::get('/{id}/editar', [\App\Http\Controllers\Admin\ManualController::class, 'edit'])->name('admin.manual.edit');
+        Route::match(['put', 'post'], '/{id}', [\App\Http\Controllers\Admin\ManualController::class, 'update'])->name('admin.manual.update');
+        Route::delete('/{id}', [\App\Http\Controllers\Admin\ManualController::class, 'destroy'])->name('admin.manual.destroy');
+        Route::patch('/{id}/alternar-estado', [\App\Http\Controllers\Admin\ManualController::class, 'toggleStatus'])->name('admin.manual.toggle-status');
     });
 
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
