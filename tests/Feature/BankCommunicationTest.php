@@ -1,0 +1,381 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Mail\ProcessDocumentsToBanksMail;
+use App\Models\AccountHolder;
+use App\Models\BankContact;
+use App\Models\BankSendDraft;
+use App\Models\BusinessSector;
+use App\Models\Document;
+use App\Models\FundingProposal;
+use App\Models\FundingRequiredDocument;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\ScheduledBankSend;
+use App\Models\User;
+use Database\Seeders\FundingRequiredDocumentsSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Storage;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * The "Comunicação com os Bancos" flow: sending the process documents (or a
+ * reminder) to the banks, scheduling a send for later, the command that fires
+ * due schedules, the per-process draft, and closing/reopening the channel with
+ * "Todos os bancos responderam". None of this had automated coverage before.
+ */
+class BankCommunicationTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $creditManager;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'CreditManager', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+
+        $this->creditManager = User::factory()->create();
+        $this->creditManager->assignRole('CreditManager');
+    }
+
+    /** A single-holder funding process in "Documentos Aprovados". */
+    private function makeProcess(): Proposal
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (!$status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id'         => $this->creditManager->id,
+            'stage'              => 'Documentos Aprovados',
+            'priority'           => 'media',
+            'number'             => 'TST-' . uniqid(),
+        ]);
+
+        $details = FundingProposal::create([
+            'proposal_id'       => $proposal->id,
+            'financing_type'    => 'Crédito Pessoal',
+            'requested_capital' => 100000,
+        ]);
+
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id,
+            'name'                => 'João Silva',
+            'email'               => 'joao@teste.pt',
+            'phone_number'        => '912345678',
+            'first_holder'        => true,
+        ])->save();
+
+        return $proposal->fresh();
+    }
+
+    /** A submitted slot document with a real file behind it. */
+    private function makeDocument(Proposal $proposal): Document
+    {
+        $req = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+            ->where('title', 'Recibos de vencimento')->firstOrFail();
+
+        $proposal->loadProposalDetails();
+        $holder = $proposal->proposalDetails->accountHolders()->first();
+
+        $path = 'proposals/' . $proposal->id . '/' . uniqid() . '.pdf';
+
+        $document = Document::create([
+            'proposal_id'                  => $proposal->id,
+            'account_holder_id'            => $holder->id,
+            'funding_required_document_id' => $req->id,
+            'name'                         => 'ficheiro.pdf',
+            'path'                         => $path,
+            'submitted_at'                 => now(),
+        ]);
+
+        Storage::disk('private')->put($path, '%PDF-1.4 ' . $document->id);
+
+        return $document->fresh();
+    }
+
+    private function recipients(): array
+    {
+        return [[
+            'bank_name'       => 'BPI',
+            'email'           => 'gestor@bpi-teste.pt',
+            'gestor_nome'     => 'Gestor BPI',
+            'gestor_contacto' => '210000000',
+        ]];
+    }
+
+    // -- Sending now -------------------------------------------------------
+
+    public function test_a_consultant_cannot_send_documents_to_banks(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+        $consultant = User::factory()->create();
+        $consultant->assignRole('Consultant');
+
+        Mail::fake();
+
+        $this->actingAs($consultant)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Nota de teste',
+                'recipients' => $this->recipients(),
+            ])
+            ->assertForbidden();
+
+        Mail::assertNothingSent();
+    }
+
+    public function test_sending_emails_each_bank_and_logs_the_send(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Segue a documentação do processo.',
+                'recipients' => $this->recipients(),
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, function ($mail) {
+            return $mail->hasTo('gestor@bpi-teste.pt');
+        });
+
+        $this->assertDatabaseHas('proposal_email_logs', [
+            'proposal_id'     => $proposal->id,
+            'email_type_key'  => 'documents_sent_to_bank',
+            'recipient_email' => 'gestor@bpi-teste.pt',
+        ]);
+    }
+
+    public function test_sending_persists_the_bank_contact_for_reuse(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Nota',
+                'recipients' => $this->recipients(),
+            ]);
+
+        $this->assertDatabaseHas('bank_contacts', [
+            'bank_name'   => 'BPI',
+            'email'       => 'gestor@bpi-teste.pt',
+            'gestor_nome' => 'Gestor BPI',
+        ]);
+    }
+
+    public function test_sending_with_no_retrievable_documents_fails_cleanly(): void
+    {
+        $proposal = $this->makeProcess(); // no documents at all
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Nota',
+                'recipients' => $this->recipients(),
+            ])
+            ->assertRedirect()
+            ->assertSessionHasErrors('recipients');
+
+        Mail::assertNothingSent();
+    }
+
+    // -- Scheduling --------------------------------------------------------
+
+    public function test_scheduling_creates_a_pending_send_and_clears_the_draft(): void
+    {
+        $proposal = $this->makeProcess();
+
+        BankSendDraft::create([
+            'proposal_id' => $proposal->id,
+            'note'        => 'rascunho',
+            'recipients'  => $this->recipients(),
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.schedule-bank-send', ['id' => $proposal->id]), [
+                'note'         => 'Lembrete agendado',
+                'recipients'   => $this->recipients(),
+                'scheduled_at' => now()->addDay()->format('Y-m-d H:i:s'),
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $this->assertDatabaseHas('scheduled_bank_sends', [
+            'proposal_id' => $proposal->id,
+            'status'      => 'pending',
+        ]);
+        $this->assertDatabaseMissing('bank_send_drafts', ['proposal_id' => $proposal->id]);
+    }
+
+    public function test_scheduling_in_the_past_is_refused(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.schedule-bank-send', ['id' => $proposal->id]), [
+                'note'         => 'Lembrete',
+                'recipients'   => $this->recipients(),
+                'scheduled_at' => now()->subHour()->format('Y-m-d H:i:s'),
+            ])
+            ->assertSessionHasErrors('scheduled_at');
+
+        $this->assertDatabaseCount('scheduled_bank_sends', 0);
+    }
+
+    public function test_the_command_fires_due_sends_and_leaves_future_ones_pending(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+
+        $due = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Lembrete vencido',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+        $future = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Ainda não',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->addDay(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+        $this->assertSame('sent', $due->fresh()->status);
+        $this->assertNotNull($due->fresh()->sent_at);
+        $this->assertSame('pending', $future->fresh()->status);
+    }
+
+    public function test_the_command_marks_a_send_with_no_documents_as_failed(): void
+    {
+        $proposal = $this->makeProcess(); // nothing to zip
+
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Sem documentos',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        Mail::assertNothingSent();
+        $this->assertSame('failed', $send->fresh()->status);
+    }
+
+    // -- Draft -------------------------------------------------------------
+
+    public function test_the_draft_is_one_per_process_and_overwritten(): void
+    {
+        $proposal = $this->makeProcess();
+
+        foreach (['primeira nota', 'segunda nota'] as $note) {
+            $this->actingAs($this->creditManager)
+                ->post(route('process.bank-send-draft', ['id' => $proposal->id]), [
+                    'note'       => $note,
+                    'recipients' => $this->recipients(),
+                ])
+                ->assertRedirect();
+        }
+
+        $this->assertSame(1, BankSendDraft::where('proposal_id', $proposal->id)->count());
+        $this->assertSame('segunda nota', BankSendDraft::where('proposal_id', $proposal->id)->value('note'));
+    }
+
+    // -- Closing / reopening the channel ------------------------------------
+
+    public function test_marking_banks_responded_closes_the_channel_and_cancels_pending_sends(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $pending = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Lembrete',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->addDay(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.mark-banks-responded', ['id' => $proposal->id]), ['responded' => true])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        $fresh = $proposal->fresh();
+        $this->assertNotNull($fresh->banks_responded_at);
+        $this->assertSame($this->creditManager->id, (int) $fresh->banks_responded_by);
+        $this->assertSame('cancelled', $pending->fresh()->status);
+    }
+
+    public function test_reopening_the_channel_clears_the_responded_state(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'banks_responded_at' => now(),
+            'banks_responded_by' => $this->creditManager->id,
+        ])->save();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.mark-banks-responded', ['id' => $proposal->id]), ['responded' => false])
+            ->assertRedirect();
+
+        $fresh = $proposal->fresh();
+        $this->assertNull($fresh->banks_responded_at);
+        $this->assertNull($fresh->banks_responded_by);
+    }
+
+    public function test_a_consultant_cannot_close_the_channel(): void
+    {
+        $proposal = $this->makeProcess();
+        $consultant = User::factory()->create();
+        $consultant->assignRole('Consultant');
+
+        $this->actingAs($consultant)
+            ->post(route('process.mark-banks-responded', ['id' => $proposal->id]), ['responded' => true])
+            ->assertForbidden();
+    }
+}
