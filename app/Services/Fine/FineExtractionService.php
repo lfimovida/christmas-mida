@@ -141,14 +141,23 @@ Campos a extrair (usa exatamente estas chaves):
 - prestacao: montante da prestação inicial (Secção 6), valor numérico
 - periodicidade: periodicidade das prestações (ex.: "mensal") (Secção 5)
 - numero_prestacoes: número total de prestações (Secção 5), inteiro
-- seguro_vida: valor do seguro de vida exigido (Secção 8), valor numérico mensal se indicado
-- seguro_multirriscos: valor do seguro multirriscos exigido (Secção 8), valor numérico mensal se indicado
+- seguro_vida: valor MENSAL do seguro de vida exigido (Secção 8), valor numérico
+- seguro_multirriscos: valor MENSAL do seguro multirriscos exigido (Secção 8), valor numérico
 - comissoes: resumo das comissões/despesas iniciais (Secção 4)
 - reembolso_antecipado: condições/custo do reembolso antecipado (Secção 9)
 - conta_obrigatoria: se é exigida a abertura/manutenção de conta (Secção 8)
 
 Valores monetários: devolve apenas o número (ex.: "150000.00" ou 150000).
-Percentagens: devolve apenas o número da percentagem (ex.: "1.5" para 1,5%).
+Percentagens: devolve apenas o número da percentagem (ex.: "1.5" para 1,5% e
+"0.75" para 0,75%). NÃO devolvas frações decimais (não uses 0.0075 para 0,75%).
+
+Seguros (seguro_vida e seguro_multirriscos): os valores DEVEM ser sempre MENSAIS.
+Se o documento indicar um valor ANUAL (ex.: "valor médio anual 354,14"), divide
+por 12 e devolve o valor MENSAL (ex.: 29.51). Para estes dois campos acrescenta a
+chave "basis" a indicar a base do VALOR QUE DEVOLVES em "value" (NÃO a base do
+valor original no documento): normalmente "mensal". Usa "anual" APENAS se,
+excecionalmente, não conseguires converter e devolveres o valor anual tal como
+está no documento (ex.: { "value": 354.14, "confidence": 0.9, "basis": "anual" }).
 PROMPT;
     }
 

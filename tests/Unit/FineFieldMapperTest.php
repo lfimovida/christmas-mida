@@ -48,7 +48,48 @@ class FineFieldMapperTest extends TestCase
             'bare fraction becomes percent' => ['0,015', 1.5],
             'whole percent no sign' => ['2', 2.0],
             'spread three decimals' => ['0,500%', 0.5],
+            // Sub-1% spreads returned as the percentage number must pass through
+            // unchanged — the <0.1 gate no longer multiplies them by 100.
+            'sub-one-percent spread stays' => ['0.75', 0.75],
+            'sub-one-percent spread comma' => ['0,70', 0.7],
+            'sub-one-percent spread low' => ['0.65', 0.65],
+            'high spread unaffected' => ['1.9', 1.9],
+            // Only genuinely tiny fractions (<0.1) are still scaled up.
+            'tiny fraction still scaled' => ['0,015', 1.5],
         ];
+    }
+
+    public function test_parse_percent_scalars(): void
+    {
+        $this->assertSame(0.75, FineFieldMapper::parsePercent(0.75));
+        $this->assertSame(1.5, FineFieldMapper::parsePercent(0.015));
+        $this->assertSame(1.9, FineFieldMapper::parsePercent(1.9));
+    }
+
+    public function test_insurance_annual_basis_normalized_to_monthly(): void
+    {
+        // BPI-style FINE: "valor médio ANUAL 354,14" tagged basis=anual.
+        $result = $this->mapper->normalize([
+            'seguro_vida' => ['value' => '354,14', 'confidence' => 0.9, 'basis' => 'anual'],
+            'seguro_multirriscos' => ['value' => '120,00', 'confidence' => 0.8, 'basis' => 'mensal'],
+        ]);
+
+        // Annual value divided by 12 -> monthly.
+        $this->assertSame(29.51, $result['extracted']['seguro_vida']['value']);
+        // Monthly basis left untouched.
+        $this->assertSame(120.0, $result['extracted']['seguro_multirriscos']['value']);
+        // Formatted map cell reflects the monthly value.
+        $this->assertSame('29,51€', $result['mapped']['seguroVida']['value']);
+    }
+
+    public function test_insurance_defaults_to_untouched_without_basis(): void
+    {
+        // No basis tag -> value trusted as-is (prompt already asks for monthly).
+        $result = $this->mapper->normalize([
+            'seguro_vida' => ['value' => '29,51', 'confidence' => 0.9],
+        ]);
+
+        $this->assertSame(29.51, $result['extracted']['seguro_vida']['value']);
     }
 
     /** @dataProvider monthsProvider */

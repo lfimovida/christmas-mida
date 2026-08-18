@@ -78,17 +78,29 @@ class FineFieldMapper
             $entry = $modelFields[$field] ?? null;
             $rawValue = null;
             $conf = null;
+            $basis = null;
 
             if (is_array($entry)) {
                 $rawValue = $entry['value'] ?? null;
                 $conf = isset($entry['confidence']) ? (float) $entry['confidence'] : null;
+                $basis = $entry['basis'] ?? null;
             } elseif ($entry !== null) {
                 // Model returned a bare scalar without a confidence wrapper.
                 $rawValue = $entry;
             }
 
+            $value = $this->normalizeValue($rawValue, $type);
+
+            // The Mapa de Simulações expects MONTHLY insurance premiums (they sit
+            // next to the monthly prestação). The primary fix is the extraction
+            // prompt; this is the safety net: if the model tagged an annual basis,
+            // divide by 12 so an annual "354,14" becomes the ~29,51 monthly value.
+            if ($value !== null && self::isInsuranceField($field) && self::isAnnualBasis($basis)) {
+                $value = round(((float) $value) / 12, 2);
+            }
+
             $extracted[$field] = [
-                'value' => $this->normalizeValue($rawValue, $type),
+                'value' => $value,
                 'raw' => is_scalar($rawValue) ? (string) $rawValue : null,
             ];
             $confidence[$field] = $conf !== null ? max(0.0, min(1.0, $conf)) : null;
@@ -209,7 +221,7 @@ class FineFieldMapper
 
     /**
      * Parse a percentage into its numeric percent value. "1,5%" -> 1.5.
-     * A bare fraction like "0,015" is treated as 1.5% when < 1 and no % sign.
+     * A bare fraction like "0,015" is treated as 1.5% when < 0.1 and no % sign.
      */
     public static function parsePercent($v): ?float
     {
@@ -224,12 +236,35 @@ class FineFieldMapper
             return null;
         }
 
-        // "0,015" with no percent sign is a fraction -> 1.5%.
-        if (! $hadPercent && $n > 0 && $n < 1) {
+        // A bare fraction like "0,015" (no % sign, < 0.1) is a decimal fraction
+        // -> 1.5%. But PT mortgage spreads are routinely 0.5–0.99% and the model
+        // correctly returns them as the percentage number (0.75 -> 0.75%), so the
+        // gate is < 0.1: below it we treat the value as a fraction, at/above it we
+        // trust it as an already-expressed percentage.
+        if (! $hadPercent && $n > 0 && $n < 0.1) {
             $n *= 100;
         }
 
         return $n;
+    }
+
+    /** Insurance premium fields that the Mapa expects on a MONTHLY basis. */
+    public const INSURANCE_FIELDS = ['seguro_vida', 'seguro_multirriscos'];
+
+    /** Whether a field is a seguro (insurance) premium normalized to monthly. */
+    public static function isInsuranceField(string $field): bool
+    {
+        return in_array($field, self::INSURANCE_FIELDS, true);
+    }
+
+    /** Whether a model-supplied basis tag means the value is stated per year. */
+    public static function isAnnualBasis($basis): bool
+    {
+        if (! is_string($basis) || $basis === '') {
+            return false;
+        }
+
+        return (bool) preg_match('/anual|annual|ano|year/iu', $basis);
     }
 
     /** Parse a loan term into whole months. Accepts "360", "30 anos", "360 meses". */
