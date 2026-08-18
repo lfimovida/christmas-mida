@@ -2663,6 +2663,9 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     const [busy, setBusy] = useState(false);
     const [uploading, setUploading] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
+    // FINE escolhida no picker, à espera que a GC diga a que banco pertence.
+    const [pendingFine, setPendingFine] = useState(null);
+    const [pendingFineBankId, setPendingFineBankId] = useState('');
     const fileRef = useRef(null);
 
     const ordered = [...banks].sort((a, b) => {
@@ -2671,16 +2674,37 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
     });
 
-    const addFine = (file) => {
+    // O banco da FINE tem de ser escolhido no upload: é por ele que a página
+    // pública de escolha liga o botão "Ver FINE" à coluna do banco. Sem isto a
+    // linha ficava com bank_name NULL e o cliente nunca via a FINE.
+    const askFineBank = (file) => {
+        if (!file) return;
+        setPendingFine(file);
+        setPendingFineBankId(ordered[0]?.id ? String(ordered[0].id) : '');
+    };
+
+    const addFine = () => {
+        const file = pendingFine;
         if (!file) return;
         setUploading(true);
-        router.post(route('process.fines.upload', { id: proposalId }), { file }, {
+        const payload = { file };
+        if (pendingFineBankId) payload.bank_contact_id = pendingFineBankId;
+        router.post(route('process.fines.upload', { id: proposalId }), payload, {
             forceFormData: true,
             preserveScroll: true,
             onSuccess: () => handleToast({ message: 'FINE submetida.', type: 'success' }),
             onError: (e) => handleToast({ message: 'Falha no upload', description: Object.values(e)[0] || 'PDF, máx. 20MB.', type: 'error' }),
-            onFinish: () => { setUploading(false); if (fileRef.current) fileRef.current.value = ''; },
+            onFinish: () => {
+                setUploading(false);
+                setPendingFine(null);
+                if (fileRef.current) fileRef.current.value = '';
+            },
         });
+    };
+
+    const cancelFine = () => {
+        setPendingFine(null);
+        if (fileRef.current) fileRef.current.value = '';
     };
 
     const removeFine = (id) => {
@@ -2781,7 +2805,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     <FaFile className="text-accent w-9 h-9" />
                                 </div>
                                 <div className="text-center text-xs font-semibold text-gray-800 truncate" title={f.original_name}>{(f.original_name || 'FINE').replace(/\.pdf$/i, '')}</div>
-                                <div className="text-center text-[10px] text-gray-400">Pdf</div>
+                                <div className="text-center text-[10px] text-gray-400 truncate">{f.bank_name ? bankShort(f.bank_name) : 'Sem banco'}</div>
                             </a>
                             {canManage && (
                                 <button type="button" onClick={() => removeFine(f.id)} title="Remover" className="absolute -top-2 -right-2 bg-white border border-gray-200 rounded-full w-5 h-5 flex items-center justify-center text-red-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity">
@@ -2799,7 +2823,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             <div className="text-center text-[10px] text-accent/60">Pdf</div>
                         </button>
                     )}
-                    <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => addFine(e.target.files?.[0])} />
+                    <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => askFineBank(e.target.files?.[0])} />
                 </div>
             </div>
 
@@ -2840,6 +2864,40 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             )}
                         </div>
                     ) : null}
+                </div>
+            )}
+
+            {/* A que banco pertence a FINE acabada de escolher. */}
+            {pendingFine && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !uploading && cancelFine()}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-3">A que banco corresponde esta FINE?</h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            <strong>{pendingFine.name}</strong> — o banco escolhido é o que liga esta FINE à coluna
+                            correspondente na página de simulações do cliente.
+                        </p>
+                        <select
+                            value={pendingFineBankId}
+                            onChange={(e) => setPendingFineBankId(e.target.value)}
+                            disabled={uploading}
+                            className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-accent mb-5"
+                        >
+                            {ordered.map((b) => (
+                                <option key={b.id} value={String(b.id)}>{bankShort(b.bank_name)}</option>
+                            ))}
+                            <option value="">Sem banco associado</option>
+                        </select>
+                        <div className="flex justify-end gap-2">
+                            <button type="button" onClick={cancelFine} disabled={uploading}
+                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-60">
+                                Cancelar
+                            </button>
+                            <button type="button" onClick={addFine} disabled={uploading}
+                                className="px-6 py-2 rounded-lg bg-accent text-white font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                {uploading ? (<><FaSpinner className="animate-spin" /> A enviar…</>) : 'Submeter FINE'}
+                            </button>
+                        </div>
+                    </div>
                 </div>
             )}
 
