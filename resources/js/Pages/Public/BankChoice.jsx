@@ -291,7 +291,9 @@ export default function BankChoice({
                                         onClick={() => setConfirmOpen(true)}
                                         className="bg-[#E2A90C] text-black font-black text-sm sm:text-base rounded-full px-6 sm:px-8 py-3 disabled:opacity-40"
                                     >
-                                        Avançar com a escolha do banco {picked ? displayBank(picked).toUpperCase() : "…"}
+                                        {/* Sem toUpperCase: o nome tem de sair como o design o escreve
+                                            (Bankinter, Santander) — igual à coluna e ao diálogo. */}
+                                        Avançar com a escolha do banco {picked ? displayBank(picked) : "…"}
                                     </button>
                                 </div>
                             )}
