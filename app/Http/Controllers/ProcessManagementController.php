@@ -2434,23 +2434,33 @@ class ProcessManagementController extends Controller
                 ->whereNotNull('submitted_at')
                 ->get()
                 ->groupBy(fn ($d) => $d->funding_required_document_id . ':' . ($d->account_holder_id ?? 'null'));
-            // Identity Cartão de Cidadão docs given at creation — they also satisfy
-            // (and show in) the CC slot, where staff can view/remove them. Legacy
-            // docs: null = cc.
-            $ccIdentityDocsByHolder = Document::whereIn('account_holder_id', $slotHolderIds)
+            // Identity documents given at creation. They ride on the CC checklist
+            // row because that row is what renders the identification panel before
+            // the client submits — so EVERY type has to be here, not just the CC.
+            //
+            // Passports and títulos de residência used to be filtered out, copying
+            // the rule in Proposal::fundingDocumentSlotStates where the filter is
+            // right (they do not satisfy the CC requirement). Here the purpose is
+            // only to display, and the exclusion made them invisible on the whole
+            // page: they carry no funding_required_document_id, so the slot list
+            // misses them, and $holderDocuments skips document_type = 'cc', which
+            // every identity document has. Nothing showed them anywhere.
+            //
+            // Legacy docs: null identity_document_type = cc.
+            $identityDocsByHolder = Document::whereIn('account_holder_id', $slotHolderIds)
                 ->where('document_type', 'cc')
                 ->where('is_sensitive', true)
-                ->where(fn ($q) => $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type'))
                 ->get()
                 ->groupBy('account_holder_id');
 
-            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $ccIdentityDocsByHolder) {
+            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder) {
                 $key = $req->id . ':' . ($holderId ?? 'null');
                 $files = [];
 
-                // CC slot: include the identity CC (frente/verso) given at creation.
+                // CC slot: include the identification given at creation.
                 if ($req->title === 'Cartão de Cidadão' && $holderId) {
-                    foreach (($ccIdentityDocsByHolder->get($holderId) ?? collect()) as $idDoc) {
+                    foreach (($identityDocsByHolder->get($holderId) ?? collect()) as $idDoc) {
+                        $idType = $idDoc->identity_document_type ?: 'cc';
                         $files[] = [
                             'id'     => $idDoc->id,
                             'name'   => $idDoc->name,
@@ -2462,7 +2472,14 @@ class ProcessManagementController extends Controller
                             // type let the UI show what is missing and offer the
                             // upload in the right place. Legacy: no type = CC.
                             'document_side' => $idDoc->document_side ?: $idDoc->cc_side,
-                            'identity_document_type' => $idDoc->identity_document_type ?: 'cc',
+                            'identity_document_type' => $idType,
+                            // A passport or título de residência is shown here so it
+                            // is not lost, but it does NOT satisfy the Cartão de
+                            // Cidadão the client is still asked for, and so it is not
+                            // part of the validation cycle either — the category
+                            // status below ignores it, and fundingValidationSummary
+                            // never picked it up.
+                            'identity_only' => $idType !== 'cc',
                         ];
                     }
                 }
@@ -2483,8 +2500,14 @@ class ProcessManagementController extends Controller
                     ];
                 }
 
-                // Estado agregado da categoria.
-                $active = array_values(array_filter($files, fn ($f) => empty($f['purged'])));
+                // Estado agregado da categoria. Documentos de identificação que não
+                // são Cartão de Cidadão ficam de fora: são identificação em arquivo,
+                // não satisfazem o requisito nem entram na validação, por isso não
+                // podem dar a categoria por preenchida.
+                $active = array_values(array_filter(
+                    $files,
+                    fn ($f) => empty($f['purged']) && empty($f['identity_only'])
+                ));
                 $catStatus = 'nao_submetido';
                 if (!empty($active)) {
                     $statuses = array_column($active, 'review_status');

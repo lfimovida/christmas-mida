@@ -342,8 +342,14 @@ export default function ClientSubmittedDocsCard({
     // distinguish. Changing an existing verdict stays possible, one document at
     // a time, which is the deliberate act it should be. With nothing pending
     // there is no other reading, so it falls back to every document.
+    // identity_only: a passport or título de residência kept on file. It is shown
+    // so it is not lost, but it does not satisfy the Cartão de Cidadão and is not
+    // part of the cycle — so a bulk verdict must never reach for it. It stays
+    // selectable, because the download does take it.
     const pendingIds = useMemo(
-        () => allFiles.filter((f) => (f.review_status || 'pending') === 'pending').map((f) => f.id),
+        () => allFiles
+            .filter((f) => !f.identity_only && (f.review_status || 'pending') === 'pending')
+            .map((f) => f.id),
         [allFiles]
     );
     const pendingSet = useMemo(() => new Set(pendingIds), [pendingIds]);
@@ -903,10 +909,20 @@ export default function ClientSubmittedDocsCard({
                                                     className="w-4 h-4 rounded accent-[#EAB849] cursor-pointer"
                                                 />
                                             )}
-                                            <span className="flex-1 min-w-0 truncate text-sm text-gray-700 pl-1" title={f.name}>{f.name}</span>
+                                            <span className="flex-1 min-w-0 truncate text-sm text-gray-700 pl-1" title={f.name}>
+                                                {f.name}
+                                                {f.identity_only && (
+                                                    <span className="ml-2 text-xs text-gray-400">· {f.label}</span>
+                                                )}
+                                            </span>
                                             {showDocsChrome && (
                                                 <div className="w-24 shrink-0">
-                                                    <StatusBadge status={f.review_status || 'pending'} />
+                                                    {/* Identification kept on file is not validated here — it
+                                                        does not replace the Cartão de Cidadão the client is
+                                                        still asked for, so a verdict would be meaningless. */}
+                                                    {f.identity_only
+                                                        ? <span className="text-xs text-gray-400">Em arquivo</span>
+                                                        : <StatusBadge status={f.review_status || 'pending'} />}
                                                 </div>
                                             )}
                                             <div className="shrink-0 flex items-center gap-2 justify-end">
