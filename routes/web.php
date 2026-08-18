@@ -389,8 +389,6 @@ Route::middleware('auth')->group(function () {
             ->name('process.upload-document');
 
 
-        Route::get('/{proposalId}/documents/download-all', [\App\Http\Controllers\ProcessManagementController::class, 'downloadAllDocuments'])
-            ->name('process.download-all');
 
         Route::delete('/documents/{documentId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteDocument'])
             ->name('process.delete-document');

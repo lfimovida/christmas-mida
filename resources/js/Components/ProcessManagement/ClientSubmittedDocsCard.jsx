@@ -760,7 +760,7 @@ export default function ClientSubmittedDocsCard({
                         )}
                         {canDownload && (
                             <button type="button" onClick={bulkDownload} disabled={!selectedIds.length} className={btnGold}>
-                                Descarregar seleção
+                                Download seleção
                             </button>
                         )}
                         {canValidate && (

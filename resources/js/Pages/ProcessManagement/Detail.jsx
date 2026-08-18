@@ -984,61 +984,9 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 
 // "Documentos pedidos" checklist — the documents the financing type requires,
 // shown only after the client has submitted (gated by the caller).
-function RequiredDocsChecklist({ title, subtitle = null, documents = [], proposalId, holderId = null, canUpload = false, canDelete = false, downloadUrl = null }) {
-    if (!documents.length) return null;
-    // Optional documents (is_required === false) don't count towards the
-    // "entregues" progress — they still render, just labelled "(opcional)".
-    const requiredDocs = documents.filter((d) => d.is_required !== false);
-    const done = requiredDocs.filter((d) => d.satisfied).length;
-    return (
-        <div className="mb-6">
-            <div className="flex items-start justify-between gap-2 mb-3">
-                <div>
-                    <h4 className="text-primary font-extrabold text-base sm:text-lg">{title}</h4>
-                    {subtitle && <p className="text-xs font-normal text-gray-500 mt-0.5">{subtitle}</p>}
-                </div>
-                <div className="flex items-center gap-3 shrink-0">
-                    {requiredDocs.length > 0 && (
-                        <span className="text-xs font-semibold text-gray-500">{done}/{requiredDocs.length} entregues</span>
-                    )}
-                    {downloadUrl && (
-                        <a
-                            href={downloadUrl}
-                            download
-                            title="Descarregar todos os documentos"
-                            className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg text-xs font-medium bg-green-100 text-green-700 hover:bg-green-200 transition-colors"
-                        >
-                            Descarregar todos
-                        </a>
-                    )}
-                </div>
-            </div>
-            {(canUpload || canDelete) && (
-                <div className="bg-amber-50 border-l-4 border-[#E2A90C] rounded-md p-3 mb-3 text-xs text-amber-900">
-                    ⚠️ Estes documentos foram submetidos pelo cliente. Se algo estiver errado ou em falta, o normal é <strong>Rejeitar</strong> e devolver ao cliente com uma nota. Só adiciona/remove aqui em casos excecionais (ex.: documento recebido por outro meio).
-                </div>
-            )}
-            <div className="grid sm:grid-cols-2 gap-3">
-                {documents.map((row) => (
-                    <RequiredDocChecklistRow
-                        key={row.required_document_id}
-                        row={row}
-                        proposalId={proposalId}
-                        // Shared (non-per-holder) rows always upload unscoped
-                        // (holder_id null), even when shown inside a holder's
-                        // checklist — so their slot keeps matching.
-                        holderId={row.is_per_holder === false ? null : holderId}
-                        canUpload={canUpload}
-                        canDelete={canDelete}
-                    />
-                ))}
-            </div>
-        </div>
-    );
-}
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsApproved = false, hasDocuments = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canDeleteDocuments = true, canUpload = true, canViewDocuments = true, includeSharedInDownload = false, hideRequiredDocuments = false, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
     const [resendingDocs, setResendingDocs] = useState(false);
@@ -1286,27 +1234,6 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 </div>
             )}
 
-            {/* Documentos pedidos — checklist após submissão; antes disso, uma
-                mensagem contextual a explicar o estado (a aguardar / devolvido).
-                Suprimida quando o painel unificado "Documentos Submetidos pelo
-                Cliente" já mostra estas categorias (hideRequiredDocuments). */}
-            {hideRequiredDocuments ? null : canViewDocuments && docsSubmitted ? (
-                <RequiredDocsChecklist
-                    title="Documentos pedidos"
-                    documents={requiredDocuments}
-                    proposalId={proposalId}
-                    holderId={holderId}
-                    canUpload={canUpload && !docsApproved}
-                    canDelete={canDeleteDocuments && !docsApproved}
-                    downloadUrl={
-                        includeSharedInDownload
-                            ? (requiredDocuments.some((d) => (d.files?.length || 0) > 0)
-                                ? route('process.download-all', { proposalId, holder_id: holderId, include_shared: 1 })
-                                : null)
-                            : (hasDocuments ? route('process.download-all', { proposalId, holder_id: holderId }) : null)
-                    }
-                />
-            ) : null}
 
             </>)}
         </div>
@@ -3507,8 +3434,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // The "Documentos comuns" section only makes sense with two holders (to
     // distinguish shared docs from each holder's). With a single holder there is
     // nothing to distinguish, so the shared required documents are folded into
-    // that holder's checklist instead (they still upload unscoped — see the
-    // per-row holderId logic in RequiredDocsChecklist).
+    // that holder's list instead.
     const holder1RequiredDocuments = hasSecondHolder
         ? (holder1Data.required_documents || [])
         : [...(holder1Data.required_documents || []), ...sharedRequiredDocuments];
@@ -4338,18 +4264,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             proposalId={proposal?.id}
                                             requiredDocuments={holder1RequiredDocuments}
                                             docsSubmitted={docsSubmitted}
-                                            docsApproved={docsApproved}
-                                            hasDocuments={holder1Data.has_documents}
                                             docsHasToken={docsRequest.has_token}
                                             docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
                                             docsReturnedNote={docsRequest.last_rejection_note}
                                             docsSentAt={docsRequest.sent_at_formatted}
                                             canEdit={effectivePermissions.canEditAccountHolder}
-                                            canDeleteDocuments={effectivePermissions.canDeleteDocuments}
-                                            canUpload={effectivePermissions.canUploadDocuments}
                                             canViewDocuments={effectivePermissions.canViewDocuments}
-                                            includeSharedInDownload={!hasSecondHolder}
-                                            hideRequiredDocuments={docsSubmitted}
                                             docsRequestHasToken={docsRequest.has_token}
                                             rgpdConsent={holder1Data.id ? getRgpdConsentForHolder(holder1Data.id) : null}
                                             onRgpdResend={holder1Data.id ? (() => handleRgpdResend(holder1Data.id)) : null}
@@ -4370,17 +4290,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 proposalId={proposal?.id}
                                                 requiredDocuments={holder2Data.required_documents || []}
                                                 docsSubmitted={docsSubmitted}
-                                                docsApproved={docsApproved}
-                                                hasDocuments={holder2Data.has_documents}
                                                 docsHasToken={docsRequest.has_token}
                                                 docsReturnedAt={!docsSubmitted ? docsRequest.last_rejection_at_formatted : null}
                                                 docsReturnedNote={docsRequest.last_rejection_note}
                                             docsSentAt={docsRequest.sent_at_formatted}
                                                 canEdit={effectivePermissions.canEditAccountHolder}
-                                                canDeleteDocuments={effectivePermissions.canDeleteDocuments}
-                                                canUpload={effectivePermissions.canUploadDocuments}
                                                 canViewDocuments={effectivePermissions.canViewDocuments}
-                                                hideRequiredDocuments={docsSubmitted}
                                                 docsRequestHasToken={docsRequest.has_token}
                                                 rgpdConsent={getRgpdConsentForHolder(holder2Data.id)}
                                                 onRgpdResend={() => handleRgpdResend(holder2Data.id)}
