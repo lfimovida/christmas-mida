@@ -3354,10 +3354,18 @@ class ProcessManagementController extends Controller
             'bankContacts' => \App\Models\BankContact::orderBy('bank_name')
                 ->get(['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo']),
             'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
+            // scheduled_at is formatted here on purpose: Eloquent's JSON
+            // serialization converts datetimes to UTC ISO strings, so a reminder
+            // scheduled for 09:00 Lisbon rendered as 08:00 in the box.
             'scheduledBankSends' => \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
                 ->where('status', 'pending')
                 ->orderBy('scheduled_at')
-                ->get(),
+                ->get()
+                ->map(fn ($s) => [
+                    'id' => $s->id,
+                    'status' => $s->status,
+                    'scheduled_at' => $s->scheduled_at?->format('Y-m-d H:i:s'),
+                ])->values(),
             // Histórico de emails enviados aos bancos (para a box "Comunicação com
             // os Bancos"). Newest first.
             'bankEmailLogs' => \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
