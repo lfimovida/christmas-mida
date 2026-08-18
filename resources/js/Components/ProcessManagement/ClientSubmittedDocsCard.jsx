@@ -266,6 +266,10 @@ export default function ClientSubmittedDocsCard({
     lastSubmission = null,
     submissionHistory = [],
     onSendToBanks = null,
+    // "Enviar para os bancos" only shows while the process sits in "Documentos
+    // Aprovados" AND the "Comunicação com os Bancos" box does not exist yet —
+    // after the first send/schedule/draft the box takes over (Detail decides).
+    canSendToBanks = false,
     // The card opens before the client submits, to show the identification the
     // agent uploaded at creation. In that phase the title is different (nothing was
     // "submitted by the client") and the validation/submission chrome does not apply.
@@ -796,10 +800,10 @@ export default function ClientSubmittedDocsCard({
                 </div>
             )}
 
-            {/* Bulk action bar. Each action gates itself: validating and sending
-                to the banks only while the cycle is open, downloading whenever the
-                user may see the documents — which is precisely after approval,
-                when the team needs the file set to send it onwards. */}
+            {/* Bulk action bar. Each action gates itself: validating only while
+                the cycle is open, downloading whenever the user may see the
+                documents, and sending to the banks only in "Documentos
+                Aprovados" before the bank-communication box exists. */}
             {selectable && (
                 <div className="rounded-t-xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
                     <span className="text-white font-semibold text-sm mr-2">{selectedIds.length}/{totalFiles} Selecionados</span>
@@ -839,8 +843,8 @@ export default function ClientSubmittedDocsCard({
                                 Download seleção
                             </button>
                         )}
-                        {canValidate && (
-                            <button type="button" onClick={bulkSendToBanks} disabled={!selectedIds.length} className={btnGold}>Enviar seleção para bancos</button>
+                        {canSendToBanks && (
+                            <button type="button" onClick={bulkSendToBanks} disabled={!selectedIds.length} className={btnGold}>Enviar para os bancos</button>
                         )}
                     </div>
                 </div>

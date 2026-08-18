@@ -3383,21 +3383,23 @@ class ProcessManagementController extends Controller
             'banksRespondedByName' => $proposal->banks_responded_by
                 ? \App\Models\User::find($proposal->banks_responded_by)?->name
                 : null,
-            // Dados do Gestor Responsável POR PROCESSO (preenchidos à mão na secção
-            // por baixo do mapa de simulações). As colunas/ordem vêm da lista de
-            // bancos; os valores são deste processo — vazios se ainda não foram
-            // preenchidos. NÃO usa nem altera o cadastro global do banco.
+            // Dados do Gestor Responsável POR PROCESSO (secção por baixo do mapa
+            // de simulações). As colunas/ordem vêm da lista de bancos. Cada campo
+            // mostra o valor deste processo quando existe; caso contrário cai no
+            // cadastro global (o que a GC preencheu na box "Comunicação com os
+            // Bancos") — pedido do cliente 14/08: pré-preenchido, sempre editável.
+            // Editar aqui continua a gravar APENAS o registo do processo.
             'processBankManagers' => (function () use ($proposal) {
                 $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
                     ->get()->keyBy('bank_name');
                 return \App\Models\BankContact::orderBy('bank_name')
-                    ->get(['id', 'bank_name'])
+                    ->get(['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
                     ->map(fn ($bc) => [
                         'id' => $bc->id,
                         'bank_name' => $bc->bank_name,
-                        'gestor_nome' => $pm[$bc->bank_name]->gestor_nome ?? '',
-                        'email' => $pm[$bc->bank_name]->email ?? '',
-                        'gestor_contacto' => $pm[$bc->bank_name]->gestor_contacto ?? '',
+                        'gestor_nome' => ($pm[$bc->bank_name]->gestor_nome ?? null) ?: ($bc->gestor_nome ?? ''),
+                        'email' => ($pm[$bc->bank_name]->email ?? null) ?: ($bc->email ?? ''),
+                        'gestor_contacto' => ($pm[$bc->bank_name]->gestor_contacto ?? null) ?: ($bc->gestor_contacto ?? ''),
                     ])->values();
             })(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
@@ -3421,6 +3423,17 @@ class ProcessManagementController extends Controller
             'docsApproved' => $proposal->docs_approved_at !== null,
             'showOtherDocuments' => $showOtherDocuments,
             'showSimulationMap' => $showSimulationMap,
+            // The "Comunicação com os Bancos" box only exists once the GC has
+            // interacted with the banks on this process (sent, scheduled, saved
+            // a draft, or closed the channel). Until then the entry point is the
+            // "Enviar para os bancos" button in the documents panel — which in
+            // turn only shows in "Documentos Aprovados" and disappears the
+            // moment the box takes over (client flow decision 18/08).
+            'showBanksCommunication' => $proposal->banks_responded_at !== null
+                || \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->exists()
+                || \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)->exists()
+                || \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+                    ->where('email_type_key', 'documents_sent_to_bank')->exists(),
             'stageIsTerminal' => $stageIsTerminal,
             'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
             'docsTotalCount' => $docsSlotSummary['total'],
@@ -4465,6 +4478,32 @@ class ProcessManagementController extends Controller
             @unlink($zip['path']);
         }
 
+        // First real send to the banks moves the process forward: the ball is
+        // now in the banks' court, so the stage becomes "Simulação banco" and
+        // pending_side flips to Banco via the stage sync on Proposal::booted().
+        // Only from "Documentos Aprovados" — reminders and re-sends on a
+        // process already past that stage must not touch it, and neither a
+        // draft nor a not-yet-fired schedule reaches this point (client
+        // decision 18/08: the stage moves when the email actually goes out).
+        if (!empty($sent) && $proposal->stage === 'Documentos Aprovados') {
+            $proposal->stage = 'Simulação banco';
+            $proposal->save();
+
+            try {
+                \App\Models\ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => Auth::id() ?? $proposal->creator_id,
+                    'description'        => 'Documentos enviados aos bancos (' . count($sent) . ') — processo avançou para Simulação banco.',
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write bank-send stage history', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
         return [$sent, $failed, false];
     }
 
@@ -4881,6 +4920,29 @@ class ProcessManagementController extends Controller
             ]);
         } catch (\Throwable $e) {
             // Never let the log table shape block the send.
+        }
+
+        // Sending the simulations report to the client is the event that moves
+        // the process to "Simulação de Bancos Enviada" (pending side flips to
+        // Cliente via the stage sync). Only forward from the two stages that
+        // precede it — a re-send on a process further along must not regress it.
+        if (in_array($proposal->stage, ['Documentos Aprovados', 'Simulação banco'], true)) {
+            $proposal->stage = 'Simulação de Bancos Enviada';
+            $proposal->save();
+
+            try {
+                \App\Models\ProposalStatusHistory::create([
+                    'proposal_id'        => $proposal->id,
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id'            => Auth::id() ?? $proposal->creator_id,
+                    'description'        => 'Relatório enviado ao cliente — processo avançou para Simulação de Bancos Enviada.',
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write client-report stage history', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
         }
 
         return redirect()->back()->with('success', 'Relatório enviado ao cliente.');

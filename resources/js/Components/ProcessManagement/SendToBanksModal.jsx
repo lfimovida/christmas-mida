@@ -49,6 +49,10 @@ export default function SendToBanksModal({
     const [date, setDate] = useState(draft?.scheduled_at ? String(draft.scheduled_at).slice(0, 10) : '');
     const [time, setTime] = useState(draft?.scheduled_at ? String(draft.scheduled_at).slice(11, 16) : '');
     const [busy, setBusy] = useState(false);
+    // While true, included banks with an empty email render with a red ring —
+    // set on a failed validation, self-clearing as the fields are filled.
+    // Declared BEFORE the early return below: hooks must run on every render.
+    const [showEmailErrors, setShowEmailErrors] = useState(false);
 
     if (!open) return null;
 
@@ -57,6 +61,27 @@ export default function SendToBanksModal({
     const recipients = () => banks
         .filter((b) => b.include && b.email.trim())
         .map((b) => ({ bank_name: b.bank_name, email: b.email.trim() }));
+
+    // A checked bank without an email blocks the action instead of being
+    // silently dropped from the recipients (same rule as the communication box).
+    const validateBanks = () => {
+        const missing = banks.filter((b) => b.include && !b.email.trim());
+        if (missing.length > 0) {
+            setShowEmailErrors(true);
+            handleToast({
+                message: 'Falta o email de bancos selecionados.',
+                description: `Preenche o email de ${missing.map((b) => b.label).join(', ')} ou desmarca-os.`,
+                type: 'error',
+            });
+            return false;
+        }
+        if (recipients().length === 0) {
+            handleToast({ message: 'Seleciona pelo menos um banco com email.', type: 'error' });
+            return false;
+        }
+        setShowEmailErrors(false);
+        return true;
+    };
 
     const scheduledAt = () => (date && time ? `${date} ${time}:00` : null);
 
@@ -78,14 +103,14 @@ export default function SendToBanksModal({
 
     const handleSend = () => {
         if (!note.trim()) return handleToast({ message: 'Escreve a nota para o banco.', type: 'error' });
-        if (recipients().length === 0) return handleToast({ message: 'Seleciona pelo menos um banco com email.', type: 'error' });
+        if (!validateBanks()) return;
         if (!selectedDocumentIds.length) return handleToast({ message: 'Não há documentos selecionados.', type: 'error' });
         post('process.send-documents-to-banks', {}, 'Documentos enviados aos bancos.');
     };
 
     const handleSchedule = () => {
         if (!note.trim()) return handleToast({ message: 'Escreve a nota para o banco.', type: 'error' });
-        if (recipients().length === 0) return handleToast({ message: 'Seleciona pelo menos um banco com email.', type: 'error' });
+        if (!validateBanks()) return;
         if (!selectedDocumentIds.length) return handleToast({ message: 'Não há documentos selecionados.', type: 'error' });
         if (!scheduledAt()) return handleToast({ message: 'Escolhe a data e a hora do agendamento.', type: 'error' });
         post('process.schedule-bank-send', { scheduled_at: scheduledAt() }, 'Envio agendado.');
@@ -95,13 +120,17 @@ export default function SendToBanksModal({
         post('process.bank-send-draft', { scheduled_at: scheduledAt() }, 'Rascunho guardado.');
     };
 
-    const Tab = ({ id, children }) => (
+    // Plain function call (not a <Component/>): an inline component type would
+    // be re-created on every render and remount its subtree (see the focus bug
+    // this pattern caused in BanksCommunicationCard).
+    const tabButton = (id, label) => (
         <button
             type="button"
+            key={id}
             onClick={() => setTab(id)}
             className={`px-5 py-2 rounded-full text-sm font-bold transition-colors ${tab === id ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}
         >
-            {children}
+            {label}
         </button>
     );
 
@@ -112,8 +141,8 @@ export default function SendToBanksModal({
 
                 {/* Abas */}
                 <div className="flex gap-2 mb-4">
-                    <Tab id="enviar">Enviar</Tab>
-                    <Tab id="agendar">Agendar Envio</Tab>
+                    {tabButton('enviar', 'Enviar')}
+                    {tabButton('agendar', 'Agendar Envio')}
                 </div>
 
                 {/* Nota */}
@@ -156,7 +185,11 @@ export default function SendToBanksModal({
                                 value={b.email}
                                 onChange={(e) => setBank(idx, { email: e.target.value })}
                                 placeholder="email@banco.pt"
-                                className="flex-1 min-w-0 bg-gray-100 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent"
+                                className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent ${
+                                    showEmailErrors && b.include && !b.email.trim()
+                                        ? 'border border-red-500 ring-1 ring-red-300 bg-red-50'
+                                        : 'border-0 bg-gray-100'
+                                }`}
                             />
                         </div>
                     ))}

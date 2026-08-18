@@ -2992,7 +2992,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], banksRespondedAt = null, banksRespondedByName = null, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], devDebug = {} }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -4347,6 +4347,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     rejectionHistory={docsRequest.rejection_history || []}
                                     validation={docsValidation}
                                     onSendToBanks={openBankModal}
+                                    canSendToBanks={!!effectivePermissions.canSendToBanks && proposal?.stage === 'Documentos Aprovados' && !showBanksCommunication}
                                 />
                             </section>
                         )}
@@ -4368,23 +4369,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     identitySlotsByHolder={identitySlotsByHolder}
                                     canUpload={effectivePermissions.canUploadDocuments && !docsApproved}
                                     canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
-                                />
-                            </section>
-                        )}
-
-                        {/* Comunicação com os Bancos — a GC comunica com os bancos
-                            (pedido de simulações) depois de os documentos estarem
-                            aprovados, antes de enviar as FINEs ao cliente. */}
-                        {effectivePermissions.canViewDocuments && docsApproved && (
-                            <section className="mb-6 sm:mb-8">
-                                <BanksCommunicationCard
-                                    proposalId={proposal?.id}
-                                    bankContacts={bankContacts}
-                                    scheduledBankSends={scheduledBankSends}
-                                    bankEmailLogs={bankEmailLogs}
-                                    banksRespondedAt={banksRespondedAt}
-                                    banksRespondedByName={banksRespondedByName}
-                                    canManage={effectivePermissions.canSendToBanks}
                                 />
                             </section>
                         )}
@@ -4429,6 +4413,26 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 canAdd={effectivePermissions.canAddProcessNote}
                             />
                         </section>
+
+                        {/* Comunicação com os Bancos — lembretes e emails aos bancos
+                            (pedido de simulações). Só existe depois de a GC ter
+                            interagido com os bancos através de "Enviar para os
+                            bancos" (envio, agendamento ou rascunho) — até lá o
+                            ponto de entrada é esse botão no painel de documentos.
+                            Posição: por baixo das notas, decisão do cliente 18/08. */}
+                        {effectivePermissions.canViewDocuments && showBanksCommunication && (
+                            <section className="mb-6 sm:mb-8">
+                                <BanksCommunicationCard
+                                    proposalId={proposal?.id}
+                                    bankContacts={bankContacts}
+                                    scheduledBankSends={scheduledBankSends}
+                                    bankEmailLogs={bankEmailLogs}
+                                    banksRespondedAt={banksRespondedAt}
+                                    banksRespondedByName={banksRespondedByName}
+                                    canManage={effectivePermissions.canSendToBanks}
+                                />
+                            </section>
+                        )}
 
                         {/* Mapa de Simulações + Bancos Mutuantes (Gestor Responsável, FINES,
                             relatório) — no MESMO card, separados por uma linha. Both
