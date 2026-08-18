@@ -231,6 +231,27 @@ class SendCreditProcessReminders extends Command
     }
 
     /**
+     * Split docs_last_rejection_note into display lines.
+     *
+     * buildRejectionNote() writes one bullet per (holder, justification); the
+     * leading marker is dropped here because the template renders its own gold
+     * bullet, the same way it renders the missing-documents list.
+     *
+     * The strip is a /u regex, not ltrim(): ltrim's character list is a set of
+     * BYTES, and "\u{2022}" is three of them (E2 80 A2) — the same E2 80 that
+     * opens the em dash these lines are full of ("Joao Silva — Recibos: ...").
+     * A holder-less line starting with one would have been eaten.
+     */
+    public static function rejectionNoteLines(?string $note): array
+    {
+        return collect(preg_split('/\r\n|\r|\n/', (string) $note))
+            ->map(fn ($line) => trim(preg_replace('/^[\x{2022}\s]+/u', '', trim($line))))
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    /**
      * The funding_documents_reminder payload, shared by this command and the
      * staff-triggered reminder on the proposal detail page so both channels
      * always send exactly the same email.
@@ -239,6 +260,14 @@ class SendCreditProcessReminders extends Command
      * no longer subject to automatic cancellation, so promising the client it
      * expires tomorrow would be false. days_left is nulled and is_final_day
      * forced off; the template picks the "partial" variant from is_partial.
+     *
+     * A returned process is a third case. Its slots all still hold a file — a
+     * rejected upload is a filled slot — so the missing list comes back empty
+     * and the template used to fall back to "aguarda a submissao dos
+     * documentos", asking a client who already sent everything to send it
+     * again, right next to a deadline threat that never said what to fix.
+     * is_returned + rejection_lines carry the corrections the devolution email
+     * already asked for, so every reminder in that window repeats them.
      */
     public static function documentsReminderPayload(
         Proposal $proposal,
@@ -259,6 +288,12 @@ class SendCreditProcessReminders extends Command
         $canExpire = $proposal->stage === 'Documentos requisitados'
             && $proposal->docs_submitted_at === null;
 
+        // The documentation was sent back and has not come in again. reject()
+        // nulls docs_submitted_at, so this is exactly the window between the
+        // devolution and the next submission — the same one $canExpire covers.
+        $isReturned = $proposal->docs_last_rejection_at !== null
+            && $proposal->docs_submitted_at === null;
+
         return [
             'client_name'         => $firstHolder->name,
             'financing_type'      => $details?->financing_type,
@@ -271,6 +306,12 @@ class SendCreditProcessReminders extends Command
             'is_final_day'        => $canExpire && $day >= self::DOCS_WINDOW_DAYS,
             'can_expire'          => $canExpire,
             'is_partial'          => $isPartial,
+            'is_returned'         => $isReturned,
+            // The stored note verbatim, one entry per justification — the same
+            // text the devolution email carried.
+            'rejection_lines'     => $isReturned
+                ? self::rejectionNoteLines($proposal->docs_last_rejection_note)
+                : [],
             'deadline_date'       => $canExpire
                 ? $proposal->docs_request_sent_at?->copy()->addDays(self::DOCS_WINDOW_DAYS)->format('d-m-Y')
                 : null,

@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Console\Commands\SendCreditProcessReminders;
 use App\Models\AccountHolder;
 use App\Models\BusinessSector;
 use App\Models\Document;
@@ -265,6 +266,137 @@ class DocsReminderTest extends TestCase
 
         $this->assertContains('Recibos de vencimento — João Silva', $labels);
         $this->assertContains('Recibos de vencimento — Maria Santos', $labels);
+    }
+
+    // -- Returned documentation --------------------------------------------
+
+    /**
+     * A returned process: docs_submitted_at is null again but every slot still
+     * holds a (rejected) file, so the missing list is empty. The reminder used
+     * to fall back to "aguarda a submissão dos documentos" — asking a client
+     * who already sent everything to send it again, and never naming a single
+     * correction.
+     */
+    private function makeReturnedProcess(int $day, int $filledSlots = 12, string $note = null): Proposal
+    {
+        $proposal = $this->makeProcess(
+            day: $day,
+            filledSlots: $filledSlots,
+            submitted: false,
+            stage: 'Documentos requisitados'
+        );
+
+        $proposal->forceFill([
+            'docs_last_rejection_at'   => now()->subDays($day),
+            'docs_last_rejection_note' => $note ?? "• João Silva — Recibos de vencimento: Os ficheiros estão ilegíveis.\n"
+                . '• Maria Santos — Declaração de efetividade: O documento está fora do prazo.',
+        ])->save();
+
+        return $proposal->fresh();
+    }
+
+    /** Render the email exactly as the command would send it. */
+    private function renderReminder(Proposal $proposal, int $day): array
+    {
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        $holder = $details->accountHolders()->where('first_holder', true)->first();
+
+        $payload = SendCreditProcessReminders::documentsReminderPayload(
+            $proposal,
+            $holder,
+            $details,
+            $day,
+            $proposal->docs_submitted_at !== null,
+            $proposal->fundingMissingDocumentSlots(true)
+        );
+
+        $html = view('emails.notifications.funding-documents-reminder', ['data' => $payload])->render();
+        $html = preg_replace('#<style.*?</style>#s', '', $html);
+        // Blade indentation lands inside the sentences, so a raw strip_tags
+        // string never matches a phrase — collapse it first.
+        $body = trim(preg_replace('/\s+/u', ' ', html_entity_decode(strip_tags($html))));
+
+        return [$payload, $body];
+    }
+
+    public function test_returned_process_reminder_repeats_the_corrections(): void
+    {
+        $proposal = $this->makeReturnedProcess(day: 5);
+        [$payload, $body] = $this->renderReminder($proposal, 5);
+
+        $this->assertTrue($payload['is_returned']);
+        $this->assertCount(2, $payload['rejection_lines']);
+
+        // What it must say, and what it must no longer say.
+        $this->assertStringContainsString('Os ficheiros estão ilegíveis.', $body);
+        $this->assertStringContainsString('O documento está fora do prazo.', $body);
+        $this->assertStringNotContainsString('a aguardar a submissão dos documentos', $body);
+    }
+
+    /** The deadline is truthful here — check-expired does cancel on day 31. */
+    public function test_returned_process_ultimatum_still_names_the_corrections(): void
+    {
+        $proposal = $this->makeReturnedProcess(day: 30);
+        [$payload, $body] = $this->renderReminder($proposal, 30);
+
+        $this->assertTrue($payload['can_expire']);
+        $this->assertTrue($payload['is_final_day']);
+        $this->assertStringContainsString('Descontinuado', $body);
+        $this->assertStringContainsString('Os ficheiros estão ilegíveis.', $body);
+    }
+
+    /** Corrections and never-sent documents ask for different things. */
+    public function test_returned_process_keeps_the_two_lists_apart(): void
+    {
+        $proposal = $this->makeReturnedProcess(day: 5, filledSlots: 10);
+        [$payload, $body] = $this->renderReminder($proposal, 5);
+
+        $this->assertNotEmpty($payload['missing_documents']);
+        $this->assertStringContainsString('Os ficheiros estão ilegíveis.', $body);
+        $this->assertStringContainsString('E continuam a faltar-nos estes documentos', $body);
+    }
+
+    /** Legacy rows carry no note: no empty list, no dangling colon. */
+    public function test_returned_process_without_a_stored_note_stays_readable(): void
+    {
+        $proposal = $this->makeReturnedProcess(day: 5, note: '');
+        [$payload, $body] = $this->renderReminder($proposal, 5);
+
+        $this->assertSame([], $payload['rejection_lines']);
+        $this->assertStringContainsString('falta corrigir o que te indicámos.', $body);
+    }
+
+    /** The subject has to change too — "documentos em falta" is not true here. */
+    public function test_returned_reminder_subject_speaks_of_corrections(): void
+    {
+        $proposal = $this->makeReturnedProcess(day: 5);
+        $this->runReminders($proposal);
+
+        $log = ProposalEmailLog::where('proposal_id', $proposal->id)->latest('id')->first();
+        $this->assertTrue((bool) ($log->context['is_returned'] ?? false));
+        $this->assertStringContainsString('por corrigir', (string) $log->subject);
+    }
+
+    /** Nothing above may leak into a process that was never returned. */
+    public function test_never_returned_process_keeps_the_original_copy(): void
+    {
+        $proposal = $this->makeProcess(day: 5, filledSlots: 0, submitted: false, stage: 'Documentos requisitados');
+        [$payload, $body] = $this->renderReminder($proposal, 5);
+
+        $this->assertFalse($payload['is_returned']);
+        $this->assertSame([], $payload['rejection_lines']);
+        $this->assertStringContainsString('a aguardar a submissão dos documentos', $body);
+    }
+
+    /** buildRejectionNote writes "• ...": the template renders its own bullet. */
+    public function test_rejection_note_lines_drop_the_stored_bullet(): void
+    {
+        $lines = SendCreditProcessReminders::rejectionNoteLines(
+            "• Primeira: razão A\n\n•  Segunda: razão B\n"
+        );
+
+        $this->assertSame(['Primeira: razão A', 'Segunda: razão B'], $lines);
     }
 
     // -- Manual send -------------------------------------------------------

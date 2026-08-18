@@ -807,6 +807,11 @@ if (app()->environment('local')) {
                 // submitted part of the set: lists what is missing and never
                 // mentions the deadline (those processes are not cancelled).
                 $partial = (bool) request('partial');
+                // ?returned=1 previews the variant sent while a devolution is
+                // open: repeats the corrections instead of asking for a
+                // submission, and keeps the deadline copy (those processes do
+                // get cancelled). Combine with &day=30 for the ultimatum.
+                $returned = (bool) request('returned');
                 return [
                     'client_name'       => 'Maria Silva',
                     'financing_type'    => request('type', 'Crédito Pessoal'),
@@ -818,10 +823,19 @@ if (app()->environment('local')) {
                     'days_left'         => $partial ? null : max(0, 30 - $day),
                     'is_final_day'      => !$partial && $day >= 30,
                     'is_partial'        => $partial,
+                    'is_returned'       => $returned,
+                    'rejection_lines'   => $returned ? [
+                        'João Silva — Recibos de vencimento, Extratos bancários: Os ficheiros estão ilegíveis. Volta a submeter com melhor qualidade.',
+                        'João Silva — Cartão de Cidadão (frente): A frente do Cartão de Cidadão está cortada no canto inferior direito.',
+                        'Maria Santos — Declaração de efetividade: O documento está fora do prazo de validade.',
+                    ] : [],
                     'deadline_date'     => now()->addDays(max(0, 30 - $day))->format('d-m-Y'),
                     'documents_filled'  => request('filled', $partial ? 4 : null),
                     'documents_total'   => request('total', $partial ? 12 : null),
-                    'missing_documents' => [
+                    // Um processo devolvido normalmente já tem tudo preenchido:
+                    // ?returned=1 sozinho mostra só as correções, &missing=1
+                    // acrescenta a segunda lista para ver os dois blocos.
+                    'missing_documents' => ($returned && !request('missing')) ? [] : [
                         'Declaração de IRS + Nota de Liquidação — 2º Titular',
                         'Mapa de Responsabilidades do Banco de Portugal — 1º Titular',
                         'Recibos de vencimento — 1º Titular',

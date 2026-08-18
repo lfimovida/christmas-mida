@@ -1,7 +1,20 @@
 @extends('emails.layouts.gold-email')
 
-@section('title', 'Lembrete: documentos em falta')
-@section('preheader', 'O teu processo de crédito aguarda o envio dos documentos necessários à análise.')
+@php
+    // A devolution is its own message: the client already sent everything and
+    // owes corrections, not a first submission. Computed up here because the
+    // subject line and the preheader change with it too.
+    $isReturned     = !empty($data['is_returned']);
+    $rejectionLines = $data['rejection_lines'] ?? [];
+    // Fecho da frase que introduz as correções: dois pontos quando há lista a
+    // seguir, frase fechada quando a nota não ficou guardada (linhas legadas).
+    $correctionTail = !empty($rejectionLines) ? ':' : ' o que te indicámos.';
+@endphp
+
+@section('title', $isReturned ? 'Lembrete: documentos por corrigir' : 'Lembrete: documentos em falta')
+@section('preheader', $isReturned
+    ? 'O teu processo de crédito aguarda a correção dos documentos que te pedimos.'
+    : 'O teu processo de crédito aguarda o envio dos documentos necessários à análise.')
 
 @section('content')
     @php
@@ -20,6 +33,13 @@
         // 4 níveis: parcial (o cliente já submeteu parte — nunca se fala em
         // prazo) · normal (<25) · a terminar / últimos 5 dias (25-29) · último
         // dia (>=30).
+        //
+        // $isReturned (computed at the top of the file) is orthogonal to the
+        // tier, not a fifth value: a returned process is on the expiring track,
+        // so the urgency ladder is right as it stands and only the body copy
+        // has to change — ask for corrections instead of a submission, and list
+        // them. Keeping it separate is what stops the ultimatum from losing its
+        // deadline just because the client owes a correction.
         $tier = !empty($data['is_partial'])
             ? 'partial'
             : ($canExpire
@@ -35,9 +55,11 @@
                 @if($tier === 'last')
                     Amanhã o teu processo será
                 @elseif($tier === 'ending')
-                    O prazo para submissão dos documentos
+                    @if($isReturned) O prazo para corrigires os documentos @else O prazo para submissão dos documentos @endif
                 @elseif($tier === 'partial')
                     Para avançarmos, ainda faltam
+                @elseif($isReturned)
+                    Continuamos a aguardar as tuas
                 @else
                     Relembramos que deves submeter os teus
                 @endif
@@ -52,6 +74,8 @@
                                 está a terminar
                             @elseif($tier === 'partial')
                                 {{ count($missing) }} {{ count($missing) === 1 ? 'documento' : 'documentos' }}
+                            @elseif($isReturned)
+                                Correções
                             @else
                                 Documentos Pessoais
                             @endif
@@ -72,12 +96,23 @@
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
                             @if($tier === 'last')
                                 Por questões de segurança, o teu processo de <strong>{{ $financingType }}</strong> atinge o limite de 30 dias e será descontinuado automaticamente amanhã. Tens apenas as últimas <strong>24 horas</strong> para avançar.<br><br>
-                                Se ainda queres avançar, ainda vais a tempo! Só precisas de carregar os documentos aqui:
+                                @if($isReturned)
+                                    Ainda vais a tempo! Só precisas de corrigir{{ $correctionTail }}
+                                @else
+                                    Se ainda queres avançar, ainda vais a tempo! Só precisas de carregar os documentos aqui:
+                                @endif
                             @elseif($tier === 'ending')
-                                O prazo de 30 dias para enviares os teus documentos está quase a esgotar-se. Faltam apenas <strong>{{ $daysLeft }} {{ (int) $daysLeft === 1 ? 'dia' : 'dias' }}</strong> para o teu processo expirar no nosso sistema.<br><br>
-                                Queremos muito ajudar-te a concluir esta etapa. Para não perderes o que já foi feito, por favor submete os documentos em falta aqui:
+                                @if($isReturned)
+                                    Pedimos-te que corrigisses alguns documentos e ainda não recebemos a nova versão. Faltam apenas <strong>{{ $daysLeft }} {{ (int) $daysLeft === 1 ? 'dia' : 'dias' }}</strong> para o teu processo expirar no nosso sistema.<br><br>
+                                    Para não perderes o que já foi feito, falta corrigir{{ $correctionTail }}
+                                @else
+                                    O prazo de 30 dias para enviares os teus documentos está quase a esgotar-se. Faltam apenas <strong>{{ $daysLeft }} {{ (int) $daysLeft === 1 ? 'dia' : 'dias' }}</strong> para o teu processo expirar no nosso sistema.<br><br>
+                                    Queremos muito ajudar-te a concluir esta etapa. Para não perderes o que já foi feito, por favor submete os documentos em falta aqui:
+                                @endif
                             @elseif($tier === 'partial')
                                 Obrigado pelos documentos que já enviaste — @if($totalDocs)já recebemos <strong>{{ $filled }} de {{ $totalDocs }}</strong>@else já recebemos parte deles @endif. Para a nossa equipa poder concluir a análise do teu processo de <strong>{{ $financingType }}</strong>, falta-nos ainda receber:
+                            @elseif($isReturned)
+                                Recebemos os teus documentos e pedimos-te que corrigisses alguns — mas ainda não recebemos a nova versão. Para a nossa equipa poder concluir a análise do teu processo de <strong>{{ $financingType }}</strong>, falta corrigir{{ $correctionTail }}
                             @else
                                 Passamos por aqui apenas para lembrar que o teu processo de <strong>{{ $financingType }}</strong> está a aguardar a submissão dos documentos para podermos avançar.
                             @endif
@@ -87,8 +122,29 @@
                         {{-- Linhas com bullet em vez de <ul>: é como o email de
                              devolução já lista as correções e passa em todos os
                              clientes de email. --}}
-                        @if(!empty($missing))
+                        @if($isReturned && !empty($rejectionLines))
                             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: 16px 0 0;">
+                                <tr>
+                                    <td align="left" style="background-color: #FFFFFF; border-radius: 12px; padding: 16px 18px;">
+                                        @foreach($rejectionLines as $line)
+                                            <p style="margin: 0 0 {{ $loop->last ? '0' : '8px' }}; color: #000000; font-size: 14px; line-height: 1.5;">
+                                                <span style="color: #E2A90C; font-weight: 900;">•</span> {{ $line }}
+                                            </p>
+                                        @endforeach
+                                    </td>
+                                </tr>
+                            </table>
+                        @endif
+
+                        {{-- Um processo devolvido pode ter as duas coisas ao mesmo
+                             tempo: ficheiros a corrigir e outros que nunca chegaram
+                             a ser enviados. As duas listas pedem coisas diferentes,
+                             por isso não podem ser fundidas numa só. --}}
+                        @if(!empty($missing))
+                            @if($isReturned)
+                                <p style="margin: 16px 0 0; color: #000000; font-size: 14px; line-height: 1.6;">E continuam a faltar-nos estes documentos:</p>
+                            @endif
+                            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin: {{ $isReturned ? '10px' : '16px' }} 0 0;">
                                 <tr>
                                     <td align="left" style="background-color: #FFFFFF; border-radius: 12px; padding: 16px 18px;">
                                         @foreach($missing as $doc)
@@ -118,7 +174,7 @@
             <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
                 <tr>
                     <td style="background-color: #E2A90C; border-radius: 30px;">
-                        <a href="{{ $uploadUrl }}" style="display: inline-block; padding: 14px 34px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Enviar documentos</a>
+                        <a href="{{ $uploadUrl }}" style="display: inline-block; padding: 14px 34px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">{{ $isReturned ? 'Corrigir documentos' : 'Enviar documentos' }}</a>
                     </td>
                 </tr>
             </table>
@@ -134,6 +190,12 @@
                         @if($tier === 'partial')
                             <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Assim que recebermos os documentos em falta, a nossa equipa retoma a análise do teu processo.</p>
                             <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Se já os submeteste nas últimas horas, por favor desconsidera esta mensagem.</p>
+                        @elseif($isReturned)
+                            @if($tier === 'normal' && $daysLeft !== null)
+                                <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Relembramos que o link expira automaticamente e, neste momento, ainda tens <strong>{{ $daysLeft }} {{ (int) $daysLeft === 1 ? 'dia' : 'dias' }}</strong> para enviar as correções.</p>
+                            @endif
+                            <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Assim que recebermos os documentos corrigidos, a nossa equipa retoma a análise do teu processo.</p>
+                            <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Se já os enviaste nas últimas horas, por favor desconsidera esta mensagem.</p>
                         @elseif($tier === 'normal')
                             @if($daysLeft !== null)
                                 <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Relembramos que o link expira automaticamente e, neste momento, ainda tens <strong>{{ $daysLeft }} {{ (int) $daysLeft === 1 ? 'dia' : 'dias' }}</strong> para anexar os teus documentos.</p>
