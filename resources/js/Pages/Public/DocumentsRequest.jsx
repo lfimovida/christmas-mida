@@ -191,7 +191,14 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                             {!disabled && !lockedByTeam && (
                                 <button
                                     type="button"
-                                    onClick={() => setConfirmId(f.id)}
+                                    // A rejected file skips the confirmation: removing it
+                                    // is precisely what the devolution asked the client to
+                                    // do, so "Remover? É permanente." second-guesses an
+                                    // instruction we gave him one line above. The step
+                                    // stays for every other file — those the client is
+                                    // deleting on his own initiative, where the team has
+                                    // not decided anything yet and the delete is a hard one.
+                                    onClick={() => (rejected ? removeFile(f.id) : setConfirmId(f.id))}
                                     className={`whitespace-nowrap disabled:opacity-50 ${
                                         rejected
                                             ? 'rounded-md bg-red-600 px-2 py-1 text-xs font-bold text-white hover:bg-red-700'
