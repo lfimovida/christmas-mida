@@ -87,11 +87,29 @@ export default function BanksCommunicationCard({
         });
     };
 
+    // While true, included banks with an empty email render with a red ring —
+    // set on a failed validation, self-clearing as the fields are filled.
+    const [showEmailErrors, setShowEmailErrors] = useState(false);
+
     const validateBanks = () => {
+        // A checked bank without an email must block the action, never be
+        // silently dropped: the GC would believe 6 banks got the email when
+        // only 1 did.
+        const missing = banks.filter((b) => b.include && !b.email.trim());
+        if (missing.length > 0) {
+            setShowEmailErrors(true);
+            handleToast({
+                message: 'Falta o email de bancos selecionados.',
+                description: `Preenche o email de ${missing.map((b) => b.label).join(', ')} ou desmarca-os.`,
+                type: 'error',
+            });
+            return false;
+        }
         if (recipients().length === 0) {
             handleToast({ message: 'Seleciona pelo menos um banco com email.', type: 'error' });
             return false;
         }
+        setShowEmailErrors(false);
         return true;
     };
 
@@ -123,20 +141,28 @@ export default function BanksCommunicationCard({
         post('process.schedule-bank-send', { note, recipients: recipients(), document_ids: [], scheduled_at: scheduledAt() }, 'Envio agendado.');
     };
 
-    const handleMarkResponded = () => {
-        if (!window.confirm('Marcar que todos os bancos já responderam? O canal de comunicação com os bancos fecha e a box passa a mostrar apenas o histórico.')) return;
-        post('process.mark-banks-responded', { responded: true }, 'Marcado: todos os bancos responderam.');
-    };
+    // 'responded' | 'reopen' | null — which channel confirmation dialog is open.
+    // The app's own dialogs, never window.confirm (page-wide convention).
+    const [confirmAction, setConfirmAction] = useState(null);
 
-    const handleReopen = () => {
-        if (!window.confirm('Reabrir o canal de comunicação com os bancos?')) return;
-        post('process.mark-banks-responded', { responded: false }, 'Canal reaberto.');
+    const confirmChannelAction = () => {
+        const responded = confirmAction === 'responded';
+        setConfirmAction(null);
+        post(
+            'process.mark-banks-responded',
+            { responded },
+            responded ? 'Marcado: todos os bancos responderam.' : 'Canal reaberto.'
+        );
     };
 
     const responded = !!banksRespondedAt;
 
-    // ————— Sub-componentes —————
-    const History = () => (
+    // ————— Sub-blocos —————
+    // JSX values, NOT inline components: `const X = () => (...)` re-creates the
+    // component type on every render, so React remounts the subtree and any
+    // focused input loses focus after each keystroke. A plain JSX const keeps
+    // the element identity stable.
+    const historyBlock = (
         <div>
             <h4 className="text-primary font-extrabold text-base sm:text-lg mb-3">Histórico de Emails com os Bancos</h4>
             {(!bankEmailLogs || bankEmailLogs.length === 0) ? (
@@ -160,7 +186,7 @@ export default function BanksCommunicationCard({
         </div>
     );
 
-    const BankGrid = () => (
+    const bankGrid = (
         <div className="space-y-2 mb-5">
             {banks.map((b, idx) => (
                 <div key={b.bank_name} className="flex flex-col sm:flex-row sm:items-center gap-2">
@@ -185,7 +211,11 @@ export default function BanksCommunicationCard({
                         value={b.email}
                         onChange={(e) => setBank(idx, { email: e.target.value })}
                         placeholder="Email"
-                        className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`}
+                        className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent ${
+                            showEmailErrors && b.include && !b.email.trim()
+                                ? 'border border-red-500 ring-1 ring-red-300 bg-red-50'
+                                : `border-0 ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`
+                        }`}
                     />
                     <input
                         type="text"
@@ -225,12 +255,12 @@ export default function BanksCommunicationCard({
                                     {banksRespondedByName ? <> (por {banksRespondedByName})</> : null}. O próximo passo é o envio das simulações ao cliente.
                                 </p>
                                 {canManage && (
-                                    <button type="button" onClick={handleReopen} disabled={busy} className="ml-auto text-xs font-semibold text-green-700 hover:underline shrink-0">
+                                    <button type="button" onClick={() => setConfirmAction('reopen')} disabled={busy} className="ml-auto text-xs font-semibold text-green-700 hover:underline shrink-0">
                                         Reabrir canal
                                     </button>
                                 )}
                             </div>
-                            <History />
+                            {historyBlock}
                         </>
                     ) : (
                         <>
@@ -285,11 +315,11 @@ export default function BanksCommunicationCard({
                                     )}
 
                                     <p className="text-sm text-gray-600 mb-3">Edita a seleção de Bancos que receberá este lembrete:</p>
-                                    <BankGrid />
+                                    {bankGrid}
 
                                     <div className="flex flex-wrap items-center justify-end gap-3">
                                         {canManage && (
-                                            <button type="button" onClick={handleMarkResponded} disabled={busy}
+                                            <button type="button" onClick={() => setConfirmAction('responded')} disabled={busy}
                                                 className="bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
                                                 Todos os bancos responderam
                                             </button>
@@ -328,11 +358,11 @@ export default function BanksCommunicationCard({
                                     </div>
 
                                     <p className="text-sm text-gray-600 mb-3 font-semibold">Escolhe os Bancos que receberão este email</p>
-                                    <BankGrid />
+                                    {bankGrid}
 
                                     <div className="flex flex-wrap items-center justify-end gap-3">
                                         {canManage && (
-                                            <button type="button" onClick={handleMarkResponded} disabled={busy}
+                                            <button type="button" onClick={() => setConfirmAction('responded')} disabled={busy}
                                                 className="bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
                                                 Todos os bancos responderam
                                             </button>
@@ -347,11 +377,44 @@ export default function BanksCommunicationCard({
 
                             {/* Histórico sempre visível por baixo */}
                             <div className="border-t border-gray-100 mt-6 pt-5">
-                                <History />
+                                {historyBlock}
                             </div>
                         </>
                     )}
                 </>
+            )}
+
+            {/* Confirmação de fechar/reabrir o canal — no padrão dos dialogs da página. */}
+            {confirmAction && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setConfirmAction(null)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
+                        <h3 className="text-lg font-black text-primary mb-3">
+                            {confirmAction === 'responded' ? 'Todos os bancos responderam?' : 'Reabrir o canal de comunicação?'}
+                        </h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            {confirmAction === 'responded'
+                                ? 'O canal de comunicação com os bancos fecha e esta secção passa a mostrar apenas o histórico de emails. Os lembretes agendados por sair são cancelados.'
+                                : 'A secção volta a permitir enviar lembretes e emails aos bancos deste processo.'}
+                        </p>
+                        <div className="flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmAction(null)}
+                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmChannelAction}
+                                disabled={busy}
+                                className="px-6 py-2 rounded-lg bg-primary text-white font-bold hover:bg-primary/90 disabled:opacity-60"
+                            >
+                                {confirmAction === 'responded' ? 'Fechar canal' : 'Reabrir canal'}
+                            </button>
+                        </div>
+                    </div>
+                </div>
             )}
         </div>
     );
