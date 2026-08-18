@@ -22,6 +22,10 @@ const SHORT = {
     'Santander': 'Santander',
     'Bankinter': 'Bankinter',
     'UCI': 'UCI',
+    // The bank_contacts registry stores these uppercase — display them the way
+    // the design writes them.
+    'BANKINTER': 'Bankinter',
+    'SANTANDER': 'Santander',
 };
 
 // Texto pré-definido do lembrete automático (a aba "Personalizar Email" permite

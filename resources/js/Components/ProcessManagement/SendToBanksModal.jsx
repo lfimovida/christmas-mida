@@ -18,6 +18,10 @@ const SHORT = {
     'Santander': 'Santander',
     'Bankinter': 'Bankinter',
     'UCI': 'UCI',
+    // The bank_contacts registry stores these uppercase — display them the way
+    // the design writes them.
+    'BANKINTER': 'Bankinter',
+    'SANTANDER': 'Santander',
 };
 
 export default function SendToBanksModal({
