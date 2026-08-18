@@ -499,7 +499,7 @@ class BankCommunicationTest extends TestCase
             'responded_at' => now(),
         ]);
 
-        \Illuminate\Support\Carbon::setTestNow(now()->setTime(9, 30));
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
         Mail::fake();
 
         $this->artisan('banks:send-daily-reminders')->assertSuccessful();
@@ -521,7 +521,7 @@ class BankCommunicationTest extends TestCase
         $proposal->forceFill(['stage' => 'Simulação banco', 'banks_daily_reminder_time' => '09:00'])->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
 
-        \Illuminate\Support\Carbon::setTestNow(now()->setTime(9, 30));
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
         Mail::fake();
 
         $this->artisan('banks:send-daily-reminders')->assertSuccessful();
@@ -538,7 +538,7 @@ class BankCommunicationTest extends TestCase
         $proposal->forceFill(['stage' => 'Simulação banco', 'banks_daily_reminder_time' => '09:00'])->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
 
-        \Illuminate\Support\Carbon::setTestNow(now()->setTime(8, 0));
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(8, 0));
         Mail::fake();
 
         $this->artisan('banks:send-daily-reminders')->assertSuccessful();
@@ -560,7 +560,7 @@ class BankCommunicationTest extends TestCase
         ])->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
 
-        \Illuminate\Support\Carbon::setTestNow(now()->setTime(9, 30));
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
         Mail::fake();
 
         $this->artisan('banks:send-daily-reminders')->assertSuccessful();
@@ -645,6 +645,134 @@ class BankCommunicationTest extends TestCase
         $this->actingAs($this->creditManager)
             ->post(route('process.banks-daily-reminder', ['id' => $proposal->id]), ['time' => '25:99'])
             ->assertSessionHasErrors('time');
+    }
+
+    // -- Sender, weekdays, stage gate and escalation (user decisions 18/08) --
+
+    /** Seed a daily-reminder log row on a given day. */
+    private function logDailyReminder(Proposal $proposal, string $bank, \Illuminate\Support\Carbon $when): void
+    {
+        DB::table('proposal_email_logs')->insert([
+            'proposal_id'     => $proposal->id,
+            'email_type_key'  => 'documents_sent_to_bank',
+            'recipient_email' => 'gestor@banco-teste.pt',
+            'recipient_name'  => $bank,
+            'subject'         => 'Lembrete: pedido de simulação',
+            'context'         => json_encode(['bank_name' => $bank, 'daily_reminder' => true]),
+            'sent_at'         => $when,
+            'created_at'      => $when,
+            'updated_at'      => $when,
+        ]);
+    }
+
+    public function test_emails_to_the_banks_are_sent_as_the_processs_credit_manager(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['credit_manager_id' => $this->creditManager->id])->save();
+        $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Documentação em anexo.',
+                'recipients' => $this->recipients(),
+            ]);
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, function ($mail) {
+            // from()/replyTo() set the Mailable's own address arrays (the
+            // Envelope stays null on faked mail), so inspect those directly.
+            $from = collect($mail->from)->pluck('address');
+            $replyTo = collect($mail->replyTo)->pluck('address');
+
+            return $from->contains($this->creditManager->email)
+                && $replyTo->contains($this->creditManager->email);
+        });
+    }
+
+    public function test_the_daily_reminder_skips_weekends(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['stage' => 'Simulação banco', 'banks_daily_reminder_time' => '09:00'])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next saturday')->setTime(9, 30));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertNothingSent();
+        $this->assertNull($proposal->fresh()->banks_daily_reminder_last_sent_on);
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_the_daily_reminder_only_runs_in_the_bank_stages(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['stage' => 'Banco Selecionado', 'banks_daily_reminder_time' => '09:00'])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertNothingSent();
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_on_the_fifth_day_without_replies_the_gc_gets_a_check_alert(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                     => 'Simulação banco',
+            'banks_daily_reminder_time' => '09:00',
+            'credit_manager_id'         => $this->creditManager->id,
+        ])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+        foreach (range(1, 4) as $daysAgo) {
+            $this->logDailyReminder($proposal, 'BPI', \Illuminate\Support\Carbon::parse('next monday')->subDays($daysAgo)->setTime(9, 0));
+        }
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertSent(\App\Mail\BankRemindersEscalationMail::class, function ($mail) {
+            return $mail->mode === 'check' && $mail->hasTo($this->creditManager->email);
+        });
+        $this->assertNotNull($proposal->fresh()->banks_daily_reminder_time);
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_on_the_tenth_day_the_daily_reminder_switches_itself_off(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                     => 'Simulação banco',
+            'banks_daily_reminder_time' => '09:00',
+            'credit_manager_id'         => $this->creditManager->id,
+        ])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+        foreach (range(1, 9) as $daysAgo) {
+            $this->logDailyReminder($proposal, 'BPI', \Illuminate\Support\Carbon::parse('next monday')->subDays($daysAgo)->setTime(9, 0));
+        }
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertSent(\App\Mail\BankRemindersEscalationMail::class, function ($mail) {
+            return $mail->mode === 'stopped' && $mail->hasTo($this->creditManager->email);
+        });
+        $this->assertNull($proposal->fresh()->banks_daily_reminder_time);
+
+        \Illuminate\Support\Carbon::setTestNow();
     }
 
     public function test_a_consultant_cannot_close_the_channel(): void

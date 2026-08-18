@@ -3376,6 +3376,10 @@ class ProcessManagementController extends Controller
                     'bank_name' => $l->recipient_name,
                     'recipient_email' => $l->recipient_email,
                     'subject' => $l->subject,
+                    // context is cast to array on the model — handle both shapes.
+                    'is_reminder' => is_array($l->context)
+                        ? (bool) ($l->context['daily_reminder'] ?? false)
+                        : str_contains((string) $l->context, '"daily_reminder":true'),
                     'sent_at_formatted' => $l->sent_at?->format('d-m-Y H:i'),
                 ])->values(),
             // Respostas por banco (LF-118): quem já respondeu sai dos lembretes
@@ -3437,11 +3441,18 @@ class ProcessManagementController extends Controller
             // "Enviar para os bancos" button in the documents panel — which in
             // turn only shows in "Documentos Aprovados" and disappears the
             // moment the box takes over (client flow decision 18/08).
-            'showBanksCommunication' => $proposal->banks_responded_at !== null
-                || \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->exists()
-                || \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)->exists()
-                || \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
-                    ->where('email_type_key', 'documents_sent_to_bank')->exists(),
+            // Hidden whenever the process sits in the pre-approval phases (a
+            // devolution regressed it): nothing on the page should invite the
+            // bank flow outside its stage (user decision 18/08).
+            'showBanksCommunication' => !in_array($proposal->stage, [
+                    'Novo', 'RGPD enviado', 'RGPD Submetido',
+                    'Documentos requisitados', 'Documentos em validação',
+                ], true)
+                && ($proposal->banks_responded_at !== null
+                    || \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->exists()
+                    || \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)->exists()
+                    || \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+                        ->where('email_type_key', 'documents_sent_to_bank')->exists()),
             'stageIsTerminal' => $stageIsTerminal,
             'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
             'docsTotalCount' => $docsSlotSummary['total'],
@@ -4443,18 +4454,28 @@ class ProcessManagementController extends Controller
         $clientName = $firstHolder?->name;
         $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
 
+        // Sender: the process's credit manager (user decision 18/08), so the
+        // bank's reply lands in her inbox — that is how she learns a bank
+        // answered and marks it. Falls back to the app-wide sender when the
+        // process has no GC assigned.
+        $gc = $proposal->creditManager;
+
         $sent = [];
         $failed = [];
         foreach ($recipients as $r) {
             try {
-                \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessDocumentsToBanksMail(
+                $mail = new \App\Mail\ProcessDocumentsToBanksMail(
                     bankName: $r['bank_name'],
                     noteText: $note,
                     processNumber: $processNumber,
                     clientName: $clientName,
                     zipPath: $zip['path'],
                     zipName: $zip['name'],
-                ));
+                );
+                if ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
+                    $mail->from($gc->email, $gc->name)->replyTo($gc->email, $gc->name);
+                }
+                \Illuminate\Support\Facades\Mail::to($r['email'])->send($mail);
                 $sent[] = $r['bank_name'];
 
                 try {

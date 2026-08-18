@@ -46,6 +46,7 @@ class ProcessDocumentsToBanksMail extends Mailable
                 'noteText'       => $this->noteText,
                 'processNumber'  => $this->processNumber,
                 'clientName'     => $this->clientName,
+                'hasAttachment'  => (bool) ($this->zipPath && is_file($this->zipPath)),
             ],
         );
     }

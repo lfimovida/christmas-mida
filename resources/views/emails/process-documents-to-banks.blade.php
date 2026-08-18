@@ -45,7 +45,9 @@
         </td>
     </tr>
 
-    {{-- ============ ANEXOS ============ --}}
+    {{-- ============ ANEXOS (só quando o email leva mesmo o ZIP — o lembrete
+         diário não anexa nada) ============ --}}
+    @if (!empty($hasAttachment))
     <tr>
         <td style="padding: 18px 32px 0;">
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FCF3DA; border-radius: 12px;">
@@ -57,6 +59,7 @@
             </table>
         </td>
     </tr>
+    @endif
 
     {{-- ============ DESPEDIDA ============ --}}
     <tr>

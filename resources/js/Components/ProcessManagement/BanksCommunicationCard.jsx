@@ -59,6 +59,16 @@ export default function BanksCommunicationCard({
     const responses = bankResponses || {};
     const hasContactedBanks = contactedBankNames.size > 0;
 
+    // How many daily reminders each bank already received — visible next to
+    // the reply toggle so the GC sees the accumulated nudges at a glance.
+    const reminderCounts = useMemo(() => {
+        const counts = {};
+        (bankEmailLogs || []).forEach((l) => {
+            if (l.is_reminder) counts[l.bank_name] = (counts[l.bank_name] || 0) + 1;
+        });
+        return counts;
+    }, [bankEmailLogs]);
+
     const initialBanks = useMemo(() => (bankContacts || []).map((b) => ({
         bank_name: b.bank_name,
         label: SHORT[b.bank_name] || b.bank_name,
@@ -254,7 +264,7 @@ export default function BanksCommunicationCard({
                         responded bank leaves the daily reminders; the last one
                         closes the channel. */}
                     {hasContactedBanks && (
-                        <div className="sm:w-[138px] shrink-0 flex sm:justify-end">
+                        <div className="sm:w-[138px] shrink-0 flex flex-col items-start sm:items-end gap-0.5">
                             {contactedBankNames.has(b.bank_name) && (
                                 responses[b.bank_name] ? (
                                     <button
@@ -277,6 +287,11 @@ export default function BanksCommunicationCard({
                                         Marcar resposta
                                     </button>
                                 )
+                            )}
+                            {contactedBankNames.has(b.bank_name) && !responses[b.bank_name] && reminderCounts[b.bank_name] > 0 && (
+                                <span className="text-[11px] text-gray-400 whitespace-nowrap">
+                                    {reminderCounts[b.bank_name]} lembrete{reminderCounts[b.bank_name] === 1 ? '' : 's'} enviado{reminderCounts[b.bank_name] === 1 ? '' : 's'}
+                                </span>
                             )}
                         </div>
                     )}
