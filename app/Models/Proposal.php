@@ -18,6 +18,7 @@ class Proposal extends Model
         'creator_id' => 'integer',
         'assigned_id' => 'integer',
         'credit_manager_id' => 'integer',
+        'business_partner_id' => 'integer',
         'business_sector_id' => 'integer',
         'proposal_status_id' => 'integer',
         'docs_request_sent_at' => 'datetime',
@@ -182,6 +183,17 @@ class Proposal extends Model
      */
     public function creditManager() {
         return $this->belongsTo(User::class, 'credit_manager_id');
+    }
+
+    /**
+     * Parceiro(a) de Negócio associado a este processo de crédito — um CONTACTO
+     * reutilizável (business_partners), não um utilizador (decisão da reunião
+     * de 13/08: o parceiro não tem login). NULL = sem parceiro. Serve de
+     * destinatário (email) das mensagens do canal do processo; o mesmo contacto
+     * pode estar associado a vários processos.
+     */
+    public function businessPartner() {
+        return $this->belongsTo(BusinessPartner::class, 'business_partner_id');
     }
 
     /**

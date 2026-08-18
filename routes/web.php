@@ -420,6 +420,12 @@ Route::middleware('auth')->group(function () {
             ->middleware('role:CreditManager,CEO,JuniorDistrictDirector')
             ->name('process.update-credit-manager');
 
+        // Associar/alterar/remover o Parceiro(a) de Negócio de um processo de
+        // crédito. Equipa de crédito (permissão validada no controller).
+        Route::post('/{id}/parceiro-negocio', [\App\Http\Controllers\ProcessManagementController::class, 'updateBusinessPartner'])
+            ->middleware('role:CreditManager,CEO,CreditTeamManager')
+            ->name('process.update-business-partner');
+
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
             ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.assignable-users');
