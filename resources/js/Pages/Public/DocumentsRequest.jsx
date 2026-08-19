@@ -150,7 +150,12 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                     // today can still be sent back before that, so telling the
                     // client "aprovado" would be announcing a decision that can
                     // change — and the process notifies him once, at the end.
-                    const lockedByTeam = f.review_status === 'approved';
+                    // Files the team filed through "Outros Documentos" are locked
+                    // the same way: the client emailed them to the GC in the first
+                    // place, so they arrive implicitly validated — removing one
+                    // here would silently undo the team's work (deleteUpload
+                    // refuses them server-side too).
+                    const lockedByTeam = f.review_status === 'approved' || f.staff_upload;
 
                     // Rejected files put the actions on their own row: these
                     // slots sit in a two-column grid, and "Remover e enviar
@@ -236,7 +241,9 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                                 those say to talk to the consultant instead. */}
                             {lockedByTeam && !disabled && (
                                 <p className="text-xs text-green-700 leading-snug">
-                                    Em análise pela nossa equipa — já não pode ser removido.
+                                    {f.staff_upload && f.review_status !== 'approved'
+                                        ? 'Adicionado pela nossa equipa — não pode ser removido.'
+                                        : 'Em análise pela nossa equipa — já não pode ser removido.'}
                                     {singleFile
                                         ? ' Para o substituir, fala com o teu consultor.'
                                         : ' Podes enviar outra versão em «+ Adicionar mais».'}

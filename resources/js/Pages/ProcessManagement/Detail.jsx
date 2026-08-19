@@ -3606,9 +3606,15 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         return [...byTitle.values()]
             .map((c) => {
                 const active = c.files.filter((f) => !f.purged);
+                // Same rule as the backend's checklist rows: identification kept
+                // on file is excluded, and staff uploads (outside_cycle) count as
+                // implicitly approved — the client emailed them to the GC, so
+                // they are never "por validar" and never drag the category
+                // (client decision 19/08).
+                const counted = active.filter((f) => !f.identity_only);
                 let status = 'nao_submetido';
-                if (active.length) {
-                    const st = active.map((f) => f.review_status || 'pending');
+                if (counted.length) {
+                    const st = counted.map((f) => (f.outside_cycle ? 'approved' : (f.review_status || 'pending')));
                     if (st.includes('rejected')) status = 'rejected';
                     else if (!st.includes('pending')) status = 'approved';
                     else status = 'pending';
@@ -4499,12 +4505,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             validation chrome and the "Documentos Submetidos pelo
                             Cliente" title only kick in once the client actually
                             submits. */}
-                        {!isCoordinator && effectivePermissions.canViewDocuments && (docsSubmitted || docsReturned || hasIdentityDocuments) && (
+                        {!isCoordinator && effectivePermissions.canViewDocuments && (showOtherDocuments || docsSubmitted || docsReturned || hasIdentityDocuments) && (
                             <section id="docs-request-section" className="mb-6 sm:mb-8">
                                 <ClientSubmittedDocsCard
                                     groups={docGroups}
                                     proposalId={proposal?.id}
-                                    title={(docsSubmitted || docsReturned) ? 'Documentos Submetidos pelo Cliente' : 'Documentos de Identificação'}
+                                    title={(docsSubmitted || docsReturned) ? 'Documentos Submetidos pelo Cliente' : 'Documentos do Processo'}
                                     showSubmissionChrome={docsSubmitted}
                                     returnedAt={docsReturned ? docsRequest.last_rejection_at_formatted : null}
                                     returnedNote={docsReturned ? docsRequest.last_rejection_note : null}
@@ -4538,9 +4544,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
                         {/* "Outros Documentos" — upload livre (categoria + titular +
                             drag-drop). Substitui o "Outros documentos" por titular.
-                            Visível de "Documentos requisitados" (RGPD aceite) até à
-                            última etapa não-terminal — ver showOtherDocuments no
-                            ProcessManagementController. */}
+                            Visível de "Documentos requisitados" (RGPD aceite) em
+                            diante, terminais incluídos — ver showOtherDocuments no
+                            ProcessManagementController. Upload sempre disponível
+                            (decisão do cliente 19/08), exceto em "Recusado RGPD",
+                            onde canEditProposal recusa qualquer edição. */}
                         {!isCoordinator && effectivePermissions.canViewDocuments && showOtherDocuments && (
                             <section className="mb-6 sm:mb-8">
                                 <OtherDocumentsCard
@@ -4551,8 +4559,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     categoryCounts={docCategoryCounts}
                                     identityCategoryId={identityCategoryId}
                                     identitySlotsByHolder={identitySlotsByHolder}
-                                    canUpload={effectivePermissions.canUploadDocuments && !docsApproved}
-                                    canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
+                                    canUpload={effectivePermissions.canUploadDocuments && proposal?.stage !== 'Recusado RGPD'}
+                                    canDelete={effectivePermissions.canDeleteDocuments && proposal?.stage !== 'Recusado RGPD'}
+                                    docsSubmitted={docsSubmitted}
+                                    docsApproved={docsApproved}
                                 />
                             </section>
                         )}

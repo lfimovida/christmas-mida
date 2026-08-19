@@ -80,14 +80,18 @@ class DocumentUploadController extends Controller
         // one document and keep adding more until the staff approves. Uploads
         // only reach the credit team when the client clicks "Submeter", so the
         // button enables only when there's something new to publish — a pending
-        // upload, or a first submission with at least one filled slot (which
-        // includes the CC given at creation).
+        // upload, or a first submission with at least one slot the CLIENT
+        // filled (which includes the CC given at creation). Slots filled only
+        // by staff files ("Outros Documentos" uploads carry created_by) do not
+        // count here: they'd enable "Submeter" on a process where the client
+        // uploaded nothing.
         $slotSummary = $proposal->fundingDocumentSlotSummary();
         $hasPending = $proposal->hasPendingFundingUploads();
         // The Cartão de Cidadão is mandatory — block submission until each holder
         // has one (on file or uploaded).
         $ccMet = $proposal->ccRequirementMet();
-        $canSubmit = !$isApproved && $ccMet && ($hasPending || (!$isSubmitted && $slotSummary['filled'] >= 1));
+        $canSubmit = !$isApproved && $ccMet
+            && ($hasPending || (!$isSubmitted && $proposal->fundingClientFilledSlotCount() >= 1));
 
         // Per-holder Cartão de Cidadão identity docs (given at creation). These
         // surface in the CC slot so the client can view/remove them. Only actual
@@ -116,6 +120,9 @@ class DocumentUploadController extends Controller
             'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
             'review_status' => $d->review_status ?: 'pending',
             'review_note'   => $d->review_note,
+            // Filed by the team through "Outros Documentos" — the page hides the
+            // remove button for these (deleteUpload refuses them server-side).
+            'staff_upload'  => $d->created_by !== null,
         ])->values()->all();
 
         $requiredDocsPayload = $requiredDocs->map(function ($req) use ($holders, $uploads, $ccIdentityByHolder, $mapUploads, $viewUrl) {
@@ -327,6 +334,17 @@ class DocumentUploadController extends Controller
         if ($document->review_status === 'approved') {
             return back()->withErrors([
                 'file' => 'Este ficheiro já está em análise pela nossa equipa e não pode ser removido. Se precisares de enviar outra versão, usa «Adicionar mais».',
+            ]);
+        }
+
+        // Same protection for a file the team filed through "Outros Documentos"
+        // (created_by set): it is implicitly validated — the client emailed it to
+        // the GC in the first place (client decision 19/08) — so letting the
+        // client hard-delete it here would silently undo the team's work and
+        // reopen the slot in the reminders.
+        if ($document->created_by !== null) {
+            return back()->withErrors([
+                'file' => 'Este ficheiro foi adicionado pela nossa equipa e não pode ser removido aqui. Se não corresponder ao pedido, fala com o teu consultor.',
             ]);
         }
 

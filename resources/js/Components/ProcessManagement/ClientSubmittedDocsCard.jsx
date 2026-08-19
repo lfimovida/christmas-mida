@@ -29,7 +29,9 @@ const STATUS = {
     nao_submetido: { label: 'Não submetido', dot: 'bg-amber-400', badge: 'bg-red-500 text-white' },
     // Identification collected at registration that is not a Cartão de Cidadão:
     // on file, outside the validation cycle, so it carries no verdict.
-    arquivo:       { label: 'Em arquivo',     dot: 'bg-gray-300',  badge: 'bg-gray-100 text-gray-600' },
+    // Identification kept on file / staff uploads outside the cycle. Only the
+    // dot renders (the per-file text is the ProvenanceBadge, "Carregado por X").
+    arquivo:       { label: 'Carregado pela equipa', dot: 'bg-gray-300', badge: 'bg-gray-100 text-gray-600' },
 };
 
 // Title of the checklist slot the identification lands in (see
@@ -257,6 +259,28 @@ function StatusBadge({ status }) {
     );
 }
 
+/**
+ * Provenance instead of a verdict, for files that sit outside the validation
+ * cycle: identification kept on file (passport, título de residência) and staff
+ * uploads made before the client's submission or after the approval closed the
+ * cycle. Shows the uploader's first name and their role (user request 19/08);
+ * legacy rows without an author fall back to the team.
+ */
+function ProvenanceBadge({ name, role }) {
+    const first = (name || '').trim().split(/\s+/)[0];
+    const full = name
+        ? `Carregado por ${name}${role ? ` (${role})` : ''}`
+        : 'Carregado pela equipa';
+    // Two stacked lines (name, then role) so it fits the fixed "Estado" column
+    // instead of overflowing into the file name.
+    return (
+        <span className="text-[11px] leading-tight text-gray-400 inline-block" title={full}>
+            {first ? `Carregado por ${first}` : 'Carregado pela equipa'}
+            {first && role ? <><br />{role}</> : null}
+        </span>
+    );
+}
+
 export default function ClientSubmittedDocsCard({
     groups: groupsProp = null,
     categories = [],
@@ -408,9 +432,12 @@ export default function ClientSubmittedDocsCard({
     // so it is not lost, but it does not satisfy the Cartão de Cidadão and is not
     // part of the cycle — so a bulk verdict must never reach for it. It stays
     // selectable, because the download does take it.
+    // outside_cycle: a staff file added outside the validation window (before the
+    // client submitted, or after the approval closed the cycle). Same treatment:
+    // provenance badge instead of a verdict, out of bulk verdicts, downloadable.
     const pendingIds = useMemo(
         () => allFiles
-            .filter((f) => !f.identity_only && (f.review_status || 'pending') === 'pending')
+            .filter((f) => !f.identity_only && !f.outside_cycle && (f.review_status || 'pending') === 'pending')
             .map((f) => f.id),
         [allFiles]
     );
@@ -682,17 +709,16 @@ export default function ClientSubmittedDocsCard({
                     {isReturned && (
                         <p className="text-amber-700 font-bold text-sm mt-1">Devolvida ao cliente — aguarda nova submissão</p>
                     )}
-                    {/* Before the client submits, this panel is the identification the
-                        agent collected when registering the process — nothing here came
-                        from the client, and the section only exists because someone
-                        uploaded it. Saying so avoids it being read as a checklist the
-                        client failed to fill. */}
+                    {/* Before the client submits, this panel holds what the team
+                        already filed — the identification collected at creation and
+                        any document uploaded through "Outros Documentos". Nothing
+                        here came from the client; saying so avoids it being read as
+                        a checklist the client failed to fill. */}
                     {!showDocsChrome && (
                         <p className="text-sm text-gray-500 mt-1 max-w-xl">
-                            Identificação recolhida pelo agente no registo do processo. Esta secção só
-                            aparece quando foi carregado algum documento de identificação — o cliente
-                            nunca a preenche. A checklist de validação aparece quando ele submeter a
-                            documentação.
+                            Identificação recolhida no registo do processo e documentos carregados
+                            pela equipa em «Outros Documentos» — nada aqui veio do cliente. A
+                            checklist de validação aparece quando ele submeter a documentação.
                         </p>
                     )}
                 </div>
@@ -880,8 +906,10 @@ export default function ClientSubmittedDocsCard({
                     <span className="font-bold text-primary text-sm flex-1 min-w-0">
                         {selectable ? 'Selecionar todos' : 'Documento'}
                     </span>
-                    <span className="w-24 shrink-0 text-sm font-bold text-primary">Estado</span>
-                    <span className="w-[168px] shrink-0 text-sm font-bold text-primary">Ações</span>
+                    {/* Same fixed widths as the row cells below — the columns
+                        only read as a table if the headers sit exactly over them. */}
+                    <span className="w-40 shrink-0 text-sm font-bold text-primary text-center">Estado</span>
+                    <span className="w-[216px] shrink-0 text-sm font-bold text-primary text-center">Ações</span>
                 </div>
             )}
 
@@ -923,7 +951,12 @@ export default function ClientSubmittedDocsCard({
                     const s = STATUS[cat.category_status] || STATUS.nao_submetido;
                     const catKey = `${group.label ?? '_'}::${cat.title}`;
                     const isCollapsed = collapsed.has(catKey);
-                    const notSubmitted = cat.category_status === 'nao_submetido';
+                    // A category whose only files sit outside the validation cycle
+                    // (staff uploads before submission / after approval) keeps the
+                    // "nao_submetido" status — those files never fill it — but the
+                    // files themselves must render, so "not submitted" only means
+                    // the empty presentation when there is truly nothing to show.
+                    const notSubmitted = cat.category_status === 'nao_submetido' && cat.activeFiles.length === 0;
 
                     // Before submission the identification gets its own presentation:
                     // one slot per side, with upload on whichever is missing. Outside
@@ -1001,17 +1034,21 @@ export default function ClientSubmittedDocsCard({
                                                 />
                                             )}
                                             <span className="flex-1 min-w-0 truncate text-sm text-gray-700 pl-1" title={f.name}>{f.name}</span>
-                                            {showDocsChrome && (
-                                                <div className="w-24 shrink-0">
-                                                    {/* Identification kept on file is not validated here — it
-                                                        does not replace the Cartão de Cidadão the client is
-                                                        still asked for, so a verdict would be meaningless. */}
-                                                    {f.identity_only
-                                                        ? <span className="text-xs text-gray-400">Em arquivo</span>
+                                            {(showDocsChrome || f.outside_cycle) && (
+                                                <div className="w-40 shrink-0 flex justify-center text-center">
+                                                    {/* Files outside the validation cycle show WHO filed
+                                                        them instead of a verdict: identification kept on
+                                                        file (does not replace the CC the client is asked
+                                                        for) and staff uploads made before the client's
+                                                        submission or after the approval closed the cycle.
+                                                        The provenance also shows pre-submission, where the
+                                                        chrome is off but a staff file needs explaining. */}
+                                                    {(f.identity_only || f.outside_cycle)
+                                                        ? <ProvenanceBadge name={f.uploaded_by} role={f.uploaded_by_role} />
                                                         : <StatusBadge status={f.review_status || 'pending'} />}
                                                 </div>
                                             )}
-                                            <div className="shrink-0 flex items-center gap-2 justify-end">
+                                            <div className="w-[216px] shrink-0 flex items-center gap-2 justify-center">
                                                 <a
                                                     href={route('documents.view', f.id)}
                                                     target="_blank"
@@ -1054,7 +1091,11 @@ export default function ClientSubmittedDocsCard({
                     );
                 })}
                 {totalCats === 0 && (
-                    <p className="text-sm text-gray-400 italic py-6 text-center">Sem documentos pedidos para este processo.</p>
+                    <p className="text-sm text-gray-400 italic py-6 text-center">
+                        {showDocsChrome
+                            ? 'Sem documentos pedidos para este processo.'
+                            : 'Aguarda a submissão da documentação pelo cliente.'}
+                    </p>
                 )}
             </div>
 
@@ -1463,6 +1504,10 @@ export function OtherDocumentsCard({
     categoryCounts = {},
     identityCategoryId = null,
     identitySlotsByHolder = {},
+    // Where the process stands relative to the validation cycle — picks the
+    // category-destination copy: pre-submission, open cycle, or post-approval.
+    docsSubmitted = false,
+    docsApproved = false,
 }) {
     const [open, setOpen] = useState(true);
     const [catOpen, setCatOpen] = useState(true);
@@ -1571,14 +1616,25 @@ export function OtherDocumentsCard({
                     if (uploadHolderId) fd.append('holder_id', uploadHolderId);
                     if (categoryId) fd.append('funding_required_document_id', categoryId);
                     else fd.append('document_type', 'other');
+                    // Accept: application/json makes a failed validation come back
+                    // as a 422 the catch below can read. Without it Laravel answers
+                    // with a 302 redirect that axios follows silently — the upload
+                    // failed and the user still saw the green toast (§13.7).
                     // eslint-disable-next-line no-await-in-loop
-                    await axios.post(route('process.upload-document', { proposalId }), fd);
+                    await axios.post(route('process.upload-document', { proposalId }), fd, {
+                        headers: { Accept: 'application/json' },
+                    });
                 }
             }
             handleToast({ message: files.length > 1 ? 'Documentos carregados' : 'Documento carregado', type: 'success' });
             router.reload({ preserveScroll: true });
         } catch (e) {
-            handleToast({ message: 'Erro ao carregar o documento', type: 'error', description: e?.response?.data?.message });
+            const errors = e?.response?.data?.errors;
+            handleToast({
+                message: 'Erro ao carregar o documento',
+                type: 'error',
+                description: (errors && Object.values(errors).flat()[0]) || e?.response?.data?.message,
+            });
         } finally {
             setUploading(false);
             setPending(null);
@@ -1704,8 +1760,17 @@ export function OtherDocumentsCard({
                             <><strong>Documento interno.</strong> Sem categoria, o ficheiro fica só nesta página — o cliente não o vê nem é notificado.</>
                         )}
                         {categoryId && isIdentity && identityVisibility.node}
-                        {categoryId && !isIdentity && (
-                            <><strong>O cliente vai ver este documento.</strong> Fica em <strong>{categoryTitle}</strong>, na mesma lista onde ele submete a documentação, e entra para validação.</>
+                        {/* A staff upload never enters validation (the client emailed
+                            it to the GC — implicitly validated), and after approval
+                            the client's page is closed, so he no longer sees it. */}
+                        {categoryId && !isIdentity && !docsSubmitted && !docsApproved && (
+                            <><strong>O cliente vai ver este documento.</strong> Fica em <strong>{categoryTitle}</strong>, na lista onde ele submete a documentação — deixa de lhe ser pedido e fica registado como carregado pela equipa, sem precisar de validação.</>
+                        )}
+                        {categoryId && !isIdentity && docsSubmitted && !docsApproved && (
+                            <><strong>O cliente vai ver este documento.</strong> Fica em <strong>{categoryTitle}</strong>, na mesma lista onde ele submete a documentação, como carregado pela equipa — não entra na validação.</>
+                        )}
+                        {categoryId && !isIdentity && docsApproved && (
+                            <><strong>A página do cliente já está fechada</strong> — ele não volta a ver este documento. Fica em <strong>{categoryTitle}</strong> como carregado pela equipa; a validação já está concluída e não é reaberta.</>
                         )}
                     </div>
                     )}
@@ -1812,6 +1877,18 @@ export function OtherDocumentsCard({
                             <div className={`mb-4 rounded-lg border p-3 ${identityVisibility.tone}`}>
                                 <p className="text-sm leading-snug">{identityVisibility.node}</p>
                             </div>
+                        ) : docsApproved ? (
+                            // After the approval the client's page is locked to the
+                            // "Documentação validada" banner — promising he can open
+                            // or remove the file would be false.
+                            <div className="mb-4 rounded-lg border border-gray-200 bg-gray-50 p-3">
+                                <p className="text-sm text-gray-600 leading-snug">
+                                    <strong>A documentação já foi aprovada</strong> e a página do cliente está fechada
+                                    — ele não volta a ver este link. O ficheiro fica
+                                    {categoryTitle ? <> em <strong>{categoryTitle}</strong></> : null}
+                                    {' '}como carregado pela equipa, sem reabrir a validação.
+                                </p>
+                            </div>
                         ) : (
                             <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">
                                 <p className="text-sm text-amber-900 leading-snug">
@@ -1854,8 +1931,13 @@ export function OtherDocumentsCard({
                                 </p>
                             ) : (
                                 <p className="text-sm text-gray-600 mb-4">
-                                    {pending.files.length === 1 ? 'O ficheiro fica' : 'Os ficheiros ficam'} nesta categoria e
-                                    {' '}{pending.files.length === 1 ? 'entra' : 'entram'} logo para validação.
+                                    {/* A staff upload never enters validation — it is
+                                        filed as a team upload in every phase. */}
+                                    {pending.files.length === 1 ? 'O ficheiro fica' : 'Os ficheiros ficam'} nesta categoria
+                                    como carregado{pending.files.length === 1 ? '' : 's'} pela equipa —
+                                    {docsApproved
+                                        ? ' a validação já está concluída.'
+                                        : ' não precisa de validação.'}
                                 </p>
                             )
                         )}

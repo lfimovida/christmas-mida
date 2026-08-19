@@ -193,6 +193,23 @@ class ProcessManagementController extends Controller
     /**
      * Check if user can edit a specific proposal
      */
+    /**
+     * How a staff member's role reads on the page (pt-PT) — used by the process
+     * notes and by the "Carregado por X (cargo)" provenance badge on documents.
+     */
+    private static function roleDisplayLabel($user): string
+    {
+        $role = $user?->getRoleNames()->first();
+
+        return match ($role) {
+            'CEO' => 'CEO',
+            'CreditManager' => 'Super Gestora de Crédito',
+            'CreditTeamManager' => 'Gestora de Crédito',
+            'Consultant' => 'Consultor',
+            default => $role ?: 'Utilizador',
+        };
+    }
+
     private function canEditProposal($proposal, $action = null): bool
     {
         $user = Auth::user();
@@ -2453,7 +2470,20 @@ class ProcessManagementController extends Controller
                 ->get()
                 ->groupBy('account_holder_id');
 
-            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder) {
+            // One lookup for every uploader the checklist may need (staff slot
+            // uploads + identity documents) — feeds the "Carregado por X (cargo)"
+            // provenance badge without an N+1.
+            $uploaderInfo = User::with('roles')
+                ->whereIn('id', $slotUploads->flatten()
+                    ->merge($identityDocsByHolder->flatten())
+                    ->pluck('created_by')->filter()->unique()->values())
+                ->get()
+                ->mapWithKeys(fn ($u) => [$u->id => [
+                    'name' => $u->name,
+                    'role' => self::roleDisplayLabel($u),
+                ]]);
+
+            $buildChecklistRow = function ($req, $holderId) use ($slotUploads, $identityDocsByHolder, $proposal, $uploaderInfo) {
                 $key = $req->id . ':' . ($holderId ?? 'null');
                 $files = [];
 
@@ -2480,6 +2510,8 @@ class ProcessManagementController extends Controller
                             // status below ignores it, and fundingValidationSummary
                             // never picked it up.
                             'identity_only' => $idType !== 'cc',
+                            'uploaded_by'      => $uploaderInfo[$idDoc->created_by]['name'] ?? null,
+                            'uploaded_by_role' => $uploaderInfo[$idDoc->created_by]['role'] ?? null,
                         ];
                     }
                 }
@@ -2497,20 +2529,35 @@ class ProcessManagementController extends Controller
                         'purged' => $d->purged_at !== null,
                         'review_status' => $d->review_status ?: 'pending',
                         'review_note'   => $d->review_note,
+                        // A staff upload NEVER enters the validation cycle (client
+                        // decision 19/08): whatever the GC files was emailed to her
+                        // by the client, so it is implicitly validated. It shows a
+                        // provenance badge ("Carregado por X (cargo)") instead of a
+                        // verdict, counts as approved for the category status below,
+                        // and never reopens a closed validation.
+                        'outside_cycle' => $d->created_by !== null,
+                        'uploaded_by'      => $uploaderInfo[$d->created_by]['name'] ?? null,
+                        'uploaded_by_role' => $uploaderInfo[$d->created_by]['role'] ?? null,
                     ];
                 }
 
-                // Estado agregado da categoria. Documentos de identificação que não
-                // são Cartão de Cidadão ficam de fora: são identificação em arquivo,
-                // não satisfazem o requisito nem entram na validação, por isso não
-                // podem dar a categoria por preenchida.
+                // Estado agregado da categoria. Documentos de identificação que
+                // não são Cartão de Cidadão ficam de fora (identificação em
+                // arquivo, não satisfazem o requisito nem entram na validação).
+                // Ficheiros da staff (outside_cycle) contam como implicitamente
+                // aprovados — o cliente enviou-os por email à GC, por isso nunca
+                // ficam "por validar" nem arrastam a categoria (decisão do
+                // cliente 19/08).
                 $active = array_values(array_filter(
                     $files,
                     fn ($f) => empty($f['purged']) && empty($f['identity_only'])
                 ));
                 $catStatus = 'nao_submetido';
                 if (!empty($active)) {
-                    $statuses = array_column($active, 'review_status');
+                    $statuses = array_map(
+                        fn ($f) => !empty($f['outside_cycle']) ? 'approved' : $f['review_status'],
+                        $active
+                    );
                     if (in_array('rejected', $statuses, true)) {
                         $catStatus = 'rejected';
                     } elseif (!in_array('pending', $statuses, true)) {
@@ -2745,15 +2792,17 @@ class ProcessManagementController extends Controller
         // Load process notes (comments)
         // Rótulo + código curto (para o avatar) do papel do autor da nota.
         $noteRoleInfo = function ($user) {
-            $role = $user?->getRoleNames()->first();
             // Cada autor aparece com o seu cargo real (label) e iniciais (code).
-            return match ($role) {
-                'CEO' => ['label' => 'CEO', 'code' => 'CEO'],
-                'CreditManager' => ['label' => 'Super Gestora de Crédito', 'code' => 'SGC'],
-                'CreditTeamManager' => ['label' => 'Gestora de Crédito', 'code' => 'GC'],
-                'Consultant' => ['label' => 'Consultor', 'code' => 'CO'],
-                default => ['label' => $role ?: 'Utilizador', 'code' => mb_strtoupper(mb_substr($user?->name ?? '?', 0, 2))],
-            };
+            return [
+                'label' => self::roleDisplayLabel($user),
+                'code' => match ($user?->getRoleNames()->first()) {
+                    'CEO' => 'CEO',
+                    'CreditManager' => 'SGC',
+                    'CreditTeamManager' => 'GC',
+                    'Consultant' => 'CO',
+                    default => mb_strtoupper(mb_substr($user?->name ?? '?', 0, 2)),
+                },
+            ];
         };
 
         $processNotes = \App\Models\ProcessNote::where('proposal_id', $proposal->id)
@@ -3317,19 +3366,18 @@ class ProcessManagementController extends Controller
 
         // Window for the "Outros Documentos" card (free-form attachments): opens once
         // RGPD is accepted — the process moves to "Documentos requisitados" — and
-        // closes on terminal stages, where there is nothing left to attach. The order
-        // comes from the model's map, the single source of the stage sequence;
-        // terminal stages are the ones mapping to null there (Escriturado, Cancelado,
-        // Descontinuado, Recusado RGPD).
+        // never closes again, terminal stages included (client decision 19/08: the
+        // team files documents "sempre", e.g. the final deed on an Escriturado
+        // process). Only the pre-consent stages hide it. The order comes from the
+        // model's map, the single source of the stage sequence; terminal stages are
+        // the ones mapping to null there (Escriturado, Cancelado, Descontinuado,
+        // Recusado RGPD) — still computed for the flags below.
         $stageOrder = array_keys(Proposal::STAGE_TO_PENDING_SIDE);
         $stageIndex = array_search($proposal->stage, $stageOrder, true);
         $stageIsTerminal = $stageIndex === false
             || Proposal::STAGE_TO_PENDING_SIDE[$proposal->stage] === null;
-        // Only after the client submits: uploading into a required-document slot is
-        // rejected before that (see uploadDocument), so offering the card earlier
-        // would promise something the backend refuses. Closed on terminal stages,
-        // where there is nothing left to attach.
-        $showOtherDocuments = !$stageIsTerminal && $proposal->docs_submitted_at !== null;
+        $showOtherDocuments = $stageIndex !== false
+            && !in_array($proposal->stage, Proposal::RGPD_PENDING_STAGES, true);
 
         // Simulation map + Bancos Mutuantes: asking banks for simulations only
         // starts once the documentation is approved, so the card has no place
@@ -4019,14 +4067,13 @@ class ProcessManagementController extends Controller
         }
 
         // Slot upload: the file is being assigned to one of the financing's
-        // required documents. Only allowed AFTER the client has submitted — the
-        // staff fills gaps / replaces during validation, never before the client
-        // has gone through their own document-submission phase.
+        // required documents. Allowed at any point of the documental window
+        // (client decision 19/08: "sempre") — before the client submits the file
+        // pre-fills his page and the reminders stop asking for it; after approval
+        // it stays outside the closed validation cycle (see outside_cycle in the
+        // checklist payload). While a cycle is open it enters validation like any
+        // client upload.
         if (!empty($validated['funding_required_document_id'])) {
-            if (!$proposal->docs_submitted_at) {
-                return back()->withErrors(['file' => 'Os documentos pedidos só podem ser geridos depois de o cliente submeter a documentação.']);
-            }
-
             $requiredDoc = FundingRequiredDocument::findOrFail($validated['funding_required_document_id']);
             $holderId = $requiredDoc->is_per_holder ? ($validated['holder_id'] ?? null) : null;
 
@@ -4037,12 +4084,14 @@ class ProcessManagementController extends Controller
                     $requiredDoc,
                     $holderId
                 );
-                // Upload feito pela staff num processo já submetido → publica-o de
-                // imediato (submitted_at) para aparecer no painel "Documentos
-                // Submetidos pelo Cliente" e poder ser validado. Sem isto, o
-                // documento ficava invisível (o painel só mostra submitted_at).
-                // created_by marca-o como carregado pela staff (via "Outros
-                // Documentos"), para o distinguir dos submetidos pelo cliente.
+                // Upload feito pela staff → publica-o de imediato (submitted_at)
+                // para aparecer no painel "Documentos Submetidos pelo Cliente" e
+                // na página pública do cliente. Sem isto, o documento ficava
+                // invisível (o painel só mostra submitted_at). created_by marca-o
+                // como carregado pela staff (via "Outros Documentos"), para o
+                // distinguir dos submetidos pelo cliente — é também o que o
+                // exclui do botão "Submeter" do cliente e, fora da janela de
+                // validação, do contador de categorias validadas.
                 $slotDoc->update(['submitted_at' => now(), 'created_by' => Auth::id()]);
             } catch (\Throwable $e) {
                 Log::error('Failed to store staff slot document', [
@@ -4050,7 +4099,12 @@ class ProcessManagementController extends Controller
                     'required_doc' => $requiredDoc->id,
                     'error'        => $e->getMessage(),
                 ]);
-                return back()->withErrors(['file' => 'Falha ao guardar o ficheiro. Tenta novamente.']);
+                // ValidationException (not back()->withErrors): the card posts via
+                // axios with Accept: application/json — a 302 redirect would be
+                // followed silently and read as success (the §13.7 false-positive).
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'file' => 'Falha ao guardar o ficheiro. Tenta novamente.',
+                ]);
             }
 
             if ($request->header('X-Inertia')) {

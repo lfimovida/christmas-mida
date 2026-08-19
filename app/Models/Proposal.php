@@ -529,6 +529,13 @@ class Proposal extends Model
             $uploadedForReq = $uploaded->get($req->id) ?? collect();
             $isCC = $req->title === 'Cartão de Cidadão';
 
+            // Staff uploads (created_by set, filed through "Outros Documentos")
+            // count as filled — the document IS delivered, so reminders stop
+            // asking for it — but must not read as the client's own work:
+            // client_filled drives the public page's submit button, which only
+            // the client's files (or the CC given at creation) may enable.
+            $clientUploads = $uploadedForReq->filter(fn ($d) => $d->created_by === null);
+
             if ($isCC || $req->is_per_holder) {
                 // One slot per holder. The CC is satisfied by a slot upload OR
                 // by a CC given at creation; every other per-holder document
@@ -540,6 +547,8 @@ class Proposal extends Model
                         'account_holder_id'    => $hid,
                         'holder_name'          => $holderLabels[$hid] ?? null,
                         'filled'               => $uploadedForReq->contains('account_holder_id', $hid)
+                            || ($isCC && $identityHolderIds->contains($hid)),
+                        'client_filled'        => $clientUploads->contains('account_holder_id', $hid)
                             || ($isCC && $identityHolderIds->contains($hid)),
                     ];
                 }
@@ -553,10 +562,26 @@ class Proposal extends Model
                 'account_holder_id'    => null,
                 'holder_name'          => null,
                 'filled'               => $uploadedForReq->isNotEmpty(),
+                'client_filled'        => $clientUploads->isNotEmpty(),
             ];
         }
 
         return $slots;
+    }
+
+    /**
+     * How many required slots hold something the CLIENT provided (his own
+     * uploads, published or pending, or the Cartão de Cidadão given at
+     * creation). Staff files added through "Outros Documentos" are excluded:
+     * they fill the slot for reminder purposes, but they must never enable the
+     * public page's "Submeter" button on a process where the client uploaded
+     * nothing.
+     */
+    public function fundingClientFilledSlotCount(): int
+    {
+        return collect($this->fundingDocumentSlotStates())
+            ->filter(fn ($slot) => $slot['client_filled'])
+            ->count();
     }
 
     /**
@@ -642,6 +667,11 @@ class Proposal extends Model
             ->whereNotNull('funding_required_document_id')
             ->whereNotNull('submitted_at')
             ->whereNull('purged_at')
+            // Staff uploads (created_by set, filed through "Outros Documentos")
+            // never enter the validation cycle: the client emailed them to the
+            // GC, so they are implicitly validated (client decision 19/08). A
+            // pending verdict on one of them must not keep the cycle open.
+            ->whereNull('created_by')
             ->get() as $doc) {
             $key = $doc->funding_required_document_id . ':' . ($doc->account_holder_id ?? 'null');
             if (!isset($renderedKeys[$key])) {
