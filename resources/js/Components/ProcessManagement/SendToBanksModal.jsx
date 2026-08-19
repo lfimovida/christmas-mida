@@ -4,7 +4,12 @@
 // selecionados aos bancos escolhidos, com uma nota. Suporta:
 //   • aba "Enviar" (imediato) e "Agendar Envio" (data + hora);
 //   • guardar rascunho persistente;
-//   • grelha de bancos (checkbox + email pré-preenchido).
+//   • grelha de bancos (checkbox + gestor/email/contacto pré-preenchidos).
+// A grelha tem os MESMOS três campos da box "Comunicação com os Bancos" e da
+// matriz "Bancos Mutuantes": este é o primeiro momento em que a GC fala com o
+// banco, e o que escreve aqui é gravado no cadastro global (bank_contacts) pelo
+// próprio envio/agendamento, que é de onde as outras duas secções se
+// pré-preenchem.
 import React, { useMemo, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { FaSpinner, FaRegCalendarAlt, FaRegClock } from 'react-icons/fa';
@@ -34,14 +39,15 @@ export default function SendToBanksModal({
 }) {
     const initialBanks = useMemo(() => {
         const draftByName = {};
-        (draft?.recipients || []).forEach((r) => { draftByName[r.bank_name] = r.email; });
+        (draft?.recipients || []).forEach((r) => { draftByName[r.bank_name] = r; });
         return (bankContacts || []).map((b) => {
-            const draftedEmail = draftByName[b.bank_name];
-            const email = draftedEmail ?? (b.email || '');
+            const drafted = draftByName[b.bank_name];
             return {
                 bank_name: b.bank_name,
                 label: SHORT[b.bank_name] || b.bank_name,
-                email,
+                gestor_nome: drafted?.gestor_nome ?? (b.gestor_nome || ''),
+                email: drafted?.email ?? (b.email || ''),
+                gestor_contacto: drafted?.gestor_contacto ?? (b.gestor_contacto || ''),
                 include: draft ? Object.prototype.hasOwnProperty.call(draftByName, b.bank_name) : false,
             };
         });
@@ -64,7 +70,12 @@ export default function SendToBanksModal({
 
     const recipients = () => banks
         .filter((b) => b.include && b.email.trim())
-        .map((b) => ({ bank_name: b.bank_name, email: b.email.trim() }));
+        .map((b) => ({
+            bank_name: b.bank_name,
+            email: b.email.trim(),
+            gestor_nome: b.gestor_nome.trim() || null,
+            gestor_contacto: b.gestor_contacto.trim() || null,
+        }));
 
     // A checked bank without an email blocks the action instead of being
     // silently dropped from the recipients (same rule as the communication box).
@@ -86,6 +97,19 @@ export default function SendToBanksModal({
         setShowEmailErrors(false);
         return true;
     };
+
+    // O rascunho guarda a grelha como ela está, incluindo um banco marcado sem
+    // email ainda: nada é enviado a partir daqui, e filtrá-los (como o envio faz)
+    // fazia a marcação desaparecer em silêncio ao reabrir o modal. O email volta
+    // a ser obrigatório no momento de enviar ou agendar.
+    const draftRecipients = () => banks
+        .filter((b) => b.include)
+        .map((b) => ({
+            bank_name: b.bank_name,
+            email: b.email.trim() || null,
+            gestor_nome: b.gestor_nome.trim() || null,
+            gestor_contacto: b.gestor_contacto.trim() || null,
+        }));
 
     const scheduledAt = () => (date && time ? `${date} ${time}:00` : null);
 
@@ -121,7 +145,7 @@ export default function SendToBanksModal({
     };
 
     const handleDraft = () => {
-        post('process.bank-send-draft', { scheduled_at: scheduledAt() }, 'Rascunho guardado.');
+        post('process.bank-send-draft', { recipients: draftRecipients(), scheduled_at: scheduledAt() }, 'Rascunho guardado.');
     };
 
     // Plain function call (not a <Component/>): an inline component type would
@@ -172,28 +196,45 @@ export default function SendToBanksModal({
                     </div>
                 )}
 
-                {/* Grelha de bancos */}
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-8 gap-y-3 mb-6">
+                {/* Grelha de bancos — mesma estrutura da box "Comunicação com os
+                    Bancos": uma linha por banco, com gestor, email e contacto. */}
+                <p className="text-sm text-gray-600 mb-3">Escolhe os Bancos que receberão os documentos:</p>
+                <div className="space-y-2 mb-6">
                     {banks.map((b, idx) => (
-                        <div key={b.bank_name} className="flex items-center gap-2">
+                        <div key={b.bank_name} className="flex flex-col sm:flex-row sm:items-center gap-2">
+                            <label className="flex items-center gap-2 sm:w-28 shrink-0 cursor-pointer">
+                                <input
+                                    type="checkbox"
+                                    checked={b.include}
+                                    onChange={(e) => setBank(idx, { include: e.target.checked })}
+                                    className="w-5 h-5 rounded accent-[#EAB849] cursor-pointer shrink-0"
+                                />
+                                <span className="font-bold text-sm text-gray-800">{b.label}</span>
+                            </label>
                             <input
-                                type="checkbox"
-                                checked={b.include}
-                                onChange={(e) => setBank(idx, { include: e.target.checked })}
-                                className="w-5 h-5 rounded accent-[#EAB849] cursor-pointer shrink-0"
+                                type="text"
+                                value={b.gestor_nome}
+                                onChange={(e) => setBank(idx, { gestor_nome: e.target.value })}
+                                placeholder="Nome do Gestor Responsável"
+                                className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`}
                             />
-                            <span className="font-bold text-sm text-gray-800 w-20 shrink-0">{b.label}</span>
-                            <span className="text-sm text-gray-500 shrink-0">Email:</span>
                             <input
                                 type="email"
                                 value={b.email}
                                 onChange={(e) => setBank(idx, { email: e.target.value })}
-                                placeholder="email@banco.pt"
+                                placeholder="Email"
                                 className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 focus:outline-none focus:ring-2 focus:ring-accent ${
                                     showEmailErrors && b.include && !b.email.trim()
                                         ? 'border border-red-500 ring-1 ring-red-300 bg-red-50'
-                                        : 'border-0 bg-gray-100'
+                                        : `border-0 ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`
                                 }`}
+                            />
+                            <input
+                                type="text"
+                                value={b.gestor_contacto}
+                                onChange={(e) => setBank(idx, { gestor_contacto: e.target.value })}
+                                placeholder="Contacto"
+                                className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`}
                             />
                         </div>
                     ))}
