@@ -3458,11 +3458,18 @@ class ProcessManagementController extends Controller
             'showOtherDocuments' => $showOtherDocuments,
             'showSimulationMap' => $showSimulationMap,
             // The "Comunicação com os Bancos" box only exists once the GC has
-            // interacted with the banks on this process (sent, scheduled, saved
-            // a draft, or closed the channel). Until then the entry point is the
-            // "Enviar para os bancos" button in the documents panel — which in
-            // turn only shows in "Documentos Aprovados" and disappears the
-            // moment the box takes over (client flow decision 18/08).
+            // reached out to the banks on this process (sent, scheduled, or
+            // closed the channel). Until then the entry point is the "Enviar
+            // para os bancos" button in the documents panel — which in turn only
+            // shows in "Documentos Aprovados" and disappears the moment the box
+            // takes over (client flow decision 18/08).
+            // A saved DRAFT deliberately does NOT count: nothing was said to any
+            // bank yet, so every control in the box (daily reminder, "Marcar
+            // resposta", email history) would be about a conversation that never
+            // happened — the same line the stage automation draws, where only a
+            // real send moves the process. It also keeps the draft reachable:
+            // the modal is the only place that restores it, and the box does not
+            // render it, so counting the draft here buried it for good.
             // Hidden whenever the process sits in the pre-approval phases (a
             // devolution regressed it): nothing on the page should invite the
             // bank flow outside its stage (user decision 18/08).
@@ -3471,7 +3478,6 @@ class ProcessManagementController extends Controller
                     'Documentos requisitados', 'Documentos em validação',
                 ], true)
                 && ($proposal->banks_responded_at !== null
-                    || \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->exists()
                     || \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)->exists()
                     || \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
                         ->where('email_type_key', 'documents_sent_to_bank')->exists()),
@@ -4592,6 +4598,14 @@ class ProcessManagementController extends Controller
             @unlink($zip['path']);
         }
 
+        // The draft is what the GC was still preparing. Once an email actually
+        // went out its purpose ended — and from here on the box takes over the
+        // page, so leaving it behind would keep an unreachable row around
+        // forever. Same cleanup scheduleBankSend already does.
+        if (!empty($sent)) {
+            \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
+        }
+
         // First real send to the banks moves the process forward: the ball is
         // now in the banks' court, so the stage becomes "Simulação banco" and
         // pending_side flips to Banco via the stage sync on Proposal::booted().
@@ -4643,6 +4657,10 @@ class ProcessManagementController extends Controller
             'recipients' => 'nullable|array',
             'recipients.*.bank_name' => 'required_with:recipients|string|max:255',
             'recipients.*.email' => 'nullable|email|max:255',
+            // Without a rule of their own these two are stripped by validate(),
+            // so a draft lost the manager's name and phone the GC had typed.
+            'recipients.*.gestor_nome' => 'nullable|string|max:255',
+            'recipients.*.gestor_contacto' => 'nullable|string|max:255',
             'document_ids' => 'nullable|array',
             'document_ids.*' => 'integer',
             'scheduled_at' => 'nullable|date',

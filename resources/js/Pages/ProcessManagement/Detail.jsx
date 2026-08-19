@@ -4531,6 +4531,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     validation={docsValidation}
                                     onSendToBanks={openBankModal}
                                     canSendToBanks={!!effectivePermissions.canSendToBanks && proposal?.stage === 'Documentos Aprovados' && !showBanksCommunication}
+                                    hasBankSendDraft={!!bankSendDraft}
                                 />
                             </section>
                         )}

@@ -270,6 +270,10 @@ export default function ClientSubmittedDocsCard({
     // Aprovados" AND the "Comunicação com os Bancos" box does not exist yet —
     // after the first send/schedule/draft the box takes over (Detail decides).
     canSendToBanks = false,
+    // A saved draft keeps the button here (the box only takes over on a real
+    // send or schedule) — say so, otherwise nothing on the page tells the GC
+    // the note and the banks they wrote are waiting behind it.
+    hasBankSendDraft = false,
     // The card opens before the client submits, to show the identification the
     // agent uploaded at creation. In that phase the title is different (nothing was
     // "submitted by the client") and the validation/submission chrome does not apply.
@@ -844,7 +848,15 @@ export default function ClientSubmittedDocsCard({
                             </button>
                         )}
                         {canSendToBanks && (
-                            <button type="button" onClick={bulkSendToBanks} disabled={!selectedIds.length} className={btnGold}>Enviar para os bancos</button>
+                            <button
+                                type="button"
+                                onClick={bulkSendToBanks}
+                                disabled={!selectedIds.length}
+                                title={hasBankSendDraft ? 'Há um rascunho guardado — a nota e os bancos são recuperados ao abrir.' : undefined}
+                                className={btnGold}
+                            >
+                                {hasBankSendDraft ? 'Continuar rascunho de envio' : 'Enviar para os bancos'}
+                            </button>
                         )}
                     </div>
                 </div>
