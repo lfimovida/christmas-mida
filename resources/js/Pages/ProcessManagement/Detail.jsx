@@ -4529,7 +4529,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     // already see the documents and outlives the cycle.
                                     canDownload={!!effectivePermissions.canViewDocuments}
                                     downloadHistory={docsRequest.download_history || []}
-                                    canDelete={effectivePermissions.canDeleteDocuments && !docsApproved}
+                                    // Deletion available in every phase, on every file (user
+                                    // decision 19/08) — uniform with "Outros Documentos". The
+                                    // dialog carries the phase-aware warning; docsApproved
+                                    // picks that copy.
+                                    canDelete={!!effectivePermissions.canDeleteDocuments}
+                                    docsApproved={docsApproved}
                                     lastSubmission={docsRequest.submitted_at_formatted || null}
                                     submissionHistory={docsRequest.submission_history || []}
                                     approvedAt={docsRequest.approved_at_formatted || null}

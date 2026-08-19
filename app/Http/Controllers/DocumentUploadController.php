@@ -145,6 +145,11 @@ class DocumentUploadController extends Controller
                             'uploaded_at_formatted' => $d->created_at?->format('d-m-Y H:i'),
                             'review_status' => $d->review_status ?: 'pending',
                             'review_note'   => $d->review_note,
+                            // Identity documents are stored by the team (creation form /
+                            // "Outros Documentos"), so created_by is set and deleteUpload
+                            // refuses them — the page must hide the remove button instead
+                            // of offering a click that errors.
+                            'staff_upload'  => $d->created_by !== null,
                         ])->values()->all();
                         $uploaded = array_merge($ccItems, $uploaded);
                     }

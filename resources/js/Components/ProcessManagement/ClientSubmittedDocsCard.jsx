@@ -69,14 +69,24 @@ const IDENTITY_TYPE_LABELS = {
  * client submits there is no validation chrome, so pointing at it would send
  * the user looking for a button that is not there.
  */
-function deleteDocumentDescription(name, { clientVisible = true, canReject = true } = {}) {
+function deleteDocumentDescription(name, { clientVisible = true, canReject = true, docsApproved = false } = {}) {
     return (
         <>
             <span className="block">
                 Vais eliminar <strong>{name}</strong> definitivamente.
             </span>
             <span className="block mt-3 rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800">
-                {clientVisible ? (
+                {/* After approval the client's page is locked to the "validated"
+                    banner — the file is not there and the category cannot revert,
+                    so promising either would be false. */}
+                {docsApproved ? (
+                    <>
+                        A documentação já foi aprovada e a página do cliente está fechada — esta
+                        eliminação não lhe é mostrada. O ficheiro é apagado do armazenamento e
+                        deixa de existir no processo. Ninguém o consegue recuperar — terá de ser
+                        carregado outra vez.
+                    </>
+                ) : clientVisible ? (
                     <>
                         O ficheiro desaparece também da página onde o cliente submete a documentação,
                         e a categoria volta a <strong>"Não submetido"</strong>. Nem tu nem ele
@@ -287,6 +297,11 @@ export default function ClientSubmittedDocsCard({
     proposalId,
     canManage = false,
     canDelete = false,
+    // Whether the documentation is approved — picks the delete-dialog copy
+    // (after approval the client's page is locked, so the warning must not
+    // promise effects there). Deleting stays available on every file in every
+    // phase (user decision 19/08): the dialog informs, the user decides.
+    docsApproved = false,
     lastSubmission = null,
     submissionHistory = [],
     onSendToBanks = null,
@@ -1057,6 +1072,11 @@ export default function ClientSubmittedDocsCard({
                                                 >
                                                     <FaEye className="text-accent" /> Visualizar
                                                 </a>
+                                                {/* Available on EVERY file in every phase (user
+                                                    decision 19/08): uniform with "Outros
+                                                    Documentos" — the dialog states the phase's
+                                                    consequences and whoever holds the permission
+                                                    decides. */}
                                                 {canDelete && (
                                                     <button
                                                         type="button"
@@ -1071,8 +1091,10 @@ export default function ClientSubmittedDocsCard({
                                                             // Only point at "Rejeitar Seleção" where
                                                             // the button is actually on screen — it is
                                                             // gone once the documentation is returned
-                                                            // or approved.
-                                                            canReject: canValidate && !f.identity_only,
+                                                            // or approved — and never for staff files
+                                                            // (outside_cycle): they carry no verdict,
+                                                            // so rejecting is not a path for them.
+                                                            canReject: canValidate && !f.identity_only && !f.outside_cycle,
                                                         })}
                                                         className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                                     >
@@ -1241,6 +1263,7 @@ export default function ClientSubmittedDocsCard({
                 description={deleteDocumentDescription(deleteTarget?.name, {
                     clientVisible: deleteTarget?.clientVisible !== false,
                     canReject: deleteTarget?.canReject !== false,
+                    docsApproved,
                 })}
                 confirmText="Eliminar mesmo assim"
                 loading={deleting}
@@ -1544,15 +1567,28 @@ export function OtherDocumentsCard({
     // and deleteUpload lets him remove exactly those until approval. A passport
     // or título de residência is filtered out of both, so it stays internal.
     const identityVisibility = identityTwoSided
-        ? {
-            tone: 'border-amber-300 bg-amber-50 text-amber-900',
-            node: (
-                <><strong>O cliente vai ver este documento.</strong> O Cartão de Cidadão aparece na
-                página onde ele submete a documentação e ele pode abri-lo e removê-lo enquanto a
-                documentação não for aprovada. Fica guardado cifrado, e carregar de novo substitui
-                o lado (frente/verso) que escolheres.</>
-            ),
-        }
+        ? (docsApproved
+            ? {
+                // After approval the client's page is locked to the banner —
+                // he does not see this upload.
+                tone: 'border-gray-200 bg-gray-50 text-gray-600',
+                node: (
+                    <><strong>A página do cliente já está fechada</strong> — ele não volta a ver o
+                    Cartão de Cidadão. Fica guardado cifrado, e carregar de novo substitui o lado
+                    (frente/verso) que escolheres.</>
+                ),
+            }
+            : {
+                tone: 'border-amber-300 bg-amber-50 text-amber-900',
+                node: (
+                    // View-only for the client: uploaded by the team it arrives
+                    // implicitly validated, so his page never offers to remove it.
+                    <><strong>O cliente vai ver este documento.</strong> O Cartão de Cidadão aparece na
+                    página onde ele submete a documentação — pode abri-lo, mas não removê-lo: carregado
+                    pela equipa, fica desde já validado. Fica guardado cifrado, e carregar de novo
+                    substitui o lado (frente/verso) que escolheres.</>
+                ),
+            })
         : {
             tone: 'border-gray-200 bg-gray-50 text-gray-600',
             node: (
@@ -1892,10 +1928,14 @@ export function OtherDocumentsCard({
                         ) : (
                             <div className="mb-4 rounded-lg border border-amber-300 bg-amber-50 p-3">
                                 <p className="text-sm text-amber-900 leading-snug">
+                                    {/* View-only for the client: a staff upload arrives
+                                        implicitly validated, so his page never offers to
+                                        remove it (deleteUpload refuses it server-side). */}
                                     <strong>O cliente vai ver este documento.</strong> Esta categoria está sincronizada
                                     com o link que ele recebeu por email: o ficheiro aparece
                                     {categoryTitle ? <> em <strong>{categoryTitle}</strong></> : null}
-                                    {' '}com o nome que tem agora, e ele pode abri-lo ou removê-lo.
+                                    {' '}com o nome que tem agora. Ele pode abri-lo, mas não removê-lo — carregado
+                                    pela equipa, fica desde já validado.
                                 </p>
                             </div>
                         )}
@@ -1968,6 +2008,11 @@ export function OtherDocumentsCard({
                 title="Eliminar documento"
                 description={deleteDocumentDescription(deleteTarget?.name, {
                     clientVisible: deleteTarget?.clientVisible !== false,
+                    // Everything in this card is a staff upload — implicitly
+                    // validated, never verdicted — so "Rejeitar Seleção" is not
+                    // a path for these files.
+                    canReject: false,
+                    docsApproved,
                 })}
                 confirmText="Eliminar mesmo assim"
                 loading={deleting}
