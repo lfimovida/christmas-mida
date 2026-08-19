@@ -11,7 +11,7 @@
 // passa a mostrar apenas o histórico de emails com os bancos.
 import React, { useMemo, useState } from 'react';
 import { router } from '@inertiajs/react';
-import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaFileAlt, FaPhoneAlt, FaExclamationTriangle } from 'react-icons/fa';
+import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaExclamationTriangle } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
@@ -80,9 +80,18 @@ export default function BanksCommunicationCard({
         gestor_nome: b.gestor_nome || '',
         email: b.email || '',
         gestor_contacto: b.gestor_contacto || '',
-        // A bank that already replied is out of the next sends by default.
-        include: !(bankResponses && bankResponses[b.bank_name]),
-    })), [bankContacts, bankResponses]);
+        // Default selection = the banks THIS process actually emailed, minus the
+        // ones that already replied — the same set the daily reminder targets
+        // (SendDailyBankReminders::remind). Checking the whole registry sent
+        // "reforçamos o pedido enviado anteriormente" to banks that never
+        // received the process. Before the first send (the box can already be up
+        // on a draft or a pending schedule) there is nothing to narrow by, so
+        // every bank stays available. Ticking one by hand still works — that is
+        // how a bank is added to the conversation later.
+        include: contactedBankNames.size > 0
+            ? contactedBankNames.has(b.bank_name) && !(bankResponses && bankResponses[b.bank_name])
+            : !(bankResponses && bankResponses[b.bank_name]),
+    })), [bankContacts, bankResponses, contactedBankNames]);
 
     const [banks, setBanks] = useState(initialBanks);
     const [note, setNote] = useState('');
@@ -332,8 +341,6 @@ export default function BanksCommunicationCard({
             <div className="flex items-center justify-between mb-4">
                 <h3 className="text-primary font-extrabold text-base sm:text-lg">Comunicação com os Bancos</h3>
                 <div className="flex items-center gap-2">
-                    <span className="text-accent"><FaFileAlt /></span>
-                    <span className="text-accent"><FaPhoneAlt /></span>
                     <button type="button" onClick={() => setCollapsed((v) => !v)} className="text-accent p-1" title={collapsed ? 'Expandir' : 'Recolher'}>
                         <FaChevronDown className={`transition-transform ${collapsed ? '-rotate-90' : ''}`} />
                     </button>
