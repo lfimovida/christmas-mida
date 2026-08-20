@@ -434,6 +434,11 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map');
 
+        // FINE auto-analysis (Phase 1) — upload a FINE PDF for a bank row and get
+        // back a prefill suggestion. Feature-flag gated (404 when disabled).
+        Route::post('/{id}/analyze-fine', [\App\Http\Controllers\ProcessManagementController::class, 'analyzeFine'])
+            ->name('process.analyze-fine');
+
         Route::patch('/{id}/pending-side', [\App\Http\Controllers\ProcessManagementController::class, 'updatePendingSide'])
             ->name('process.update-pending-side');
 
