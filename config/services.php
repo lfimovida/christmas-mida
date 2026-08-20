@@ -81,4 +81,22 @@ return [
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
     ],
 
+    // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the
+    // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
+    // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.
+    'fine' => [
+        'enabled' => env('FINE_EXTRACTION_ENABLED', false),
+        // Confidence below this threshold flags a field for GC review in the UI.
+        'low_confidence_threshold' => (float) env('FINE_LOW_CONFIDENCE_THRESHOLD', 0.7),
+        // Path to the pdftotext binary (poppler-utils). Text extraction step.
+        'pdftotext_bin' => env('FINE_PDFTOTEXT_BIN', 'pdftotext'),
+        // Max characters of extracted FINE text sent to the model. Real bank
+        // FINEs run 18–29 pages / ~50k–125k chars (the offer table, seguros and
+        // reembolso antecipado sit deep, past page 10), so the whole document
+        // must reach the model — the previous 24k cap dropped the tail sections.
+        // 200k chars is ~50k tokens worst case, well inside gpt-4o's 128k window
+        // (~$0.06–0.12/call); the cap only guards against pathological uploads.
+        'max_chars' => (int) env('FINE_MAX_CHARS', 200000),
+    ],
+
 ];
