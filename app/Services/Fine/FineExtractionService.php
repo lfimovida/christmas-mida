@@ -67,7 +67,7 @@ class FineExtractionService
     /** Run pdftotext -layout on the PDF and return the plain text. */
     private function pdfToText(string $absolutePath): string
     {
-        $bin = (string) config('services.fine.pdftotext_bin', 'pdftotext');
+        $bin = (string) config('services.fine.pdftotext_bin', 'pdftotext') ?: 'pdftotext';
 
         $process = new Process([$bin, '-layout', '-enc', 'UTF-8', $absolutePath, '-']);
         $process->setTimeout(60);
