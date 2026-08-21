@@ -127,7 +127,8 @@ class SimulationMapFineAccessTest extends TestCase
     public function test_in_scope_gc_can_analyze_fine(): void
     {
         config(['services.fine.enabled' => true]);
-        Storage::fake('private');
+        // Submitted FINEs (BankFine) live on the public disk — same as uploadFine.
+        Storage::fake('public');
 
         // Stub the extraction service so no external AI/PDF pipeline runs.
         $this->mock(FineExtractionService::class, function ($mock) {
@@ -180,6 +181,119 @@ class SimulationMapFineAccessTest extends TestCase
             route('process.analyze-fine', $proposal->id),
             ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf')]
         )->assertStatus(403);
+    }
+
+    // ---- analyzeFine ALSO submits the FINE (FINEs submetidas) ------------
+
+    private function stubExtractionSuccess(): void
+    {
+        $this->mock(FineExtractionService::class, function ($mock) {
+            $mock->shouldReceive('extractFromPdf')->andReturn([
+                'extracted'    => ['bankName' => 'Banco Teste'],
+                'confidence'   => ['bankName' => 0.9],
+                'mapped'       => ['name' => 'Banco Teste'],
+                'raw_response' => '{}',
+            ]);
+        });
+    }
+
+    public function test_analyze_fine_registers_bank_fine_on_public_disk_with_bank_linkage(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('public');
+        $this->stubExtractionSuccess();
+
+        $bank = \App\Models\BankContact::create(['bank_name' => 'Banco Teste']);
+
+        $consultant = $this->makeUser('Consultant');
+        $gc = $this->makeUser('CreditTeamManager');
+        $proposal = $this->makeCreditProposal($consultant, $gc);
+
+        $response = $this->actingAs($gc)->post(
+            route('process.analyze-fine', $proposal->id),
+            [
+                'fine'            => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'),
+                'scenario_index'  => 0,
+                'bank_name'       => 'Banco Teste',
+                'bank_contact_id' => $bank->id,
+            ]
+        );
+
+        $response->assertStatus(200);
+        $response->assertJson(['success' => true]);
+        // The submitted FINE is returned so the frontend can show it.
+        $response->assertJsonPath('bank_fine.bank_contact_id', $bank->id);
+
+        // A BankFine now exists — this is what feeds "FINEs submetidas" (bankFines).
+        $fine = \App\Models\BankFine::where('proposal_id', $proposal->id)->firstOrFail();
+        $this->assertSame($bank->id, $fine->bank_contact_id);
+        $this->assertSame('Banco Teste', $fine->bank_name);
+        $this->assertStringStartsWith('fines/' . $proposal->id, $fine->path);
+        // File stored ONCE on the public disk — viewable/streamable/deletable.
+        Storage::disk('public')->assertExists($fine->path);
+
+        // The FineExtraction points at the SAME stored file (no second copy).
+        $this->assertDatabaseHas('fine_extractions', [
+            'proposal_id' => $proposal->id,
+            'stored_path' => $fine->path,
+            'status'      => 'completed',
+        ]);
+    }
+
+    public function test_analyze_fine_free_text_bank_registers_fine_without_contact(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('public');
+        $this->stubExtractionSuccess();
+
+        $consultant = $this->makeUser('Consultant');
+        $gc = $this->makeUser('CreditTeamManager');
+        $proposal = $this->makeCreditProposal($consultant, $gc);
+
+        // No bank_contact_id (free-text column) — the FINE keeps the typed name.
+        $this->actingAs($gc)->post(
+            route('process.analyze-fine', $proposal->id),
+            [
+                'fine'      => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'),
+                'bank_name' => 'Banco Livre',
+            ]
+        )->assertStatus(200);
+
+        $this->assertDatabaseHas('bank_fines', [
+            'proposal_id'     => $proposal->id,
+            'bank_contact_id' => null,
+            'bank_name'       => 'Banco Livre',
+        ]);
+    }
+
+    public function test_analyze_fine_keeps_bank_fine_even_when_extraction_fails(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('public');
+
+        // Extraction hard-fails AFTER the file is stored + submitted.
+        $this->mock(FineExtractionService::class, function ($mock) {
+            $mock->shouldReceive('extractFromPdf')->andThrow(new \RuntimeException('boom'));
+        });
+
+        $consultant = $this->makeUser('Consultant');
+        $gc = $this->makeUser('CreditTeamManager');
+        $proposal = $this->makeCreditProposal($consultant, $gc);
+
+        $response = $this->actingAs($gc)->post(
+            route('process.analyze-fine', $proposal->id),
+            ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
+        );
+
+        // Extraction error surfaced separately (422) — but the FINE is still saved.
+        $response->assertStatus(422);
+        $response->assertJson(['success' => false]);
+        $fine = \App\Models\BankFine::where('proposal_id', $proposal->id)->firstOrFail();
+        Storage::disk('public')->assertExists($fine->path);
+        $this->assertDatabaseHas('fine_extractions', [
+            'proposal_id' => $proposal->id,
+            'status'      => 'failed',
+        ]);
     }
 
     // ---- FINE upload / delete (uploadFine / deleteFine) ------------------
