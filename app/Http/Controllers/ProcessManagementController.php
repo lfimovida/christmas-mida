@@ -2402,6 +2402,7 @@ class ProcessManagementController extends Controller
 
             return Inertia::render('ProcessManagement/Detail', [
                 'proposal' => $proposalData,
+                'stagePendingSideMap' => Proposal::STAGE_TO_PENDING_SIDE,
                 'stages' => $sideMenuData['stages'],
                 'issuers' => $sideMenuData['issuers'],
                 'showIssuers' => false,
@@ -3410,6 +3411,13 @@ class ProcessManagementController extends Controller
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
             'proposal' => $proposalData,
+            // Stage -> pending side mapping (single source of truth on the model).
+            // The frontend uses it to keep the "De que lado estão as pendências?"
+            // card in lockstep with the (optimistic) stage selection, so the side
+            // updates immediately on save instead of lagging behind the slow
+            // stage-change round-trip (notification emails delay the redirect-back
+            // on sync-queue instances). Terminal stages map to null (side frozen).
+            'stagePendingSideMap' => Proposal::STAGE_TO_PENDING_SIDE,
             'from' => $request->query('from'),
             'filter' => $request->query('filter'),
             'stages' => $sideMenuData['stages'],
