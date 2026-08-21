@@ -3357,7 +3357,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {} }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -3366,7 +3366,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
-    const pendingSide = proposal?.pending_side || "Cliente";
+    // NOTE: the derived `pendingSide` lives just below the `currentStage` state,
+    // because it now follows that (optimistic) stage — see the comment there.
     const pendingSideManual = !!proposal?.pending_side_manual;
 
     const updatePendingSide = (value, successMessage) => {
@@ -3388,6 +3389,24 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     useEffect(() => {
         setCurrentStage(proposal?.stage || "Novo");
     }, [proposal?.stage]);
+
+    // The pending side auto-follows the stage (backend Proposal::STAGE_TO_PENDING_SIDE,
+    // passed down as `stagePendingSideMap`). Saving a stage change is a slow
+    // round-trip — updateStageFromDetail sends the stage-change notification
+    // emails before redirect()->back(), which on sync-queue instances blocks the
+    // response for seconds — so the server-confirmed pending_side lands well after
+    // the stage card has already moved (it reads the local, optimistic
+    // `currentStage`). That gap is exactly the "etapa lateral não atualiza sem F5"
+    // report: the side looked stale until the response finally arrived / a reload.
+    // To keep both cards in lockstep we derive the displayed side from the SAME
+    // `currentStage`: in automatic mode a non-terminal stage shows its mapped side
+    // immediately. A manual pin (side frozen by the user) or a terminal stage
+    // (null in the map -> side frozen at close) always defers to the server value.
+    const autoSideForCurrentStage = pendingSideManual
+        ? null
+        : (stagePendingSideMap?.[currentStage] ?? null);
+    const pendingSide = autoSideForCurrentStage || proposal?.pending_side || "Cliente";
+
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
