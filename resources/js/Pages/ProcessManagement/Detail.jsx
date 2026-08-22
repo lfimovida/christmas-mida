@@ -1747,7 +1747,7 @@ function SimMapSaveStatus({ status, onRetry }) {
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [] }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -1860,27 +1860,16 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
         setFineLoadingBank(bankIndex);
         try {
-            const bankName = banks[bankIndex] || '';
             const fd = new FormData();
             fd.append('fine', file);
             fd.append('scenario_index', String(activeIdx));
-            fd.append('bank_name', bankName);
-            // Same bank linkage uploadFine uses: when this map column matches a known
-            // BankContact, send its id so the submitted FINE is tied to that bank
-            // (and shows under the right column). A free-text bank sends none.
-            const contact = bankContacts.find((c) => bankShort(c.bank_name) === bankShort(bankName));
-            if (contact?.id) fd.append('bank_contact_id', String(contact.id));
+            fd.append('bank_name', banks[bankIndex] || '');
 
             const { data } = await axios.post(
                 route('process.analyze-fine', { id: proposalId }),
                 fd,
                 { headers: { 'Content-Type': 'multipart/form-data' } }
             );
-
-            // The analyze-upload also SUBMITS the FINE (a BankFine was created), so
-            // refresh "FINEs submetidas" without a full page reload. Done here on
-            // success; the catch/finally paths handle the extraction-failed case.
-            router.reload({ only: ['bankFines'] });
 
             const mapped = data?.mapped || {};
             const threshold = data?.low_confidence_threshold ?? 0.7;
@@ -1913,9 +1902,6 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 setFineReview({ bankIndex, fields });
             }
         } catch (err) {
-            // Extraction may have failed AFTER the FINE was stored + submitted — the
-            // BankFine still exists, so refresh the list even on error.
-            if (err?.response?.data?.bank_fine) router.reload({ only: ['bankFines'] });
             handleToast({
                 message: 'Não foi possível analisar a FINE',
                 description: err?.response?.data?.message || 'Tente novamente.',
@@ -4968,7 +4954,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
                                     onRegisterPdf={(fn, idx) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; }}
                                     fineExtractionEnabled={fineExtractionEnabled}
-                                    bankContacts={bankContacts}
                                 />
                                 {effectivePermissions.canSendToBanks && (
                                     <BanksProcessCard
