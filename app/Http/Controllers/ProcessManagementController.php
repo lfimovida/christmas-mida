@@ -3482,7 +3482,8 @@ class ProcessManagementController extends Controller
                     'bank_contact_id' => $f->bank_contact_id,
                     'bank_name' => $f->bank_name,
                     'original_name' => $f->original_name,
-                    'url' => \Illuminate\Support\Facades\Storage::url($f->path),
+                    // Authenticated stream, not a public /storage URL (LF-100074).
+                    'url' => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $f->id]),
                     'created_at' => $f->created_at,
                 ])->values(),
             'clientReport' => (function () use ($proposal) {
@@ -4983,6 +4984,14 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Disk holding submitted FINE PDFs (BankFine::path). Private on purpose —
+     * see uploadFine. Every read goes through an authorization check first:
+     * viewFine below (internal users) or BankChoiceController::viewFine (the
+     * client, scoped to their bank-choice token).
+     */
+    public const FINE_DISK = 'private';
+
+    /**
      * Upload a FINE PDF submitted to a specific bank for this process.
      */
     public function uploadFine(Request $request, $id)
@@ -5001,7 +5010,11 @@ class ProcessManagementController extends Controller
         $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
 
         $file = $request->file('file');
-        $path = $file->store('fines/' . $proposal->id, 'public');
+        // PRIVATE disk (LF-100074): a FINE carries the client's name, loan amount
+        // and rates. On the public disk it was reachable by anyone who knew (or
+        // guessed) /storage/fines/{proposal_id}/{hash}.pdf — no auth at all.
+        // Reads go through the authenticated stream routes instead.
+        $path = $file->store('fines/' . $proposal->id, self::FINE_DISK);
 
         \App\Models\BankFine::create([
             'proposal_id' => $proposal->id,
@@ -5024,12 +5037,75 @@ class ProcessManagementController extends Controller
         $this->checkBankManagerAccess();
 
         $fine = \App\Models\BankFine::findOrFail($fineId);
-        if ($fine->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($fine->path)) {
-            \Illuminate\Support\Facades\Storage::disk('public')->delete($fine->path);
+        // Delete from the private disk, and from the public one too: rows created
+        // before LF-100074 may still point at a public-disk copy on installations
+        // where fines:move-to-private has not run yet.
+        foreach ([self::FINE_DISK, 'public'] as $disk) {
+            if ($fine->path && \Illuminate\Support\Facades\Storage::disk($disk)->exists($fine->path)) {
+                \Illuminate\Support\Facades\Storage::disk($disk)->delete($fine->path);
+            }
         }
         $fine->delete();
 
         return redirect()->back()->with('success', 'FINE removida.');
+    }
+
+    /**
+     * Stream a submitted FINE PDF to an internal user (LF-100074).
+     *
+     * Replaces the public /storage/fines/... URL: the bank managers of the
+     * process (CreditManager/CEO globally, the Gestora de Crédito only on a
+     * process of hers) are the only ones who get the bytes.
+     */
+    public function viewFine($id, $fineId)
+    {
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // A CreditTeamManager is scoped to her own processes — same rule the
+        // rest of her access uses (proposalAssignedToGc).
+        $user = Auth::user();
+        if ($user->getRoleNames()->first() === 'CreditTeamManager'
+            && ! $this->proposalAssignedToGc($proposal, $user)) {
+            abort(403, 'Sem permissão para consultar as FINEs deste processo.');
+        }
+
+        $fine = \App\Models\BankFine::where('id', $fineId)
+            ->where('proposal_id', $proposal->id)
+            ->firstOrFail();
+
+        return $this->streamFine($fine);
+    }
+
+    /**
+     * Shared FINE streaming response. Callers MUST authorize first.
+     * Falls back to the public disk for rows predating fines:move-to-private.
+     */
+    public static function streamFine(\App\Models\BankFine $fine)
+    {
+        $disk = null;
+        foreach ([self::FINE_DISK, 'public'] as $candidate) {
+            if ($fine->path && Storage::disk($candidate)->exists($fine->path)) {
+                $disk = $candidate;
+                break;
+            }
+        }
+        if (! $disk) {
+            abort(404);
+        }
+
+        $contents = Storage::disk($disk)->get($fine->path);
+
+        return response()->stream(function () use ($contents) {
+            echo $contents;
+        }, 200, [
+            'Content-Type'           => 'application/pdf',
+            'Content-Length'         => strlen($contents),
+            'Content-Disposition'    => 'inline; filename="' . addslashes($fine->original_name ?: ('FINE-' . $fine->id . '.pdf')) . '"',
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
+        ]);
     }
 
     /**
@@ -5131,12 +5207,17 @@ class ProcessManagementController extends Controller
             ];
         }
         foreach (\App\Models\BankFine::where('proposal_id', $proposal->id)->get() as $fine) {
-            if ($fine->path && Storage::disk('public')->exists($fine->path)) {
-                $attachments[] = [
-                    'path' => Storage::disk('public')->path($fine->path),
-                    'name' => $fine->original_name ?: ('FINE-' . $fine->id . '.pdf'),
-                    'mime' => 'application/pdf',
-                ];
+            // Private disk since LF-100074; 'public' stays as a fallback for rows
+            // whose file has not been moved yet.
+            foreach ([self::FINE_DISK, 'public'] as $disk) {
+                if ($fine->path && Storage::disk($disk)->exists($fine->path)) {
+                    $attachments[] = [
+                        'path' => Storage::disk($disk)->path($fine->path),
+                        'name' => $fine->original_name ?: ('FINE-' . $fine->id . '.pdf'),
+                        'mime' => 'application/pdf',
+                    ];
+                    break;
+                }
             }
         }
 
@@ -5663,15 +5744,12 @@ class ProcessManagementController extends Controller
 
         $file = $request->file('fine');
 
-        // One upload = one analysis + one submitted FINE. Store the PDF ONCE, on the
-        // PUBLIC disk at fines/{proposal_id} — the exact place uploadFine puts a
-        // submitted FINE — so the very same file is viewable (Storage::url),
-        // streamable (viewFine) and deletable (deleteFine) as a normal submission,
-        // and is also the file we feed to the extractor (no second copy).
-        // NOTE: submitted FINEs already live on the public disk (see uploadFine /
-        // BankFine); this method's old private-disk choice was inconsistent with
-        // that. We match the existing submitted-FINE behaviour here.
-        $storedPath = $file->store('fines/' . $proposal->id, 'public');
+        // One upload = one analysis + one submitted FINE. Store the PDF ONCE, at
+        // fines/{proposal_id} on the PRIVATE disk — the exact place uploadFine puts
+        // a submitted FINE — so the very same file is viewable (viewFine),
+        // streamable and deletable (deleteFine) as a normal submission, and is
+        // also the file we feed to the extractor (no second copy).
+        $storedPath = $file->store('fines/' . $proposal->id, self::FINE_DISK);
 
         // Resolve the bank exactly like uploadFine: a known BankContact keeps its
         // canonical name; a free-text column keeps the map's typed bank_name.
@@ -5697,7 +5775,7 @@ class ProcessManagementController extends Controller
             'bank_contact_id' => $bankFine->bank_contact_id,
             'bank_name' => $bankFine->bank_name,
             'original_name' => $bankFine->original_name,
-            'url' => Storage::url($bankFine->path),
+            'url' => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $bankFine->id]),
         ];
 
         $extraction = FineExtraction::create([
@@ -5713,7 +5791,7 @@ class ProcessManagementController extends Controller
 
         try {
             $service = app(\App\Services\Fine\FineExtractionService::class);
-            $result = $service->extractFromPdf(Storage::disk('public')->path($storedPath));
+            $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath));
 
             $extraction->update([
                 'status' => 'completed',

@@ -423,6 +423,11 @@ Route::middleware('auth')->group(function () {
         // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
         Route::post('/{id}/fines', [\App\Http\Controllers\ProcessManagementController::class, 'uploadFine'])
             ->name('process.fines.upload');
+        // Authenticated FINE stream (LF-100074). FINEs are on the private disk,
+        // so this route — not a /storage URL — is how an internal user opens one.
+        Route::get('/{id}/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'viewFine'])
+            ->whereNumber('fineId')
+            ->name('process.fines.view');
         Route::delete('/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteFine'])
             ->name('process.fines.delete');
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
