@@ -1722,9 +1722,14 @@ function simMapPayloadKey(scenarios) {
     return JSON.stringify(buildSimMapPayload(scenarios));
 }
 
-// Small inline auto-save status indicator (no modal): the GC always sees whether
-// their edits are persisted.
-function SimMapSaveStatus({ status, onRetry }) {
+// Relógio da última gravação — "14:32:07".
+function simMapClock(date) {
+    return date.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+}
+
+// Inline auto-save status indicator (no modal, no button): sem "Guardar" a GC
+// precisa de ver, sem ambiguidade, que o mapa ficou gravado e a que horas.
+function SimMapSaveStatus({ status, lastSavedAt, onRetry }) {
     if (status === 'saving') {
         return (
             <span className="inline-flex items-center gap-1.5 text-xs text-gray-500">
@@ -1732,14 +1737,18 @@ function SimMapSaveStatus({ status, onRetry }) {
             </span>
         );
     }
-    if (status === 'saved') {
-        return <span className="inline-flex items-center gap-1.5 text-xs text-green-600 font-medium">Guardado ✓</span>;
-    }
     if (status === 'error') {
         return (
             <span className="inline-flex items-center gap-2 text-xs text-red-600 font-medium">
                 Erro ao guardar
                 <button type="button" onClick={onRetry} className="underline hover:no-underline">Tentar novamente</button>
+            </span>
+        );
+    }
+    if (lastSavedAt) {
+        return (
+            <span className="inline-flex items-center gap-1.5 text-xs text-green-600 font-medium">
+                Última gravação automática efetuada a {simMapClock(lastSavedAt)}
             </span>
         );
     }
@@ -1751,8 +1760,8 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
-    const [isSaving, setIsSaving] = useState(false);
     const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
+    const [lastSavedAt, setLastSavedAt] = useState(null); // hora da última gravação automática bem sucedida
     const [collapsed, setCollapsed] = useState(false);
     const [view, setView] = useState("primeiroMes");
     const [activeIdx, setActiveIdx] = useState(0);
@@ -1955,7 +1964,6 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         }
         if (savingRef.current) return; // serialize: only one request in flight at a time
         savingRef.current = true;
-        setIsSaving(true);
         setSaveStatus('saving');
         try {
             await axios.patch(
@@ -1963,12 +1971,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 { scenarios: buildSimMapPayload(scen) }
             );
             savedKeyRef.current = key; // this exact snapshot is now persisted
+            setLastSavedAt(new Date());
             setSaveStatus('saved');
         } catch (error) {
             setSaveStatus('error');
         } finally {
             savingRef.current = false;
-            setIsSaving(false);
             // Edits landed while this request was in flight? Persist the newest
             // snapshot immediately — nothing older can clobber it because we
             // always compare against the latest state, never a captured copy.
@@ -1998,10 +2006,6 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     useEffect(() => {
         return () => { doSaveRef.current?.(); };
     }, []);
-
-    // Manual button is now an explicit "Guardar agora": flush immediately instead
-    // of waiting out the debounce.
-    const handleSave = () => { doSaveRef.current?.(); };
 
     // No PDF a ordem é diferente do ecrã: Mensal primeiro, depois 1º Mês, Anual e Período.
     const SIM_PDF_VIEW_ORDER = ["mensal", "primeiroMes", "anual", "final"];
@@ -2286,24 +2290,15 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         + Adicionar banco
                     </button>
                 )}
+                {/* Sem botão "Guardar": o mapa grava-se sozinho. Só fica o estado
+                    da gravação automática (pedido da Margarida, 21/08). */}
                 {canEdit && proposalId && (
-                    <div className="flex items-center gap-3">
-                        <button
-                            onClick={handleSave}
-                            disabled={isSaving}
-                            title="As alterações são guardadas automaticamente. Use este botão para guardar já."
-                            className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                        >
-                            {isSaving ? (
-                                <>
-                                    <FaSpinner className="animate-spin" />
-                                    A guardar...
-                                </>
-                            ) : (
-                                "Guardar agora"
-                            )}
-                        </button>
-                        <SimMapSaveStatus status={saveStatus} onRetry={() => doSaveRef.current?.()} />
+                    <div className="flex items-center">
+                        <SimMapSaveStatus
+                            status={saveStatus}
+                            lastSavedAt={lastSavedAt}
+                            onRetry={() => doSaveRef.current?.()}
+                        />
                     </div>
                 )}
                 <button
