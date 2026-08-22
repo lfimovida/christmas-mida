@@ -224,20 +224,9 @@ class ProcessManagementController extends Controller
             return false;
         }
 
-        // Simulation map + FINE auto-analysis (Mapa de Simulações / "Analisar
-        // FINE"): CreditManager and CEO globally; the Gestor(a) de Crédito
-        // (CreditTeamManager) only on processes within her scope — the SAME
-        // per-process assignment check used for her other edits (see the
-        // CreditTeamManager branch below and canViewProposalDocuments). Never
-        // globally and never on another team's process.
+        // Only CreditManager and CEO can fill the simulation map
         if ($action === 'simulation_map') {
-            if (in_array($user_role, ['CreditManager', 'CEO'])) {
-                return true;
-            }
-            if ($user_role === 'CreditTeamManager') {
-                return $proposal && $this->proposalAssignedToGc($proposal, $user);
-            }
-            return false;
+            return in_array($user_role, ['CreditManager', 'CEO']);
         }
 
         // Only CreditManager and CEO can edit everything
@@ -2402,7 +2391,6 @@ class ProcessManagementController extends Controller
 
             return Inertia::render('ProcessManagement/Detail', [
                 'proposal' => $proposalData,
-                'stagePendingSideMap' => Proposal::STAGE_TO_PENDING_SIDE,
                 'stages' => $sideMenuData['stages'],
                 'issuers' => $sideMenuData['issuers'],
                 'showIssuers' => false,
@@ -3411,13 +3399,6 @@ class ProcessManagementController extends Controller
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
             'proposal' => $proposalData,
-            // Stage -> pending side mapping (single source of truth on the model).
-            // The frontend uses it to keep the "De que lado estão as pendências?"
-            // card in lockstep with the (optimistic) stage selection, so the side
-            // updates immediately on save instead of lagging behind the slow
-            // stage-change round-trip (notification emails delay the redirect-back
-            // on sync-queue instances). Terminal stages map to null (side frozen).
-            'stagePendingSideMap' => Proposal::STAGE_TO_PENDING_SIDE,
             'from' => $request->query('from'),
             'filter' => $request->query('filter'),
             'stages' => $sideMenuData['stages'],
@@ -5002,23 +4983,6 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Per-process scope guard for the bank-manager / FINE endpoints. The role
-     * gate (checkBankManagerAccess) allows CreditManager, CEO and the Gestor(a)
-     * de Crédito (CreditTeamManager). CreditManager/CEO manage every process,
-     * but a CreditTeamManager may only act on processes within HER scope — the
-     * same per-process assignment check used for her other edits
-     * (proposalAssignedToGc). Blocks a GC on another team's process.
-     */
-    private function assertBankManagerProcessScope(Proposal $proposal): void
-    {
-        $user = Auth::user();
-        if ($user?->getRoleNames()->first() === 'CreditTeamManager'
-            && !$this->proposalAssignedToGc($proposal, $user)) {
-            abort(403, 'Sem permissão para gerir os bancos mutuantes deste processo.');
-        }
-    }
-
-    /**
      * Upload a FINE PDF submitted to a specific bank for this process.
      */
     public function uploadFine(Request $request, $id)
@@ -5034,7 +4998,6 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
-        $this->assertBankManagerProcessScope($proposal);
         $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
 
         $file = $request->file('file');
@@ -5061,10 +5024,6 @@ class ProcessManagementController extends Controller
         $this->checkBankManagerAccess();
 
         $fine = \App\Models\BankFine::findOrFail($fineId);
-        $fineProposal = Proposal::where('business_sector_id', 2)->find($fine->proposal_id);
-        if ($fineProposal) {
-            $this->assertBankManagerProcessScope($fineProposal);
-        }
         if ($fine->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($fine->path)) {
             \Illuminate\Support\Facades\Storage::disk('public')->delete($fine->path);
         }
@@ -5697,56 +5656,18 @@ class ProcessManagementController extends Controller
             'fine' => 'required|file|mimes:pdf|max:20480', // 20 MB
             'scenario_index' => 'nullable|integer|min:0',
             'bank_name' => 'nullable|string|max:255',
-            // Same linkage as uploadFine: when the analysed column maps to a known
-            // BankContact the frontend sends its id; free-text bank columns send none.
-            'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
         ]);
 
         $file = $request->file('fine');
 
-        // One upload = one analysis + one submitted FINE. Store the PDF ONCE, on the
-        // PUBLIC disk at fines/{proposal_id} — the exact place uploadFine puts a
-        // submitted FINE — so the very same file is viewable (Storage::url),
-        // streamable (viewFine) and deletable (deleteFine) as a normal submission,
-        // and is also the file we feed to the extractor (no second copy).
-        // NOTE: submitted FINEs already live on the public disk (see uploadFine /
-        // BankFine); this method's old private-disk choice was inconsistent with
-        // that. We match the existing submitted-FINE behaviour here.
-        $storedPath = $file->store('fines/' . $proposal->id, 'public');
-
-        // Resolve the bank exactly like uploadFine: a known BankContact keeps its
-        // canonical name; a free-text column keeps the map's typed bank_name.
-        $bank = !empty($validated['bank_contact_id'])
-            ? \App\Models\BankContact::find($validated['bank_contact_id'])
-            : null;
-
-        // Register the submitted FINE FIRST, before extraction runs. A validly
-        // uploaded FINE must never be lost just because the AI extraction later
-        // errors — the file is already stored and is a real submission.
-        $bankFine = \App\Models\BankFine::create([
-            'proposal_id' => $proposal->id,
-            'bank_contact_id' => $bank?->id,
-            'bank_name' => $bank?->bank_name ?? ($validated['bank_name'] ?? null),
-            'path' => $storedPath,
-            'original_name' => $file->getClientOriginalName(),
-            'size' => $file->getSize(),
-            'uploaded_by' => Auth::id(),
-        ]);
-
-        $bankFinePayload = [
-            'id' => $bankFine->id,
-            'bank_contact_id' => $bankFine->bank_contact_id,
-            'bank_name' => $bankFine->bank_name,
-            'original_name' => $bankFine->original_name,
-            'url' => Storage::url($bankFine->path),
-        ];
+        // Private disk — a FINE is client financial data, never publicly served.
+        $storedPath = $file->store('fine', 'private');
 
         $extraction = FineExtraction::create([
             'proposal_id' => $proposal->id,
             'scenario_index' => $validated['scenario_index'] ?? 0,
             'bank_name' => $validated['bank_name'] ?? null,
             'original_filename' => $file->getClientOriginalName(),
-            // Point the extraction record at the same public file we stored above.
             'stored_path' => $storedPath,
             'status' => 'processing',
             'created_by' => Auth::id(),
@@ -5754,7 +5675,7 @@ class ProcessManagementController extends Controller
 
         try {
             $service = app(\App\Services\Fine\FineExtractionService::class);
-            $result = $service->extractFromPdf(Storage::disk('public')->path($storedPath));
+            $result = $service->extractFromPdf(Storage::disk('private')->path($storedPath));
 
             $extraction->update([
                 'status' => 'completed',
@@ -5771,8 +5692,6 @@ class ProcessManagementController extends Controller
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
-                // The submitted FINE the frontend adds to "FINEs submetidas".
-                'bank_fine' => $bankFinePayload,
             ]);
         } catch (\Throwable $e) {
             Log::error('FINE extraction failed', [
@@ -5786,13 +5705,9 @@ class ProcessManagementController extends Controller
                 'error_message' => $e->getMessage(),
             ]);
 
-            // The FINE is still a valid submission — the BankFine stays. Surface the
-            // extraction error separately; the frontend still refreshes the list so
-            // the submitted FINE appears even though the prefill couldn't be built.
             return response()->json([
                 'success' => false,
                 'message' => $e->getMessage() ?: 'Não foi possível analisar a FINE.',
-                'bank_fine' => $bankFinePayload,
             ], 422);
         }
     }

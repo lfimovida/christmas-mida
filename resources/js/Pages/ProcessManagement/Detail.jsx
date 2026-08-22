@@ -1687,72 +1687,12 @@ const FINE_MAP_FIELDS = {
     euribor: { label: "TAN", bucket: "rates" },
 };
 
-// Build the save payload for the Mapa de Simulações from the in-memory scenarios.
-// Pure + deterministic (fixed key order) so its JSON doubles as a dirty-check key.
-function buildSimMapPayload(scenarios) {
-    return scenarios.map(s => ({
-        name: s.name || null,
-        banks: s.banks.map((bankName, index) => ({
-            name: bankName,
-            // Valor do empréstimo por banco (guardado na coluna loan_amount).
-            loan_amount: s.expenses.valorEmprestimo[index] || "",
-            expenses: {
-                valorAquisicao: s.expenses.valorAquisicao[index] || "",
-                valorEmprestimo: s.expenses.valorEmprestimo[index] || "",
-                prestacao: s.expenses.prestacao[index] || "",
-                duracao: s.expenses.duracao[index] || "",
-                seguroVida: s.expenses.seguroVida[index] || "",
-                multirriscos: s.expenses.multirriscos[index] || "",
-                outrasObrigacoes: s.expenses.outrasObrigacoes[index] || "",
-                custosOperacao: s.expenses.custosOperacao[index] || "",
-                despesasTotais: simFmtMoney(simTotalValue(s, index, "mensal")),
-            },
-            rates: {
-                spread: s.rates.spread[index] || "",
-                euribor: s.rates.euribor[index] || "",
-            },
-        })),
-    }));
-}
-
-// Stable string of the payload — two states with the same key are equal, so a
-// save is skipped when nothing actually changed (avoids spamming the server and
-// prevents any save-loop).
-function simMapPayloadKey(scenarios) {
-    return JSON.stringify(buildSimMapPayload(scenarios));
-}
-
-// Small inline auto-save status indicator (no modal): the GC always sees whether
-// their edits are persisted.
-function SimMapSaveStatus({ status, onRetry }) {
-    if (status === 'saving') {
-        return (
-            <span className="inline-flex items-center gap-1.5 text-xs text-gray-500">
-                <FaSpinner className="animate-spin" /> A guardar…
-            </span>
-        );
-    }
-    if (status === 'saved') {
-        return <span className="inline-flex items-center gap-1.5 text-xs text-green-600 font-medium">Guardado ✓</span>;
-    }
-    if (status === 'error') {
-        return (
-            <span className="inline-flex items-center gap-2 text-xs text-red-600 font-medium">
-                Erro ao guardar
-                <button type="button" onClick={onRetry} className="underline hover:no-underline">Tentar novamente</button>
-            </span>
-        );
-    }
-    return null;
-}
-
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [] }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
     const [isSaving, setIsSaving] = useState(false);
-    const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
     const [collapsed, setCollapsed] = useState(false);
     const [view, setView] = useState("primeiroMes");
     const [activeIdx, setActiveIdx] = useState(0);
@@ -1764,22 +1704,10 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
     const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
 
-    // Auto-save plumbing: refs so the debounce/flush logic always sees the latest
-    // state without re-subscribing effects on every keystroke.
-    const scenariosRef = useRef(scenarios);
-    scenariosRef.current = scenarios;
-    const savedKeyRef = useRef(null); // payload key of the last successful save (baseline)
-    const savingRef = useRef(false);  // a save request is currently in flight (serialize)
-    const doSaveRef = useRef(null);   // always points at the latest doSave closure
-
     // Reload from backend when props change (after save / navigation).
     useEffect(() => {
-        const rebuilt = buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition);
-        setScenarios(rebuilt);
+        setScenarios(buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
         setActiveIdx(0);
-        // Freshly-loaded backend state IS the saved baseline — not dirty.
-        savedKeyRef.current = simMapPayloadKey(rebuilt);
-        setSaveStatus('idle');
     }, [initialScenarios, defaultLoanCapital, defaultAcquisition]);
 
     const activeScenario = scenarios[activeIdx] || scenarios[0];
@@ -1860,27 +1788,16 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
         setFineLoadingBank(bankIndex);
         try {
-            const bankName = banks[bankIndex] || '';
             const fd = new FormData();
             fd.append('fine', file);
             fd.append('scenario_index', String(activeIdx));
-            fd.append('bank_name', bankName);
-            // Same bank linkage uploadFine uses: when this map column matches a known
-            // BankContact, send its id so the submitted FINE is tied to that bank
-            // (and shows under the right column). A free-text bank sends none.
-            const contact = bankContacts.find((c) => bankShort(c.bank_name) === bankShort(bankName));
-            if (contact?.id) fd.append('bank_contact_id', String(contact.id));
+            fd.append('bank_name', banks[bankIndex] || '');
 
             const { data } = await axios.post(
                 route('process.analyze-fine', { id: proposalId }),
                 fd,
                 { headers: { 'Content-Type': 'multipart/form-data' } }
             );
-
-            // The analyze-upload also SUBMITS the FINE (a BankFine was created), so
-            // refresh "FINEs submetidas" without a full page reload. Done here on
-            // success; the catch/finally paths handle the extraction-failed case.
-            router.reload({ only: ['bankFines'] });
 
             const mapped = data?.mapped || {};
             const threshold = data?.low_confidence_threshold ?? 0.7;
@@ -1913,9 +1830,6 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 setFineReview({ bankIndex, fields });
             }
         } catch (err) {
-            // Extraction may have failed AFTER the FINE was stored + submitted — the
-            // BankFine still exists, so refresh the list even on error.
-            if (err?.response?.data?.bank_fine) router.reload({ only: ['bankFines'] });
             handleToast({
                 message: 'Não foi possível analisar a FINE',
                 description: err?.response?.data?.message || 'Tente novamente.',
@@ -1948,74 +1862,67 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         setFineReview(null);
         handleToast({
             message: 'Valores aplicados ao mapa',
-            description: 'Reveja os campos assinalados — as alterações são guardadas automaticamente.',
+            description: 'Reveja os campos assinalados e clique em “Guardar” para confirmar.',
             type: 'success',
         });
     };
 
-    // ---- Auto-save (debounced) ----
-    // The Mapa de Simulações persists itself ~1s after the last edit — no more
-    // relying on the GC clicking a button before navigating away. We use axios
-    // (JSON) rather than an Inertia visit on purpose: a background save must NOT
-    // reload props / reset the active scenario while the GC is still typing.
-    const doSave = async () => {
-        if (!proposalId || !canEdit) return;
-        const scen = scenariosRef.current;
-        const key = simMapPayloadKey(scen);
-        if (key === savedKeyRef.current) {
-            // Nothing changed since the last save — no-op (this is the save-loop guard).
-            setSaveStatus(prev => (prev === 'saving' ? 'saved' : prev));
-            return;
-        }
-        if (savingRef.current) return; // serialize: only one request in flight at a time
-        savingRef.current = true;
+    const handleSave = async () => {
+        if (!proposalId) return;
+
         setIsSaving(true);
-        setSaveStatus('saving');
         try {
-            await axios.patch(
-                route('process.update-simulation-map', { id: proposalId }),
-                { scenarios: buildSimMapPayload(scen) }
-            );
-            savedKeyRef.current = key; // this exact snapshot is now persisted
-            setSaveStatus('saved');
+            const scenariosData = scenarios.map(s => ({
+                name: s.name || null,
+                banks: s.banks.map((bankName, index) => ({
+                    name: bankName,
+                    // Valor do empréstimo por banco (guardado na coluna loan_amount).
+                    loan_amount: s.expenses.valorEmprestimo[index] || "",
+                    expenses: {
+                        valorAquisicao: s.expenses.valorAquisicao[index] || "",
+                        valorEmprestimo: s.expenses.valorEmprestimo[index] || "",
+                        prestacao: s.expenses.prestacao[index] || "",
+                        duracao: s.expenses.duracao[index] || "",
+                        seguroVida: s.expenses.seguroVida[index] || "",
+                        multirriscos: s.expenses.multirriscos[index] || "",
+                        outrasObrigacoes: s.expenses.outrasObrigacoes[index] || "",
+                        custosOperacao: s.expenses.custosOperacao[index] || "",
+                        despesasTotais: simFmtMoney(simTotalValue(s, index, "mensal")),
+                    },
+                    rates: {
+                        spread: s.rates.spread[index] || "",
+                        euribor: s.rates.euribor[index] || "",
+                    },
+                })),
+            }));
+
+            await router.patch(route('process.update-simulation-map', { id: proposalId }), {
+                scenarios: scenariosData
+            }, {
+                preserveScroll: true,
+                onSuccess: () => {
+                    handleToast({ message: 'Mapa de simulação guardado', type: 'success' });
+                },
+                onError: (errors) => {
+                    handleToast({
+                        message: 'Não foi possível guardar o mapa de simulação',
+                        description: Object.values(errors)[0] || 'Tente novamente.',
+                        type: 'error',
+                    });
+                },
+                onFinish: () => {
+                    setIsSaving(false);
+                }
+            });
         } catch (error) {
-            setSaveStatus('error');
-        } finally {
-            savingRef.current = false;
+            handleToast({
+                message: 'Não foi possível guardar o mapa de simulação',
+                description: 'Ocorreu um erro inesperado. Tente novamente.',
+                type: 'error',
+            });
             setIsSaving(false);
-            // Edits landed while this request was in flight? Persist the newest
-            // snapshot immediately — nothing older can clobber it because we
-            // always compare against the latest state, never a captured copy.
-            if (
-                canEdit && proposalId &&
-                simMapPayloadKey(scenariosRef.current) !== savedKeyRef.current &&
-                doSaveRef.current
-            ) {
-                doSaveRef.current();
-            }
         }
     };
-    doSaveRef.current = doSave;
-
-    // Debounce: fire a save ~1s after the last change, and only while the map is
-    // both dirty and editable. Typing keeps resetting the timer, so the server
-    // sees one save after the pause, not one per keystroke.
-    useEffect(() => {
-        if (!canEdit || !proposalId) return;
-        if (simMapPayloadKey(scenarios) === savedKeyRef.current) return; // not dirty
-        const t = setTimeout(() => { doSaveRef.current?.(); }, 1000);
-        return () => clearTimeout(t);
-    }, [scenarios, canEdit, proposalId]);
-
-    // Flush any pending debounced change when the card unmounts (Inertia
-    // navigation away) — that's the whole point: no silent data loss.
-    useEffect(() => {
-        return () => { doSaveRef.current?.(); };
-    }, []);
-
-    // Manual button is now an explicit "Guardar agora": flush immediately instead
-    // of waiting out the debounce.
-    const handleSave = () => { doSaveRef.current?.(); };
 
     // No PDF a ordem é diferente do ecrã: Mensal primeiro, depois 1º Mês, Anual e Período.
     const SIM_PDF_VIEW_ORDER = ["mensal", "primeiroMes", "anual", "final"];
@@ -2301,24 +2208,20 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                     </button>
                 )}
                 {canEdit && proposalId && (
-                    <div className="flex items-center gap-3">
-                        <button
-                            onClick={handleSave}
-                            disabled={isSaving}
-                            title="As alterações são guardadas automaticamente. Use este botão para guardar já."
-                            className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                        >
-                            {isSaving ? (
-                                <>
-                                    <FaSpinner className="animate-spin" />
-                                    A guardar...
-                                </>
-                            ) : (
-                                "Guardar agora"
-                            )}
-                        </button>
-                        <SimMapSaveStatus status={saveStatus} onRetry={() => doSaveRef.current?.()} />
-                    </div>
+                    <button
+                        onClick={handleSave}
+                        disabled={isSaving}
+                        className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                    >
+                        {isSaving ? (
+                            <>
+                                <FaSpinner className="animate-spin" />
+                                A guardar...
+                            </>
+                        ) : (
+                            "Guardar"
+                        )}
+                    </button>
                 )}
                 <button
                     onClick={handleDownloadPdf}
@@ -2361,7 +2264,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-4">
                             Valores extraídos automaticamente. Reveja, assinale os que quer aplicar
                             (os campos com baixa confiança estão marcados para revisão) e clique em
-                            “Aplicar ao mapa”. As alterações são guardadas automaticamente.
+                            “Aplicar ao mapa”. Nada é guardado até confirmar com o botão “Guardar”.
                         </p>
 
                         <div className="space-y-2 mb-5">
@@ -3454,7 +3357,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {} }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -3463,8 +3366,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
-    // NOTE: the derived `pendingSide` lives just below the `currentStage` state,
-    // because it now follows that (optimistic) stage — see the comment there.
+    const pendingSide = proposal?.pending_side || "Cliente";
     const pendingSideManual = !!proposal?.pending_side_manual;
 
     const updatePendingSide = (value, successMessage) => {
@@ -3486,24 +3388,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     useEffect(() => {
         setCurrentStage(proposal?.stage || "Novo");
     }, [proposal?.stage]);
-
-    // The pending side auto-follows the stage (backend Proposal::STAGE_TO_PENDING_SIDE,
-    // passed down as `stagePendingSideMap`). Saving a stage change is a slow
-    // round-trip — updateStageFromDetail sends the stage-change notification
-    // emails before redirect()->back(), which on sync-queue instances blocks the
-    // response for seconds — so the server-confirmed pending_side lands well after
-    // the stage card has already moved (it reads the local, optimistic
-    // `currentStage`). That gap is exactly the "etapa lateral não atualiza sem F5"
-    // report: the side looked stale until the response finally arrived / a reload.
-    // To keep both cards in lockstep we derive the displayed side from the SAME
-    // `currentStage`: in automatic mode a non-terminal stage shows its mapped side
-    // immediately. A manual pin (side frozen by the user) or a terminal stage
-    // (null in the map -> side frozen at close) always defers to the server value.
-    const autoSideForCurrentStage = pendingSideManual
-        ? null
-        : (stagePendingSideMap?.[currentStage] ?? null);
-    const pendingSide = autoSideForCurrentStage || proposal?.pending_side || "Cliente";
-
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -4987,7 +4871,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
                                     onRegisterPdf={(fn, idx) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; }}
                                     fineExtractionEnabled={fineExtractionEnabled}
-                                    bankContacts={bankContacts}
                                 />
                                 {effectivePermissions.canSendToBanks && (
                                     <BanksProcessCard
