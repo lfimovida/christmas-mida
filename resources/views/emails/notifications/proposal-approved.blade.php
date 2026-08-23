@@ -42,9 +42,6 @@
                         @if(!empty($data['proposal_number']) || isset($data['proposal_id']))
                         <strong>Número da Proposta:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>
                         @endif
-                        @if(!empty($data['proposal_number']))
-                        <strong>Número da Proposta:</strong> {{ $data['proposal_number'] }}<br>
-                        @endif
                         @if(!empty($data['agent_name']))
                         <strong>Agente:</strong> {{ $data['agent_name'] }}<br>
                         @endif

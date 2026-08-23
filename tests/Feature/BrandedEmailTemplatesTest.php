@@ -10,10 +10,18 @@ use Tests\TestCase;
  * Package R (LF-268): every automatic-email template should render on the shared
  * branded "gold" layout (emails.layouts.gold-email) matching the Adobe XD.
  *
+ * The marker values below are RECONCILED against the extracted Adobe XD
+ * (emails-template-0447 / emails-fluxo1-74e9, hi-res renders) — not guessed:
+ *   - gold #E2A90C: sampled from the XD hi-res as RGB (226,169,12) = #E2A90C.
+ *   - grey #E6E6E6: the page background and the "Olá" intro card, sampled as
+ *     RGB (230,230,230) = #E6E6E6.
+ *   - footer: the Banco de Portugal Intermediação de Crédito bar carries the
+ *     single legal identity — NIF 517750201, Registo BdP n.º 0007611, Supervisão
+ *     Banco de Portugal — verbatim as shown in the XD footer artwork.
+ *
  * This test renders a representative sample of the converted templates and asserts
- * that the branded layout markers are present (the gold header image, the gold
- * brand colour, and the shared legal footer). It also guards against the legacy
- * blue design (#00A4DF / #B8E6F5) leaking back in.
+ * those markers are present. It also guards against the legacy blue design
+ * (#00A4DF / #B8E6F5) leaking back in.
  */
 class BrandedEmailTemplatesTest extends TestCase
 {
@@ -22,10 +30,15 @@ class BrandedEmailTemplatesTest extends TestCase
     {
         // Header artwork from the shared layout.
         $this->assertStringContainsString('img/email/email-header.png', $html);
-        // Gold brand colour from the XD.
+        // Gold brand colour from the XD (sampled (226,169,12)).
         $this->assertStringContainsString('#E2A90C', $html);
-        // Shared legal footer (Banco de Portugal registration line).
+        // Neutral grey from the XD (page bg + "Olá" card, sampled (230,230,230)).
+        $this->assertStringContainsString('#E6E6E6', $html);
+        // Shared legal footer, verbatim from the XD's Banco de Portugal bar.
         $this->assertStringContainsString('Registo BdP', $html);
+        $this->assertStringContainsString('0007611', $html);
+        $this->assertStringContainsString('517750201', $html);
+        $this->assertStringContainsString('Supervisão: Banco de Portugal', $html);
         // Legacy blue palette must be gone.
         $this->assertStringNotContainsString('#00A4DF', $html);
         $this->assertStringNotContainsString('#B8E6F5', $html);
