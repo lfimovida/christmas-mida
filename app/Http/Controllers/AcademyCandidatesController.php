@@ -25,7 +25,10 @@ class AcademyCandidatesController extends Controller
      */
     private function isManager(User $user): bool
     {
-        return app(AcademyCandidatePolicy::class)->isManager($user);
+        return $user->hasAnyRole(array_merge(
+            AcademyCandidatePolicy::CEO_TIER,
+            AcademyCandidatePolicy::ACADEMY_TIER
+        ));
     }
 
     public function index(Request $request)

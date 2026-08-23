@@ -181,6 +181,9 @@ class DocumentStorageService
             'jpg' => 'image/jpeg',
             'jpeg' => 'image/jpeg',
             'png' => 'image/png',
+            // Candidate uploads accept gif (uploadDocument mimes rule); without
+            // this it served as octet-stream and never previewed.
+            'gif' => 'image/gif',
         ];
 
         return $mimeTypes[$extension] ?? 'application/octet-stream';

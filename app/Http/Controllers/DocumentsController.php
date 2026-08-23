@@ -89,14 +89,14 @@ class DocumentsController extends Controller
 
         // Documents attached to an academy candidate (CC, certidão de registo
         // criminal, IBAN…). These moved to the private disk (LF-100089 / Package
-        // U), so this endpoint is now the only way to read them — anyone the
-        // AcademyCandidatePolicy lets view the candidate can view its documents.
-        // This is what restores access for the Diretor de Academia and the
-        // recruiting director tier, who own these files but were not in the
-        // admin list above.
+        // U), so this endpoint is now the only way to read them. Gated on the
+        // SCOPED `viewDocuments` ability — NOT the all-candidates list `view` —
+        // so a director-tier user can only read the documents of a candidate they
+        // actually have a relationship to (manager, owner, or scoped director),
+        // never anyone's certidão de registo criminal by enumerating ids.
         if ($document->candidate_id) {
             $candidate = \App\Models\AcademyCandidate::find($document->candidate_id);
-            if ($candidate && $user->can('view', $candidate)) return true;
+            if ($candidate && $user->can('viewDocuments', $candidate)) return true;
         }
 
         // Documents attached to a Proposal (insurance or funding) — anyone who

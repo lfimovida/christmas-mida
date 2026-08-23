@@ -32,14 +32,14 @@ use App\Models\User;
 class AcademyCandidatePolicy
 {
     /** CEO / SuperAdmin — full, unscoped. */
-    private const CEO_TIER = ['CEO', 'SuperAdmin'];
+    public const CEO_TIER = ['CEO', 'SuperAdmin'];
 
     /** Academy management — full, unscoped; owns the formando transition onward. */
-    private const ACADEMY_TIER = ['AcademyDirector'];
+    public const ACADEMY_TIER = ['AcademyDirector'];
 
     /** The recruiters. DDJ (JuniorDistrictDirector) is a functional ADDITION here
      *  — it had zero candidate access before Package U. */
-    private const DIRECTOR_TIER = [
+    public const DIRECTOR_TIER = [
         'TeamDirector',
         'JuniorDistrictDirector',
         'Coordinator',
@@ -63,8 +63,13 @@ class AcademyCandidatePolicy
         return $user->hasAnyRole(self::DIRECTOR_TIER);
     }
 
-    /** Unscoped, act-at-any-status tier: CEO/SuperAdmin + AcademyDirector. */
-    public function isManager(User $user): bool
+    /**
+     * Unscoped, act-at-any-status tier: CEO/SuperAdmin + AcademyDirector.
+     * PRIVATE on purpose — every public method on a policy is registered as a
+     * Gate ability, and this is a predicate, not an ability. The controller does
+     * its own manager check off the tier constants above.
+     */
+    private function isManager(User $user): bool
     {
         return $this->isCeo($user) || $this->isAcademy($user);
     }
@@ -82,17 +87,27 @@ class AcademyCandidatePolicy
      */
     private function inDirectorScope(User $user, AcademyCandidate $candidate): bool
     {
-        if ($candidate->owner_id && (int) $candidate->owner_id === (int) $user->id) {
-            return true;
+        // Once a candidate has an owner, scope is decided by ownership ALONE.
+        // referrer_id is only the legacy fallback for rows created before
+        // owner_id existed — NOT a second, parallel scope. A union of the two
+        // would keep the previous director in scope forever when a manager hands
+        // the candidate to another director via the referrer picker (owner stale,
+        // referrer new → both TRUE).
+        if ($candidate->owner_id) {
+            $linkId = (int) $candidate->owner_id;
+        } elseif ($candidate->referrer_id) {
+            $linkId = (int) $candidate->referrer_id;
+        } else {
+            return false;
         }
-        if ($candidate->referrer_id && (int) $candidate->referrer_id === (int) $user->id) {
+
+        if ($linkId === (int) $user->id) {
             return true;
         }
 
-        $teamIds = $user->getTeamMembers()->pluck('id')->all();
+        $teamIds = array_map('intval', $user->getTeamMembers()->pluck('id')->all());
 
-        return ($candidate->owner_id && in_array((int) $candidate->owner_id, array_map('intval', $teamIds), true))
-            || ($candidate->referrer_id && in_array((int) $candidate->referrer_id, array_map('intval', $teamIds), true));
+        return in_array($linkId, $teamIds, true);
     }
 
     /**
@@ -128,6 +143,22 @@ class AcademyCandidatePolicy
     public function view(User $user, AcademyCandidate $candidate): bool
     {
         return $this->isAnyRecruitmentRole($user);
+    }
+
+    /**
+     * Read this candidate's DOCUMENTS (CC, certidão de registo criminal, IBAN…).
+     *
+     * This is deliberately NARROWER than view(): the all-candidates list read is
+     * fine for names, but a candidate's identity documents are readable only by a
+     * manager or a director with an actual relationship to the candidate — never
+     * by any director-tier user who can merely see the list. There is NO
+     * `pending` condition here (unlike the write rule): the owning director must
+     * keep sight of the file after Academia converts the candidate to formando.
+     */
+    public function viewDocuments(User $user, AcademyCandidate $candidate): bool
+    {
+        return $this->isManager($user)
+            || ($this->isDirector($user) && $this->inDirectorScope($user, $candidate));
     }
 
     /** Create/register a new candidate. Granted to the whole director tier. */

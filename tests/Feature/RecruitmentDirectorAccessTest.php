@@ -3,6 +3,7 @@
 namespace Tests\Feature;
 
 use App\Models\AcademyCandidate;
+use App\Models\AcademyEmailHistory;
 use App\Models\CandidateNote;
 use App\Models\Document;
 use App\Models\User;
@@ -191,6 +192,48 @@ class RecruitmentDirectorAccessTest extends TestCase
         $this->actingAs($this->consultant)
             ->get(route('documents.view', $document->id))
             ->assertForbidden();
+
+        // H1: an UNRELATED director (same tier, no relationship to this candidate)
+        // is blocked from add-note AND from reading the document — candidate-doc
+        // read is scoped (viewDocuments), not the all-candidates list read.
+        $this->actingAs($this->otherDirector)
+            ->post(route('academy.candidates.add-note', $candidate->id), ['note' => 'x'])
+            ->assertForbidden();
+
+        $this->actingAs($this->otherDirector)
+            ->get(route('documents.view', $document->id))
+            ->assertForbidden();
+
+        $this->actingAs($this->otherDirector)
+            ->get(route('documents.download', $document->id))
+            ->assertForbidden();
+    }
+
+    public function test_owning_director_keeps_document_read_after_conversion_to_formando(): void
+    {
+        // Read is NOT gated on `pending` (unlike write) — the owner keeps sight
+        // of the file once Academia converts the candidate.
+        $candidate = $this->makeCandidate(['owner_id' => $this->director->id]);
+
+        $this->actingAs($this->director)
+            ->post(route('academy.candidates.upload-document', $candidate->id), [
+                'file' => UploadedFile::fake()->create('cc.pdf', 120, 'application/pdf'),
+                'document_type' => 'cc_frente',
+            ])
+            ->assertRedirect();
+
+        $document = Document::where('candidate_id', $candidate->id)->first();
+        $candidate->update(['status' => 'in_training']);
+
+        // Write now denied…
+        $this->actingAs($this->director)
+            ->post(route('academy.candidates.add-note', $candidate->id), ['note' => 'nope'])
+            ->assertForbidden();
+
+        // …but the document is still readable by the owning director.
+        $this->actingAs($this->director)
+            ->get(route('documents.view', $document->id))
+            ->assertOk();
     }
 
     // ---- SCOPE -------------------------------------------------------------
@@ -214,6 +257,54 @@ class RecruitmentDirectorAccessTest extends TestCase
         $this->actingAs($this->director)
             ->post(route('academy.candidates.advance-stage', $candidate->id), ['recruitment_stage' => 'entrevista'])
             ->assertForbidden();
+
+        $this->actingAs($this->director)
+            ->patch(route('academy.candidates.update', $candidate->id), $this->candidatePayload([
+                'nome_completo' => 'Alterado Indevidamente',
+            ]))
+            ->assertForbidden();
+
+        $this->assertNotEquals('Alterado Indevidamente', $candidate->fresh()->nome_completo);
+    }
+
+    public function test_director_cannot_send_academy_emails(): void
+    {
+        $candidate = $this->makeCandidate(['owner_id' => $this->director->id]);
+
+        // send-email is an admin-only route (manager tier); a director is denied
+        // and no email-history row is written.
+        $response = $this->actingAs($this->director)
+            ->post(route('academy.candidates.send-email', $candidate->id), ['email_type' => 'welcome']);
+        $this->assertContains($response->status(), [302, 403]);
+
+        $this->assertEquals(0, AcademyEmailHistory::where('candidate_id', $candidate->id)->count());
+        $this->assertFalse(Gate::forUser($this->director)->allows('sendEmail', $candidate));
+    }
+
+    public function test_update_does_not_mass_assign_status_owner_or_referrer(): void
+    {
+        // A director editing their own pending candidate must not be able to flip
+        // status, seize ownership, or rewrite the referrer through the edit form.
+        $candidate = $this->makeCandidate([
+            'owner_id' => $this->director->id,
+            'referrer_id' => $this->director->id,
+            'status' => 'pending',
+        ]);
+
+        $this->actingAs($this->director)
+            ->patch(route('academy.candidates.update', $candidate->id), $this->candidatePayload([
+                'nome_completo' => 'Nome Atualizado',
+                'status' => 'registered',
+                'owner_id' => $this->otherDirector->id,
+                'referrer_id' => $this->otherDirector->id,
+            ]))
+            ->assertRedirect();
+
+        $fresh = $candidate->fresh();
+        $this->assertEquals('Nome Atualizado', $fresh->nome_completo, 'The whitelisted field still updates.');
+        $this->assertEquals('pending', $fresh->status, 'status is not mass-assignable via update().');
+        $this->assertEquals($this->director->id, $fresh->owner_id, 'owner_id is not mass-assignable via update().');
+        $this->assertEquals($this->director->id, $fresh->referrer_id, 'a director cannot reassign referrer_id.');
     }
 
     public function test_ddj_can_manage_candidate_owned_by_a_subordinate_director(): void
