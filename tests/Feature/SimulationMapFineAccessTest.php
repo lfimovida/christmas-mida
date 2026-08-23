@@ -364,4 +364,157 @@ class SimulationMapFineAccessTest extends TestCase
             ['body' => 'Olá', 'action' => 'draft']
         )->assertStatus(302);
     }
+
+    // ---- the two OTHER legs of proposalAssignedToGc ----------------------
+    // Only credit_manager_id was exercised above; creator_id and assigned_id
+    // are the rest of the whole authz surface, so pin them down too.
+
+    public function test_gc_has_scope_over_a_process_she_created(): void
+    {
+        Storage::fake('public');
+
+        $gc = $this->makeUser('CreditTeamManager');
+        // creator_id = gc, credit_manager_id NULL, assigned_id NULL.
+        $proposal = $this->makeCreditProposal($gc);
+
+        $this->actingAs($gc)->post(
+            route('process.fines.upload', $proposal->id),
+            ['file' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf')]
+        )->assertStatus(302);
+
+        $this->assertDatabaseHas('bank_fines', ['proposal_id' => $proposal->id]);
+    }
+
+    public function test_gc_has_scope_over_a_process_assigned_to_her(): void
+    {
+        Storage::fake('public');
+
+        $gc = $this->makeUser('CreditTeamManager');
+        // Someone else created it and it is not credit_manager_id = gc; only
+        // assigned_id = gc grants the scope here.
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+        $proposal->assigned_id = $gc->id;
+        $proposal->save();
+
+        $this->actingAs($gc)->post(
+            route('process.fines.upload', $proposal->id),
+            ['file' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf')]
+        )->assertStatus(302);
+
+        $this->assertDatabaseHas('bank_fines', ['proposal_id' => $proposal->id]);
+    }
+
+    // ---- F1: send documents to banks (sendDocumentsToBanks) --------------
+
+    /**
+     * The worst leg of the bank-manager family: role-only, no scope. An
+     * out-of-scope GC could POST valid recipients (attacker@…) for ANOTHER
+     * team's process, emailing the client-document ZIP away AND advancing the
+     * stage. The scope guard must fire: 403, no mail, stage untouched.
+     */
+    public function test_out_of_scope_gc_cannot_send_documents_to_banks(): void
+    {
+        Mail::fake();
+
+        $otherGc = $this->makeUser('CreditTeamManager');
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $this->makeUser('CreditTeamManager'));
+        $proposal->stage = 'Documentos Aprovados';
+        $proposal->save();
+
+        $this->actingAs($otherGc)->post(
+            route('process.send-documents-to-banks', $proposal->id),
+            [
+                'note'       => 'Olá',
+                'recipients' => [['bank_name' => 'Banco X', 'email' => 'attacker@evil.example']],
+            ]
+        )->assertStatus(403);
+
+        Mail::assertNothingSent();
+        $this->assertSame('Documentos Aprovados', $proposal->fresh()->stage);
+    }
+
+    public function test_in_scope_gc_can_reach_send_documents_to_banks(): void
+    {
+        Mail::fake();
+
+        $gc = $this->makeUser('CreditTeamManager');
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $gc);
+        $proposal->stage = 'Documentos Aprovados';
+        $proposal->save();
+
+        // In scope: the scope guard lets her through (the request then proceeds
+        // past the 403 gate — a redirect, not a 403).
+        $this->actingAs($gc)->post(
+            route('process.send-documents-to-banks', $proposal->id),
+            [
+                'note'       => 'Olá',
+                'recipients' => [['bank_name' => 'Banco X', 'email' => 'gestor@banco.example']],
+            ]
+        )->assertStatus(302);
+    }
+
+    // ---- F2: a couple of the proven-exploitable siblings ------------------
+
+    public function test_out_of_scope_gc_cannot_write_a_bank_manager_email(): void
+    {
+        $otherGc = $this->makeUser('CreditTeamManager');
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $this->makeUser('CreditTeamManager'));
+
+        $this->actingAs($otherGc)->patch(
+            route('process.update-bank-manager', $proposal->id),
+            ['bank_name' => 'Banco X', 'email' => 'attacker@evil.example']
+        )->assertStatus(403);
+
+        $this->assertDatabaseMissing('proposal_bank_managers', [
+            'proposal_id' => $proposal->id,
+            'email'       => 'attacker@evil.example',
+        ]);
+    }
+
+    public function test_out_of_scope_gc_cannot_reopen_another_teams_bank_choice(): void
+    {
+        $otherGc = $this->makeUser('CreditTeamManager');
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $this->makeUser('CreditTeamManager'));
+        $proposal->selected_bank_name = 'Banco Escolhido';
+        $proposal->bank_selected_at = now();
+        $proposal->save();
+
+        $this->actingAs($otherGc)
+            ->post(route('process.bank-choice.reopen', $proposal->id))
+            ->assertStatus(403);
+
+        // The client's choice is still recorded — the reopen never ran.
+        $this->assertSame('Banco Escolhido', $proposal->fresh()->selected_bank_name);
+    }
+
+    // ---- F3: orphan FINE must fail CLOSED (404, not silent skip) ----------
+
+    /**
+     * bank_fines.proposal_id has no FK. Before the fix deleteFine used
+     * find() + if($proposal), so a FINE whose process was hard-deleted skipped
+     * the scope guard and an out-of-scope GC could delete it. firstOrFail()
+     * makes it fail closed: the orphan 404s.
+     */
+    public function test_orphan_fine_cannot_be_deleted(): void
+    {
+        $otherGc = $this->makeUser('CreditTeamManager');
+
+        // A FINE pointing at a proposal id that does not exist (hard-deleted).
+        $fine = \App\Models\BankFine::create([
+            'proposal_id'   => 999999,
+            'path'          => 'fines/999999/orphan.pdf',
+            'original_name' => 'orphan.pdf',
+            'size'          => 1,
+            'uploaded_by'   => $otherGc->id,
+        ]);
+
+        // deleteJson: the 404 handler renders an Inertia error page for HTML
+        // requests (which needs a Vite build); the JSON branch returns a plain
+        // 404. Either way the point is the same — firstOrFail 404s the orphan.
+        $this->actingAs($otherGc)
+            ->deleteJson(route('process.fines.delete', $fine->id))
+            ->assertStatus(404);
+
+        $this->assertDatabaseHas('bank_fines', ['id' => $fine->id]);
+    }
 }
