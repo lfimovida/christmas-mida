@@ -62,6 +62,7 @@ class MoveFinesToPrivateDisk extends Command
                     $this->error("FINE #{$fine->id}: copy failed, leaving the public file in place");
                     continue;
                 }
+                $this->harden($fine->path);
                 Storage::disk('public')->delete($fine->path);
             }
 
@@ -78,6 +79,42 @@ class MoveFinesToPrivateDisk extends Command
         $this->info("FINEs moved: {$moved} | already private: {$skipped} | missing: {$missing}");
 
         return $missing > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Lock a freshly moved FINE down, and hand it to the user the web server
+     * runs as.
+     *
+     * Deploys run this command from a migration, and docker/entrypoint.sh runs
+     * artisan as ROOT while apache serves as www-data. The private disk is
+     * visibility=private, so a root-owned 0600 PDF is one the application cannot
+     * read back: every migrated FINE would 404 straight after a migration that
+     * reported success. The entrypoint re-applies ownership after the artisan
+     * block for exactly this reason; this is the belt to that pair of braces,
+     * and it keeps the command safe when run by hand as root. The owner is
+     * copied from the disk root rather than hardcoded.
+     */
+    private function harden(string $path): void
+    {
+        $disk = Storage::disk(ProcessManagementController::FINE_DISK);
+        $full = $disk->path($path);
+
+        @chmod($full, 0600);
+
+        if (! function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            return;
+        }
+
+        $root = $disk->path('');
+        $owner = @fileowner($root);
+        $group = @filegroup($root);
+
+        if ($owner !== false && $owner !== 0) {
+            @chown($full, $owner);
+        }
+        if ($group !== false && $group !== 0) {
+            @chgrp($full, $group);
+        }
     }
 
     /**

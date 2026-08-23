@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Controllers\ProcessManagementController;
 use App\Models\BankContact;
 use App\Models\BankFine;
 use App\Models\BusinessSector;
@@ -453,5 +454,72 @@ class FineSubmissionStorageTest extends TestCase
 
         Storage::disk('public')->assertMissing($fine->path);
         $this->assertSame('%PDF-1.4 private', Storage::disk('private')->get($fine->path));
+    }
+
+    /**
+     * The deploy trap no Storage::fake() test can see.
+     *
+     * docker/entrypoint.sh runs 
+                                                                                
+                           APPLICATION IN PRODUCTION.                           
+                                                                                
+
+   WARN  Command cancelled.   as ROOT while apache
+     * serves as www-data, and the private disk is visibility=private (0600). If
+     * the ownership fix-up runs BEFORE the artisan block, every FINE this
+     * migration moves ends up root-owned and unreadable by the application:
+     * each one 404s after the deploy while the migration reports success, and
+     * every new upload 500s. The failure is silent end to end, so pin the
+     * ordering in the script itself.
+     */
+    public function test_the_entrypoint_fixes_ownership_after_running_artisan(): void
+    {
+        $entrypoint = file_get_contents(base_path('docker/entrypoint.sh'));
+
+        $migrate = strrpos($entrypoint, 'php artisan migrate --force');
+        $chown = strrpos($entrypoint, 'chown -R www-data:www-data storage bootstrap/cache');
+
+        $this->assertNotFalse($migrate, 'entrypoint no longer runs migrations');
+        $this->assertNotFalse($chown, 'entrypoint no longer fixes storage ownership');
+        $this->assertGreaterThan(
+            $migrate,
+            $chown,
+            'storage ownership must be re-applied AFTER artisan runs as root, '
+                . 'or the FINEs moved by fines:move-to-private are unreadable by www-data'
+        );
+    }
+
+    /** The moved FINE has to come back through the disk, and be locked down. */
+    public function test_moved_fine_is_readable_back_and_locked_down_on_the_real_disk(): void
+    {
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+        $relative = 'fines/' . $proposal->id . '/real-' . uniqid() . '.pdf';
+
+        Storage::disk('public')->put($relative, '%PDF-1.4 real');
+        $fine = BankFine::create([
+            'proposal_id'   => $proposal->id,
+            'bank_name'     => 'Banco Teste',
+            'path'          => $relative,
+            'original_name' => 'real.pdf',
+            'size'          => 13,
+        ]);
+
+        try {
+            $this->artisan('fines:move-to-private')->assertExitCode(0);
+
+            $this->assertFalse(Storage::disk('public')->exists($relative));
+            $this->assertTrue(Storage::disk(ProcessManagementController::FINE_DISK)->exists($relative));
+            $this->assertSame(
+                '%PDF-1.4 real',
+                Storage::disk(ProcessManagementController::FINE_DISK)->get($relative)
+            );
+            $this->assertSame('0600', substr(sprintf(
+                '%o',
+                fileperms(Storage::disk(ProcessManagementController::FINE_DISK)->path($relative))
+            ), -4));
+        } finally {
+            Storage::disk(ProcessManagementController::FINE_DISK)->delete($relative);
+            Storage::disk('public')->delete($relative);
+        }
     }
 }
