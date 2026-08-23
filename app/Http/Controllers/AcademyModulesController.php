@@ -195,8 +195,15 @@ class AcademyModulesController extends Controller
 
     /**
      * Stream a module video from the PRIVATE disk with HTTP Range support so the
-     * browser player can seek (LF-100090). The route is auth + role gated; the
-     * file lives off the public disk, so it can only be reached here.
+     * browser player can seek (LF-100090).
+     *
+     * The route is auth + role gated, but role alone is not enough: a Trainee
+     * only sees the modules of their own profile (the listing filters by `tipo`
+     * from the trainee's cargo pretendido). Without a scope check here a trainee
+     * could stream ANY module's video by incrementing the id — so for the Trainee
+     * role we match the video's module `tipo` against the trainee's profile and
+     * 403 on a mismatch. Management/trainer roles stay unrestricted (they see all
+     * modules in the admin area).
      *
      * Symfony's BinaryFileResponse honours the Range header natively: with a
      * Range request it answers 206 Partial Content (Content-Range + the right
@@ -208,7 +215,9 @@ class AcademyModulesController extends Controller
      */
     public function streamVideo($id)
     {
-        $video = AcademyModuleVideo::findOrFail($id);
+        $video = AcademyModuleVideo::with('module')->findOrFail($id);
+
+        $this->authorizeVideoScope($video);
 
         $disk = Storage::disk('private');
         if (!$video->path || !$disk->exists($video->path)) {
@@ -217,11 +226,49 @@ class AcademyModulesController extends Controller
 
         $mime = $video->mime_type ?: ($disk->mimeType($video->path) ?: 'application/octet-stream');
 
-        return response()->file($disk->path($video->path), [
+        $response = response()->file($disk->path($video->path), [
             'Content-Type' => $mime,
             'Accept-Ranges' => 'bytes',
-            'Content-Disposition' => 'inline; filename="' . addslashes($video->original_name ?: basename($video->path)) . '"',
         ]);
+
+        // Content-Disposition via a API do Symfony: gera o filename* (RFC 5987)
+        // correto para nomes com acentos (PT) + um fallback ASCII, em vez de um
+        // cabeçalho montado à mão.
+        $response->setContentDisposition(
+            \Symfony\Component\HttpFoundation\ResponseHeaderBag::DISPOSITION_INLINE,
+            $video->original_name ?: basename($video->path)
+        );
+
+        return $response;
+    }
+
+    /**
+     * Um Trainee só pode transmitir vídeos de módulos do seu perfil (mesmo
+     * critério de `tipo` da listagem "Os Meus Módulos"). Papéis de gestão/formador
+     * ficam sem restrição. Sem perfil reconhecido, aplica-se o mesmo fallback da
+     * listagem (vê tudo) para o formando nunca ficar sem conteúdo.
+     */
+    private function authorizeVideoScope(AcademyModuleVideo $video): void
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return;
+        }
+
+        $isPrivileged = $user->hasAnyRole([
+            'AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector',
+            'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator', 'Trainer',
+        ]);
+        if ($isPrivileged || !$user->hasRole('Trainee')) {
+            return;
+        }
+
+        $trainee = \App\Models\AcademyTrainee::where('user_id', $user->id)->with('candidate')->first();
+        $tipo = AcademyModule::tipoForCargo($trainee?->candidate?->cargo_pretendido);
+
+        if ($tipo && $video->module && $video->module->tipo !== $tipo) {
+            abort(403, 'Este módulo não pertence ao teu perfil de formação.');
+        }
     }
 
     /**

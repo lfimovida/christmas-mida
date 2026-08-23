@@ -27,11 +27,12 @@ return new class extends Migration
     {
         $public = Storage::disk('public');
         $private = Storage::disk('private');
+        $hadFailure = false;
 
         AcademyModuleVideo::query()
             ->whereNotNull('path')
             ->orderBy('id')
-            ->chunkById(100, function ($videos) use ($public, $private) {
+            ->chunkById(100, function ($videos) use ($public, $private, &$hadFailure) {
                 foreach ($videos as $video) {
                     $path = $video->path;
 
@@ -54,6 +55,7 @@ return new class extends Migration
 
                     $stream = $public->readStream($path);
                     if ($stream === false || $stream === null) {
+                        $hadFailure = true;
                         Log::warning('LF-100090: falha a ler vídeo de módulo do disco público', [
                             'video_id' => $video->id,
                             'path' => $path,
@@ -66,12 +68,70 @@ return new class extends Migration
                         fclose($stream);
                     }
 
-                    // Só remove o original depois de confirmar que a cópia privada existe.
-                    if ($private->exists($path)) {
+                    // Endurece o ficheiro e os diretórios recém-criados: o deploy
+                    // corre o migrate como ROOT (docker/entrypoint.sh) mas o apache
+                    // serve como www-data, e o disco privado é visibility=private —
+                    // um ficheiro/dir root:root 0700 deixaria o vídeo migrado a dar
+                    // 404 (a app não o lê) e novos uploads a dar 500 (dir root). Sem
+                    // isto, a migração "com sucesso" partia tudo. (Ver #191.)
+                    $this->harden($private, $path);
+                    $this->harden($private, 'academy/module-videos');
+                    $this->harden($private, 'academy');
+
+                    // Só remove o original depois de confirmar que a cópia privada
+                    // está lá E completa (um writeStream truncado ainda "exists").
+                    if ($private->exists($path) && $private->size($path) === $public->size($path)) {
                         $public->delete($path);
+                    } else {
+                        $hadFailure = true;
+                        Log::warning('LF-100090: cópia privada do vídeo incompleta — original público mantido', [
+                            'video_id' => $video->id,
+                            'path' => $path,
+                        ]);
                     }
                 }
             });
+
+        // Limpa o diretório público inteiro no fim: além dos ficheiros com linha
+        // (já movidos acima), apaga quaisquer órfãos históricos sem linha que
+        // continuariam guessáveis em /storage/academy/module-videos/…. Os novos
+        // uploads já vão todos para o disco privado. SÓ se tudo migrou — se algum
+        // original foi retido (leitura/cópia falhada), não apagamos o diretório
+        // para não perder a única cópia boa; uma re-execução limpa depois.
+        if (!$hadFailure && $public->exists('academy/module-videos')) {
+            $public->deleteDirectory('academy/module-videos');
+        }
+    }
+
+    /**
+     * Tranca um ficheiro/diretório privado recém-escrito e entrega-o ao
+     * utilizador com que o servidor web corre (www-data). O dono é copiado da
+     * raiz do disco (não hardcoded), por isso vale onde quer que corra; em dev
+     * (não-root) só ajusta as permissões. Ficheiros 0600, diretórios 0700.
+     */
+    private function harden(\Illuminate\Contracts\Filesystem\Filesystem $disk, string $relativePath): void
+    {
+        $full = $disk->path($relativePath);
+        if (!file_exists($full)) {
+            return;
+        }
+
+        @chmod($full, is_dir($full) ? 0700 : 0600);
+
+        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            return;
+        }
+
+        $root = $disk->path('');
+        $owner = @fileowner($root);
+        $group = @filegroup($root);
+
+        if ($owner !== false && $owner !== 0) {
+            @chown($full, $owner);
+        }
+        if ($group !== false && $group !== 0) {
+            @chgrp($full, $group);
+        }
     }
 
     public function down(): void

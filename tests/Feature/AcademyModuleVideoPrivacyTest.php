@@ -2,8 +2,10 @@
 
 namespace Tests\Feature;
 
+use App\Models\AcademyCandidate;
 use App\Models\AcademyModule;
 use App\Models\AcademyModuleVideo;
+use App\Models\AcademyTrainee;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\UploadedFile;
@@ -52,9 +54,9 @@ class AcademyModuleVideoPrivacyTest extends TestCase
         return (string) ob_get_clean();
     }
 
-    private function makeVideoRow(string $content, string $path = 'academy/module-videos/aula.mp4'): AcademyModuleVideo
+    private function makeVideoRow(string $content, string $path = 'academy/module-videos/aula.mp4', string $tipo = 'consultor'): AcademyModuleVideo
     {
-        $module = AcademyModule::create(['nome' => 'Módulo', 'tipo' => 'consultor', 'ordem' => 0]);
+        $module = AcademyModule::create(['nome' => 'Módulo', 'tipo' => $tipo, 'ordem' => 0]);
 
         return $module->videos()->create([
             'titulo'        => 'Aula 1',
@@ -149,6 +151,66 @@ class AcademyModuleVideoPrivacyTest extends TestCase
         $this->actingAs($this->trainee)
             ->get(route('academy.modules.videos.stream', $video->id), ['Range' => 'bytes=500-600'])
             ->assertStatus(416);
+    }
+
+    /** A Trainee whose profile (cargo pretendido) maps to a module `tipo`. */
+    private function makeTraineeWithCargo(string $cargo): User
+    {
+        $user = User::factory()->create();
+        $user->assignRole('Trainee');
+
+        $candidate = AcademyCandidate::create([
+            'nome_completo'    => 'Formando ' . $cargo,
+            'email'            => 'formando' . uniqid() . '@teste.pt',
+            'contacto'         => '912345678',
+            'cargo_pretendido' => $cargo,
+            'status'           => 'in_training',
+        ]);
+        AcademyTrainee::create([
+            'candidate_id'      => $candidate->id,
+            'user_id'           => $user->id,
+            'registration_date' => now()->toDateString(),
+        ]);
+
+        return $user;
+    }
+
+    public function test_trainee_cannot_stream_a_module_video_outside_their_profile(): void
+    {
+        // Formando de perfil "Consultor" (tipo consultor) a tentar um módulo de
+        // "Diretor de Equipa" (tipo diretor_equipa) — não pertence ao seu perfil.
+        $consultor = $this->makeTraineeWithCargo('Consultor');
+        $content = str_repeat('A', 100);
+        $video = $this->makeVideoRow($content, 'academy/module-videos/dir.mp4', 'diretor_equipa');
+        Storage::disk('private')->put($video->path, $content);
+
+        $this->actingAs($consultor)
+            ->get(route('academy.modules.videos.stream', $video->id))
+            ->assertForbidden();
+    }
+
+    public function test_trainee_can_stream_a_module_video_of_their_own_profile(): void
+    {
+        $consultor = $this->makeTraineeWithCargo('Consultor');
+        $content = str_repeat('A', 100);
+        $video = $this->makeVideoRow($content, 'academy/module-videos/cons.mp4', 'consultor');
+        Storage::disk('private')->put($video->path, $content);
+
+        $this->actingAs($consultor)
+            ->get(route('academy.modules.videos.stream', $video->id))
+            ->assertOk();
+    }
+
+    public function test_academy_director_may_stream_any_module_video(): void
+    {
+        // Papel de gestão fica sem restrição de perfil.
+        $content = str_repeat('A', 100);
+        $video = $this->makeVideoRow($content, 'academy/module-videos/any.mp4', 'diretor_distrito');
+        Storage::disk('private')->put($video->path, $content);
+
+        $this->actingAs($this->director)
+            ->get(route('academy.modules.videos.stream', $video->id))
+            ->assertOk();
     }
 
     public function test_move_migration_moves_public_videos_to_private_and_is_idempotent(): void
