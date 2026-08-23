@@ -5088,6 +5088,20 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
         }
 
+        // LF-100094: o relatório ao cliente TEM de passar pelo mesmo portão das
+        // Definições de Email que todo o resto — nunca um envio invisível ao
+        // painel. O tipo "client_report_sent" (Relatório enviado ao cliente)
+        // governa o envio INTEIRO: se estiver desligado no Admin → Definições de
+        // Email, não sai nada (nem ao cliente, nem as cópias internas) e o
+        // processo NÃO avança de estado. Antes, só as cópias internas eram
+        // filtradas por este interruptor e o cliente recebia sempre — contornando
+        // o painel. Verificado ANTES de qualquer mutação (token, estado, "sent").
+        if (!\App\Services\EmailNotificationService::isEnabled('client_report_sent')) {
+            return redirect()->back()->withErrors([
+                'body' => 'O envio do relatório ao cliente está desligado nas Definições de Email. Ativa "Relatório enviado ao cliente" em Admin → Definições de Email para poder enviar.',
+            ]);
+        }
+
         $request->validate([
             'map_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:20480'],
             'scenario_index' => ['nullable', 'integer', 'min:0'],

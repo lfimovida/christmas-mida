@@ -161,7 +161,11 @@ class AcademyModulesController extends Controller
 
     private function createVideo(AcademyModule $module, $file, ?string $titulo, int $ordem): void
     {
-        $path = $file->store('academy/module-videos', 'public');
+        // LF-100090: os vídeos dos módulos ficam no disco PRIVADO. O acesso é
+        // restrito por papel na rota de streaming; guardá-los em `public`
+        // deixava-os alcançáveis por adivinhação em /storage/... contornando
+        // essa proteção. Só se servem pela rota autenticada (streamVideo).
+        $path = $file->store('academy/module-videos', 'private');
 
         $module->videos()->create([
             'titulo' => $titulo !== null && trim($titulo) !== '' ? trim($titulo) : null,
@@ -175,26 +179,48 @@ class AcademyModulesController extends Controller
 
     private function deleteVideoFile(AcademyModuleVideo $video): void
     {
-        if ($video->path && Storage::disk('public')->exists($video->path)) {
+        if (!$video->path) {
+            return;
+        }
+        // LF-100090: os vídeos vivem agora no disco privado. Limpamos também o
+        // `public` por precaução (ficheiros antigos ainda não migrados), para
+        // não deixar cópias alcançáveis para trás ao apagar um vídeo.
+        if (Storage::disk('private')->exists($video->path)) {
+            Storage::disk('private')->delete($video->path);
+        }
+        if (Storage::disk('public')->exists($video->path)) {
             Storage::disk('public')->delete($video->path);
         }
     }
 
     /**
-     * Stream a module video with HTTP Range support so the player can seek.
-     * (The public storage symlink served by `artisan serve` doesn't honour
-     * Range requests, which breaks fast-forward/seeking in the browser.)
+     * Stream a module video from the PRIVATE disk with HTTP Range support so the
+     * browser player can seek (LF-100090). The route is auth + role gated; the
+     * file lives off the public disk, so it can only be reached here.
+     *
+     * Symfony's BinaryFileResponse honours the Range header natively: with a
+     * Range request it answers 206 Partial Content (Content-Range + the right
+     * Content-Length) and always advertises `Accept-Ranges: bytes`, so seeking /
+     * fast-forward works and the player never has to download the whole file up
+     * front — module videos are large. (The public storage symlink served by
+     * `artisan serve` does NOT honour Range; that is exactly why playback must go
+     * through this route rather than a static /storage URL.)
      */
     public function streamVideo($id)
     {
         $video = AcademyModuleVideo::findOrFail($id);
 
-        if (!$video->path || !Storage::disk('public')->exists($video->path)) {
+        $disk = Storage::disk('private');
+        if (!$video->path || !$disk->exists($video->path)) {
             abort(404, 'Vídeo não encontrado.');
         }
 
-        return response()->file(Storage::disk('public')->path($video->path), [
-            'Content-Type' => $video->mime_type ?: Storage::disk('public')->mimeType($video->path),
+        $mime = $video->mime_type ?: ($disk->mimeType($video->path) ?: 'application/octet-stream');
+
+        return response()->file($disk->path($video->path), [
+            'Content-Type' => $mime,
+            'Accept-Ranges' => 'bytes',
+            'Content-Disposition' => 'inline; filename="' . addslashes($video->original_name ?: basename($video->path)) . '"',
         ]);
     }
 
