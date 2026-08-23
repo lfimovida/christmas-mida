@@ -25,8 +25,8 @@ class DevReminderDebugController extends Controller
 
         $validated = $request->validate([
             'window' => 'required|in:rgpd,docs',
-            // Up to 120 so the weekly tail of the docs window (days 31-90,
-            // partial submissions) can be simulated end to end.
+            // Past the 30-day window on purpose, so the automatic cancellation
+            // at the far end can be simulated too (LF-100081).
             'day'    => 'required|integer|min:0|max:120',
             'reset'  => 'sometimes|boolean',
         ]);

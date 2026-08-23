@@ -494,6 +494,13 @@ export default function ClientSubmittedDocsCard({
     const selectedIds = [...selected];
     const clearSelection = () => setSelected(new Set());
 
+    // LF-1088: the bulk bar only exists once the GC has actually picked
+    // something. Standing there permanently with "0/12 Selecionados" and four
+    // disabled buttons, it read as broken chrome — and it is the first thing
+    // above the table, so it pushed the documents themselves down the page.
+    // Ticking the first checkbox brings it in; clearing the last takes it away.
+    const showBulkBar = selectable && selectedIds.length > 0;
+
     // The client is only told about the documentation once nothing is left to
     // validate, so every per-document action asks the fresh page state whether
     // the cycle just closed and, if so, offers to notify. Returns true when the
@@ -849,7 +856,7 @@ export default function ClientSubmittedDocsCard({
                 the cycle is open, downloading whenever the user may see the
                 documents, and sending to the banks only in "Documentos
                 Aprovados" before the bank-communication box exists. */}
-            {selectable && (
+            {showBulkBar && (
                 <div className="rounded-t-xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
                     <span className="text-white font-semibold text-sm mr-2">{selectedIds.length}/{totalFiles} Selecionados</span>
                     <div className="flex flex-wrap gap-2 sm:ml-auto">
@@ -906,7 +913,7 @@ export default function ClientSubmittedDocsCard({
             {/* Cabeçalho de colunas. Selecionar só faz sentido enquanto há algo
                 para validar — devolvida ao cliente, a lista é de leitura. */}
             {showDocsChrome && (
-                <div className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${selectable ? '' : 'rounded-t-xl bg-white'}`}>
+                <div className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${showBulkBar ? '' : 'rounded-t-xl bg-white'}`}>
                     {selectable && (
                         <input
                             type="checkbox"

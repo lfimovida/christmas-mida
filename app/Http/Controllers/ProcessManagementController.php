@@ -803,9 +803,7 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['docs_reminder' => 'Já foi enviado um lembrete a este cliente hoje.']);
         }
 
-        $day = $proposal->docs_request_sent_at
-            ? (int) $proposal->docs_request_sent_at->copy()->startOfDay()->diffInDays(today())
-            : 0;
+        $day = $proposal->docsWindowDay() ?? 0;
 
         // The claim is already held at this point, so anything that goes wrong
         // from here has to release it — otherwise the process stays blocked for
@@ -2517,16 +2515,23 @@ class ProcessManagementController extends Controller
                     }
                 }
 
-                // Uploads into the slot (client or staff), numbered when several.
+                // Uploads into the slot (client or staff). Two files in the same
+                // slot are numbered so they can be told apart — but only when
+                // their labels really do collide: a Cartão de Cidadão already
+                // names its side (LF-100077), and "Cartão de Cidadão (frente)
+                // (1)" would bury the one word that identifies the file.
                 $docs = ($slotUploads->get($key) ?? collect())->values();
-                $count = $docs->count();
-                foreach ($docs as $idx => $d) {
+                $labelCounts = $docs->map(fn ($d) => $d->fieldLabel() ?: $d->name)->countBy();
+                $seen = [];
+                foreach ($docs as $d) {
                     $base = $d->fieldLabel() ?: $d->name;
+                    $seen[$base] = ($seen[$base] ?? 0) + 1;
+                    $label = $labelCounts[$base] > 1 ? "{$base} ({$seen[$base]})" : $base;
                     $files[] = [
                         'id'         => $d->id,
                         'created_by' => $d->created_by, // não-null = carregado pela staff via "Outros Documentos"
-                        'name'   => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base,
-                        'label'  => $count > 1 ? "{$base} (" . ($idx + 1) . ")" : $base,
+                        'name'   => $label,
+                        'label'  => $label,
                         'purged' => $d->purged_at !== null,
                         'review_status' => $d->review_status ?: 'pending',
                         'review_note'   => $d->review_note,

@@ -12,70 +12,81 @@ use Illuminate\Support\Facades\Log;
 
 /**
  * Docs-window counterpart of rgpd:check-expired. The client has 30 days after
- * "Documentos requisitados" to upload and submit the documentation; when the
- * window lapses the process is cancelled automatically (stage → Cancelado,
- * mirroring the manual cancellation flow) and both the client and the staff
- * are notified.
+ * the document request to deliver the documentation; when the window lapses
+ * without a COMPLETE set the process is cancelled automatically (stage →
+ * Cancelado, mirroring the manual cancellation flow) and both the client and
+ * the staff are notified.
  *
- * Calendar-day arithmetic, matching reminders:credit-process — day 30 gets the
- * "último dia" reminder, expiry fires from day 31 on. A "devolver ao cliente"
- * rejection restarts the clock (reject() re-stamps docs_request_sent_at).
+ * LF-100081 (L&F decision 20/08, PDF #13) replaced the calendar this command
+ * used to serve. The rule is now flat:
  *
- * A PARTIAL submission (docs_submitted_at set, slots still empty) deliberately
- * escapes this command: the client already sent something and the team may
- * already be validating it, so the process is never cancelled behind their
- * back. Those processes keep getting weekly reminders instead — see
- * SendCreditProcessReminders::DOCS_PARTIAL_TAIL_EVERY_DAYS.
+ *   30 days from the document request. Documentation incomplete → cancelled.
  *
- * Read that exclusion literally: the filter is docs_submitted_at, NOT "the
- * client ever sent anything". A devolution clears docs_submitted_at, so a
- * process that submitted 8 of 10 documents, was returned and then went silent
- * DOES expire 31 days after the devolution. That is intended, not an oversight
- * of the "never cancel after a submission" rule:
+ * The exemption that partial submissions used to enjoy — and the 90-day weekly
+ * reminder tail built on top of it — is gone: "quando um cliente recebe o
+ * pedido de documentos contamos 30 dias, depois disto se não tivermos a
+ * documentação toda, o processo é cancelado automaticamente". Sending four
+ * documents out of twelve no longer buys another two months.
  *
- *  - the devolution email tells the client exactly what to correct, and
- *    reject() re-stamps docs_request_sent_at, opening a full fresh window;
- *  - he then gets the whole reminder ladder (days 5-25, then daily 26-30),
- *    whose 25+ copy truthfully warns the process will be discontinued —
- *    truthful precisely because this command WILL cancel it;
- *  - a single new file re-stamps docs_submitted_at and puts the process back
- *    on the protected track, weekly reminders and all.
+ * What still stops the clock is a COMPLETE submission awaiting validation: the
+ * ball is on the credit team's side and the client cannot be punished for the
+ * team's queue. That, and the stage: only the two documental stages are in
+ * scope, so a process that already moved on is never touched.
  *
- * So only total silence after being told what to fix ends in cancellation, and
- * nothing is destroyed by it: the documents, the verdicts and the history all
- * stay, only the stage changes and both sides are emailed.
+ * A "devolver ao cliente" rejection restarts the clock — reject() re-stamps
+ * docs_request_sent_at, opening a full fresh window with its own reminder
+ * ladder, whose day 25+ copy truthfully warns the process will be discontinued.
+ *
+ * The day arithmetic runs in Europe/Lisbon (Proposal::docsWindowDay), not in
+ * the server's UTC: a request sent at 00:30 Lisbon is stored on the previous
+ * UTC date, and counting it in UTC would cancel the process a day early.
+ *
+ * Boundary: the window closes when 30 days have actually elapsed, so the first
+ * daily run that can cancel is day 31's — day 30 is still the client's, and it
+ * is the day he gets the "último dia" reminder. Cancelling on the day-30 run
+ * would take the process at 07:05, i.e. before 30 full days had passed.
+ *
+ * Nothing is destroyed: the documents, the verdicts and the history all stay,
+ * only the stage changes and both sides are emailed.
  */
 class CheckExpiredDocsRequests extends Command
 {
     protected $signature = 'docs:check-expired
-        {--days=30 : Number of days the client has to submit the documents}
+        {--days= : Number of days the client has to submit the documents}
         {--proposal= : Limit to a single proposal id (used by the dev reminder simulator)}';
 
-    protected $description = 'Cancel credit processes whose documents were not submitted within the configured window, notifying client and staff.';
+    protected $description = 'Cancel credit processes whose documentation was not completed within the 30-day window, notifying client and staff.';
 
     public function handle(): int
     {
-        $days = (int) $this->option('days');
+        $days = $this->option('days') !== null
+            ? (int) $this->option('days')
+            : Proposal::DOCS_WINDOW_DAYS;
         $proposalId = $this->option('proposal') ? (int) $this->option('proposal') : null;
 
-        $expired = Proposal::query()
-            ->where('stage', 'Documentos requisitados')
+        // Coarse SQL pre-filter (UTC, one day of slack) — the exact day is
+        // decided per process in Lisbon time below, where a partial submission
+        // no longer buys an exemption but a complete one does.
+        $candidates = Proposal::query()
+            ->whereIn('stage', Proposal::DOCS_WINDOW_STAGES)
             ->whereNotNull('docs_request_sent_at')
-            ->whereNull('docs_submitted_at')
             ->whereNull('docs_approved_at')
-            ->whereDate('docs_request_sent_at', '<=', today()->subDays($days + 1))
+            ->where('docs_request_sent_at', '<=', now()->subDays($days))
             ->when($proposalId, fn ($q) => $q->where('id', $proposalId))
             ->get();
 
-        if ($expired->isEmpty()) {
-            $this->info('No expired docs requests.');
-            return self::SUCCESS;
-        }
-
         $processed = 0;
-        foreach ($expired as $proposal) {
+        foreach ($candidates as $proposal) {
             try {
-                $daysElapsed = (int) $proposal->docs_request_sent_at->copy()->startOfDay()->diffInDays(today());
+                $daysElapsed = $proposal->docsWindowDay();
+                if ($daysElapsed === null || $daysElapsed <= $days) {
+                    continue;
+                }
+
+                $proposal->loadProposalDetails();
+                if (!$proposal->docsWindowExpires()) {
+                    continue;
+                }
 
                 DB::transaction(function () use ($proposal, $daysElapsed) {
                     $proposal->stage = 'Cancelado';
@@ -85,11 +96,10 @@ class CheckExpiredDocsRequests extends Command
                         'proposal_id'        => $proposal->id,
                         'proposal_status_id' => $proposal->proposal_status_id,
                         'user_id'            => $proposal->creator_id,
-                        'description'        => 'Documentação não recebida em ' . $daysElapsed . ' dias — processo cancelado automaticamente.',
+                        'description'        => 'Documentação não recebida em ' . $daysElapsed . ' dias — processo cancelado automaticamente. Os documentos já submetidos foram mantidos.',
                     ]);
                 });
 
-                $proposal->loadProposalDetails();
                 $details = $proposal->proposalDetails;
                 $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
                     ?? $details?->accountHolders()->first();
@@ -99,7 +109,7 @@ class CheckExpiredDocsRequests extends Command
                     'proposal_id'       => $proposal->id,
                     'proposal_number'   => $proposal->number,
                     'financing_type'    => $details?->financing_type,
-                    'window_days'       => (int) $this->option('days'),
+                    'window_days'       => $days,
                     'requested_at'      => $proposal->docs_request_sent_at?->format('d-m-Y'),
                 ];
 
@@ -135,7 +145,14 @@ class CheckExpiredDocsRequests extends Command
             }
         }
 
+        if ($processed === 0) {
+            $this->info('No expired docs requests.');
+
+            return self::SUCCESS;
+        }
+
         $this->info("Processed {$processed} expired docs request(s).");
+
         return self::SUCCESS;
     }
 }

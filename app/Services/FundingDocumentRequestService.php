@@ -199,7 +199,13 @@ class FundingDocumentRequestService
             return false; // nothing to validate yet
         }
         if ($isResubmission && $publishedCount === 0) {
-            return false; // re-submit with nothing new — no-op
+            // Re-submit with nothing new. No email, no history line — but the
+            // stage still has to follow (LF-100088): a process sitting in
+            // "Documentos requisitados" with a submission on file is waiting on
+            // nobody, and the GC has no way to move it back herself.
+            self::syncStageToSubmission($proposal);
+
+            return false;
         }
 
         DB::transaction(function () use ($proposal, $summary, $isResubmission) {
@@ -247,6 +253,30 @@ class FundingDocumentRequestService
         }
 
         return true;
+    }
+
+    /**
+     * Put a process whose documentation is sitting with the credit team back in
+     * "Documentos em validação" (LF-100088).
+     *
+     * The devolution cycle is what needs this. reject() rolls the stage back to
+     * "Documentos requisitados" because the ball is the client's again; the
+     * moment he re-submits it is the team's turn, and nothing on the staff side
+     * moves the stage — so a process that came back could sit under "Documentos
+     * requisitados" indefinitely, invisible to whoever filters by what is
+     * waiting for validation.
+     *
+     * Only the documental stages are touched: a stage moved on by hand, or a
+     * closed process, is left exactly as it is.
+     */
+    private static function syncStageToSubmission(Proposal $proposal): void
+    {
+        if ($proposal->stage !== 'Documentos requisitados' || !$proposal->docs_submitted_at) {
+            return;
+        }
+
+        $proposal->stage = 'Documentos em validação';
+        $proposal->save();
     }
 
     /**
