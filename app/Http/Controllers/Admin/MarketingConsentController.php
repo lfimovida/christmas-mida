@@ -89,6 +89,10 @@ class MarketingConsentController extends Controller
                 'withdrawn' => MarketingConsent::whereNotNull('withdrawn_at')->count(),
                 'total' => MarketingConsent::count(),
             ],
+            // When the confirmation email type is off/missing, no double opt-in
+            // mail goes out and every new consent sticks on "Por confirmar"
+            // forever. Surface that instead of letting them pile up silently.
+            'confirmationEmailEnabled' => \App\Services\EmailNotificationService::isEnabled('marketing_consent_confirmation'),
         ]);
     }
 

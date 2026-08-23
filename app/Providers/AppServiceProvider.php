@@ -47,6 +47,15 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(20)->by($request->ip());
         });
 
+        // Marketing confirm / unsubscribe. Keyed by the TOKEN, not the IP: these
+        // are one-per-address secrets, and a shared corporate IP (NAT / CGNAT /
+        // email click-proxy) must never be able to rate-limit a genuine GDPR
+        // unsubscribe by burning the bucket. The token itself is the natural,
+        // per-person key. Falls back to IP when no token is present.
+        RateLimiter::for('marketing-consent', function (Request $request) {
+            return Limit::perMinute(30)->by($request->route('token') ?: $request->ip());
+        });
+
         // Implicitly grant "Super Admin" role all permissions
         // This works in the app by using gate-related functions like auth()->user->can() and @can()
         Gate::before(function ($user, $ability) {

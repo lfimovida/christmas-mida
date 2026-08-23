@@ -34,10 +34,14 @@ s = toggleHealthOption(s, "41-10-2000");
 assert(s.has("41-10-2000") && !s.has("41-10-1000"), "same-category select is mutually exclusive");
 assert(s.size === 1, "only one value per category survives");
 
-// A value in a DIFFERENT category coexists.
+// A value in a DIFFERENT coverage code coexists. NOTE: this asserts the CURRENT
+// per-capital rule only. It is NOT a claim that all distinct coverages may be
+// held together — cross-coverage exclusions (the RVS matrix) are out of scope
+// here and, when specified, would tighten this, not contradict the per-capital
+// exclusion above.
 s = toggleHealthOption(s, "41-11-500");
-assert(s.has("41-10-2000") && s.has("41-11-500"), "different categories coexist");
-assert(s.size === 2, "two categories, two selections");
+assert(s.has("41-10-2000") && s.has("41-11-500"), "distinct coverage codes are independent under the per-capital rule");
+assert(s.size === 2, "two coverages, two selections");
 
 // Re-toggling an already-selected value removes it.
 s = toggleHealthOption(s, "41-11-500");

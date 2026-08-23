@@ -4,7 +4,10 @@ namespace Tests\Feature;
 
 use App\Models\MarketingConsent;
 use App\Models\User;
+use App\Notifications\MarketingConsentConfirmationNotification;
+use Database\Seeders\EmailNotificationTypesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\Notification;
 use Inertia\Testing\AssertableInertia;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -12,7 +15,8 @@ use Tests\TestCase;
 /**
  * Package FF — the read/withdrawal side of marketing_consents plus double opt-in
  * (LF-100096). #195 records consent; this proves it can now be confirmed,
- * honoured, and withdrawn, and that an UNCONFIRMED consent never counts.
+ * honoured, and withdrawn, that an UNCONFIRMED consent never counts, and that
+ * the endpoints resist the abuse the adversarial review of #209 proved.
  */
 class MarketingConsentWithdrawalTest extends TestCase
 {
@@ -39,77 +43,107 @@ class MarketingConsentWithdrawalTest extends TestCase
 
         $this->assertNotNull($consent);
         $this->assertNotEmpty($consent->token, 'a pending opt-in gets a confirmation token');
+        $this->assertNotEmpty($consent->unsubscribe_token, 'and a separate unsubscribe token');
+        $this->assertNotSame($consent->token, $consent->unsubscribe_token, 'the two tokens are single-purpose');
         $this->assertNull($consent->confirmed_at, 'not confirmed until double opt-in');
         $this->assertFalse($consent->isActive());
         $this->assertTrue($consent->isPending());
 
-        // The gate the first marketing send has to pass: unconfirmed = not sendable.
         $this->assertFalse(MarketingConsent::hasActiveConsent('person@example.com'));
     }
 
-    public function test_decline_never_gets_a_token_and_is_never_active(): void
+    public function test_decline_never_gets_tokens_and_is_never_active(): void
     {
-        $consent = MarketingConsent::record(
-            MarketingConsent::SOURCE_CONTACT,
-            'no@example.com',
-            false
-        );
+        $consent = MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, 'no@example.com', false);
 
         $this->assertNotNull($consent);
         $this->assertNull($consent->token);
+        $this->assertNull($consent->unsubscribe_token);
         $this->assertFalse($consent->isActive());
         $this->assertFalse(MarketingConsent::hasActiveConsent('no@example.com'));
     }
 
-    // ---- Confirmation activates ----
+    // ---- Confirm is GET-inert, POST-effecting (scanner-safe) ----
 
-    public function test_confirm_link_activates_the_consent(): void
+    public function test_confirm_get_is_inert_and_post_activates(): void
     {
         $consent = MarketingConsent::record(MarketingConsent::SOURCE_FINANCING, 'yes@example.com', true);
+
+        // A GET (what an email-link scanner does) must NOT spend the token.
+        $this->get(route('marketing.confirm.show', ['token' => $consent->token]))
+            ->assertStatus(200);
+        $this->assertNull($consent->fresh()->confirmed_at, 'GET on confirm has no side effect');
         $this->assertFalse(MarketingConsent::hasActiveConsent('yes@example.com'));
 
-        $response = $this->get(route('marketing.confirm', ['token' => $consent->token]));
-        $response->assertStatus(200);
+        // The POST from the page button confirms and records the confirming client.
+        $this->post(route('marketing.confirm', ['token' => $consent->token]))
+            ->assertStatus(200);
 
-        $consent->refresh();
-        $this->assertNotNull($consent->confirmed_at);
-        $this->assertTrue($consent->isActive());
+        $fresh = $consent->fresh();
+        $this->assertNotNull($fresh->confirmed_at);
+        $this->assertNotNull($fresh->confirmed_ip, 'confirming IP captured at confirm time');
+        $this->assertTrue($fresh->isActive());
         $this->assertTrue(MarketingConsent::hasActiveConsent('yes@example.com'));
+    }
+
+    public function test_confirm_landing_page_posts_with_csrf(): void
+    {
+        $consent = MarketingConsent::record(MarketingConsent::SOURCE_SIMULATOR, 'form@example.com', true);
+
+        $html = $this->get(route('marketing.confirm.show', ['token' => $consent->token]))->getContent();
+
+        $this->assertStringContainsString('method="POST"', $html);
+        $this->assertStringContainsString('_token', $html, 'CSRF field present in the confirm form');
+        $this->assertStringContainsString('marketing/confirmar/' . $consent->token, $html);
     }
 
     public function test_confirm_with_unknown_token_is_404(): void
     {
-        $this->get(route('marketing.confirm', ['token' => 'does-not-exist']))
+        $this->post(route('marketing.confirm', ['token' => 'does-not-exist']))
             ->assertStatus(404);
+    }
+
+    public function test_expired_confirm_token_cannot_activate(): void
+    {
+        $consent = MarketingConsent::record(MarketingConsent::SOURCE_SIMULATOR, 'old@example.com', true);
+        // Age it past the TTL.
+        $consent->forceFill([
+            'consented_at' => now()->subDays(MarketingConsent::CONFIRM_TOKEN_TTL_DAYS + 1),
+            'created_at' => now()->subDays(MarketingConsent::CONFIRM_TOKEN_TTL_DAYS + 1),
+        ])->saveQuietly();
+
+        $this->post(route('marketing.confirm', ['token' => $consent->token]))->assertStatus(410);
+        $this->assertNull($consent->fresh()->confirmed_at);
     }
 
     // ---- Unsubscribe / withdrawal ----
 
-    public function test_unsubscribe_link_withdraws_and_stops_future_sends(): void
+    public function test_unsubscribe_get_is_inert_and_post_withdraws(): void
     {
         $consent = MarketingConsent::record(MarketingConsent::SOURCE_SIMULATOR, 'live@example.com', true);
         $consent->confirm();
         $this->assertTrue(MarketingConsent::hasActiveConsent('live@example.com'));
 
-        $response = $this->get(route('marketing.unsubscribe', ['token' => $consent->token]));
-        $response->assertStatus(200);
+        // GET shows the page, does not withdraw.
+        $this->get(route('marketing.unsubscribe.show', ['token' => $consent->unsubscribe_token]))
+            ->assertStatus(200);
+        $this->assertTrue(MarketingConsent::hasActiveConsent('live@example.com'), 'GET on unsubscribe has no side effect');
 
-        $consent->refresh();
-        $this->assertNotNull($consent->withdrawn_at);
-        $this->assertFalse($consent->isActive());
+        // POST withdraws.
+        $this->post(route('marketing.unsubscribe', ['token' => $consent->unsubscribe_token]))
+            ->assertStatus(200);
+        $this->assertNotNull($consent->fresh()->withdrawn_at);
         $this->assertFalse(MarketingConsent::hasActiveConsent('live@example.com'));
     }
 
     public function test_unsubscribe_withdraws_every_consent_for_the_address(): void
     {
-        // Same person, two different forms, both active.
         $a = MarketingConsent::record(MarketingConsent::SOURCE_SIMULATOR, 'multi@example.com', true);
         $a->confirm();
         $b = MarketingConsent::record(MarketingConsent::SOURCE_FINANCING, 'multi@example.com', true);
         $b->confirm();
 
-        // Unsubscribing via ONE token clears the whole address.
-        $this->get(route('marketing.unsubscribe', ['token' => $a->token]))->assertStatus(200);
+        $this->post(route('marketing.unsubscribe', ['token' => $a->unsubscribe_token]))->assertStatus(200);
 
         $this->assertNotNull($a->fresh()->withdrawn_at);
         $this->assertNotNull($b->fresh()->withdrawn_at);
@@ -121,10 +155,64 @@ class MarketingConsentWithdrawalTest extends TestCase
         $consent = MarketingConsent::record(MarketingConsent::SOURCE_SIMULATOR, 'gone@example.com', true);
         MarketingConsent::withdrawAll('gone@example.com');
 
-        $this->get(route('marketing.confirm', ['token' => $consent->token]))
-            ->assertStatus(410);
-
+        $this->post(route('marketing.confirm', ['token' => $consent->token]))->assertStatus(410);
         $this->assertFalse(MarketingConsent::hasActiveConsent('gone@example.com'));
+    }
+
+    // ---- Anti-abuse: sends, dedupe, suppression, throttle ----
+
+    public function test_confirmation_email_is_sent_on_a_fresh_optin(): void
+    {
+        $this->seed(EmailNotificationTypesSeeder::class);
+        Notification::fake();
+
+        MarketingConsent::record(MarketingConsent::SOURCE_SIMULATOR, 'sent@example.com', true);
+
+        Notification::assertSentOnDemand(
+            MarketingConsentConfirmationNotification::class,
+            fn ($n, $channels, $notifiable) => in_array('sent@example.com', (array) ($notifiable->routes['mail'] ?? []))
+        );
+    }
+
+    public function test_repeat_submissions_do_not_re_blast_the_address(): void
+    {
+        $this->seed(EmailNotificationTypesSeeder::class);
+        Notification::fake();
+
+        // Ten submissions for one victim address.
+        for ($i = 0; $i < 10; $i++) {
+            MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, 'victim@example.com', true);
+        }
+
+        // Only the first turns into an email (cooldown collapses the rest).
+        Notification::assertSentOnDemandTimes(MarketingConsentConfirmationNotification::class, 1);
+    }
+
+    public function test_withdrawn_address_is_suppressed_from_new_confirmations(): void
+    {
+        $this->seed(EmailNotificationTypesSeeder::class);
+
+        // A prior withdrawal for this address.
+        $prior = MarketingConsent::record(MarketingConsent::SOURCE_SIMULATOR, 'quiet@example.com', true);
+        MarketingConsent::withdrawAll('quiet@example.com');
+
+        Notification::fake();
+        MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, 'quiet@example.com', true);
+
+        Notification::assertNothingSent();
+        $this->assertTrue(MarketingConsent::isSuppressed('quiet@example.com'));
+    }
+
+    public function test_confirm_and_unsubscribe_are_throttled(): void
+    {
+        $consent = MarketingConsent::record(MarketingConsent::SOURCE_SIMULATOR, 'rl@example.com', true);
+
+        // 30/min keyed by token; the 31st in a window is rejected.
+        $last = null;
+        for ($i = 0; $i < 31; $i++) {
+            $last = $this->get(route('marketing.confirm.show', ['token' => $consent->token]));
+        }
+        $last->assertStatus(429);
     }
 
     // ---- Admin view + admin withdrawal path ----
@@ -136,8 +224,6 @@ class MarketingConsentWithdrawalTest extends TestCase
         $md = User::factory()->create();
         $md->assignRole('MarketingDirector');
 
-        // Stub Vite: the frontend isn't built in the test env, so without this the
-        // Inertia root blade throws "Vite manifest not found".
         $this->withoutVite();
 
         $this->actingAs($md)
@@ -145,7 +231,8 @@ class MarketingConsentWithdrawalTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->component('Admin/MarketingConsents')
                 ->has('consents')
-                ->has('stats'));
+                ->has('stats')
+                ->where('confirmationEmailEnabled', false));
     }
 
     public function test_admin_consents_view_forbidden_to_plain_user(): void
@@ -153,7 +240,6 @@ class MarketingConsentWithdrawalTest extends TestCase
         $user = User::factory()->create();
         $user->assignRole('Consultant');
 
-        // EmailSettingsAccess redirects unauthorised users away.
         $this->actingAs($user)
             ->get(route('admin.marketing-consents.index'))
             ->assertRedirect();

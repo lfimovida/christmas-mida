@@ -2,13 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Models\FundingRequiredDocument;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Tests\TestCase;
 
 /**
- * Package FF — LF-267: consumer credit (Novo Banco) is offered on the public
- * financing form. Proves the new financing type passes validation where an
- * unknown one does not, and that the page markup surfaces the Novo Banco option.
+ * Package FF — LF-267: consumer credit (Novo Banco) on the public financing form.
+ * Proves the new financing type passes validation AND that it has its own
+ * required-document set, so DocumentUploadController / FundingDocumentRequestService
+ * don't silently fall back to the Crédito Pessoal list (the H5 finding).
  */
 class ConsumerCreditServiceTest extends TestCase
 {
@@ -26,8 +28,6 @@ class ConsumerCreditServiceTest extends TestCase
         ])->assertSessionHasErrors('financing_type');
 
         // 'Crédito ao Consumo' must NOT be rejected as an invalid financing type.
-        // (The full store flow needs seeded proposal statuses; here we only assert
-        // the new enum value clears validation — LF-267's actual change.)
         $this->post(route('financiamento.store'), [
             'requested_capital' => 10000,
             'financing_type' => 'Crédito ao Consumo',
@@ -37,11 +37,19 @@ class ConsumerCreditServiceTest extends TestCase
         ])->assertSessionDoesntHaveErrors('financing_type');
     }
 
-    public function test_financiamento_page_offers_novo_banco_consumer_credit(): void
+    public function test_consumer_credit_has_its_own_required_document_set(): void
     {
-        $jsx = file_get_contents(resource_path('js/Pages/Financiamento.jsx'));
+        // The data migration wires the doc set, so migrate:fresh alone provides it.
+        $docs = FundingRequiredDocument::forType('Crédito ao Consumo')->get();
 
-        $this->assertStringContainsString('Crédito ao Consumo', $jsx);
-        $this->assertStringContainsString('Novo Banco', $jsx);
+        $this->assertNotEmpty(
+            $docs,
+            'Crédito ao Consumo must have its own doc set, not fall back to Crédito Pessoal'
+        );
+
+        // Assumed = base 6 (unsecured credit), pending L&F confirmation.
+        $this->assertCount(6, $docs);
+        $this->assertTrue($docs->contains('title', 'Cartão de Cidadão'));
+        $this->assertTrue($docs->contains('title', 'Mapa de Responsabilidades do Banco de Portugal'));
     }
 }

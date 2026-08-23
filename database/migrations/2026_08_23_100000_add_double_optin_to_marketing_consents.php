@@ -19,12 +19,20 @@ use Illuminate\Support\Facades\Schema;
  *
  * The new columns turn a recorded consent into something that can be confirmed
  * (double opt-in) and withdrawn (unsubscribe):
- *   - token         one opaque secret per row, used by both the confirmation and
- *                   the unsubscribe links. Proves the link was sent to the address.
- *   - confirmed_at  when the address itself confirmed. A consent only counts as
- *                   active once this is set — that is the whole point of double
- *                   opt-in against unauthenticated, unthrottled public endpoints.
- *   - withdrawn_at  when the person unsubscribed. Suppresses all later sends.
+ *   - token                confirm-only secret, sent in the confirmation mail.
+ *   - unsubscribe_token     unsubscribe-only secret, rides in marketing sends.
+ *                           SEPARATE from token so a scanner following the confirm
+ *                           link can never also spend an unsubscribe, and vice
+ *                           versa (single-purpose tokens).
+ *   - confirmed_at          when the address itself confirmed. A consent only
+ *                           counts as active once this is set.
+ *   - confirmed_ip / _ua    captured AT CONFIRM time — the row's ip_address/
+ *                           user_agent belong to the submitter, who on a
+ *                           third-party subscription is the attacker, not the
+ *                           person who actually confirmed.
+ *   - confirmation_sent_at  when the confirmation mail was last sent, so repeated
+ *                           submissions for one address don't re-blast it.
+ *   - withdrawn_at          when the person unsubscribed. Suppresses later sends.
  */
 return new class extends Migration
 {
@@ -46,9 +54,13 @@ return new class extends Migration
                 $table->string('user_agent', 512)->nullable();
                 $table->nullableMorphs('consentable');
 
-                // Double opt-in + withdrawal.
+                // Double opt-in + withdrawal (see class docblock).
                 $table->string('token', 64)->nullable()->unique();
+                $table->string('unsubscribe_token', 64)->nullable()->unique();
                 $table->timestamp('confirmed_at')->nullable();
+                $table->string('confirmed_ip', 45)->nullable();
+                $table->string('confirmed_user_agent', 512)->nullable();
+                $table->timestamp('confirmation_sent_at')->nullable();
                 $table->timestamp('withdrawn_at')->nullable();
 
                 $table->timestamps();
@@ -62,11 +74,23 @@ return new class extends Migration
             if (!Schema::hasColumn('marketing_consents', 'token')) {
                 $table->string('token', 64)->nullable()->unique()->after('user_agent');
             }
+            if (!Schema::hasColumn('marketing_consents', 'unsubscribe_token')) {
+                $table->string('unsubscribe_token', 64)->nullable()->unique()->after('token');
+            }
             if (!Schema::hasColumn('marketing_consents', 'confirmed_at')) {
                 $table->timestamp('confirmed_at')->nullable()->after('consented_at');
             }
+            if (!Schema::hasColumn('marketing_consents', 'confirmed_ip')) {
+                $table->string('confirmed_ip', 45)->nullable()->after('confirmed_at');
+            }
+            if (!Schema::hasColumn('marketing_consents', 'confirmed_user_agent')) {
+                $table->string('confirmed_user_agent', 512)->nullable()->after('confirmed_ip');
+            }
+            if (!Schema::hasColumn('marketing_consents', 'confirmation_sent_at')) {
+                $table->timestamp('confirmation_sent_at')->nullable()->after('confirmed_user_agent');
+            }
             if (!Schema::hasColumn('marketing_consents', 'withdrawn_at')) {
-                $table->timestamp('withdrawn_at')->nullable()->after('confirmed_at');
+                $table->timestamp('withdrawn_at')->nullable()->after('confirmation_sent_at');
             }
         });
     }
@@ -81,16 +105,19 @@ return new class extends Migration
         }
 
         Schema::table('marketing_consents', function (Blueprint $table) {
-            foreach (['token', 'confirmed_at', 'withdrawn_at'] as $column) {
+            $uniqueColumns = ['token' => 'marketing_consents_token_unique', 'unsubscribe_token' => 'marketing_consents_unsubscribe_token_unique'];
+            foreach ($uniqueColumns as $column => $index) {
                 if (Schema::hasColumn('marketing_consents', $column)) {
-                    // Drop the unique index on token before the column where present.
-                    if ($column === 'token') {
-                        try {
-                            $table->dropUnique('marketing_consents_token_unique');
-                        } catch (\Throwable $e) {
-                            // Index may not exist on partial states; ignore.
-                        }
+                    try {
+                        $table->dropUnique($index);
+                    } catch (\Throwable $e) {
+                        // Index may not exist on partial states; ignore.
                     }
+                }
+            }
+
+            foreach (['token', 'unsubscribe_token', 'confirmed_at', 'confirmed_ip', 'confirmed_user_agent', 'confirmation_sent_at', 'withdrawn_at'] as $column) {
+                if (Schema::hasColumn('marketing_consents', $column)) {
                     $table->dropColumn($column);
                 }
             }

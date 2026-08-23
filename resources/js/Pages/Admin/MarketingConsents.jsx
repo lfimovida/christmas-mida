@@ -30,7 +30,7 @@ function StatusBadge({ status }) {
     );
 }
 
-export default function MarketingConsents({ auth, consents, filters, stats }) {
+export default function MarketingConsents({ auth, consents, filters, stats, confirmationEmailEnabled = true }) {
     const items = consents.data ?? [];
     const [search, setSearch] = useState(filters?.search ?? "");
     const [status, setStatus] = useState(filters?.status ?? "");
@@ -78,6 +78,12 @@ export default function MarketingConsents({ auth, consents, filters, stats }) {
                                 Estado de cada consentimento recolhido nos formulários públicos. Uma subscrição só conta como ativa depois de confirmada (double opt-in) e enquanto não for retirada.
                             </p>
                         </div>
+
+                        {!confirmationEmailEnabled && (
+                            <div className="mb-6 p-4 rounded-lg bg-yellow-50 border border-yellow-300 text-yellow-800 text-sm">
+                                <strong>Aviso:</strong> o email de confirmação de subscrição (double opt-in) está desativado ou em falta nas Definições de Email. Enquanto assim estiver, as novas subscrições não recebem confirmação e ficam permanentemente em "Por confirmar".
+                            </div>
+                        )}
 
                         <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
                             <div className="bg-white rounded-lg shadow-sm p-4">

@@ -5,6 +5,7 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -36,6 +37,15 @@ class MarketingConsent extends Model
     public const SOURCE_FINANCING = 'financing';
     public const SOURCE_SIMULATOR = 'simulator';
 
+    /** Days a confirmation token stays valid before it must be re-requested. */
+    public const CONFIRM_TOKEN_TTL_DAYS = 30;
+
+    /** A withdrawal suppresses new confirmation sends for this many days. */
+    public const SUPPRESSION_DAYS = 180;
+
+    /** Minimum gap between confirmation sends for one address (anti-blast). */
+    public const RESEND_COOLDOWN_MINUTES = 60;
+
     protected $fillable = [
         'email',
         'name',
@@ -48,7 +58,11 @@ class MarketingConsent extends Model
         'consentable_type',
         'consentable_id',
         'token',
+        'unsubscribe_token',
         'confirmed_at',
+        'confirmed_ip',
+        'confirmed_user_agent',
+        'confirmation_sent_at',
         'withdrawn_at',
     ];
 
@@ -56,16 +70,18 @@ class MarketingConsent extends Model
         'consented' => 'boolean',
         'consented_at' => 'datetime',
         'confirmed_at' => 'datetime',
+        'confirmation_sent_at' => 'datetime',
         'withdrawn_at' => 'datetime',
     ];
 
     /**
-     * Give every opt-in a token before it is written, and fire its double opt-in
-     * confirmation right after. This is deliberately on the model rather than in
-     * each controller: #195 records consent from five simulators plus the
-     * contact / recruitment / financing forms through MarketingConsent::record(),
-     * and every one of those paths must trigger the same confirmation. Doing it
-     * here means the controllers do not each have to remember to.
+     * Give every opt-in its two single-purpose tokens before it is written, and
+     * fire its double opt-in confirmation right after. This is deliberately on
+     * the model rather than in each controller: #195 records consent from five
+     * simulators plus the contact / recruitment / financing forms through
+     * MarketingConsent::record(), and every one of those paths must trigger the
+     * same confirmation. Doing it here means the controllers do not each have to
+     * remember to.
      *
      * Declines and already-confirmed rows are left alone.
      */
@@ -74,9 +90,13 @@ class MarketingConsent extends Model
         static::creating(function (MarketingConsent $consent) {
             if ($consent->consented
                 && $consent->confirmed_at === null
-                && $consent->withdrawn_at === null
-                && empty($consent->token)) {
-                $consent->token = self::freshToken();
+                && $consent->withdrawn_at === null) {
+                if (empty($consent->token)) {
+                    $consent->token = self::freshToken('token');
+                }
+                if (empty($consent->unsubscribe_token)) {
+                    $consent->unsubscribe_token = self::freshToken('unsubscribe_token');
+                }
             }
         });
 
@@ -205,14 +225,41 @@ class MarketingConsent extends Model
             ->exists();
     }
 
-    /**
-     * Confirm the double opt-in. Only a pending opt-in can be confirmed — a
-     * decline or an already-withdrawn row stays as it is. Returns true when the
-     * confirmation took effect.
-     */
-    public function confirm(): bool
+    /** Whether this address has been suppressed by a recent withdrawal. */
+    public static function isSuppressed(string $email): bool
     {
-        if (!$this->consented || $this->withdrawn_at !== null) {
+        $email = Str::lower(trim($email));
+
+        if ($email === '') {
+            return false;
+        }
+
+        return static::query()
+            ->where('email', $email)
+            ->whereNotNull('withdrawn_at')
+            ->where('withdrawn_at', '>=', now()->subDays(self::SUPPRESSION_DAYS))
+            ->exists();
+    }
+
+    /** The confirmation token has aged out and can no longer be used. */
+    public function confirmTokenExpired(): bool
+    {
+        $anchor = $this->consented_at ?? $this->created_at;
+
+        return $anchor !== null
+            && $anchor->copy()->addDays(self::CONFIRM_TOKEN_TTL_DAYS)->isPast();
+    }
+
+    /**
+     * Confirm the double opt-in from an actual page action. Only a pending
+     * opt-in can be confirmed — a decline, an already-withdrawn row, or an
+     * expired token stays as it is. The IP / user-agent are captured HERE, from
+     * the confirming request, not from the original submitter. Returns true when
+     * the confirmation took effect.
+     */
+    public function confirm(?Request $request = null): bool
+    {
+        if (!$this->consented || $this->withdrawn_at !== null || $this->confirmTokenExpired()) {
             return false;
         }
 
@@ -222,7 +269,11 @@ class MarketingConsent extends Model
             return true;
         }
 
+        $request = $request ?? request();
+
         $this->confirmed_at = now();
+        $this->confirmed_ip = $request?->ip();
+        $this->confirmed_user_agent = Str::limit((string) $request?->userAgent(), 500, '');
         $this->save();
 
         return true;
@@ -264,33 +315,41 @@ class MarketingConsent extends Model
     }
 
     /**
-     * A URL-safe secret unique across the table.
+     * A URL-safe secret unique across the given column.
      */
-    public static function freshToken(): string
+    public static function freshToken(string $column = 'token'): string
     {
         do {
             $token = Str::random(64);
-        } while (static::where('token', $token)->exists());
+        } while (static::where($column, $token)->exists());
 
         return $token;
     }
 
     public function confirmUrl(): string
     {
-        return route('marketing.confirm', ['token' => $this->token]);
+        return route('marketing.confirm.show', ['token' => $this->token]);
     }
 
     public function unsubscribeUrl(): string
     {
-        return route('marketing.unsubscribe', ['token' => $this->token]);
+        return route('marketing.unsubscribe.show', ['token' => $this->unsubscribe_token]);
     }
 
     /**
-     * Send the double opt-in confirmation to the address itself. Gated through
-     * the Email Settings machinery like every other outgoing mail (project rule
-     * LF-100094): EmailNotificationService::send only delivers when the
-     * 'marketing_consent_confirmation' type is enabled. Best-effort — a mail
-     * failure must never break the lead the consent travelled with.
+     * Send the double opt-in confirmation to the address itself, unless we
+     * shouldn't. Gated through the Email Settings machinery like every other
+     * outgoing mail (project rule LF-100094): EmailNotificationService::send only
+     * delivers when the 'marketing_consent_confirmation' type is enabled.
+     *
+     * Anti-abuse (the public forms are an unauthenticated "email any address"
+     * primitive): do NOT send when
+     *   - this row is already confirmed or has no token,
+     *   - the address was recently suppressed by a withdrawal, or
+     *   - a confirmation for the address went out inside the cooldown window
+     *     (so N submissions for one victim don't become N emails).
+     * Best-effort — a mail failure must never break the lead the consent
+     * travelled with.
      */
     public function sendConfirmationEmail(): void
     {
@@ -298,18 +357,38 @@ class MarketingConsent extends Model
             return;
         }
 
+        if (self::isSuppressed($this->email)) {
+            return;
+        }
+
+        // Cooldown: any other confirmation sent for this address recently means
+        // we hold off, collapsing a burst of submissions into a single mail.
+        $recentlySent = static::query()
+            ->where('email', $this->email)
+            ->whereKeyNot($this->getKey())
+            ->whereNotNull('confirmation_sent_at')
+            ->where('confirmation_sent_at', '>=', now()->subMinutes(self::RESEND_COOLDOWN_MINUTES))
+            ->exists();
+
+        if ($recentlySent) {
+            return;
+        }
+
         try {
-            \App\Services\EmailNotificationService::send(
+            $sent = \App\Services\EmailNotificationService::send(
                 'marketing_consent_confirmation',
                 [
                     'name' => $this->name,
                     'email' => $this->email,
                     'confirm_url' => $this->confirmUrl(),
-                    'unsubscribe_url' => $this->unsubscribeUrl(),
                 ],
                 null,
                 $this->email
             );
+
+            if ($sent) {
+                $this->forceFill(['confirmation_sent_at' => now()])->saveQuietly();
+            }
         } catch (\Throwable $e) {
             Log::warning('Failed to send marketing consent confirmation: ' . $e->getMessage(), [
                 'consent_id' => $this->id,

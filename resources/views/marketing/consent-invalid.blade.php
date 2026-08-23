@@ -18,6 +18,12 @@
                 confirmação não foi aplicada. Não receberá comunicações de
                 marketing.
             </p>
+        @elseif(($reason ?? null) === 'expired')
+            <p style="color: #333; font-size: 15px;">
+                Esta ligação de confirmação expirou. Se ainda pretende subscrever
+                as nossas comunicações, volte a submeter o formulário no nosso
+                website para receber uma nova confirmação.
+            </p>
         @else
             <p style="color: #333; font-size: 15px;">
                 Esta ligação não é válida ou já expirou. Se pretende gerir as suas

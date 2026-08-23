@@ -34,13 +34,13 @@
 
         <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;">
 
+        {{-- No unsubscribe link here on purpose: this is the PENDING confirmation,
+             there is nothing to unsubscribe from yet, and a one-click unsubscribe
+             next to the confirm link is exactly what an email-link scanner would
+             trip. The unsubscribe link belongs in the actual marketing sends. --}}
         <p style="margin-top: 10px; font-size: 12px; color: #888;">
-            Poderá retirar o consentimento a qualquer momento
-            @if(!empty($data['unsubscribe_url']))
-                através <a href="{{ $data['unsubscribe_url'] }}" style="color: #888;">deste link</a>.
-            @else
-                em qualquer comunicação que lhe enviemos.
-            @endif
+            Poderá retirar o consentimento a qualquer momento, através do link
+            presente em qualquer comunicação de marketing que lhe enviemos.
         </p>
         <p style="font-size: 12px; color: #888;">
             Esta mensagem foi gerada automaticamente. Por favor não responda a este email.

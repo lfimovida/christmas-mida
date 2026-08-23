@@ -86,12 +86,21 @@ Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->middlewa
 // Public and token-based: the token proves the link reached the address. These
 // are the read/withdrawal side of marketing_consents (PR #195 records; this
 // honours). See MarketingConsentController.
-Route::get('/marketing/confirmar/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'confirm'])
-    ->middleware('throttle:public-forms')
-    ->name('marketing.confirm');
-Route::match(['get', 'post'], '/marketing/anular-subscricao/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'unsubscribe'])
-    ->middleware('throttle:public-forms')
-    ->name('marketing.unsubscribe');
+//
+// Each action is GET (inert landing page) + POST (the side effect, behind the
+// page's CSRF-protected button) so an email-link scanner's GET can't spend a
+// token. Throttle is keyed by TOKEN, not IP: a corporate NAT / CGNAT / click
+// proxy must never be able to 429 a genuine GDPR unsubscribe by sharing an IP.
+Route::middleware('throttle:marketing-consent')->group(function () {
+    Route::get('/marketing/confirmar/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'showConfirm'])
+        ->name('marketing.confirm.show');
+    Route::post('/marketing/confirmar/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'confirm'])
+        ->name('marketing.confirm');
+    Route::get('/marketing/anular-subscricao/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'showUnsubscribe'])
+        ->name('marketing.unsubscribe.show');
+    Route::post('/marketing/anular-subscricao/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'unsubscribe'])
+        ->name('marketing.unsubscribe');
+});
 
 // Simulate routes (public and authenticated)
 Route::group(['prefix' => 'simular'], function () {
