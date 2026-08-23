@@ -1,9 +1,10 @@
 import GenericResponsibilityLayout from "@/Layouts/GenericResponsibilityLayout";
-import React, { useState, useEffect } from "react";
+import React, { useState, useEffect, useMemo } from "react";
 import { IoDocumentTextSharp } from "react-icons/io5";
 import { IoMdFolder } from "react-icons/io";
 import { IoDownloadOutline } from "react-icons/io5";
 import { IoChevronForward } from "react-icons/io5";
+import { IoSearch, IoClose } from "react-icons/io5";
 import { router } from "@inertiajs/react";
 
 const capitalizeFirstLetter = (str) => {
@@ -85,6 +86,10 @@ const buildFileTree = (files) => {
 const DocumentDisplay = ({ auth, documents }) => {
     const [currentPath, setCurrentPath] = useState([]); // Track the current folder path
     const [fileTree, setFileTree] = useState({}); // The hierarchical file tree
+    // LF-251: os documentos estavam todos juntos e difíceis de encontrar. Barra
+    // de pesquisa que filtra por nome sobre TODOS os documentos, ignorando a
+    // navegação por pastas enquanto há um termo escrito.
+    const [search, setSearch] = useState("");
 
     // Build the file tree whenever documents prop changes
     useEffect(() => {
@@ -148,6 +153,29 @@ const DocumentDisplay = ({ auth, documents }) => {
         return (bytes / (1024 * 1024)).toFixed(1) + ' MB';
     };
 
+    // Flat, folder-agnostic search over every document by name/extension.
+    const searchResults = useMemo(() => {
+        const q = search.trim().toLowerCase();
+        if (!q) return null;
+        return (documents || [])
+            .filter((doc) => {
+                const name = (doc.name || getFileNameWithoutExtension(doc.path) || "").toLowerCase();
+                const ext = getFileExtension(doc.path || doc.name || "").toLowerCase();
+                return name.includes(q) || ext.includes(q);
+            })
+            .map((doc) => ({
+                type: "file",
+                id: doc.id,
+                size: doc.size,
+                url: doc.url,
+                updated_date: formatDate(doc.updated_at),
+                extension: getFileExtension(doc.path || doc.name),
+                name: doc.name || getFileNameWithoutExtension(doc.path),
+            }));
+    }, [search, documents]);
+
+    const isSearching = searchResults !== null;
+
     const currentFolderContents = getCurrentFolderContents();
     return (
         <GenericResponsibilityLayout
@@ -157,7 +185,28 @@ const DocumentDisplay = ({ auth, documents }) => {
             subtitle="Todos os documentos que vais necessitar."
         >
             <div className="mt-5">
-                {currentPath.length > 0 && (
+                {/* LF-251: barra de pesquisa sobre todos os documentos. */}
+                <div className="mb-4 relative">
+                    <IoSearch className="absolute left-4 top-1/2 -translate-y-1/2 text-gray-400" size={18} />
+                    <input
+                        type="text"
+                        value={search}
+                        onChange={(e) => setSearch(e.target.value)}
+                        placeholder="Pesquisar documentos por nome…"
+                        className="w-full rounded-full border border-gray-200 bg-white pl-11 pr-11 py-3 text-sm focus:outline-none focus:ring-2 focus:ring-accent"
+                    />
+                    {search && (
+                        <button
+                            type="button"
+                            onClick={() => setSearch("")}
+                            title="Limpar pesquisa"
+                            className="absolute right-4 top-1/2 -translate-y-1/2 text-gray-400 hover:text-primary"
+                        >
+                            <IoClose size={18} />
+                        </button>
+                    )}
+                </div>
+                {!isSearching && currentPath.length > 0 && (
                     <div className="mb-4 bg-gray-50 rounded-lg px-4 py-3 border border-gray-200">
                         <nav className="flex items-center space-x-2 text-sm">
                             <button
@@ -186,7 +235,53 @@ const DocumentDisplay = ({ auth, documents }) => {
                 )}
                 <div className="px-4 sm:px-8 lg:px-20 py-8 lg:py-12 bg-white rounded-3xl">
                     <div className="space-y-5">
-                        {Object.keys(currentFolderContents).length === 0 ? (
+                        {isSearching ? (
+                            searchResults.length === 0 ? (
+                                <div className="text-center py-12">
+                                    <IoSearch className="mx-auto text-gray-300" size={64} />
+                                    <p className="text-gray-500 text-lg mt-4">
+                                        Nenhum documento encontrado para “{search}”.
+                                    </p>
+                                </div>
+                            ) : (
+                                <>
+                                    <p className="text-xs text-gray-400">
+                                        {searchResults.length} resultado{searchResults.length === 1 ? "" : "s"} para “{search}”
+                                    </p>
+                                    <div className="grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4">
+                                        <span className="text-xs font-black">Name</span>
+                                        <span className="hidden sm:block text-center text-xs font-black">Data</span>
+                                        <span className="hidden sm:block text-center text-xs font-black">Size</span>
+                                        <span className="text-center text-xs font-black">Ações</span>
+                                    </div>
+                                    {searchResults.map((itemData) => (
+                                        <div
+                                            key={itemData.id}
+                                            className="grid grid-cols-[1fr_auto] sm:grid-cols-4 gap-4 items-center"
+                                        >
+                                            <div className="inline-flex items-center space-x-2 min-w-0">
+                                                <IoDocumentTextSharp className="text-accent shrink-0" size="40" />
+                                                <div className="flex flex-col min-w-0">
+                                                    <span className="text-sm truncate">{itemData.name}</span>
+                                                    <span className="text-gray-400 text-xs">{itemData.extension}</span>
+                                                </div>
+                                            </div>
+                                            <span className="hidden sm:block text-sm text-center">{itemData.updated_date}</span>
+                                            <span className="hidden sm:block text-sm text-center">{formatFileSize(itemData.size)}</span>
+                                            <div className="flex justify-center">
+                                                <button
+                                                    onClick={() => handleDownload(itemData.id)}
+                                                    className="p-2 text-accent hover:text-primary transition-colors"
+                                                    title="Descarregar"
+                                                >
+                                                    <IoDownloadOutline size="20" />
+                                                </button>
+                                            </div>
+                                        </div>
+                                    ))}
+                                </>
+                            )
+                        ) : Object.keys(currentFolderContents).length === 0 ? (
                             <div className="text-center py-12">
                                 <IoDocumentTextSharp className="mx-auto text-gray-300" size={64} />
                                 <p className="text-gray-500 text-lg mt-4">

@@ -69,12 +69,22 @@ const IDENTITY_TYPE_LABELS = {
  * client submits there is no validation chrome, so pointing at it would send
  * the user looking for a button that is not there.
  */
-function deleteDocumentDescription(name, { clientVisible = true, canReject = true, docsApproved = false } = {}) {
+function deleteDocumentDescription(name, { clientVisible = true, canReject = true, docsApproved = false, docValidated = false } = {}) {
     return (
         <>
             <span className="block">
                 Vais eliminar <strong>{name}</strong> definitivamente.
             </span>
+            {/* LF-100101: eliminar um documento JÁ VALIDADO devolve o espaço a
+                "Não submetido" e o cliente é avisado por email para o reenviar.
+                Rejeitar é o caminho preferível — só se elimina em casos extremos. */}
+            {docValidated && (
+                <span className="block mt-3 rounded-lg bg-amber-50 border border-amber-300 p-3 text-sm text-amber-900">
+                    Este documento <strong>já foi validado</strong>. Ao eliminá-lo, o cliente é
+                    notificado por email a pedir que o <strong>reenvie</strong>. Se só precisas de
+                    uma correção, usa antes <strong>Rejeitar</strong>.
+                </span>
+            )}
             <span className="block mt-3 rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800">
                 {/* After approval the client's page is locked to the "validated"
                     banner — the file is not there and the category cannot revert,
@@ -326,6 +336,9 @@ export default function ClientSubmittedDocsCard({
     // Validation cycle state (Proposal::fundingValidationSummary). Drives the
     // closing step: the client is only emailed once every document has a verdict.
     validation = null,
+    // LF-299: submitted documentation older than 3 months has to be re-collected.
+    docsRefreshDue = false,
+    docsRefreshDueAt = null,
     // Documentation returned and awaiting a new submission. The documents and
     // their verdicts stay on screen — they are what the client has to act on —
     // but nothing can be validated until he submits again.
@@ -593,7 +606,7 @@ export default function ClientSubmittedDocsCard({
         for (const item of (validation?.rejected_items || [])) {
             const note = (item.note || '').trim();
             const holder = (item.holder || '').trim();
-            const key = `${note} ${holder}`;
+            const key = `${note}\0${holder}`;
             if (!groups.has(key)) {
                 groups.set(key, { note, holder, order: item.holder_order ?? Number.MAX_SAFE_INTEGER, labels: [] });
             }
@@ -721,6 +734,22 @@ export default function ClientSubmittedDocsCard({
                     {showSubmissionChrome && (
                         <p className="text-accent font-bold text-sm mt-1">{validatedCats}/{totalCats} Categorias Validadas</p>
                     )}
+                    {/* LF-100102: contador permanente de documentos por validar. O
+                        número já é calculado no servidor (validation.pending) e até
+                        agora só aparecia num toast de erro. Some — passa a "tudo
+                        validado" — quando não há pendentes. Só enquanto o ciclo está
+                        aberto (documentação submetida e por aprovar). */}
+                    {showSubmissionChrome && validation && validation.total > 0 && (
+                        validation.pending > 0 ? (
+                            <p className="text-blue-600 font-semibold text-sm mt-0.5">
+                                Ainda falta validar {validation.pending} {validation.pending === 1 ? 'documento' : 'documentos'}.
+                            </p>
+                        ) : (
+                            <p className="text-green-700 font-semibold text-sm mt-0.5">
+                                Todos os documentos submetidos estão validados.
+                            </p>
+                        )
+                    )}
                     {isReturned && (
                         <p className="text-amber-700 font-bold text-sm mt-1">Devolvida ao cliente — aguarda nova submissão</p>
                     )}
@@ -841,6 +870,22 @@ export default function ClientSubmittedDocsCard({
                         Enviado ao cliente por email em {returnedAt}
                         {currentReturn?.by_name ? ` por ${currentReturn.by_name}` : ''}.
                         {' '}A validação reabre quando ele voltar a submeter.
+                    </p>
+                </div>
+            )}
+
+            {/* LF-299: a documentação submetida tem de ser atualizada de 3 em 3
+                meses. Passado esse prazo, a GC vê este aviso para pedir ao cliente
+                documentos atualizados (recibos, extratos e responsabilidades
+                recentes) antes de seguir com a análise. */}
+            {showDocsChrome && docsRefreshDue && (
+                <div className="mb-4 rounded-xl border border-amber-300 bg-amber-50 p-4 flex items-start gap-2">
+                    <FaExclamationTriangle className="text-amber-500 mt-0.5 shrink-0" />
+                    <p className="text-sm text-amber-900 leading-snug">
+                        <strong>Documentação submetida há mais de 3 meses.</strong>{' '}
+                        Os documentos do cliente têm de ser atualizados de 3 em 3 meses — pede-lhe
+                        uma nova submissão (recibos, extratos e mapa de responsabilidades recentes)
+                        antes de avançar.
                     </p>
                 </div>
             )}
@@ -1095,6 +1140,9 @@ export default function ClientSubmittedDocsCard({
                                                             // (outside_cycle): they carry no verdict,
                                                             // so rejecting is not a path for them.
                                                             canReject: canValidate && !f.identity_only && !f.outside_cycle,
+                                                            // LF-100101: a validated document deleted
+                                                            // notifies the client to reenviar — warn here.
+                                                            docValidated: (f.review_status === 'approved') && !f.identity_only && !f.outside_cycle,
                                                         })}
                                                         className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                                     >
@@ -1264,6 +1312,7 @@ export default function ClientSubmittedDocsCard({
                     clientVisible: deleteTarget?.clientVisible !== false,
                     canReject: deleteTarget?.canReject !== false,
                     docsApproved,
+                    docValidated: !!deleteTarget?.docValidated,
                 })}
                 confirmText="Eliminar mesmo assim"
                 loading={deleting}

@@ -426,6 +426,57 @@ class FundingDocumentRequestService
         return $sentToClient;
     }
 
+    /**
+     * A document the credit team had ALREADY validated was deleted (LF-100101).
+     * Deleting a validated document silently reopened its slot to "Não submetido"
+     * and the client only found out — if ever — from the next generic reminder.
+     * Now he is told, by name, that a document he had submitted was removed and
+     * has to be sent again.
+     *
+     * Rides the existing return-to-client email channel (same service, same
+     * gate) — no new delivery channel, just a dedicated, admin-toggleable
+     * notification type. Best-effort: never throws, so a deletion is never
+     * blocked by a mail failure.
+     */
+    public static function notifyValidatedDocumentRemoved(Proposal $proposal, string $documentLabel): bool
+    {
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+        $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
+            ?? $details?->accountHolders()->first();
+
+        if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+            return false;
+        }
+
+        try {
+            return EmailNotificationService::send(
+                'funding_document_removed_client',
+                [
+                    'client_name'     => $firstHolder->name,
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'financing_type'  => $details?->financing_type,
+                    'document_label'  => $documentLabel,
+                    // The client re-submits through the same upload page the docs
+                    // request used, when it is still open.
+                    'upload_url'      => $proposal->docs_request_token
+                        ? route('public.docs.show', ['token' => $proposal->docs_request_token])
+                        : null,
+                    'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+                ],
+                $proposal,
+                $firstHolder->email
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send funding_document_removed_client notification', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+            return false;
+        }
+    }
+
     private static function generateUniqueToken(): string
     {
         do {

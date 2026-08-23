@@ -753,6 +753,35 @@ class Proposal extends Model
     }
 
     /**
+     * LF-299: client-submitted documentation must be refreshed every 3 months.
+     * A funding proposal whose documents were submitted (or approved) more than
+     * 3 months ago is stale — the bank analysis needs current recibos, extratos
+     * and responsabilidades. This returns the date the current submission falls
+     * due for a refresh, anchored on the approval (preferred, it is the moment
+     * the set was accepted) or, before approval, the submission. Null when there
+     * is nothing submitted, or once the process is closed/cancelled.
+     */
+    public function fundingDocsRefreshDueAt(): ?\Carbon\Carbon
+    {
+        // A closed process is not waiting on fresh documents.
+        if (in_array($this->stage, ['Cancelado', 'Descontinuado', 'Recusado RGPD', 'Escriturado'], true)) {
+            return null;
+        }
+        $anchor = $this->docs_approved_at ?? $this->docs_submitted_at;
+        return $anchor ? $anchor->copy()->addMonths(3) : null;
+    }
+
+    /**
+     * True when the client-submitted documentation is older than 3 months and
+     * has to be re-collected (LF-299).
+     */
+    public function fundingDocsNeedRefresh(): bool
+    {
+        $due = $this->fundingDocsRefreshDueAt();
+        return $due !== null && $due->isPast();
+    }
+
+    /**
      * Name a document for the client: the category plus the file, unless the
      * file label already carries the category ("Cartão de Cidadão (frente)"),
      * which would otherwise read "Cartão de Cidadão — Cartão de Cidadão (frente)".

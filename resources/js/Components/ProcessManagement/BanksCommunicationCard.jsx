@@ -9,10 +9,11 @@
 // A grelha de bancos vem auto-preenchida (bank_contacts: gestor/email/contacto),
 // sempre editável. O botão "Todos os bancos responderam" fecha o canal — a box
 // passa a mostrar apenas o histórico de emails com os bancos.
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaExclamationTriangle } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
+import { parseScheduledAt, nextPendingScheduledSend } from '@/lib/bankSchedule';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
 const SHORT = {
@@ -48,11 +49,44 @@ export default function BanksCommunicationCard({
     const [collapsed, setCollapsed] = useState(false);
     const [tab, setTab] = useState('lembrete'); // lembrete | personalizar
     const [busy, setBusy] = useState(false);
+    // Ticks forward when a scheduled send's moment passes, so the "agendado para
+    // X às Y" card re-evaluates and clears itself without an F5 (LF-100109).
+    const [now, setNow] = useState(() => Date.now());
 
-    // Próximo lembrete agendado (o mais próximo por sair).
-    const nextScheduled = useMemo(() => {
-        const pend = (scheduledBankSends || []).filter((s) => s.status === 'pending');
-        return pend.length ? pend[0] : null;
+    // Próximo envio agendado ainda por sair (o mais próximo no futuro). Um envio
+    // cuja hora já passou deixa de aparecer — disparou.
+    const nextScheduled = useMemo(
+        () => nextPendingScheduledSend(scheduledBankSends, now),
+        [scheduledBankSends, now]
+    );
+
+    // When a scheduled send's moment arrives, drop the card AND pull the fresh
+    // server state so the send moves into the history below — both without an F5.
+    // A single timeout aimed at the exact due time, re-armed whenever the pending
+    // set changes, avoids a permanent polling interval.
+    const reloadedFor = useRef(null);
+    useEffect(() => {
+        const upcoming = (scheduledBankSends || [])
+            .filter((s) => s && s.status === 'pending')
+            .map((s) => parseScheduledAt(s.scheduled_at))
+            .filter((at) => Number.isFinite(at) && at > Date.now())
+            .sort((a, b) => a - b);
+        if (!upcoming.length) return;
+        // +1500ms so the server-side cron has fired before we refetch.
+        const fireAt = upcoming[0] + 1500;
+        const delay = Math.max(0, fireAt - Date.now());
+        const t = setTimeout(() => {
+            setNow(Date.now()); // hides the card immediately
+            if (reloadedFor.current !== fireAt) {
+                reloadedFor.current = fireAt;
+                router.reload({
+                    only: ['scheduledBankSends', 'bankEmailLogs'],
+                    preserveScroll: true,
+                    preserveState: true,
+                });
+            }
+        }, delay);
+        return () => clearTimeout(t);
     }, [scheduledBankSends]);
 
     // Banks this process actually emailed, and which of them already replied.
