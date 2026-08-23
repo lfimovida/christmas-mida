@@ -2,6 +2,7 @@
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
@@ -25,6 +26,26 @@ return new class extends Migration
      */
     public function down(): void
     {
+        // creator_id and business_sector_id are foreign keys whose only backing
+        // indexes are the ones created here (InnoDB dropped the redundant
+        // single-column FK indexes when these overlapping indexes were added).
+        // Recreate the single-column FK indexes first, otherwise InnoDB refuses
+        // to drop the indexes that back the FKs (errno 1553). (LF-100114.)
+        $indexExists = fn (string $name) => !empty(DB::select(
+            "SHOW INDEX FROM `proposals` WHERE Key_name = ?", [$name]
+        ));
+
+        if (!$indexExists('proposals_creator_id_foreign')) {
+            Schema::table('proposals', function (Blueprint $table) {
+                $table->index('creator_id', 'proposals_creator_id_foreign');
+            });
+        }
+        if (!$indexExists('proposals_business_sector_id_foreign')) {
+            Schema::table('proposals', function (Blueprint $table) {
+                $table->index('business_sector_id', 'proposals_business_sector_id_foreign');
+            });
+        }
+
         Schema::table('proposals', function (Blueprint $table) {
             $table->dropIndex(['priority']);
             $table->dropIndex(['stage']);

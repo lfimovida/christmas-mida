@@ -55,10 +55,22 @@ return new class extends Migration
 
     public function down(): void
     {
+        // Drop the session_id FK BEFORE the index that backs it. After up(), the
+        // (session_id, trainee_id) unique is the session_id FK's only backing
+        // index, so InnoDB refuses to drop that unique while the FK exists
+        // (errno 1553 -> SQLSTATE HY000). Dropping the FK first frees the index.
+        // (LF-100114 — same fix family as the 2026_07_20 simulation-maps and
+        // 2026_06_22 ranking-index migrations.)
+        Schema::table('academy_schedule_attendances', function (Blueprint $table) {
+            $table->dropForeign(['session_id']);
+        });
+
         Schema::table('academy_schedule_attendances', function (Blueprint $table) {
             $table->dropUnique(['session_id', 'trainee_id']);
+            // Restore the original uniqueness and remove the helper index up()
+            // added on schedule_id, so up() can create it again on a re-run.
             $table->unique(['schedule_id', 'trainee_id']);
-            $table->dropForeign(['session_id']);
+            $table->dropIndex(['schedule_id']);
             $table->dropColumn('session_id');
         });
     }
