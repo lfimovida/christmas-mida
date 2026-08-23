@@ -1572,8 +1572,16 @@ class ProposalsController extends Controller
 
         $oldStatus = $proposal->status;
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
-        if (!empty($validatedData['number'])) {
-            $proposal->number = $validatedData['number'];
+        // LF-349: the number is assigned once and never changes. The form posts
+        // it back on every submit (the field is read-only and pre-filled), and a
+        // process that already carries a number has had it quoted to the client,
+        // to the bank and on its documents — so an already-numbered process keeps
+        // what it has, whatever the request says. Only a process that somehow
+        // reached this screen without one is numbered here.
+        if (!$proposal->number) {
+            $proposal->number = !empty($validatedData['number'])
+                ? $validatedData['number']
+                : Proposal::generateNumber();
         }
         $proposal->proposal_status_id = $newStatus->id;
         $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
@@ -1586,7 +1594,9 @@ class ProposalsController extends Controller
         $funding = null;
         if ($newStatus->slug == 'funding-deeded') {
             $funding = Funding::create([
-                'number' => $validatedData['number'],
+                // The process's own number, not the posted one: the financiamento
+                // and the processo must answer to the same reference (LF-349).
+                'number' => $proposal->number,
                 // Responsável → Criador, both gated on being able to earn. No
                 // confirmation dialog on this path (it is a single status change,
                 // not the financeira's bulk screen), so an unattributable process
