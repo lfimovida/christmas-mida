@@ -1,0 +1,185 @@
+<?php
+
+namespace Tests\Feature;
+
+use Illuminate\Support\Facades\View;
+use PHPUnit\Framework\Attributes\DataProvider;
+use Tests\TestCase;
+
+/**
+ * Package R (LF-268): every automatic-email template should render on the shared
+ * branded "gold" layout (emails.layouts.gold-email) matching the Adobe XD.
+ *
+ * This test renders a representative sample of the converted templates and asserts
+ * that the branded layout markers are present (the gold header image, the gold
+ * brand colour, and the shared legal footer). It also guards against the legacy
+ * blue design (#00A4DF / #B8E6F5) leaking back in.
+ */
+class BrandedEmailTemplatesTest extends TestCase
+{
+    /** Markers that prove the shared gold-email layout wrapped the content. */
+    private function assertBranded(string $html): void
+    {
+        // Header artwork from the shared layout.
+        $this->assertStringContainsString('img/email/email-header.png', $html);
+        // Gold brand colour from the XD.
+        $this->assertStringContainsString('#E2A90C', $html);
+        // Shared legal footer (Banco de Portugal registration line).
+        $this->assertStringContainsString('Registo BdP', $html);
+        // Legacy blue palette must be gone.
+        $this->assertStringNotContainsString('#00A4DF', $html);
+        $this->assertStringNotContainsString('#B8E6F5', $html);
+    }
+
+    public static function templateProvider(): array
+    {
+        return [
+            // view name => sample data
+            'password-reset' => ['emails.password-reset', [
+                'user' => (object) ['name' => 'Ana', 'email' => 'ana@example.com'],
+                'url' => 'https://app.example.com/reset/abc',
+            ]],
+            'set-password' => ['emails.notifications.set-password', [
+                'user' => (object) ['name' => 'Ana', 'email' => 'ana@example.com'],
+                'url' => 'https://app.example.com/set/abc',
+            ]],
+            'set-password-academy' => ['emails.notifications.set-password-academy', [
+                'user' => (object) ['name' => 'Ana', 'email' => 'ana@example.com'],
+                'url' => 'https://app.example.com/set/abc',
+            ]],
+            'quiz-available' => ['emails.notifications.quiz-available', [
+                'data' => [
+                    'trainee_name' => 'Ana',
+                    'quiz_title' => 'Módulo 1',
+                    'quiz_description' => 'Avaliação inicial',
+                    'module_name' => 'Introdução',
+                    'available_from' => 'Hoje',
+                    'available_until' => 'Amanhã',
+                    'quiz_url' => 'https://app.example.com/quiz/1',
+                ],
+            ]],
+            'schedule-created' => ['emails.notifications.schedule-created', [
+                'data' => [
+                    'recipient_name' => 'Ana',
+                    'schedule_title' => 'Sessão 1',
+                    'schedule_description' => 'Formação presencial',
+                    'sessions' => [
+                        ['start_time' => '10:00', 'end_time' => '12:00'],
+                    ],
+                    'location' => 'Portimão',
+                    'schedule_type' => 'Formação',
+                    'module_name' => 'Introdução',
+                    'class_name' => 'Turma A',
+                ],
+            ]],
+            'trainee-registered' => ['emails.notifications.trainee-registered', [
+                'data' => ['user_name' => 'Ana'],
+            ]],
+            'trainee-reproved' => ['emails.notifications.trainee-reproved', [
+                'data' => [
+                    'trainee_name' => 'Ana',
+                    'quiz_name' => 'Módulo 1',
+                    'score' => 4,
+                    'max_score' => 10,
+                    'date' => '01/01/2026',
+                ],
+            ]],
+            'post-training-followup-form-sent' => ['emails.post-training-followup-form-sent', [
+                'relatedModel' => null,
+            ]],
+            'post-training-followup-form-submitted' => ['emails.post-training-followup-form-submitted', [
+                'data' => ['user_name' => 'Ana'],
+                'relatedModel' => null,
+            ]],
+            'commission-generated' => ['emails.notifications.commission-generated', [
+                'data' => ['month' => 6, 'year' => 2026, 'net_amount' => 1500.50],
+            ]],
+            'commission-status-changed' => ['emails.notifications.commission-status-changed', [
+                'data' => ['period' => '06/2026', 'old_status' => 'Pendente', 'new_status' => 'Pago'],
+            ]],
+            'client-birthday-upcoming' => ['emails.notifications.client-birthday-upcoming', [
+                'data' => ['lead_days' => 3, 'client_name' => 'Ana', 'birthday' => '01/01', 'turning_age' => 40, 'policies_count' => 2],
+            ]],
+            'contact' => ['emails.contact', [
+                'data' => ['name' => 'Ana', 'email' => 'ana@example.com', 'phone' => '910000000', 'message' => 'Olá'],
+            ]],
+            'recrutamento' => ['emails.recrutamento', [
+                'data' => ['nomeCompleto' => 'Ana', 'email' => 'ana@example.com', 'contacto' => '910000000'],
+            ]],
+            'contact-form-submitted' => ['emails.notifications.contact-form-submitted', [
+                'data' => ['name' => 'Ana', 'email' => 'ana@example.com', 'phone' => '910000000', 'message' => 'Olá'],
+            ]],
+            'recruitment-form-submitted' => ['emails.notifications.recruitment-form-submitted', [
+                'data' => ['nomeCompleto' => 'Ana', 'email' => 'ana@example.com', 'contacto' => '910000000'],
+            ]],
+            'recruitment-candidate-confirmation' => ['emails.notifications.recruitment-candidate-confirmation', [
+                'data' => ['nomeCompleto' => 'Ana', 'email' => 'ana@example.com', 'contacto' => '910000000', 'submitted_at' => '01/01/2026'],
+            ]],
+            'lead-wants-contact' => ['emails.notifications.lead-wants-contact', [
+                'data' => ['simulation_type' => 'auto', 'email' => 'ana@example.com', 'phone' => '910000000', 'premium_total' => 100.0, 'capital' => '10000'],
+            ]],
+            'new-lead-created' => ['emails.notifications.new-lead-created', [
+                'data' => ['simulation_type' => 'auto', 'email' => 'ana@example.com', 'phone' => '910000000', 'premium_total' => 100.0, 'capital' => '10000'],
+            ]],
+            'new-insurance-proposal' => ['emails.notifications.new-insurance-proposal', [
+                'data' => ['proposal_number' => 'LFS.01.001', 'insurance_type' => 'Auto'],
+                'relatedModel' => null,
+            ]],
+            'proposal-approved' => ['emails.notifications.proposal-approved', [
+                'data' => ['proposal_number' => 'LFS.01.001', 'proposal_id' => 1, 'agent_name' => 'Ana', 'status' => 'Aprovada', 'notes' => 'ok'],
+            ]],
+            'proposal-rejected' => ['emails.notifications.proposal-rejected', [
+                'data' => ['proposal_number' => 'LFS.01.001', 'proposal_id' => 1, 'agent_name' => 'Ana', 'status' => 'Recusada', 'notes' => 'motivo'],
+            ]],
+            'proposal-status-changed' => ['emails.notifications.proposal-status-changed', [
+                'data' => ['proposal_number' => 'LFS.01.001', 'proposal_id' => 1, 'client_name' => 'Ana', 'agent_name' => 'Rui', 'old_status' => 'A', 'new_status' => 'B', 'notes' => 'n'],
+            ]],
+            'policy-created' => ['emails.notifications.policy-created', [
+                'data' => ['policy_number' => 'AP-1', 'base_api' => 100.0, 'complementary_api' => 50.0, 'proposal_number' => 'LFS.01.001'],
+            ]],
+            'policy-status-changed' => ['emails.notifications.policy-status-changed', [
+                'data' => ['policy_number' => 'AP-1', 'proposal_number' => 'LFS.01.001', 'client_name' => 'Ana', 'agent_name' => 'Rui', 'old_status' => 'A', 'new_status' => 'B', 'notes' => 'n'],
+            ]],
+            'policy-payment-at-risk' => ['emails.notifications.policy-payment-at-risk', [
+                'data' => ['policy_number' => 'AP-1', 'holder_name' => 'Ana', 'status_label' => 'Em atraso', 'days_overdue' => 5, 'due_date' => '01/01/2026'],
+            ]],
+            'pdeads-eligible' => ['emails.notifications.pdeads-eligible', [
+                'data' => ['consultant_name' => 'Ana', 'active_policies_count' => 5, 'eligible_since' => '01/01/2026'],
+            ]],
+            'gc-process-assigned' => ['emails.notifications.gc-process-assigned', [
+                'data' => ['proposal_number' => 'LFS.01.001', 'client_name' => 'Ana', 'gc_name' => 'Rui', 'assigned_by_name' => 'CM', 'detail_url' => 'https://x'],
+            ]],
+            'gc-process-assigned-agent' => ['emails.notifications.gc-process-assigned-agent', [
+                'data' => ['proposal_number' => 'LFS.01.001', 'client_name' => 'Ana', 'gc_name' => 'Rui', 'previous_gc_name' => 'Zé', 'detail_url' => 'https://x'],
+            ]],
+            'gc-process-assigned-cm-copy' => ['emails.notifications.gc-process-assigned-cm-copy', [
+                'data' => ['proposal_number' => 'LFS.01.001', 'client_name' => 'Ana', 'gc_name' => 'Rui', 'assigned_by_name' => 'CM', 'detail_url' => 'https://x'],
+            ]],
+            'gc-process-unassigned' => ['emails.notifications.gc-process-unassigned', [
+                'data' => ['proposal_number' => 'LFS.01.001', 'client_name' => 'Ana', 'submitted_by_name' => 'Rui', 'detail_url' => 'https://x'],
+            ]],
+            'process-assigned' => ['emails.notifications.process-assigned', [
+                'data' => ['proposal_number' => 'LFS.01.001', 'client_name' => 'Ana', 'assigned_to_name' => 'Rui', 'assigned_by_name' => 'CM', 'detail_url' => 'https://x'],
+                'relatedModel' => null,
+            ]],
+            'process-note-added' => ['emails.notifications.process-note-added', [
+                'data' => ['proposal_number' => 'LFS.01.001', 'client_name' => 'Ana', 'author_name' => 'Rui', 'note' => 'nota'],
+                'relatedModel' => null,
+            ]],
+            'new-user-registered' => ['emails.notifications.new-user-registered', [
+                'data' => ['user_name' => 'Ana', 'user_email' => 'ana@example.com', 'role' => 'Consultor'],
+            ]],
+            'user-role-changed' => ['emails.notifications.user-role-changed', [
+                'data' => ['user_name' => 'Ana', 'old_role' => 'A', 'new_role' => 'B'],
+            ]],
+        ];
+    }
+
+    #[DataProvider('templateProvider')]
+    public function test_template_renders_on_branded_layout(string $view, array $data): void
+    {
+        $html = View::make($view, $data)->render();
+        $this->assertNotEmpty($html);
+        $this->assertBranded($html);
+    }
+}
