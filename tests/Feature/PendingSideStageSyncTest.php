@@ -3,11 +3,16 @@
 namespace Tests\Feature;
 
 use App\Models\BusinessSector;
+use App\Models\FundingProposal;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\User;
+use App\Services\Mida\MidaToolRegistry;
+use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
+use Inertia\Testing\AssertableInertia;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -149,5 +154,76 @@ class PendingSideStageSyncTest extends TestCase
         $proposal->save();
 
         $this->assertSame('Banco', $proposal->refresh()->pending_side); // congelado
+    }
+
+    /**
+     * FIX 1 (test gap): prova que showDetail entrega mesmo a prop
+     * `stagePendingSideMap` de que o frontend depende — com os valores certos.
+     * Se a ligação da prop no controlador for removida, este teste falha.
+     */
+    public function test_show_detail_delivers_stage_pending_side_map_prop(): void
+    {
+        // showDetail percorre muitos papéis (ProcessAssignmentService); o RolesSeeder
+        // garante que existem todos — Role::findOrCreate('CEO') do setUp não chega.
+        $this->withoutVite();
+        $this->seed(RolesSeeder::class);
+
+        $ceo = $this->ceo();
+        // requested_capital tem de existir, senão showDetail rebenta (500) ao ler
+        // proposalDetails->accountHolders.
+        $proposal = $this->makeProposal($ceo, 'Simulação banco');
+        $funding = new FundingProposal();
+        $funding->proposal_id = $proposal->id;
+        $funding->requested_capital = 100000;
+        $funding->save();
+
+        $this->actingAs($ceo)
+            ->get(route('process.detail', ['processId' => $proposal->id]))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('ProcessManagement/Detail')
+                ->where('stagePendingSideMap.Simulação banco', 'Banco')
+                ->where('stagePendingSideMap.Escriturado', null)
+            );
+    }
+
+    /**
+     * FIX 2 (MED-4): um avanço de etapa em SQL cru (a prática de produção — sem
+     * terminal, edições via phpMyAdmin) contorna o hook booted()->saving(), pelo
+     * que a coluna pending_side fica DESATUALIZADA. O cartão lateral já deriva o
+     * lado da etapa (stagePendingSideMap[stage]); a Mida lia a coluna crua, logo
+     * divergiam. Agora ambos usam Proposal::effectivePendingSide(), pelo que
+     * relatam o MESMO lado mesmo após um avanço em SQL cru.
+     */
+    public function test_raw_sql_stage_advance_does_not_diverge_card_and_mida(): void
+    {
+        $ceo = $this->ceo();
+        $proposal = $this->makeProposal($ceo, 'Documentos Aprovados');
+        $this->assertSame('GC', $proposal->pending_side); // hook alinhou na criação
+
+        // Avanço em SQL cru: contorna Eloquent, logo o hook saving() NÃO corre.
+        DB::table('proposals')->where('id', $proposal->id)->update(['stage' => 'Simulação banco']);
+
+        // A coluna crua ficou obsoleta (ainda 'GC')...
+        $this->assertSame('GC', $proposal->fresh()->pending_side);
+
+        // ...mas a derivação partilhada dá o lado certo da nova etapa ('Banco'),
+        // que é o que o cartão lateral mostra (deriva de stagePendingSideMap).
+        $this->assertSame('Banco', $proposal->fresh()->effectivePendingSide());
+
+        // E a Mida, agora apontada à mesma derivação, relata o mesmo 'Banco'
+        // (antes devolvia a coluna crua 'GC' -> divergência com o cartão).
+        $registry = app(MidaToolRegistry::class);
+        $result = $registry->execute('get_process', ['id' => $proposal->id], $ceo);
+        $this->assertTrue($result['ok']);
+        $payload = json_decode($result['content'], true);
+        $this->assertSame('Banco', $payload['pending_side']);
+    }
+
+    /** Um pin manual continua a ser respeitado pela derivação partilhada (não deriva da etapa). */
+    public function test_effective_pending_side_respects_manual_pin(): void
+    {
+        $proposal = $this->makeProposal($this->ceo(), 'Simulação banco', manualSide: 'Cliente');
+        // Etapa mapeia para 'Banco', mas o pin manual vale: fica 'Cliente'.
+        $this->assertSame('Cliente', $proposal->effectivePendingSide());
     }
 }
