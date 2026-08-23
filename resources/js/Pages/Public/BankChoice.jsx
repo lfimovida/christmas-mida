@@ -18,9 +18,13 @@ import { SIM_VIEWS, simBuildView, simScenarioFromBackend } from "@/lib/simulatio
 const DISPLAY = {
     BANKINTER: "Bankinter",
     SANTANDER: "Santander",
+    NOVOBANCO: "Novobanco",
+    MILLENNIUM: "Millennium",
+    ABANCA: "Abanca",
+    EUROBIC: "EuroBic",
     ATUAL: "Atual",
 };
-const displayBank = (name) => DISPLAY[name] || name;
+const displayBank = (name) => DISPLAY[String(name || "").toUpperCase()] || name;
 
 // As MESMAS quatro vistas do mapa de simulações interno (1º Mês / Mensal /
 // Anual / Até fim do empréstimo), com as mesmas fórmulas — o cliente vê
@@ -33,6 +37,7 @@ export default function BankChoice({
     financingType = null,
     analysisDate = null,
     scenario = null,
+    scenarioLabel = null,
     finesByBank = {},
     selectedBankName = null,
     selectedAt = null,
@@ -61,7 +66,13 @@ export default function BankChoice({
     // A coluna realçada: a escolha registada, ou a seleção em curso.
     const highlighted = selectedBankName || picked;
 
-    const selectable = (bank) => !locked && bank !== pseudoBank;
+    // "ATUAL" é a coluna da situação atual do cliente, nunca uma opção a
+    // escolher. A comparação é insensível a maiúsculas: o backend recusa a
+    // escolha por comparação em maiúsculas, por isso uma coluna gravada como
+    // "Atual" ficaria clicável aqui e rejeitada do outro lado.
+    const isPseudoBank = (bank) =>
+        String(bank || "").trim().toUpperCase() === String(pseudoBank || "").trim().toUpperCase();
+    const selectable = (bank) => !locked && !isPseudoBank(bank);
 
     const confirmChoice = () => {
         setConfirmOpen(false);
@@ -164,18 +175,33 @@ export default function BankChoice({
                                 ))}
                             </div>
 
-                            {table?.title && (
-                                <p className="mt-4 text-sm font-bold text-gray-700">{table.title}</p>
+                            {(table?.title || scenarioLabel) && (
+                                <div className="mt-4 flex flex-wrap items-center gap-2">
+                                    {table?.title && (
+                                        <p className="text-sm font-bold text-gray-700">{table.title}</p>
+                                    )}
+                                    {/* O cenário só é nomeado quando existe mais do que um
+                                        preenchido — num processo de cenário único não há
+                                        "cenários" a mostrar (LF-1090). */}
+                                    {scenarioLabel && (
+                                        <span className="text-xs font-bold text-[#7A5B00] bg-[#E2A90C]/20 rounded-full px-3 py-1">
+                                            {scenarioLabel}
+                                        </span>
+                                    )}
+                                </div>
                             )}
 
                             {/* Tabela comparativa — clicar numa coluna seleciona o banco. */}
+                            {/* Largura mínima como no mapa interno: com muitos bancos a
+                                tabela ganha scroll horizontal em vez de espremer as
+                                colunas até partir (LF-1092). */}
                             <div className="mt-3 overflow-x-auto">
-                                <table className="w-full border-separate" style={{ borderSpacing: "6px 6px" }}>
+                                <table className="w-full border-separate min-w-[640px]" style={{ borderSpacing: "6px 6px" }}>
                                     <thead>
                                         <tr>
                                             <th className="text-left text-sm font-black text-black px-2 py-2 min-w-[150px]">Bancos</th>
-                                            {banks.map((bank) => (
-                                                <th key={bank} className="min-w-[110px]">
+                                            {banks.map((bank, bi) => (
+                                                <th key={bi} className="min-w-[110px]">
                                                     <button
                                                         type="button"
                                                         disabled={!selectable(bank)}
@@ -185,7 +211,7 @@ export default function BankChoice({
                                                                 ? selectedBankName
                                                                     ? "bg-green-600 text-white"
                                                                     : "bg-[#E2A90C] text-black"
-                                                                : bank === pseudoBank
+                                                                : isPseudoBank(bank)
                                                                     ? "bg-gray-200 text-gray-500"
                                                                     : "bg-gray-100 text-gray-800 hover:bg-[#E2A90C]/40"
                                                         } ${selectable(bank) ? "cursor-pointer" : "cursor-default"}`}
@@ -234,34 +260,37 @@ export default function BankChoice({
                                                 ))}
                                             </tr>
                                         ))}
-                                        {/* FINE oficial por banco */}
-                                        {Object.keys(finesByBank || {}).length > 0 && (
-                                            <tr>
-                                                <td className="text-sm text-gray-700 px-2 py-1.5">FINE do banco</td>
-                                                {banks.map((bank) => (
-                                                    <td key={bank} className={`text-center rounded-lg px-2 py-1.5 bg-gray-100 ${colCls(bank)}`}>
-                                                        {finesByBank[bank] ? (
-                                                            <a
-                                                                href={route("public.bank-choice.fine", { token, fineId: finesByBank[bank] })}
-                                                                target="_blank"
-                                                                rel="noopener noreferrer"
-                                                                className="text-sm font-bold text-[#7A5B00] underline"
-                                                            >
-                                                                Ver FINE
-                                                            </a>
-                                                        ) : (
-                                                            <span className="text-sm text-gray-400">—</span>
-                                                        )}
-                                                    </td>
-                                                ))}
-                                            </tr>
-                                        )}
+                                        {/* FINE oficial por banco. A linha aparece SEMPRE: um
+                                            banco sem FINE associada mostra o estado por
+                                            extenso, em vez de desaparecer (ou de partir o
+                                            alinhamento da tabela) — LF-1092 / anotação #30. */}
+                                        <tr>
+                                            <td className="text-sm text-gray-700 px-2 py-1.5">FINE do banco</td>
+                                            {banks.map((bank, bi) => (
+                                                <td key={bi} className={`text-center rounded-lg px-2 py-1.5 bg-gray-100 ${colCls(bank)}`}>
+                                                    {finesByBank?.[bank] ? (
+                                                        <a
+                                                            href={route("public.bank-choice.fine", { token, fineId: finesByBank[bank] })}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="text-sm font-bold text-[#7A5B00] underline"
+                                                        >
+                                                            Ver FINE
+                                                        </a>
+                                                    ) : isPseudoBank(bank) ? (
+                                                        <span className="text-sm text-gray-400">—</span>
+                                                    ) : (
+                                                        <span className="text-xs text-gray-500">Sem FINE</span>
+                                                    )}
+                                                </td>
+                                            ))}
+                                        </tr>
                                         {/* Seleciona a tua opção */}
                                         {!locked && (
                                             <tr>
                                                 <td className="text-sm font-black text-black px-2 py-2">Seleciona a tua opção</td>
-                                                {banks.map((bank) => (
-                                                    <td key={bank} className="text-center px-2 py-2">
+                                                {banks.map((bank, bi) => (
+                                                    <td key={bi} className="text-center px-2 py-2">
                                                         {selectable(bank) ? (
                                                             <button
                                                                 type="button"

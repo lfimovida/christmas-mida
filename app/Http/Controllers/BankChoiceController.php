@@ -45,15 +45,14 @@ class BankChoiceController extends Controller
         $holders = $details?->accountHolders;
         $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
 
-        $scenario = $this->scenario($proposal);
+        $scenarios = SimulationMapService::scenariosFor($proposal);
+        $scenario = $this->scenario($proposal, $scenarios);
 
-        // FINEs matched to scenario banks by name (rows may carry NULL names —
-        // those simply get no link).
-        $fines = BankFine::where('proposal_id', $proposal->id)
-            ->whereNotNull('bank_name')
-            ->get(['id', 'bank_name'])
-            ->groupBy(fn ($f) => mb_strtoupper(trim($f->bank_name)))
-            ->map(fn ($rows) => $rows->first()->id);
+        // FINEs matched to the scenario's bank COLUMNS. The two sides spell the
+        // bank differently ("Caixa Geral de Depósitos" vs the "CGD" column), so
+        // the match is canonical — the old upper-case compare silently dropped
+        // FINEs and the client saw an incomplete comparison (LF-1092).
+        $fines = SimulationMapService::finesForScenario($proposal, $scenario);
 
         return Inertia::render('Public/BankChoice', [
             'token'             => $token,
@@ -62,6 +61,11 @@ class BankChoiceController extends Controller
             'financingType'     => $details?->financing_type,
             'analysisDate'      => $proposal->bank_choice_sent_at?->format('d-m-Y'),
             'scenario'          => $scenario,
+            // Rótulo do cenário — só quando o processo tem mais do que um
+            // cenário preenchido (LF-1090: um cenário único não é um "cenário").
+            'scenarioLabel'     => SimulationMapService::filledScenarioCount($scenarios) > 1
+                ? ($scenario['type_label'] ?? $scenario['name'] ?? null)
+                : null,
             'finesByBank'       => $fines,
             'selectedBankName'  => $proposal->selected_bank_name,
             'selectedAt'        => $proposal->bank_selected_at?->format('d-m-Y H:i'),
@@ -173,9 +177,9 @@ class BankChoiceController extends Controller
     }
 
     /** The scenario the GC sent (bank_choice_scenario_index, falling back to the first). */
-    private function scenario(Proposal $proposal): ?array
+    private function scenario(Proposal $proposal, ?array $scenarios = null): ?array
     {
-        $scenarios = SimulationMapService::scenariosFor($proposal);
+        $scenarios ??= SimulationMapService::scenariosFor($proposal);
         if (empty($scenarios)) {
             return null;
         }

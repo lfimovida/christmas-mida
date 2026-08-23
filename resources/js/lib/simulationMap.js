@@ -23,15 +23,91 @@ export const SIM_EXPENSE_ROWS = [
     { key: "multirriscos", label: "Multirriscos", kind: "monthly" },
     { key: "outrasObrigacoes", label: "Custos Contratuais", kind: "onetime" },
     { key: "custosOperacao", label: "DPA (Documento particular autenticado)", kind: "onetime" },
+    // IMT + Imposto do Selo. Linha PRÓPRIA e não somados ao DPA: os impostos
+    // não dependem do banco, por isso somá-los à escritura inflacionava todas
+    // as colunas por igual e escondia a diferença entre bancos.
+    { key: "impostosEscritura", label: "Impostos de escritura (IMT + Selo)", kind: "onetime" },
 ];
 export const SIM_EXPENSE_KEYS = SIM_EXPENSE_ROWS.map(r => r.key);
 // Despesas mensais recorrentes (mensalidade + seguros) e custos únicos da escritura.
 export const SIM_TOTAL_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "monthly").map(r => r.key);
 export const SIM_ONETIME_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "onetime").map(r => r.key);
+// Linhas de taxa. "estruturaTaxa" é TEXTO, não percentagem: a estrutura da taxa
+// por extenso ("Fixa 24 meses a 3,1%, depois Euribor 6M + spread 0,9%"). Existe
+// por causa da decisão D2 da reunião de 20/08 — a prestação FUTURA em taxa
+// variável não é calculada nem apresentada (a Euribor a 2–3 anos é
+// desconhecida); comunica-se o spread e a estrutura, nunca uma projeção.
 export const SIM_RATE_ROWS = [
     { key: "spread", label: "Spread" },
     { key: "euribor", label: "TAN" },
+    { key: "estruturaTaxa", label: "Estrutura da taxa", kind: "text" },
 ];
+
+// Os cinco cenários de taxa que as FINEs descrevem (LF-343). Um cenário SEM
+// tipo é um cenário livre "multiopções" (LF-303, só Transferências) ou um mapa
+// preenchido antes desta funcionalidade — ambos continuam a funcionar.
+export const SIM_SCENARIO_TYPES = [
+    { key: "variavel_6m", label: "Taxa variável 6 meses" },
+    { key: "variavel_12m", label: "Taxa variável 12 meses" },
+    { key: "mista", label: "Taxa mista" },
+    { key: "fixa", label: "Taxa fixa" },
+    { key: "outros", label: "Outros" },
+];
+
+export function simScenarioTypeLabel(type) {
+    return SIM_SCENARIO_TYPES.find(t => t.key === type)?.label || null;
+}
+
+// Nome a mostrar num separador de cenário: o tipo, o nome livre, ou a ordem.
+export function simScenarioLabel(scenario, index = 0) {
+    return simScenarioTypeLabel(scenario?.type) || scenario?.name || `Cenário ${index + 1}`;
+}
+
+// Rótulos de TODOS os separadores, numerando os que partilham o mesmo tipo.
+// Uma FINE pode trazer duas ofertas diferentes que caem ambas em "outros"
+// (Euribor 3M e 1M, por exemplo): duas abas com o mesmo nome seriam
+// indistinguíveis para a GC e para o cliente.
+export function simScenarioLabels(scenarios = []) {
+    const totals = scenarios.reduce((acc, s) => {
+        const key = s?.type || null;
+        if (key) acc[key] = (acc[key] || 0) + 1;
+        return acc;
+    }, {});
+    const seen = {};
+    return scenarios.map((s, i) => {
+        const label = simScenarioLabel(s, i);
+        const key = s?.type || null;
+        if (!key || totals[key] < 2) return label;
+        seen[key] = (seen[key] || 0) + 1;
+        return `${label} ${seen[key]}`;
+    });
+}
+
+// Um cenário "preenchido" é um em que alguém pôs valores. Os que vêm do próprio
+// processo (valor de aquisição / do empréstimo) não contam — senão um cenário
+// vazio parecia preenchido. É esta contagem, e não o tipo de processo, que
+// decide se o PDF mostra cenários (LF-1090).
+// A lista de exclusão TEM de espelhar SimulationMapService::scenarioIsFilled()
+// (PHP): as duas respondem à mesma pergunta em superfícies diferentes (projeção
+// do servidor vs editor/PDF), e listas diferentes faziam a regra do LF-1090
+// disparar numa e não na outra.
+export function simScenarioIsFilled(scenario) {
+    if (!scenario) return false;
+    const ignoredExpenses = [
+        "valorAquisicao",
+        "valorEmprestimo",
+        "seguroVidaFonte", // proveniência, não um valor
+    ];
+    const anyValue = (bucket, ignored = []) =>
+        Object.entries(bucket || {}).some(([key, values]) =>
+            !ignored.includes(key) && (values || []).some(v => v != null && String(v).trim() !== "")
+        );
+    return anyValue(scenario.expenses, ignoredExpenses) || anyValue(scenario.rates);
+}
+
+export function simFilledScenarioCount(scenarios = []) {
+    return scenarios.filter(simScenarioIsFilled).length;
+}
 export const SIM_VIEWS = [
     { key: "primeiroMes", label: "1º Mês", title: "Custos de escritura — a pagar no início do processo" },
     { key: "mensal", label: "Mensal", title: "Poupança Mensal" },
@@ -135,10 +211,15 @@ export function simBuildView(scenario, viewKey) {
         ];
     // Backward-compat: totalRow = grand-total values (última linha).
     const totalRow = totalRows[totalRows.length - 1].values;
-    const rateRows = SIM_RATE_ROWS.map(row => ({
-        label: row.label,
-        values: scenario.banks.map((_, i) => scenario.rates[row.key][i] || ""),
-    }));
+    // Linhas de taxa sem um único valor não vão para o PDF nem para a página do
+    // cliente (evita uma linha "Estrutura da taxa" a "-" em todos os mapas
+    // antigos); no editor a linha aparece sempre, para se poder preencher.
+    const rateRows = SIM_RATE_ROWS
+        .map(row => ({
+            label: row.label,
+            values: scenario.banks.map((_, i) => (scenario.rates[row.key]?.[i]) || ""),
+        }))
+        .filter(row => row.values.some(v => String(v).trim() !== ""));
     return { title: view.title, banks: scenario.banks, expenseRows, totalRows, totalRow, rateRows };
 }
 
@@ -149,6 +230,8 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
     const acqFmt = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
     return {
         name: sc.name || "",
+        // Um dos cinco tipos de cenário (LF-343) ou null nos cenários livres.
+        type: sc.type || null,
         banks,
         expenses: {
             // "Valor de Aquisição" por banco — pré-preenchido com o valor submetido
@@ -160,18 +243,23 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
             prestacao: col(b => b.prestacao),
             duracao: col(b => b.duracao),
             seguroVida: col(b => b.seguro_vida),
+            // Proveniência do seguro de vida: "simulador_lf" quando foi o nosso
+            // simulador a calculá-lo. Nunca vem da FINE do banco (linha 340).
+            seguroVidaFonte: col(b => b.seguro_vida_fonte),
             multirriscos: col(b => b.multirriscos),
             outrasObrigacoes: col(b => b.outras_obrigacoes),
             custosOperacao: col(b => b.custos_operacao),
+            impostosEscritura: col(b => b.impostos_escritura),
         },
         rates: {
             spread: col(b => b.spread),
             euribor: col(b => b.euribor),
+            estruturaTaxa: col(b => b.estrutura_taxa),
         },
     };
 }
 
-export function simBlankScenario(indexForName, capital, isTransfer = false, acquisition = "") {
+export function simBlankScenario(indexForName, capital, isTransfer = false, acquisition = "", type = null) {
     const cap = capital ? simFmtMoney(simParseNum(capital)) : "";
     const acq = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
     // Transferência: 1ª coluna "ATUAL" (situação atual do empréstimo do cliente)
@@ -179,7 +267,8 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
     const banks = isTransfer ? ["ATUAL", ...SIM_DEFAULT_BANKS] : [...SIM_DEFAULT_BANKS];
     const n = banks.length;
     return {
-        name: `Cenário ${indexForName + 1}`,
+        name: type ? "" : `Cenário ${indexForName + 1}`,
+        type,
         banks,
         expenses: {
             valorAquisicao: Array(n).fill(acq),
@@ -187,11 +276,13 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
             prestacao: Array(n).fill(""),
             duracao: Array(n).fill(""),
             seguroVida: Array(n).fill(""),
+            seguroVidaFonte: Array(n).fill(""),
             multirriscos: Array(n).fill(""),
             outrasObrigacoes: Array(n).fill(""),
             custosOperacao: Array(n).fill(""),
+            impostosEscritura: Array(n).fill(""),
         },
-        rates: { spread: Array(n).fill(""), euribor: Array(n).fill("") },
+        rates: { spread: Array(n).fill(""), euribor: Array(n).fill(""), estruturaTaxa: Array(n).fill("") },
     };
 }
 

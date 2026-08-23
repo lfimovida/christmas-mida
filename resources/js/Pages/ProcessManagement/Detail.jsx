@@ -35,6 +35,11 @@ import {
     simBuildView,
     simScenarioFromBackend,
     simBlankScenario,
+    SIM_SCENARIO_TYPES,
+    simScenarioLabel,
+    simScenarioLabels,
+    simScenarioIsFilled,
+    simFilledScenarioCount,
 } from '@/lib/simulationMap';
 
 // RGPD per-holder status pill shown next to each holder card.
@@ -1674,17 +1679,24 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 // public bank-choice page). Imported below with the same names.
 
 // FINE auto-analysis: map-column key → { label, bucket }. Backend
-// FineFieldMapper::MAP_COLUMNS produces these exact keys. "rate" columns live in
+// FineFieldMapper produces these exact keys. "rate" columns live in
 // scenario.rates, the rest in scenario.expenses.
+//
+// Note what is NOT here: seguroVida. The life-insurance value of a bank's FINE
+// is never used (Excel linha 340) — o seguro de vida aplicado é o nosso, vindo
+// do simulador Real Vida. O backend também o remove, isto é a segunda barreira.
 const FINE_MAP_FIELDS = {
     valorAquisicao: { label: "Valor de Aquisição", bucket: "expenses" },
     valorEmprestimo: { label: "Valor do empréstimo", bucket: "expenses" },
-    prestacao: { label: "Mensalidade", bucket: "expenses" },
+    prestacao: { label: "Mensalidade (período inicial)", bucket: "expenses" },
     duracao: { label: "Duração (anos)", bucket: "expenses" },
-    seguroVida: { label: "Seguro de Vida", bucket: "expenses" },
     multirriscos: { label: "Multirriscos", bucket: "expenses" },
+    outrasObrigacoes: { label: "Custos Contratuais", bucket: "expenses" },
+    custosOperacao: { label: "Despesas de escritura (DPA)", bucket: "expenses" },
+    impostosEscritura: { label: "Impostos de escritura (IMT + Selo)", bucket: "expenses" },
     spread: { label: "Spread", bucket: "rates" },
     euribor: { label: "TAN", bucket: "rates" },
+    estruturaTaxa: { label: "Estrutura da taxa", bucket: "rates" },
 };
 
 // Simulation Map Card Component
@@ -1751,9 +1763,15 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         });
     };
 
-    const handleAddScenario = () => {
+    const handleAddScenario = (type = null) => {
         setScenarios(prev => {
-            const next = [...prev, simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition)];
+            // Herda as colunas de banco da aba atual (como um cenário criado a
+            // partir de uma FINE), para não voltar aos bancos por defeito e
+            // desalinhar as colunas entre cenários do mesmo processo.
+            const source = prev[activeIdx] || prev[0];
+            const next = [...prev, source
+                ? blankScenarioLike(source, type)
+                : simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition, type)];
             setActiveIdx(next.length - 1);
             return next;
         });
@@ -1765,14 +1783,39 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         setActiveIdx(prev => (index <= prev && prev > 0 ? prev - 1 : prev));
     };
 
-    // ---- FINE auto-analysis (Phase 1) ----
+    // Um cenário novo do mesmo processo: mesmas colunas de banco (para as
+    // extrações da FINE caírem na coluna certa) e os valores herdados do
+    // processo; tudo o resto vazio.
+    const blankScenarioLike = (source, type) => ({
+        name: "",
+        type,
+        banks: [...source.banks],
+        expenses: Object.fromEntries(Object.keys(source.expenses).map(key => [
+            key,
+            source.banks.map((_, i) => (
+                key === "valorAquisicao" || key === "valorEmprestimo" ? (source.expenses[key][i] || "") : ""
+            )),
+        ])),
+        rates: Object.fromEntries(Object.keys(source.rates).map(key => [key, source.banks.map(() => "")])),
+    });
+
+    // Tipos de cenário (LF-343) que ainda não existem no mapa.
+    const missingScenarioTypes = SIM_SCENARIO_TYPES.filter(t => !scenarios.some(s => s.type === t.key));
+
+    // ---- FINE auto-analysis ----
     // Upload a FINE PDF for one bank column, get a prefill suggestion back, and
     // let the GC review + confirm it. Nothing touches the map until the GC
     // applies the suggestion AND then saves — never a silent overwrite.
+    //
+    // A FINE describes SEVERAL offers (LF-343): taxa variável 6M/12M, mista,
+    // fixa, outros. The review is grouped per scenario and each group lands on
+    // the map tab of that type, creating the tab when it does not exist yet.
+    // Scenarios the FINE does not describe stay empty.
     const fineInputRef = useRef(null);
     const [fineUploadBank, setFineUploadBank] = useState(null); // bank index being analysed
     const [fineLoadingBank, setFineLoadingBank] = useState(null);
-    const [fineReview, setFineReview] = useState(null); // { bankIndex, fields:[{col,label,bucket,proposed,current,confidence,low,checked}] }
+    // { bankIndex, groups: [{ type, label, fields:[{col,label,bucket,proposed,current,confidence,low,checked}] }] }
+    const [fineReview, setFineReview] = useState(null);
 
     const openFinePicker = (bankIndex) => {
         setFineUploadBank(bankIndex);
@@ -1799,11 +1842,14 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 { headers: { 'Content-Type': 'multipart/form-data' } }
             );
 
-            const mapped = data?.mapped || {};
             const threshold = data?.low_confidence_threshold ?? 0.7;
-            const fields = Object.entries(mapped).map(([col, info]) => {
+            // Cenários da FINE; sem eles (extração antiga) trata-se o "mapped"
+            // plano como um único cenário sem tipo, aplicado à aba ativa.
+            const rawGroups = (data?.scenarios?.length ? data.scenarios : [{ type: null, mapped: data?.mapped || {} }]);
+
+            const buildFields = (mapped, targetScenario) => Object.entries(mapped || {}).map(([col, info]) => {
                 const meta = FINE_MAP_FIELDS[col] || { label: col, bucket: 'expenses' };
-                const current = (activeScenario[meta.bucket]?.[col]?.[bankIndex]) || '';
+                const current = (targetScenario?.[meta.bucket]?.[col]?.[bankIndex]) || '';
                 const conf = info.confidence;
                 return {
                     col,
@@ -1820,14 +1866,24 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 };
             });
 
-            if (fields.length === 0) {
+            const groups = rawGroups.map((group) => {
+                const existing = group.type ? scenarios.find(s => s.type === group.type) : activeScenario;
+                return {
+                    type: group.type || null,
+                    label: group.label || (group.type ? simScenarioLabel({ type: group.type }, 0) : (activeScenario.name || 'Cenário atual')),
+                    isNew: !!group.type && !existing,
+                    fields: buildFields(group.mapped, existing),
+                };
+            }).filter(g => g.fields.length > 0);
+
+            if (groups.length === 0) {
                 handleToast({
                     message: 'FINE analisada',
                     description: 'Não foram encontrados campos preenchíveis nesta FINE.',
                     type: 'info',
                 });
             } else {
-                setFineReview({ bankIndex, fields });
+                setFineReview({ bankIndex, groups });
             }
         } catch (err) {
             handleToast({
@@ -1841,30 +1897,108 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         }
     };
 
-    const toggleFineField = (idx) => {
+    const toggleFineField = (groupIdx, idx) => {
         setFineReview(prev => prev ? {
             ...prev,
-            fields: prev.fields.map((f, i) => i === idx ? { ...f, checked: !f.checked } : f),
+            groups: prev.groups.map((g, gi) => gi !== groupIdx ? g : {
+                ...g,
+                fields: g.fields.map((f, i) => i === idx ? { ...f, checked: !f.checked } : f),
+            }),
         } : prev);
     };
 
     const applyFineReview = () => {
         if (!fineReview) return;
-        const { bankIndex, fields } = fineReview;
-        setActive(s => {
-            for (const f of fields) {
-                if (!f.checked) continue;
-                if (s[f.bucket] && s[f.bucket][f.col]) {
-                    s[f.bucket][f.col][bankIndex] = f.proposed;
+        const { bankIndex, groups } = fineReview;
+        // Quantos separadores novos isto vai criar: por tipo, os grupos que a
+        // FINE traz a menos dos cenários que o mapa já tem desse tipo.
+        const created = Object.entries(
+            groups
+                .filter(g => g.type && g.fields.some(f => f.checked))
+                .reduce((acc, g) => ({ ...acc, [g.type]: (acc[g.type] || 0) + 1 }), {})
+        ).reduce((total, [type, wanted]) => {
+            const existing = scenarios.filter(s => s.type === type).length;
+            return total + Math.max(0, wanted - existing);
+        }, 0);
+
+        setScenarios(prev => {
+            let next = [...prev];
+            // Uma FINE pode descrever DOIS cenários do mesmo tipo (duas ofertas
+            // diferentes caem ambas em "outros"), por isso cada grupo tem de ir
+            // para um separador distinto — senão o segundo escrevia por cima do
+            // primeiro e a segunda oferta do banco desaparecia.
+            const usedIdx = new Set();
+            for (const group of groups) {
+                if (!group.fields.some(f => f.checked)) continue;
+
+                let idx = group.type
+                    ? next.findIndex((s, i) => s.type === group.type && !usedIdx.has(i))
+                    : activeIdx;
+                if (idx < 0) {
+                    // O cenário que a FINE descreve ainda não existe no mapa —
+                    // cria-se com as mesmas colunas de banco.
+                    next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type)];
+                    idx = next.length - 1;
                 }
+                usedIdx.add(idx);
+
+                const clone = JSON.parse(JSON.stringify(next[idx]));
+                for (const f of group.fields) {
+                    if (!f.checked) continue;
+                    if (clone[f.bucket] && clone[f.bucket][f.col]) {
+                        clone[f.bucket][f.col][bankIndex] = f.proposed;
+                    }
+                }
+                next[idx] = clone;
             }
+            return next;
         });
+
         setFineReview(null);
         handleToast({
             message: 'Valores aplicados ao mapa',
-            description: 'Reveja os campos assinalados e clique em “Guardar” para confirmar.',
+            description: created > 0
+                ? `${created} cenário(s) criado(s) a partir da FINE. Reveja os valores antes de seguirem para o cliente.`
+                : 'Reveja os valores aplicados antes de seguirem para o cliente.',
             type: 'success',
         });
+    };
+
+    // ---- Seguro de vida: sempre o NOSSO (Excel linha 340) ----
+    // O valor da FINE do banco nunca é usado. Este botão corre a simulação Vida
+    // Habitação da Real Vida com a data de nascimento dos titulares do processo
+    // e o montante/prazo da coluna, e marca a célula como calculada por nós.
+    const [lifeQuoteBank, setLifeQuoteBank] = useState(null);
+
+    const quoteLifeInsurance = async (bankIndex) => {
+        if (!proposalId) return;
+        setLifeQuoteBank(bankIndex);
+        try {
+            const { data } = await axios.post(route('process.simulate-life-insurance', { id: proposalId }), {
+                loan_amount: activeScenario.expenses.valorEmprestimo[bankIndex] || '',
+                duracao: activeScenario.expenses.duracao[bankIndex] || '',
+                spread: activeScenario.rates.spread[bankIndex] || '',
+                euribor: activeScenario.rates.euribor[bankIndex] || '',
+            });
+            setActive(s => {
+                s.expenses.seguroVida[bankIndex] = data.value;
+                if (!s.expenses.seguroVidaFonte) s.expenses.seguroVidaFonte = s.banks.map(() => "");
+                s.expenses.seguroVidaFonte[bankIndex] = data.source;
+            });
+            handleToast({
+                message: 'Seguro de vida simulado',
+                description: 'Valor calculado pelo nosso simulador (Real Vida).',
+                type: 'success',
+            });
+        } catch (err) {
+            handleToast({
+                message: 'Não foi possível simular o seguro de vida',
+                description: err?.response?.data?.message || 'Preencha à mão o valor do nosso seguro.',
+                type: 'error',
+            });
+        } finally {
+            setLifeQuoteBank(null);
+        }
     };
 
     const handleSave = async () => {
@@ -1874,6 +2008,8 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         try {
             const scenariosData = scenarios.map(s => ({
                 name: s.name || null,
+                // Um dos cinco cenários de taxa (LF-343); null nos livres.
+                type: s.type || null,
                 banks: s.banks.map((bankName, index) => ({
                     name: bankName,
                     // Valor do empréstimo por banco (guardado na coluna loan_amount).
@@ -1884,14 +2020,17 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         prestacao: s.expenses.prestacao[index] || "",
                         duracao: s.expenses.duracao[index] || "",
                         seguroVida: s.expenses.seguroVida[index] || "",
+                        seguroVidaFonte: s.expenses.seguroVidaFonte?.[index] || "",
                         multirriscos: s.expenses.multirriscos[index] || "",
                         outrasObrigacoes: s.expenses.outrasObrigacoes[index] || "",
                         custosOperacao: s.expenses.custosOperacao[index] || "",
+                        impostosEscritura: s.expenses.impostosEscritura?.[index] || "",
                         despesasTotais: simFmtMoney(simTotalValue(s, index, "mensal")),
                     },
                     rates: {
                         spread: s.rates.spread[index] || "",
                         euribor: s.rates.euribor[index] || "",
+                        estruturaTaxa: s.rates.estruturaTaxa?.[index] || "",
                     },
                 })),
             }));
@@ -1926,10 +2065,18 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
     // No PDF a ordem é diferente do ecrã: Mensal primeiro, depois 1º Mês, Anual e Período.
     const SIM_PDF_VIEW_ORDER = ["mensal", "primeiroMes", "anual", "final"];
+    // LF-1090 / anotação #29: o PDF só identifica o cenário quando o processo
+    // tem MAIS DO QUE UM cenário preenchido. Num processo com um cenário único
+    // (o caso de tudo o que não é transferência) não há "cenários" a mostrar —
+    // a regra é o número de cenários preenchidos, não o tipo de processo, para
+    // continuar certa agora que as FINEs preenchem vários (LF-343).
+    const filledScenarios = simFilledScenarioCount(scenarios);
+    // Rótulos das abas, numerados quando dois cenários partilham o tipo.
+    const scenarioLabels = simScenarioLabels(scenarios);
     // Use the PDF generator hook — one PDF per scenario, with the 3 views.
     const { handleDownloadPdf, getPdfBlob, isGenerating } = useSimulationMapPdfGenerator({
         processId,
-        scenarioName: activeScenario.name,
+        scenarioName: filledScenarios > 1 ? scenarioLabels[activeIdx] : null,
         views: SIM_PDF_VIEW_ORDER.map(key => simBuildView(activeScenario, key)),
     });
 
@@ -1957,8 +2104,14 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
             </div>
 
             <div className={collapsed ? 'hidden' : ''}>
-            {/* Scenario tabs ("multiopções") — só em Transferência */}
-            {isTransfer && (
+            {/* Separadores de cenário. Dois conceitos convivem aqui:
+                 - cenários de TAXA (LF-343): os cinco que as FINEs descrevem,
+                   em qualquer tipo de processo, preenchidos pela análise da FINE;
+                 - cenários LIVRES "multiopções" (LF-303): comparação de pedir
+                   mais dinheiro, só em Transferência de Crédito.
+                A barra aparece quando há mais do que um cenário ou quando a GC
+                pode criar um. */}
+            {(scenarios.length > 1 || canEdit) && (
             <div className="flex flex-wrap items-center gap-2 mb-4">
                 {scenarios.map((sc, idx) => (
                     <div
@@ -1967,8 +2120,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                             idx === activeIdx ? 'bg-primary text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                         }`}
                         onClick={() => setActiveIdx(idx)}
+                        title={simScenarioIsFilled(sc) ? undefined : 'Cenário ainda por preencher'}
                     >
-                        <span>{sc.name || `Cenário ${idx + 1}`}</span>
+                        <span>{scenarioLabels[idx]}</span>
+                        {!simScenarioIsFilled(sc) && (
+                            <span className={`text-[9px] uppercase tracking-wide ${idx === activeIdx ? 'text-white/70' : 'text-gray-400'}`}>vazio</span>
+                        )}
                         {canEdit && scenarios.length > 1 && (
                             <button
                                 onClick={(e) => { e.stopPropagation(); handleRemoveScenario(idx); }}
@@ -1980,9 +2137,22 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         )}
                     </div>
                 ))}
-                {canEdit && (
+                {canEdit && missingScenarioTypes.length > 0 && (
+                    <select
+                        value=""
+                        onChange={(e) => { if (e.target.value) handleAddScenario(e.target.value); }}
+                        className="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors border-none focus:outline-none focus:ring-2 focus:ring-primary"
+                    >
+                        <option value="">+ Cenário de taxa</option>
+                        {missingScenarioTypes.map(t => (
+                            <option key={t.key} value={t.key}>{t.label}</option>
+                        ))}
+                    </select>
+                )}
+                {canEdit && isTransfer && (
                     <button
-                        onClick={handleAddScenario}
+                        onClick={() => handleAddScenario(null)}
+                        title="Cenário livre de multiopções (só Transferência de Crédito)"
                         className="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
                     >
                         + Cenário
@@ -1991,10 +2161,10 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
             </div>
             )}
 
-            {/* Header: nome do cenário (só Transferência) + seletor de vista.
+            {/* Header: nome do cenário livre (só Transferência) + seletor de vista.
                 O valor do empréstimo passou a ser editável por banco (linha na tabela). */}
             <div className="flex flex-wrap items-center gap-3 mb-6">
-                {isTransfer && canEdit && (
+                {isTransfer && canEdit && !activeScenario.type && (
                     <input
                         type="text"
                         value={activeScenario.name}
@@ -2002,6 +2172,11 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         placeholder="Nome do cenário"
                         className="rounded-lg px-3 py-2 text-xs sm:text-sm text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-40"
                     />
+                )}
+                {activeScenario.type && (
+                    <span className="rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold text-primary bg-primary/10">
+                        {scenarioLabels[activeIdx]}
+                    </span>
                 )}
                 <div className="flex items-center gap-1 ml-auto bg-gray-100 rounded-lg p-1">
                     {SIM_VIEWS.map(v => (
@@ -2084,20 +2259,57 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                 {view === "final" && expense.kind === "onetime" && (
                                     <span className="text-[9px] sm:text-[10px] text-gray-400 ml-1">(uma vez, na escritura)</span>
                                 )}
+                                {expense.key === "seguroVida" && (
+                                    <span
+                                        className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
+                                        title="O seguro de vida da FINE do banco não é usado — o seguro aplicado é o nosso (Real Vida)."
+                                    >
+                                        (o nosso)
+                                    </span>
+                                )}
                             </div>
                             {banks.map((bank, bankIndex) => (
                                 rowEditable(expense) ? (
+                                    <div key={bankIndex} className="flex flex-col gap-1">
                                     <input
-                                        key={bankIndex}
                                         type="text"
                                         value={activeScenario.expenses[expense.key][bankIndex]}
-                                        onChange={(e) => setActive(s => { s.expenses[expense.key][bankIndex] = e.target.value; })}
+                                        onChange={(e) => setActive(s => {
+                                            s.expenses[expense.key][bankIndex] = e.target.value;
+                                            // Escrito à mão deixa de ser "do nosso simulador".
+                                            if (expense.key === 'seguroVida' && s.expenses.seguroVidaFonte) {
+                                                s.expenses.seguroVidaFonte[bankIndex] = '';
+                                            }
+                                        })}
                                         onBlur={expense.kind === 'duration' ? undefined : () => setActive(s => {
                                             const v = s.expenses[expense.key][bankIndex];
                                             if (v !== '' && v != null) s.expenses[expense.key][bankIndex] = simFmtMoney(simParseNum(v));
                                         })}
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
                                     />
+                                    {/* Seguro de vida: calculado pelo NOSSO simulador (Real
+                                        Vida), nunca copiado da FINE do banco (linha 340). */}
+                                    {expense.key === 'seguroVida' && proposalId && (
+                                        activeScenario.expenses.seguroVidaFonte?.[bankIndex] ? (
+                                            <span
+                                                className="text-[9px] sm:text-[10px] text-green-700 bg-green-50 rounded px-1.5 py-0.5 text-center"
+                                                title="Calculado pelo nosso simulador (Real Vida), com a data de nascimento dos titulares."
+                                            >
+                                                calculado pelo nosso simulador
+                                            </span>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => quoteLifeInsurance(bankIndex)}
+                                                disabled={lifeQuoteBank != null}
+                                                title="Simular o nosso seguro de vida (Real Vida) com os dados do processo"
+                                                className="flex items-center justify-center gap-1 rounded-lg px-2 py-0.5 text-[9px] sm:text-[10px] font-medium text-primary bg-primary/10 hover:bg-primary/20 transition-colors disabled:opacity-50"
+                                            >
+                                                {lifeQuoteBank === bankIndex ? (<><FaSpinner className="animate-spin" /> A simular…</>) : 'Simular o nosso seguro'}
+                                            </button>
+                                        )
+                                    )}
+                                    </div>
                                 ) : (
                                     <div
                                         key={bankIndex}
@@ -2170,17 +2382,28 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 <div className="min-w-[600px] sm:min-w-full">
                     {SIM_RATE_ROWS.map((rate) => (
                         <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
-                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center">
+                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
                                 {rate.label}
+                                {rate.key === 'estruturaTaxa' && (
+                                    <span
+                                        className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
+                                        title="A prestação futura em taxa variável não é calculada nem apresentada — a Euribor a 2-3 anos é desconhecida. Comunica-se o spread e a estrutura da taxa."
+                                    >
+                                        (em vez de prestações futuras)
+                                    </span>
+                                )}
                             </div>
                             {banks.map((bank, bankIndex) => (
                                 editableInputs ? (
                                     <input
                                         key={bankIndex}
                                         type="text"
-                                        value={activeScenario.rates[rate.key][bankIndex]}
+                                        value={activeScenario.rates[rate.key]?.[bankIndex] || ''}
                                         onChange={(e) => setActive(s => { s.rates[rate.key][bankIndex] = e.target.value; })}
-                                        onBlur={() => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
+                                        // A estrutura da taxa é texto livre; as outras linhas
+                                        // são percentagens e formatam-se ao sair do campo.
+                                        onBlur={rate.kind === 'text' ? undefined : () => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
+                                        placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
                                     />
                                 ) : (
@@ -2188,7 +2411,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                         key={bankIndex}
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
                                     >
-                                        {activeScenario.rates[rate.key][bankIndex] || ''}
+                                        {activeScenario.rates[rate.key]?.[bankIndex] || ''}
                                     </div>
                                 )
                             ))}
@@ -2261,14 +2484,32 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                             </h4>
                             <button onClick={() => setFineReview(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
+                        <p className="text-[11px] sm:text-xs text-gray-500 mb-2">
+                            Valores extraídos automaticamente, um bloco por cenário descrito na FINE.
+                            Reveja, assinale os que quer aplicar (os campos com baixa confiança estão
+                            marcados para revisão) e clique em “Aplicar ao mapa”. Nenhum valor entra
+                            no mapa sem essa confirmação.
+                        </p>
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-4">
-                            Valores extraídos automaticamente. Reveja, assinale os que quer aplicar
-                            (os campos com baixa confiança estão marcados para revisão) e clique em
-                            “Aplicar ao mapa”. Nada é guardado até confirmar com o botão “Guardar”.
+                            Não são extraídas prestações futuras em taxa variável: a Euribor daqui a
+                            2-3 anos é desconhecida, por isso comunica-se o <strong>spread</strong> e a
+                            <strong> estrutura da taxa</strong>. O <strong>seguro de vida</strong> da FINE
+                            também não é usado — o seguro aplicado é o nosso.
                         </p>
 
-                        <div className="space-y-2 mb-5">
-                            {fineReview.fields.map((f, idx) => (
+                        <div className="space-y-4 mb-5">
+                            {fineReview.groups.map((group, gi) => (
+                            <div key={gi}>
+                                <div className="flex items-center gap-2 mb-2">
+                                    <span className="text-xs sm:text-sm font-bold text-gray-800">{group.label}</span>
+                                    {group.isNew && (
+                                        <span className="text-[9px] sm:text-[10px] font-bold text-primary bg-primary/10 rounded px-1.5 py-0.5">
+                                            novo cenário
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="space-y-2">
+                            {group.fields.map((f, idx) => (
                                 <label
                                     key={f.col}
                                     className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
@@ -2278,7 +2519,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                     <input
                                         type="checkbox"
                                         checked={f.checked}
-                                        onChange={() => toggleFineField(idx)}
+                                        onChange={() => toggleFineField(gi, idx)}
                                         className="mt-0.5 h-4 w-4 accent-primary flex-shrink-0"
                                     />
                                     <div className="flex-1 min-w-0">
@@ -2303,6 +2544,9 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                     </div>
                                 </label>
                             ))}
+                                </div>
+                            </div>
+                            ))}
                         </div>
 
                         <div className="flex justify-end gap-3">
@@ -2314,7 +2558,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                             </button>
                             <button
                                 onClick={applyFineReview}
-                                disabled={!fineReview.fields.some(f => f.checked)}
+                                disabled={!fineReview.groups.some(g => g.fields.some(f => f.checked))}
                                 className="bg-accent text-black px-5 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                                 Aplicar ao mapa
@@ -3019,50 +3263,6 @@ const bankNorm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ
 const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUpperCase();
 const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
 
-function GestorPill({ value, placeholder }) {
-    return (
-        <div className={`rounded-lg px-3 py-2 text-center text-sm truncate ${value ? "bg-gray-100 text-gray-800" : "bg-gray-100 text-accent/70"}`} title={value || ""}>
-            {value || placeholder}
-        </div>
-    );
-}
-
-// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava no
-// registo GLOBAL do banco (bank_contacts) ao sair do campo (blur). Só editável
-// pela gestão de crédito; caso contrário mostra o valor em leitura.
-function GestorCell({ proposalId, bank, field, placeholder, type = "text", canManage }) {
-    const [val, setVal] = useState(bank[field] || "");
-    const [saving, setSaving] = useState(false);
-    useEffect(() => { setVal(bank[field] || ""); }, [bank[field]]);
-
-    if (!canManage) return <GestorPill value={bank[field]} placeholder={placeholder} />;
-
-    const save = () => {
-        if ((bank[field] || "") === (val || "")) return; // sem alteração
-        setSaving(true);
-        // Grava POR PROCESSO (não altera o cadastro global do banco).
-        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: val }, {
-            preserveScroll: true,
-            preserveState: true,
-            onSuccess: () => handleToast({ message: 'Gestor atualizado.', type: 'success' }),
-            onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
-            onFinish: () => setSaving(false),
-        });
-    };
-
-    return (
-        <input
-            type={type}
-            value={val}
-            onChange={(e) => setVal(e.target.value)}
-            onBlur={save}
-            placeholder={placeholder}
-            disabled={saving}
-            className="w-full rounded-lg px-3 py-2 text-center text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60"
-        />
-    );
-}
-
 function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null }) {
     const [showReport, setShowReport] = useState(false);
     const [body, setBody] = useState(clientReport?.body || "");
@@ -3120,6 +3320,18 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         });
     };
 
+    // Associar/corrigir o banco de uma FINE já submetida (LF-1092): sem banco,
+    // a FINE não aparece na página de escolha do cliente.
+    const assignFineBank = (fineId, bankContactId) => {
+        router.patch(route('process.fines.assign-bank', { id: proposalId, fineId }), { bank_contact_id: bankContactId || null }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'FINE associada ao banco.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível associar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+        });
+    };
+
+    const finesWithoutBank = fines.filter((f) => !f.bank_name);
+
     // Reabrir a escolha do banco (LF-100065) — dialog da app, nunca window.confirm.
     const [reopenChoiceOpen, setReopenChoiceOpen] = useState(false);
     const reopenChoice = () => {
@@ -3169,36 +3381,14 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             </div>
 
             <div className={collapsed ? 'hidden' : ''}>
-            {/* Dados do Gestor Responsável — matriz por banco (colunas = Mapa de Simulações) */}
-            <div className="overflow-x-auto">
-                <table className="w-full border-collapse">
-                    <thead>
-                        <tr>
-                            <th className="text-left align-bottom font-bold text-gray-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
-                            {ordered.map((b) => (
-                                <th key={b.id} className="text-center font-bold text-gray-900 pb-3 px-2 min-w-[110px]">{bankShort(b.bank_name)}</th>
-                            ))}
-                        </tr>
-                    </thead>
-                    <tbody>
-                        <tr>
-                            <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Nome</td>
-                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell proposalId={proposalId} bank={b} field="gestor_nome" placeholder="Nome Apelido" canManage={canManage} /></td>))}
-                        </tr>
-                        <tr>
-                            <td className="text-sm text-gray-700 py-2 pr-4">Email</td>
-                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell proposalId={proposalId} bank={b} field="email" type="email" placeholder="Email" canManage={canManage} /></td>))}
-                        </tr>
-                        <tr>
-                            <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Contacto Telefónico</td>
-                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell proposalId={proposalId} bank={b} field="gestor_contacto" placeholder="Contacto" canManage={canManage} /></td>))}
-                        </tr>
-                    </tbody>
-                </table>
-            </div>
+            {/* LF-1091 / anotação #28: a lista de bancos mutuantes (matriz do
+                Gestor Responsável) saiu daqui — essa gestão vive agora na secção
+                "Comunicação com os Bancos", que tem a mesma grelha e é o dono do
+                canal. Aqui ficam as FINES e o relatório ao cliente. A escolha do
+                banco de cada FINE continua disponível no diálogo de upload. */}
 
             {/* FINES submetidas */}
-            <div className="mt-8 border-t border-gray-100 pt-6">
+            <div>
                 <div className="flex items-center gap-3 mb-4">
                     <h3 className="font-black text-lg text-gray-900">FINES submetidas</h3>
                     <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-accent text-white text-xs font-bold">{fines.length}</span>
@@ -3231,6 +3421,36 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                     )}
                     <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => askFineBank(e.target.files?.[0])} />
                 </div>
+
+                {/* LF-1092: uma FINE sem banco associado NÃO aparece na página de
+                    escolha do cliente. Em vez de falhar em silêncio, avisa e deixa
+                    associar aqui mesmo. */}
+                {finesWithoutBank.length > 0 && (
+                    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                        <p className="text-sm text-amber-800 font-semibold mb-2">
+                            {finesWithoutBank.length === 1
+                                ? '1 FINE sem banco associado — não aparece ao cliente.'
+                                : `${finesWithoutBank.length} FINES sem banco associado — não aparecem ao cliente.`}
+                        </p>
+                        {finesWithoutBank.map((f) => (
+                            <div key={f.id} className="flex flex-wrap items-center gap-2 mb-1">
+                                <span className="text-xs text-amber-900 truncate max-w-[220px]" title={f.original_name}>{f.original_name || `FINE ${f.id}`}</span>
+                                {canManage && (
+                                    <select
+                                        defaultValue=""
+                                        onChange={(e) => { if (e.target.value) assignFineBank(f.id, e.target.value); }}
+                                        className="rounded-lg px-2 py-1 text-xs bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-accent"
+                                    >
+                                        <option value="">Associar a um banco…</option>
+                                        {ordered.map((b) => (
+                                            <option key={b.id} value={String(b.id)}>{bankShort(b.bank_name)}</option>
+                                        ))}
+                                    </select>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                )}
             </div>
 
             {/* Relatório para o cliente */}
@@ -3291,7 +3511,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             {ordered.map((b) => (
                                 <option key={b.id} value={String(b.id)}>{bankShort(b.bank_name)}</option>
                             ))}
-                            <option value="">Sem banco associado</option>
+                            <option value="">Sem banco associado (não aparece ao cliente)</option>
                         </select>
                         <div className="flex justify-end gap-2">
                             <button type="button" onClick={cancelFine} disabled={uploading}
