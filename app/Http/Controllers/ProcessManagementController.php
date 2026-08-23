@@ -246,6 +246,19 @@ class ProcessManagementController extends Controller
             return true;
         }
 
+        // LF-253: o Consultor pode SUBMETER documentos no seu próprio processo,
+        // mesmo sendo rede comercial (is_interno=false) — submeter é o que o
+        // cartão exige, ao contrário de ver (canViewProposalDocuments continua a
+        // recusá-lo) ou apagar. Fica ANTES do bloqueio geral aos externos para
+        // que a submissão do consultor não caia nele. Só upload, só o próprio
+        // processo (criador ou atribuído).
+        if ($action === 'upload_document'
+            && $user_role === 'Consultant'
+            && $proposal
+            && ($proposal->creator_id === $user->id || $proposal->assigned_id === $user->id)) {
+            return true;
+        }
+
         // External users (rede comercial) cannot manage client documents in credit processes
         if (in_array($action, ['upload_document', 'delete_document']) && !$user->is_interno) {
             return false;
@@ -1460,6 +1473,16 @@ class ProcessManagementController extends Controller
             return true;
         }
 
+        // LF-253: o Consultor NÃO vê os documentos do processo (nem os do seu
+        // próprio processo) — a listagem, o download e o painel de validação
+        // ficam-lhe escondidos. Continua, no entanto, a poder SUBMETER
+        // documentos: o upload é gerido à parte por canEditProposal(..,
+        // 'upload_document') e o andaime mínimo de submissão é montado em show()
+        // mesmo quando a visualização está vedada.
+        if ($user_role === 'Consultant') {
+            return false;
+        }
+
         return (bool) $user->is_interno;
     }
 
@@ -2420,6 +2443,10 @@ class ProcessManagementController extends Controller
 
         // External users (rede comercial) cannot view client documents in credit processes
         $canViewDocuments = $this->canViewProposalDocuments($proposal);
+        // LF-253: quem pode SUBMETER mas não VER (o Consultor no seu próprio
+        // processo) recebe só o andaime de categorias/titulares — nenhum
+        // ficheiro é carregado nem enviado ao frontend.
+        $canUploadDocuments = $this->canEditProposal($proposal, 'upload_document');
 
         // Load documents for the proposal and account holders
         $proposalDocuments = collect();
@@ -2682,6 +2709,41 @@ class ProcessManagementController extends Controller
                     $requiredChecklist[$holder->id] = $requiredDocs
                         ->where('is_per_holder', true)
                         ->map(fn ($req) => $buildChecklistRow($req, $holder->id))
+                        ->values()
+                        ->all();
+                }
+            }
+        } elseif ($canUploadDocuments) {
+            // LF-253: o Consultor SUBMETE mas NÃO VÊ. Montamos apenas o andaime
+            // das categorias/titulares (para o card "Outros Documentos" saber
+            // onde arquivar um upload), com "files" SEMPRE vazio — nenhum
+            // documento existente é exposto. O painel de validação e a lista de
+            // "Documentos carregados" continuam vedados (canViewDocuments=false).
+            $proposal->loadProposalDetails();
+            $financingType = $proposal->proposalDetails?->financing_type ?? '';
+            $requiredDocs = FundingRequiredDocument::forType($financingType)->get();
+            if ($requiredDocs->isEmpty()) {
+                $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
+            }
+            $scaffoldRow = fn ($req) => [
+                'required_document_id' => $req->id,
+                'title'         => $req->title,
+                'subtitle'      => $req->subtitle,
+                'order'         => $req->order,
+                'is_per_holder' => (bool) $req->is_per_holder,
+                'is_required'   => (bool) $req->is_required,
+                'files'         => [],
+                'satisfied'     => false,
+                'category_status' => 'nao_submetido',
+            ];
+            foreach ($requiredDocs->where('is_per_holder', false) as $req) {
+                $sharedChecklist[] = $scaffoldRow($req);
+            }
+            if ($proposal->proposalDetails && $proposal->proposalDetails->accountHolders) {
+                foreach ($proposal->proposalDetails->accountHolders as $holder) {
+                    $requiredChecklist[$holder->id] = $requiredDocs
+                        ->where('is_per_holder', true)
+                        ->map($scaffoldRow)
                         ->values()
                         ->all();
                 }
@@ -4302,6 +4364,32 @@ class ProcessManagementController extends Controller
         return $tokens;
     }
 
+    /**
+     * Rótulo do autor de uma nota + a preposição contraída correta para a frase
+     * "Foi adicionada uma nova nota ao processo <preposição> <rótulo>".
+     *
+     * Em pt-PT a preposição "por" contrai obrigatoriamente com o artigo do
+     * papel: "pela" (feminino) / "pelo" (masculino). Centralizar aqui garante
+     * que a construção funciona para TODOS os papéis (LF-332) e não apenas para
+     * a Gestora de Crédito — o bug original interpolava o rótulo depois de um
+     * "por" fixo, produzindo "por Gestora de Crédito" em vez de "pela Gestora
+     * de Crédito". Papéis sem rótulo mapeado caem em "por" (sem contração), que
+     * é gramaticalmente seguro.
+     *
+     * @return array{label: ?string, preposition: string}
+     */
+    private function noteAuthorAttribution(?string $role): array
+    {
+        return match (true) {
+            in_array($role, ['CreditTeamManager', 'CreditManager', 'CEO'], true)
+                => ['label' => 'Gestora de Crédito', 'preposition' => 'pela'],
+            $role === 'Consultant'
+                => ['label' => 'Consultor', 'preposition' => 'pelo'],
+            default
+                => ['label' => $role ?: null, 'preposition' => 'por'],
+        };
+    }
+
     public function addProcessNote(Request $request, $id)
     {
         $this->checkAccess();
@@ -4388,9 +4476,15 @@ class ProcessManagementController extends Controller
                 $proposal->loadProposalDetails();
                 $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
 
-                $authorLabel = in_array($authorRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)
-                    ? 'Gestora de Crédito'
-                    : ($authorRole === 'Consultant' ? 'Consultor' : ($authorRole ?: null));
+                // LF-332: rótulo do autor + preposição contraída correta. Em
+                // pt-PT "por" contrai com o artigo do papel — "pela" (feminino) /
+                // "pelo" (masculino) — por isso a frase do email é montada com a
+                // preposição resolvida por papel, e não com um "por" fixo que
+                // produzia "por Gestora de Crédito" em vez de "pela Gestora de
+                // Crédito". Ver noteAuthorAttribution() (funciona p/ todos os papéis).
+                $attribution = $this->noteAuthorAttribution($authorRole);
+                $authorLabel = $attribution['label'];
+                $authorPreposition = $attribution['preposition'];
 
                 $recipients = [];
                 // LF-242 + #159: o token "consultor" é o interlocutor interno; quem
@@ -4433,6 +4527,7 @@ class ProcessManagementController extends Controller
                         processNumber: $processNumber,
                         recipientName: $r['name'],
                         authorLabel: $authorLabel,
+                        authorPreposition: $authorPreposition,
                     ));
                 }
             } catch (\Throwable $e) {
@@ -4445,7 +4540,15 @@ class ProcessManagementController extends Controller
         // Consultor). Nem o cliente nem o Parceiro(a) de Negócio têm login
         // (decisão de 13/08: o parceiro é um contacto, não um utilizador) — para
         // eles o "Site" resume-se à nota ficar visível no processo.
-        if (in_array('site', $channels, true) && in_array('consultor', $targets, true)) {
+        //
+        // LF-332: o sino do interlocutor interno responsável (o consultor
+        // responsável, no caso de uma nota escrita pela Gestora de Crédito)
+        // dispara SEMPRE que outra pessoa adiciona uma nota — deixou de depender
+        // de o autor ter marcado o canal "Site" e o destinatário "consultor" no
+        // compositor. O email continua a respeitar os canais/destinatários
+        // escolhidos (envio explícito); o sino é a notificação natural in-app
+        // para o dono do processo, que antes não chegava a ser gerada.
+        {
             try {
                 $proposal->loadMissing('creator');
                 // Mesma correção do canal Email (Job B / LF-148): a GC é o atribuído

@@ -1521,6 +1521,10 @@ export function OtherDocumentsCard({
     existingDocuments = [],
     canUpload = true,
     canDelete = true,
+    // LF-253: quando falso (Consultor), o card mostra só o upload — a lista de
+    // "Documentos carregados" fica escondida, para o consultor poder submeter
+    // sem ver os documentos do processo.
+    canView = true,
     // What each category already holds, so an upload can warn instead of silently
     // piling on. Identification is singled out: it is stored encrypted and split
     // by side, and re-uploading a side replaces it rather than adding.
@@ -1845,8 +1849,9 @@ export function OtherDocumentsCard({
                         </div>
                     )}
 
-                    {/* Documentos já carregados como "outros" (anexos livres). */}
-                    {existingDocuments.length > 0 && (
+                    {/* Documentos já carregados como "outros" (anexos livres).
+                        LF-253: escondido de quem só pode submeter (canView=false). */}
+                    {canView && existingDocuments.length > 0 && (
                         <div className="mt-5">
                             <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Documentos carregados</p>
                             <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">

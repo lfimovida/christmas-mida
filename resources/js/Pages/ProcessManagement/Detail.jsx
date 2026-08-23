@@ -4771,7 +4771,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             ProcessManagementController. Upload sempre disponível
                             (decisão do cliente 19/08), exceto em "Recusado RGPD",
                             onde canEditProposal recusa qualquer edição. */}
-                        {!isCoordinator && effectivePermissions.canViewDocuments && showOtherDocuments && (
+                        {/* LF-253: também aparece a quem só pode SUBMETER (Consultor
+                            no seu processo) — aí sem a lista de documentos já
+                            carregados (canView=false), apenas o upload. */}
+                        {!isCoordinator && (effectivePermissions.canViewDocuments || effectivePermissions.canUploadDocuments) && showOtherDocuments && (
                             <section className="mb-6 sm:mb-8">
                                 <OtherDocumentsCard
                                     proposalId={proposal?.id}
@@ -4781,6 +4784,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     categoryCounts={docCategoryCounts}
                                     identityCategoryId={identityCategoryId}
                                     identitySlotsByHolder={identitySlotsByHolder}
+                                    canView={effectivePermissions.canViewDocuments}
                                     canUpload={effectivePermissions.canUploadDocuments && proposal?.stage !== 'Recusado RGPD'}
                                     canDelete={effectivePermissions.canDeleteDocuments && proposal?.stage !== 'Recusado RGPD'}
                                     docsSubmitted={docsSubmitted}
