@@ -26,7 +26,14 @@ const DOCUMENT_TYPES = [
     { key: 'comprovativo_pagamento', label: 'Comprovativo Pagamento', required: true },
 ];
 
-export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], allUsers = [], isAdmin = false, isReadOnly = false }) {
+const RECRUITMENT_STAGE_LABELS = {
+    novo: 'Novo',
+    entrevista: 'Entrevista',
+    documentacao: 'Documentação',
+    pronto: 'Pronto',
+};
+
+export default function Show({ auth, candidate, notes: initialNotes = [], teamDirectors = [], juniorDistrictDirectors = [], coordinators = [], allUsers = [], isAdmin = false, isReadOnly = false, recruitmentStage = null, recruitmentStages = [], canAdvanceStage = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [uploadingDoc, setUploadingDoc] = useState(null);
     const [uploadProgress, setUploadProgress] = useState({});
@@ -367,6 +374,18 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                 router.delete(route('academy.documents.destroy', docId), {
                     preserveScroll: true,
                 });
+            },
+        });
+    };
+
+    const handleAdvanceStage = (stage) => {
+        router.post(route('academy.candidates.advance-stage', candidate.id), { recruitment_stage: stage }, {
+            preserveScroll: true,
+            onSuccess: () => {
+                handleToast({ message: 'Etapa de recrutamento atualizada.', type: 'success' });
+            },
+            onError: () => {
+                handleToast({ message: 'Erro ao atualizar a etapa de recrutamento.', type: 'error' });
             },
         });
     };
@@ -879,6 +898,49 @@ export default function Show({ auth, candidate, notes: initialNotes = [], teamDi
                                         {!candidate.trainee && (
                                             <DangerButton onClick={handleDelete}>Eliminar</DangerButton>
                                         )}
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* Recruitment stage (pre-formando funnel) */}
+                            {candidate.status === 'pending' && recruitmentStages.length > 0 && (
+                                <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mb-6">
+                                    <h3 className="text-lg font-semibold mb-1">Etapa de recrutamento</h3>
+                                    <p className="text-sm text-gray-500 mb-4">
+                                        Percurso do candidato até passar a formando (a inscrição final é feita pela Academia).
+                                    </p>
+                                    <div className="flex flex-wrap items-center gap-2">
+                                        {recruitmentStages.map((stage, index) => {
+                                            const isCurrent = (recruitmentStage || 'novo') === stage;
+                                            return (
+                                                <React.Fragment key={stage}>
+                                                    {canAdvanceStage ? (
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => handleAdvanceStage(stage)}
+                                                            className={`px-3 py-1.5 rounded-full text-xs font-semibold transition-colors ${
+                                                                isCurrent
+                                                                    ? 'bg-primary text-white'
+                                                                    : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
+                                                            }`}
+                                                        >
+                                                            {index + 1}. {RECRUITMENT_STAGE_LABELS[stage] || stage}
+                                                        </button>
+                                                    ) : (
+                                                        <span
+                                                            className={`px-3 py-1.5 rounded-full text-xs font-semibold ${
+                                                                isCurrent ? 'bg-primary text-white' : 'bg-gray-100 text-gray-500'
+                                                            }`}
+                                                        >
+                                                            {index + 1}. {RECRUITMENT_STAGE_LABELS[stage] || stage}
+                                                        </span>
+                                                    )}
+                                                    {index < recruitmentStages.length - 1 && (
+                                                        <span className="text-gray-300">→</span>
+                                                    )}
+                                                </React.Fragment>
+                                            );
+                                        })}
                                     </div>
                                 </div>
                             )}

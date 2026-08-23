@@ -117,8 +117,12 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
     Route::post('/formandos/{id}/concluir', [AcademyTraineesController::class, 'complete'])->name('academy.trainees.complete');
 });
 
-// Candidates routes (CEO, SuperAdmin, AcademyDirector = full access; supervisors = read-only)
-Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator|TeamDirector'])->prefix('academia')->group(function () {
+// Candidates routes — recruitment tier (Package U, LF-100082/83/189).
+// CEO/SuperAdmin/AcademyDirector + the whole director tier can recruit; per-action
+// authorization (create/edit/upload/note/advance-stage vs. read-only, and the
+// pre-formando scope) is enforced by AcademyCandidatePolicy inside the controller.
+// JuniorDistrictDirector (DDJ) is added here — it had zero candidate access before.
+Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirector|NationalCoordinator|Coordinator|AdministrativeCoordinator|TeamDirector|JuniorDistrictDirector'])->prefix('academia')->group(function () {
     // Candidates - general access
     Route::get('/candidatos', [AcademyCandidatesController::class, 'index'])->name('academy.candidates.index');
     Route::get('/candidatos/criar', [AcademyCandidatesController::class, 'create'])->name('academy.candidates.create');
@@ -127,6 +131,7 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin|OperationsDirect
     Route::patch('/candidatos/{id}', [AcademyCandidatesController::class, 'update'])->name('academy.candidates.update');
     Route::post('/candidatos/{id}/documentos', [AcademyCandidatesController::class, 'uploadDocument'])->name('academy.candidates.upload-document');
     Route::post('/candidatos/{id}/notas', [AcademyCandidatesController::class, 'addNote'])->name('academy.candidates.add-note');
+    Route::post('/candidatos/{id}/etapa', [AcademyCandidatesController::class, 'advanceStage'])->name('academy.candidates.advance-stage');
 });
 
 // Candidates routes (admin only - management actions)
