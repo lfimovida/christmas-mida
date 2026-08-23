@@ -314,10 +314,14 @@ class ComissoesController extends Controller
                 return [
                     'id' => $commission->id,
                     'user_id' => $commission->user_id,
-                    // LF-272: guard against a commission whose user row was removed
-                    // (users are normally set Inactive, but manual prod deletes exist).
-                    // An unguarded ->name here 500s the whole listing when paginating
-                    // to a page that contains such a row (e.g. older March records).
+                    // Defensive parity guard, mirroring ceoDebug()'s ?-> usage: never
+                    // let a null user fatal the whole listing. Note: commissions.user_id
+                    // is an ON DELETE CASCADE FK, so a null user is actually unreachable
+                    // unless prod's FK is somehow missing — this is hardening, not a
+                    // confirmed repro. LF-272's reported 27/07 500 has a SEPARATE cause
+                    // (most likely the pre-14/07 listing timeout — a cPanel gateway 500
+                    // with no Laravel exception — since fixed by 313622b40); do NOT treat
+                    // this guard as closing LF-272.
                     'user_name' => $commission->user->name ?? '(utilizador removido)',
                     'user_email' => $commission->user->email ?? null,
                     'agent_code' => $commission->user->agent_code ?? null,
