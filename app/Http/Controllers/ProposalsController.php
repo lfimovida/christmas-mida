@@ -1681,13 +1681,6 @@ class ProposalsController extends Controller
     }
 
 
-    public function generateProposalNumber(Request $request)
-    {
-        return response()->json([
-            'number' => Proposal::generateNumber()
-        ]);
-    }
-
     /**
      * Delete insurance proposal (CEO only)
      */

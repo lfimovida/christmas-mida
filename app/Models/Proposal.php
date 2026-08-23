@@ -129,8 +129,11 @@ class Proposal extends Model
      * Next process number: a bare sequence number ("5001", "5002", …).
      *
      * Was duplicated verbatim as a private method in ProcessManagementController
-     * and FinancialEscrituradosController; both now call this, as does the
-     * generate-proposal-number endpoint behind the "sugerir número" button.
+     * and FinancialEscrituradosController; both now call this. The
+     * generate-proposal-number endpoint that also called it is gone (LF-349):
+     * every credit process is numbered on creation and the backfill closed the
+     * historic gaps, so there was nothing left for the "Gerar número" button to
+     * generate.
      *
      * The sequence is GLOBAL and CONTINUOUS — it never resets, not monthly,
      * not yearly. Client decision 2026-08-10 (second iteration, same day):

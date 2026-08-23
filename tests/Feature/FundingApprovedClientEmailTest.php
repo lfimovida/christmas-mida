@@ -248,5 +248,11 @@ class FundingApprovedClientEmailTest extends TestCase
         $this->assertStringContainsString('Crédito Aprovado', $html);
         $this->assertStringContainsString('Cliente Teste', $html);
         $this->assertStringContainsString('5001', $html);
+
+        // Born on-design (LF-268): the branded XD "gold" shell, not a bespoke
+        // layout. Asserted so the Package R redesign cannot silently un-style
+        // this email — if the shared layout moves, this fails loudly.
+        $this->assertStringContainsString('img/email/email-header.png', $html);
+        $this->assertStringContainsString('lfimovida', $html);
     }
 }

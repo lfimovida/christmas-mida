@@ -157,6 +157,12 @@ class PolicyCreatedClientEmailTest extends TestCase
         $this->assertStringContainsString('Consultora Teste', $html);
         // The Google-review CTA is the whole point of the email.
         $this->assertStringContainsString('g.page/r/CQLkQnd1G_lBEBI/review', $html);
+
+        // Born on-design (LF-268): the branded XD "gold" shell, not a bespoke
+        // layout. Asserted so the Package R redesign cannot silently un-style
+        // this email — if the shared layout moves, this fails loudly.
+        $this->assertStringContainsString('img/email/email-header.png', $html);
+        $this->assertStringContainsString('lfimovida', $html);
     }
 
     /**
