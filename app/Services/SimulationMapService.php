@@ -56,6 +56,10 @@ class SimulationMapService
                         'multirriscos' => $m->multirriscos,
                         'outras_obrigacoes' => $m->outras_obrigacoes,
                         'custos_operacao' => $m->custos_operacao,
+                        // IMT + Imposto do Selo numa linha própria: não dependem
+                        // do banco, e somados à escritura escondiam a diferença
+                        // entre colunas, que é o que o mapa serve para mostrar.
+                        'impostos_escritura' => $m->impostos_escritura,
                         'spread' => $m->spread,
                         'euribor' => $m->euribor,
                         // Estrutura da taxa em texto — substitui a projeção de
@@ -74,13 +78,55 @@ class SimulationMapService
      */
     public static function scenarioIsFilled(array $scenario): bool
     {
-        // Columns pre-filled from the process itself say nothing about whether
-        // the GC actually used this scenario.
-        $ignored = ['bank_name', 'valor_aquisicao', 'loan_amount', 'seguro_vida_fonte'];
+        // Columns pre-filled from the process itself, and provenance metadata,
+        // say nothing about whether the GC actually used this scenario. This
+        // list must stay in step with simScenarioIsFilled() in
+        // resources/js/lib/simulationMap.js — the two decide the same question
+        // on the two surfaces (server projection and editor/PDF).
+        $ignored = [
+            'bank_name',
+            'valor_aquisicao',
+            'loan_amount',
+            'valor_credito',      // espelha loan_amount na coluna legada
+            'seguro_vida_fonte',  // proveniência, não um valor
+        ];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
             foreach ($bank as $key => $value) {
                 if (in_array($key, $ignored, true)) {
+                    continue;
+                }
+                if ($value !== null && trim((string) $value) !== '') {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether a scenario holds any value of its own, LEGACY columns included.
+     *
+     * Deliberately laxer than scenarioIsFilled(): that one answers a display
+     * question ("is this worth calling a scenario?") and also ignores columns
+     * the current editor cannot write, so the two surfaces agree. This one
+     * answers a blocking question — may this go to the client? — where a map
+     * filled before the columns changed (only the legacy "valor_credito") is a
+     * real comparison that must stay sendable.
+     *
+     * What both ignore: the columns a scenario inherits from the process the
+     * moment it is created (valor de aquisição / do empréstimo). A brand-new
+     * empty tab carries those and nothing else, and that is precisely the
+     * scenario the client must never receive.
+     */
+    public static function scenarioHasAnyValue(array $scenario): bool
+    {
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount'];
+
+        foreach ($scenario['banks'] ?? [] as $bank) {
+            foreach ($bank as $key => $value) {
+                if (in_array($key, $inherited, true)) {
                     continue;
                 }
                 if ($value !== null && trim((string) $value) !== '') {

@@ -66,7 +66,13 @@ export default function BankChoice({
     // A coluna realçada: a escolha registada, ou a seleção em curso.
     const highlighted = selectedBankName || picked;
 
-    const selectable = (bank) => !locked && bank !== pseudoBank;
+    // "ATUAL" é a coluna da situação atual do cliente, nunca uma opção a
+    // escolher. A comparação é insensível a maiúsculas: o backend recusa a
+    // escolha por comparação em maiúsculas, por isso uma coluna gravada como
+    // "Atual" ficaria clicável aqui e rejeitada do outro lado.
+    const isPseudoBank = (bank) =>
+        String(bank || "").trim().toUpperCase() === String(pseudoBank || "").trim().toUpperCase();
+    const selectable = (bank) => !locked && !isPseudoBank(bank);
 
     const confirmChoice = () => {
         setConfirmOpen(false);
@@ -205,7 +211,7 @@ export default function BankChoice({
                                                                 ? selectedBankName
                                                                     ? "bg-green-600 text-white"
                                                                     : "bg-[#E2A90C] text-black"
-                                                                : bank === pseudoBank
+                                                                : isPseudoBank(bank)
                                                                     ? "bg-gray-200 text-gray-500"
                                                                     : "bg-gray-100 text-gray-800 hover:bg-[#E2A90C]/40"
                                                         } ${selectable(bank) ? "cursor-pointer" : "cursor-default"}`}
@@ -271,7 +277,7 @@ export default function BankChoice({
                                                         >
                                                             Ver FINE
                                                         </a>
-                                                    ) : bank === pseudoBank ? (
+                                                    ) : isPseudoBank(bank) ? (
                                                         <span className="text-sm text-gray-400">—</span>
                                                     ) : (
                                                         <span className="text-xs text-gray-500">Sem FINE</span>

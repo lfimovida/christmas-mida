@@ -3455,12 +3455,17 @@ class ProcessManagementController extends Controller
             'banksRespondedByName' => $proposal->banks_responded_by
                 ? \App\Models\User::find($proposal->banks_responded_by)?->name
                 : null,
-            // Dados do Gestor Responsável POR PROCESSO (secção por baixo do mapa
-            // de simulações). As colunas/ordem vêm da lista de bancos. Cada campo
-            // mostra o valor deste processo quando existe; caso contrário cai no
-            // cadastro global (o que a GC preencheu na box "Comunicação com os
-            // Bancos") — pedido do cliente 14/08: pré-preenchido, sempre editável.
-            // Editar aqui continua a gravar APENAS o registo do processo.
+            // Dados do Gestor Responsável por banco. As colunas/ordem vêm da
+            // lista de bancos.
+            //
+            // A PRECEDÊNCIA mudou com o LF-1091: a matriz que editava os valores
+            // POR PROCESSO saiu da caixa do Mapa de Simulações, e a única grelha
+            // que a GC edita hoje é a da "Comunicação com os Bancos", que grava
+            // no cadastro GLOBAL (bank_contacts). Com a ordem antiga, um override
+            // por processo — gravado por alguém há semanas, agora sem editor —
+            // ficava por cima do que a GC acabou de escrever, sem o mostrar em
+            // lado nenhum. Agora manda o cadastro global; o override antigo só
+            // preenche o que estiver em branco, para não perder o que existe.
             'processBankManagers' => (function () use ($proposal) {
                 $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
                     ->get()->keyBy('bank_name');
@@ -3469,9 +3474,9 @@ class ProcessManagementController extends Controller
                     ->map(fn ($bc) => [
                         'id' => $bc->id,
                         'bank_name' => $bc->bank_name,
-                        'gestor_nome' => ($pm[$bc->bank_name]->gestor_nome ?? null) ?: ($bc->gestor_nome ?? ''),
-                        'email' => ($pm[$bc->bank_name]->email ?? null) ?: ($bc->email ?? ''),
-                        'gestor_contacto' => ($pm[$bc->bank_name]->gestor_contacto ?? null) ?: ($bc->gestor_contacto ?? ''),
+                        'gestor_nome' => ($bc->gestor_nome ?: null) ?? ($pm[$bc->bank_name]->gestor_nome ?? '') ?: '',
+                        'email' => ($bc->email ?: null) ?? ($pm[$bc->bank_name]->email ?? '') ?: '',
+                        'gestor_contacto' => ($bc->gestor_contacto ?: null) ?? ($pm[$bc->bank_name]->gestor_contacto ?? '') ?: '',
                     ])->values();
             })(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
@@ -5032,7 +5037,7 @@ class ProcessManagementController extends Controller
      * FINE sem banco não aparece na página de escolha do cliente; em vez de
      * obrigar a remover e voltar a carregar, a GC associa-a aqui.
      */
-    public function assignFineBank(Request $request, $fineId)
+    public function assignFineBank(Request $request, $id, $fineId)
     {
         $this->checkBankManagerAccess();
 
@@ -5040,7 +5045,13 @@ class ProcessManagementController extends Controller
             'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
         ]);
 
-        $fine = \App\Models\BankFine::findOrFail($fineId);
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // Scoped to the process in the URL: a fine id from another process is a
+        // 404, not a silent cross-process edit.
+        $fine = \App\Models\BankFine::where('id', $fineId)
+            ->where('proposal_id', $proposal->id)
+            ->firstOrFail();
         $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
 
         $fine->bank_contact_id = $bank?->id;
@@ -5130,6 +5141,24 @@ class ProcessManagementController extends Controller
             'scenario_index' => ['nullable', 'integer', 'min:0'],
         ]);
 
+        // O cenário que segue para o cliente tem de ter valores. Com os cinco
+        // cenários de taxa (LF-343) basta um clique no seletor "+ Cenário de
+        // taxa" para a aba ativa ser uma aba vazia, e o link de escolha do
+        // banco abriria numa comparação sem números.
+        $scenarioIndex = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
+        $scenarios = \App\Services\SimulationMapService::scenariosFor($proposal);
+        if (! empty($scenarios)) {
+            $chosen = collect($scenarios)->firstWhere('index', $scenarioIndex) ?? $scenarios[0];
+            // scenarioHasAnyValue, não scenarioIsFilled: aqui bloqueia-se o
+            // envio, e um mapa antigo preenchido só na coluna legada continua a
+            // ser uma comparação a sério.
+            if (! \App\Services\SimulationMapService::scenarioHasAnyValue($chosen)) {
+                return redirect()->back()->withErrors([
+                    'body' => 'O cenário selecionado do mapa de simulações está vazio — preenche-o (ou muda para outro cenário) antes de enviar o relatório ao cliente.',
+                ]);
+            }
+        }
+
         // Public bank-choice link (LF-100065): the report email carries the
         // tokenized URL where the client compares the banks and confirms one.
         // Token generated once (a re-send reuses the same link, like the docs
@@ -5141,7 +5170,7 @@ class ProcessManagementController extends Controller
             $proposal->bank_choice_token = $token;
         }
         $proposal->bank_choice_sent_at = now();
-        $proposal->bank_choice_scenario_index = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
+        $proposal->bank_choice_scenario_index = $scenarioIndex;
         $proposal->save();
         $choiceUrl = route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]);
 
@@ -5655,6 +5684,8 @@ class ProcessManagementController extends Controller
                     'multirriscos' => $expenses['multirriscos'] ?? null,
                     'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
                     'custos_operacao' => $expenses['custosOperacao'] ?? null,
+                    // IMT + Imposto do Selo — linha própria, nunca somados ao DPA.
+                    'impostos_escritura' => $expenses['impostosEscritura'] ?? null,
                     'despesas_totais' => $expenses['despesasTotais'] ?? null,
                     'spread' => $rates['spread'] ?? null,
                     'euribor' => $rates['euribor'] ?? null,

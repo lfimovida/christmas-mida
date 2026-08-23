@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Models\AccountHolder;
 use App\Models\BankContact;
 use App\Models\BankFine;
 use App\Models\BusinessSector;
@@ -224,7 +225,10 @@ class SimulationMapScenariosTest extends TestCase
         $this->assertSame([], SimulationMapService::finesForScenario($proposal, $scenario));
 
         $this->actingAs($this->creditManager)
-            ->patch(route('process.fines.assign-bank', ['fineId' => $fine->id]), ['bank_contact_id' => $contact->id])
+            ->patch(
+                route('process.fines.assign-bank', ['id' => $proposal->id, 'fineId' => $fine->id]),
+                ['bank_contact_id' => $contact->id]
+            )
             ->assertRedirect();
 
         $this->assertSame('Caixa Geral de Depósitos', $fine->fresh()->bank_name);
@@ -232,5 +236,96 @@ class SimulationMapScenariosTest extends TestCase
             $fine->id,
             SimulationMapService::finesForScenario($proposal, $scenario)['CGD'] ?? null
         );
+    }
+
+    /** A fine id from another process is a 404, never a cross-process edit. */
+    public function test_assigning_a_bank_is_scoped_to_the_fines_own_process(): void
+    {
+        $mine = $this->makeProcess();
+        $other = $this->makeProcess();
+
+        $contact = BankContact::create(['bank_name' => 'Banco BPI']);
+        $fine = BankFine::create([
+            'proposal_id' => $other->id,
+            'bank_name' => null,
+            'path' => 'fines/z.pdf',
+            'original_name' => 'de-outro-processo.pdf',
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->patch(
+                route('process.fines.assign-bank', ['id' => $mine->id, 'fineId' => $fine->id]),
+                ['bank_contact_id' => $contact->id]
+            )
+            ->assertNotFound();
+
+        $this->assertNull($fine->fresh()->bank_name);
+    }
+
+    /**
+     * A map filled before the columns changed (only the legacy "valor_credito")
+     * is a real comparison: it must stay sendable even though the display rule
+     * does not count it as a "filled scenario".
+     */
+    public function test_a_legacy_only_scenario_still_counts_as_having_values(): void
+    {
+        $proposal = $this->makeProcess();
+
+        FundingSimulationMap::create([
+            'proposal_id' => $proposal->id,
+            'scenario_index' => 0,
+            'bank_name' => 'CGD',
+            'mensalidade' => '150000,00€', // coluna legada "Valor do crédito"
+        ]);
+
+        $scenario = SimulationMapService::scenariosFor($proposal)[0];
+
+        $this->assertFalse(SimulationMapService::scenarioIsFilled($scenario));
+        $this->assertTrue(SimulationMapService::scenarioHasAnyValue($scenario));
+    }
+
+    /**
+     * The client must never receive a link to an empty comparison. With the
+     * five rate scenarios, one click on "+ Cenário de taxa" makes the active
+     * tab an empty one.
+     */
+    public function test_the_report_cannot_be_sent_on_an_empty_scenario(): void
+    {
+        $proposal = $this->makeProcess();
+
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => FundingProposal::where('proposal_id', $proposal->id)->value('id'),
+            'name' => 'Maria Silva',
+            'email' => 'maria@teste.pt',
+            'phone_number' => '912345679',
+            'first_holder' => true,
+        ])->save();
+
+        // Cenário 0 preenchido, cenário 1 criado e ainda vazio.
+        FundingSimulationMap::create([
+            'proposal_id' => $proposal->id,
+            'scenario_index' => 0,
+            'scenario_type' => 'mista',
+            'bank_name' => 'CGD',
+            'prestacao' => '683,20€',
+        ]);
+        FundingSimulationMap::create([
+            'proposal_id' => $proposal->id,
+            'scenario_index' => 1,
+            'scenario_type' => 'fixa',
+            'bank_name' => 'CGD',
+            'valor_aquisicao' => '200000,00€',
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.client-report.save', ['id' => $proposal->id]), [
+                'body' => 'Segue a comparação.',
+                'action' => 'send',
+                'scenario_index' => 1,
+            ])
+            ->assertSessionHasErrors('body');
+
+        // Sem token: o link de escolha nunca chegou a ser criado.
+        $this->assertNull($proposal->fresh()->bank_choice_token);
     }
 }

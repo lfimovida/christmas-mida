@@ -238,8 +238,13 @@ class FineFieldMapperTest extends TestCase
         );
     }
 
-    /** The map has one escritura cell, so expenses and taxes are added into it. */
-    public function test_escritura_expenses_and_taxes_are_summed_into_one_cell(): void
+    /**
+     * Escritura expenses and taxes go to SEPARATE rows. Summed into the single
+     * DPA cell they inflated every bank column by the same amount (the taxes do
+     * not depend on the bank) and hid the difference between banks, which is the
+     * only thing a comparison map exists to show.
+     */
+    public function test_escritura_expenses_and_taxes_stay_on_separate_rows(): void
     {
         $result = $this->mapper->normalize([
             'cenarios' => [[
@@ -248,25 +253,125 @@ class FineFieldMapperTest extends TestCase
             ]],
         ]);
 
-        $cell = $result['scenarios'][0]['mapped']['custosOperacao'];
-        $this->assertSame('1800,00€', $cell['value']);
-        $this->assertSame('despesas_escritura+impostos_escritura', $cell['source']);
-        // A summed cell is only as certain as its least certain part.
-        $this->assertSame(0.6, $cell['confidence']);
+        $mapped = $result['scenarios'][0]['mapped'];
+        $this->assertSame('600,00€', $mapped['custosOperacao']['value']);
+        $this->assertSame('despesas_escritura', $mapped['custosOperacao']['source']);
+        $this->assertSame('1200,00€', $mapped['impostosEscritura']['value']);
+        $this->assertSame('impostos_escritura', $mapped['impostosEscritura']['source']);
+        $this->assertSame(0.6, $mapped['impostosEscritura']['confidence']);
     }
 
     /** The same offer described twice does not become two identical tabs. */
-    public function test_duplicate_scenario_types_are_collapsed(): void
+    public function test_identical_scenarios_are_collapsed(): void
     {
         $result = $this->mapper->normalize([
             'cenarios' => [
                 ['tipo_cenario' => ['value' => 'fixa'], 'prestacao' => ['value' => '700']],
-                ['tipo_cenario' => ['value' => 'fixa'], 'prestacao' => ['value' => '999']],
+                ['tipo_cenario' => ['value' => 'fixa'], 'prestacao' => ['value' => '700']],
             ],
         ]);
 
         $this->assertCount(1, $result['scenarios']);
         $this->assertSame('700,00€', $result['scenarios'][0]['mapped']['prestacao']['value']);
+    }
+
+    /**
+     * Two offers that merely share the catch-all "outros" type are two
+     * DIFFERENT offers the bank made — dropping one hides a real option from
+     * the client. Only an identical payload is a duplicate.
+     */
+    public function test_two_different_outros_offers_are_both_kept(): void
+    {
+        $result = $this->mapper->normalize([
+            'cenarios' => [
+                ['tipo_cenario' => ['value' => 'outros'], 'indexante' => ['value' => 'Euribor 3M'], 'spread' => ['value' => '0,90'], 'prestacao' => ['value' => '600']],
+                ['tipo_cenario' => ['value' => 'outros'], 'indexante' => ['value' => 'Euribor 1M'], 'spread' => ['value' => '1,10'], 'prestacao' => ['value' => '620']],
+            ],
+        ]);
+
+        $this->assertCount(2, $result['scenarios']);
+        // Same type, so the labels are numbered to tell the tabs apart.
+        $this->assertSame(['Outros 1', 'Outros 2'], array_column($result['scenarios'], 'label'));
+        $this->assertSame('600,00€', $result['scenarios'][0]['mapped']['prestacao']['value']);
+        $this->assertSame('620,00€', $result['scenarios'][1]['mapped']['prestacao']['value']);
+    }
+
+    /**
+     * Real FINEs rarely write the word "mista": the Santander one says "fixa
+     * nos primeiros 24 meses e depois variável". The numbers decide — a fixed
+     * period shorter than the loan is a mixed rate — otherwise a mixed offer
+     * reaches the client filed under the wrong tab.
+     *
+     * @dataProvider rateShapes
+     */
+    public function test_the_rate_shape_beats_the_wording(array $scenario, ?string $expected): void
+    {
+        $result = $this->mapper->normalize(['cenarios' => [$scenario]]);
+
+        $this->assertSame($expected, $result['scenarios'][0]['type']);
+    }
+
+    public static function rateShapes(): array
+    {
+        return [
+            'Santander wording, fixed leg shorter than the loan' => [[
+                'tipo_taxa' => ['value' => 'fixa nos primeiros 24 meses e depois variável'],
+                'taxa_fixa_meses' => ['value' => '24'],
+                'prazo_meses' => ['value' => '360'],
+                'indexante' => ['value' => 'Euribor a 6 meses'],
+            ], 'mista'],
+            'fixed leg covering the whole loan is fixed' => [[
+                'tipo_taxa' => ['value' => 'taxa fixa'],
+                'taxa_fixa_meses' => ['value' => '360'],
+                'prazo_meses' => ['value' => '360'],
+            ], 'fixa'],
+            'no fixed leg leaves the wording in charge' => [[
+                'tipo_taxa' => ['value' => 'taxa variável'],
+                'indexante' => ['value' => 'Euribor a 12 meses'],
+                'prazo_meses' => ['value' => '360'],
+            ], 'variavel_12m'],
+        ];
+    }
+
+    /**
+     * D2, one step removed: the FINE quotes today's Euribor next to the index
+     * name. The structure must NAME the index, never republish its value.
+     *
+     * @dataProvider indexNames
+     */
+    public function test_the_rate_structure_never_carries_todays_euribor(string $indexante, string $expected): void
+    {
+        $this->assertSame($expected, FineFieldMapper::indexNameOnly($indexante));
+    }
+
+    public static function indexNames(): array
+    {
+        return [
+            'parenthesised value' => ['Euribor a 6 meses (2,536%)', 'Euribor a 6 meses'],
+            'inline value' => ['Euribor a 6 meses de 2,536%', 'Euribor a 6 meses'],
+            'equals value' => ['Euribor a 12 meses = 2.401 %', 'Euribor a 12 meses'],
+            'period survives' => ['Euribor 3M', 'Euribor 3M'],
+            'already clean' => ['Euribor a 6 meses', 'Euribor a 6 meses'],
+        ];
+    }
+
+    /** A fully fixed loan has no variable leg to describe. */
+    public function test_a_whole_term_fixed_rate_reads_as_fixed_for_the_whole_loan(): void
+    {
+        $result = $this->mapper->normalize([
+            'cenarios' => [[
+                'taxa_fixa_meses' => ['value' => '360'],
+                'prazo_meses' => ['value' => '360'],
+                'taxa_fixa_taxa' => ['value' => '3,4'],
+                'spread' => ['value' => '0,9'],
+                'indexante' => ['value' => 'Euribor a 6 meses'],
+            ]],
+        ]);
+
+        $this->assertSame(
+            'Fixa a 3,4% durante todo o prazo',
+            $result['scenarios'][0]['mapped']['estruturaTaxa']['value']
+        );
     }
 
     public function test_normalize_skips_missing_and_empty_fields(): void

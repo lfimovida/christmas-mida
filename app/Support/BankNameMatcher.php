@@ -19,9 +19,22 @@ namespace App\Support;
  */
 class BankNameMatcher
 {
-    /** Canonical short code => the aliases (normalized) that mean the same bank. */
+    /**
+     * Canonical short code => the aliases that mean the same bank.
+     *
+     * Written the way a human would spell them; every alias is passed through
+     * normalize() before it is compared (see lookup()), so "Banco BPI" here and
+     * "banco bpi" in the database meet at the same normalized "bpi".
+     *
+     * NEVER add a bare, ambiguous first word. "caixa" alone used to live under
+     * CGD and swallowed "Caixa de Crédito Agrícola" and "Caixa Económica
+     * Montepio", which put a Crédito Agrícola FINE under the CGD column on the
+     * client's page — a binding offer shown under the wrong bank, worse than
+     * the missing link this class exists to fix. Aliases must be specific
+     * enough that no other bank's name can start with them.
+     */
     public const ALIASES = [
-        'CGD' => ['cgd', 'caixa geral de depositos', 'caixa geral depositos', 'caixa', 'caixa geral'],
+        'CGD' => ['cgd', 'caixa geral de depositos', 'caixa geral depositos', 'caixa geral'],
         'BPI' => ['bpi', 'banco bpi', 'bpi banco', 'banco bpi sa'],
         'SANTANDER' => ['santander', 'banco santander', 'santander totta', 'banco santander totta', 'banco santander consumer'],
         'UCI' => ['uci', 'union de creditos inmobiliarios', 'uci portugal'],
@@ -60,6 +73,48 @@ class BankNameMatcher
     }
 
     /**
+     * normalized alias => canonical code, longest alias first.
+     *
+     * Built once, at first use, by running every alias through normalize() —
+     * the aliases are written in human spelling and normalize() strips
+     * "banco"/"sa"/"portugal", so comparing against the raw table silently
+     * matched nothing for half of them ("Banco BPI" normalizes to "bpi", which
+     * the literal "banco bpi" could never equal).
+     *
+     * The ordering is what makes the prefix pass safe: the longest (most
+     * specific) alias is tried first, so "caixa central de credito agricola
+     * mutuo" resolves as CA and never as some shorter bank's prefix.
+     *
+     * @var array<string, string>|null
+     */
+    private static ?array $lookup = null;
+
+    /** @return array<string, string> normalized alias => code */
+    public static function lookup(): array
+    {
+        if (self::$lookup !== null) {
+            return self::$lookup;
+        }
+
+        $lookup = [];
+        foreach (self::ALIASES as $code => $aliases) {
+            foreach ($aliases as $alias) {
+                $normalized = self::normalize($alias);
+                if ($normalized === '') {
+                    continue;
+                }
+                // First declaration wins, so a collision cannot silently flip a
+                // bank's identity depending on table order (a test asserts none).
+                $lookup[$normalized] ??= $code;
+            }
+        }
+
+        uksort($lookup, fn ($a, $b) => strlen($b) <=> strlen($a) ?: strcmp($a, $b));
+
+        return self::$lookup = $lookup;
+    }
+
+    /**
      * The canonical code for a bank name. Unknown banks fall back to their own
      * normalized name upper-cased, so two spellings of the same unknown bank
      * still meet as long as they normalize alike.
@@ -71,18 +126,17 @@ class BankNameMatcher
             return '';
         }
 
-        foreach (self::ALIASES as $code => $aliases) {
-            if (in_array($norm, $aliases, true)) {
-                return $code;
-            }
+        $lookup = self::lookup();
+
+        if (isset($lookup[$norm])) {
+            return $lookup[$norm];
         }
 
-        // Prefix match: "cgd habitacao", "santander totta credito habitacao".
-        foreach (self::ALIASES as $code => $aliases) {
-            foreach ($aliases as $alias) {
-                if ($alias !== '' && str_starts_with($norm, $alias . ' ')) {
-                    return $code;
-                }
+        // Prefix match ("cgd habitacao", "santander totta credito habitacao"),
+        // most specific alias first.
+        foreach ($lookup as $alias => $code) {
+            if (str_starts_with($norm, $alias . ' ')) {
+                return $code;
             }
         }
 

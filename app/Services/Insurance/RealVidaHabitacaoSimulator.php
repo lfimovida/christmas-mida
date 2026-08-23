@@ -97,7 +97,14 @@ class RealVidaHabitacaoSimulator
      */
     public function simulate(array $formData): array
     {
-        Log::info('VH FORMDATA:', $formData);
+        // Deliberately NOT logging $formData: it carries both holders' dates of
+        // birth and the loan amount, and the Mapa de Simulações calls this on
+        // every click. Only the non-identifying shape of the request is logged.
+        Log::info('VH simulation request', [
+            'pessoas' => $formData['numPessoas'] ?? 1,
+            'prazo_anos' => $formData['prazo'] ?? null,
+            'fraccionamento' => (isset($formData['parcel']) && (int) $formData['parcel'] === 77) ? 'Anual' : 'Mensal',
+        ]);
 
         $username = env('RV_USERNAME_VH', env('RV_USERNAME'));
         $password = env('RV_PASSWORD_VH', env('RV_PASSWORD'));
@@ -108,7 +115,14 @@ class RealVidaHabitacaoSimulator
             $response = Http::withHeaders([
                 'Content-Type' => 'text/xml; charset=utf-8',
                 'SOAPAction' => self::SOAP_ACTION,
-            ])->withBody($soapBody, 'text/xml')->post(self::ENDPOINT);
+            ])
+                // The credit path calls this synchronously from a GC's click, so
+                // an unresponsive insurer must fail fast instead of holding an
+                // FPM worker for Laravel's 30s default.
+                ->connectTimeout(5)
+                ->timeout(12)
+                ->withBody($soapBody, 'text/xml')
+                ->post(self::ENDPOINT);
 
             Log::info('VH API Response Status: ' . $response->status());
 

@@ -37,6 +37,7 @@ import {
     simBlankScenario,
     SIM_SCENARIO_TYPES,
     simScenarioLabel,
+    simScenarioLabels,
     simScenarioIsFilled,
     simFilledScenarioCount,
 } from '@/lib/simulationMap';
@@ -1691,7 +1692,8 @@ const FINE_MAP_FIELDS = {
     duracao: { label: "Duração (anos)", bucket: "expenses" },
     multirriscos: { label: "Multirriscos", bucket: "expenses" },
     outrasObrigacoes: { label: "Custos Contratuais", bucket: "expenses" },
-    custosOperacao: { label: "Despesas + impostos de escritura", bucket: "expenses" },
+    custosOperacao: { label: "Despesas de escritura (DPA)", bucket: "expenses" },
+    impostosEscritura: { label: "Impostos de escritura (IMT + Selo)", bucket: "expenses" },
     spread: { label: "Spread", bucket: "rates" },
     euribor: { label: "TAN", bucket: "rates" },
     estruturaTaxa: { label: "Estrutura da taxa", bucket: "rates" },
@@ -1763,7 +1765,13 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
     const handleAddScenario = (type = null) => {
         setScenarios(prev => {
-            const next = [...prev, simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition, type)];
+            // Herda as colunas de banco da aba atual (como um cenário criado a
+            // partir de uma FINE), para não voltar aos bancos por defeito e
+            // desalinhar as colunas entre cenários do mesmo processo.
+            const source = prev[activeIdx] || prev[0];
+            const next = [...prev, source
+                ? blankScenarioLike(source, type)
+                : simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition, type)];
             setActiveIdx(next.length - 1);
             return next;
         });
@@ -1902,23 +1910,37 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     const applyFineReview = () => {
         if (!fineReview) return;
         const { bankIndex, groups } = fineReview;
-        // Cenários que a FINE descreve e o mapa ainda não tem.
-        const created = groups.filter(g => g.type
-            && g.fields.some(f => f.checked)
-            && !scenarios.some(s => s.type === g.type)).length;
+        // Quantos separadores novos isto vai criar: por tipo, os grupos que a
+        // FINE traz a menos dos cenários que o mapa já tem desse tipo.
+        const created = Object.entries(
+            groups
+                .filter(g => g.type && g.fields.some(f => f.checked))
+                .reduce((acc, g) => ({ ...acc, [g.type]: (acc[g.type] || 0) + 1 }), {})
+        ).reduce((total, [type, wanted]) => {
+            const existing = scenarios.filter(s => s.type === type).length;
+            return total + Math.max(0, wanted - existing);
+        }, 0);
 
         setScenarios(prev => {
             let next = [...prev];
+            // Uma FINE pode descrever DOIS cenários do mesmo tipo (duas ofertas
+            // diferentes caem ambas em "outros"), por isso cada grupo tem de ir
+            // para um separador distinto — senão o segundo escrevia por cima do
+            // primeiro e a segunda oferta do banco desaparecia.
+            const usedIdx = new Set();
             for (const group of groups) {
                 if (!group.fields.some(f => f.checked)) continue;
 
-                let idx = group.type ? next.findIndex(s => s.type === group.type) : activeIdx;
+                let idx = group.type
+                    ? next.findIndex((s, i) => s.type === group.type && !usedIdx.has(i))
+                    : activeIdx;
                 if (idx < 0) {
                     // O cenário que a FINE descreve ainda não existe no mapa —
                     // cria-se com as mesmas colunas de banco.
                     next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type)];
                     idx = next.length - 1;
                 }
+                usedIdx.add(idx);
 
                 const clone = JSON.parse(JSON.stringify(next[idx]));
                 for (const f of group.fields) {
@@ -1936,8 +1958,8 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         handleToast({
             message: 'Valores aplicados ao mapa',
             description: created > 0
-                ? `${created} cenário(s) criado(s) a partir da FINE. Reveja e clique em “Guardar” para confirmar.`
-                : 'Reveja os campos assinalados e clique em “Guardar” para confirmar.',
+                ? `${created} cenário(s) criado(s) a partir da FINE. Reveja os valores antes de seguirem para o cliente.`
+                : 'Reveja os valores aplicados antes de seguirem para o cliente.',
             type: 'success',
         });
     };
@@ -1965,7 +1987,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
             });
             handleToast({
                 message: 'Seguro de vida simulado',
-                description: 'Valor calculado pelo nosso simulador (Real Vida). Clique em “Guardar” para confirmar.',
+                description: 'Valor calculado pelo nosso simulador (Real Vida).',
                 type: 'success',
             });
         } catch (err) {
@@ -2002,6 +2024,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         multirriscos: s.expenses.multirriscos[index] || "",
                         outrasObrigacoes: s.expenses.outrasObrigacoes[index] || "",
                         custosOperacao: s.expenses.custosOperacao[index] || "",
+                        impostosEscritura: s.expenses.impostosEscritura?.[index] || "",
                         despesasTotais: simFmtMoney(simTotalValue(s, index, "mensal")),
                     },
                     rates: {
@@ -2048,10 +2071,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     // a regra é o número de cenários preenchidos, não o tipo de processo, para
     // continuar certa agora que as FINEs preenchem vários (LF-343).
     const filledScenarios = simFilledScenarioCount(scenarios);
+    // Rótulos das abas, numerados quando dois cenários partilham o tipo.
+    const scenarioLabels = simScenarioLabels(scenarios);
     // Use the PDF generator hook — one PDF per scenario, with the 3 views.
     const { handleDownloadPdf, getPdfBlob, isGenerating } = useSimulationMapPdfGenerator({
         processId,
-        scenarioName: filledScenarios > 1 ? simScenarioLabel(activeScenario, activeIdx) : null,
+        scenarioName: filledScenarios > 1 ? scenarioLabels[activeIdx] : null,
         views: SIM_PDF_VIEW_ORDER.map(key => simBuildView(activeScenario, key)),
     });
 
@@ -2097,7 +2122,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         onClick={() => setActiveIdx(idx)}
                         title={simScenarioIsFilled(sc) ? undefined : 'Cenário ainda por preencher'}
                     >
-                        <span>{simScenarioLabel(sc, idx)}</span>
+                        <span>{scenarioLabels[idx]}</span>
                         {!simScenarioIsFilled(sc) && (
                             <span className={`text-[9px] uppercase tracking-wide ${idx === activeIdx ? 'text-white/70' : 'text-gray-400'}`}>vazio</span>
                         )}
@@ -2150,7 +2175,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 )}
                 {activeScenario.type && (
                     <span className="rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold text-primary bg-primary/10">
-                        {simScenarioLabel(activeScenario, activeIdx)}
+                        {scenarioLabels[activeIdx]}
                     </span>
                 )}
                 <div className="flex items-center gap-1 ml-auto bg-gray-100 rounded-lg p-1">
@@ -2462,8 +2487,8 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-2">
                             Valores extraídos automaticamente, um bloco por cenário descrito na FINE.
                             Reveja, assinale os que quer aplicar (os campos com baixa confiança estão
-                            marcados para revisão) e clique em “Aplicar ao mapa”. Nada é guardado até
-                            confirmar com o botão “Guardar”.
+                            marcados para revisão) e clique em “Aplicar ao mapa”. Nenhum valor entra
+                            no mapa sem essa confirmação.
                         </p>
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-4">
                             Não são extraídas prestações futuras em taxa variável: a Euribor daqui a
@@ -3298,7 +3323,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     // Associar/corrigir o banco de uma FINE já submetida (LF-1092): sem banco,
     // a FINE não aparece na página de escolha do cliente.
     const assignFineBank = (fineId, bankContactId) => {
-        router.patch(route('process.fines.assign-bank', { fineId }), { bank_contact_id: bankContactId || null }, {
+        router.patch(route('process.fines.assign-bank', { id: proposalId, fineId }), { bank_contact_id: bankContactId || null }, {
             preserveScroll: true,
             onSuccess: () => handleToast({ message: 'FINE associada ao banco.', type: 'success' }),
             onError: (e) => handleToast({ message: 'Não foi possível associar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),

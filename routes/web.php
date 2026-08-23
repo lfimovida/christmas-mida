@@ -426,8 +426,10 @@ Route::middleware('auth')->group(function () {
         Route::delete('/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteFine'])
             ->name('process.fines.delete');
         // Associar/corrigir o banco de uma FINE já submetida (LF-1092): sem
-        // banco, a FINE nunca aparece na página de escolha do cliente.
-        Route::patch('/fines/{fineId}/banco', [\App\Http\Controllers\ProcessManagementController::class, 'assignFineBank'])
+        // banco, a FINE nunca aparece na página de escolha do cliente. O id do
+        // processo faz parte da rota para a FINE ficar sempre no seu processo
+        // (process.fines.delete tem a mesma lacuna — corrigida no PR #191).
+        Route::patch('/{id}/fines/{fineId}/banco', [\App\Http\Controllers\ProcessManagementController::class, 'assignFineBank'])
             ->name('process.fines.assign-bank');
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
             ->name('process.client-report.save');

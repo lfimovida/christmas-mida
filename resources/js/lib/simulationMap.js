@@ -23,6 +23,10 @@ export const SIM_EXPENSE_ROWS = [
     { key: "multirriscos", label: "Multirriscos", kind: "monthly" },
     { key: "outrasObrigacoes", label: "Custos Contratuais", kind: "onetime" },
     { key: "custosOperacao", label: "DPA (Documento particular autenticado)", kind: "onetime" },
+    // IMT + Imposto do Selo. Linha PRÓPRIA e não somados ao DPA: os impostos
+    // não dependem do banco, por isso somá-los à escritura inflacionava todas
+    // as colunas por igual e escondia a diferença entre bancos.
+    { key: "impostosEscritura", label: "Impostos de escritura (IMT + Selo)", kind: "onetime" },
 ];
 export const SIM_EXPENSE_KEYS = SIM_EXPENSE_ROWS.map(r => r.key);
 // Despesas mensais recorrentes (mensalidade + seguros) e custos únicos da escritura.
@@ -59,13 +63,41 @@ export function simScenarioLabel(scenario, index = 0) {
     return simScenarioTypeLabel(scenario?.type) || scenario?.name || `Cenário ${index + 1}`;
 }
 
+// Rótulos de TODOS os separadores, numerando os que partilham o mesmo tipo.
+// Uma FINE pode trazer duas ofertas diferentes que caem ambas em "outros"
+// (Euribor 3M e 1M, por exemplo): duas abas com o mesmo nome seriam
+// indistinguíveis para a GC e para o cliente.
+export function simScenarioLabels(scenarios = []) {
+    const totals = scenarios.reduce((acc, s) => {
+        const key = s?.type || null;
+        if (key) acc[key] = (acc[key] || 0) + 1;
+        return acc;
+    }, {});
+    const seen = {};
+    return scenarios.map((s, i) => {
+        const label = simScenarioLabel(s, i);
+        const key = s?.type || null;
+        if (!key || totals[key] < 2) return label;
+        seen[key] = (seen[key] || 0) + 1;
+        return `${label} ${seen[key]}`;
+    });
+}
+
 // Um cenário "preenchido" é um em que alguém pôs valores. Os que vêm do próprio
 // processo (valor de aquisição / do empréstimo) não contam — senão um cenário
 // vazio parecia preenchido. É esta contagem, e não o tipo de processo, que
 // decide se o PDF mostra cenários (LF-1090).
+// A lista de exclusão TEM de espelhar SimulationMapService::scenarioIsFilled()
+// (PHP): as duas respondem à mesma pergunta em superfícies diferentes (projeção
+// do servidor vs editor/PDF), e listas diferentes faziam a regra do LF-1090
+// disparar numa e não na outra.
 export function simScenarioIsFilled(scenario) {
     if (!scenario) return false;
-    const ignoredExpenses = ["valorAquisicao", "valorEmprestimo"];
+    const ignoredExpenses = [
+        "valorAquisicao",
+        "valorEmprestimo",
+        "seguroVidaFonte", // proveniência, não um valor
+    ];
     const anyValue = (bucket, ignored = []) =>
         Object.entries(bucket || {}).some(([key, values]) =>
             !ignored.includes(key) && (values || []).some(v => v != null && String(v).trim() !== "")
@@ -217,6 +249,7 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
             multirriscos: col(b => b.multirriscos),
             outrasObrigacoes: col(b => b.outras_obrigacoes),
             custosOperacao: col(b => b.custos_operacao),
+            impostosEscritura: col(b => b.impostos_escritura),
         },
         rates: {
             spread: col(b => b.spread),
@@ -247,6 +280,7 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
             multirriscos: Array(n).fill(""),
             outrasObrigacoes: Array(n).fill(""),
             custosOperacao: Array(n).fill(""),
+            impostosEscritura: Array(n).fill(""),
         },
         rates: { spread: Array(n).fill(""), euribor: Array(n).fill(""), estruturaTaxa: Array(n).fill("") },
     };

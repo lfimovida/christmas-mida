@@ -31,7 +31,7 @@ use App\Support\SimulationScenarioType;
  *    (estruturaTaxa), never as a number.
  *  - Row 340 — the FINE's own seguro de vida is IGNORED. The life premium on
  *    the map is ours (Real Vida simulator), never the bank's. See
- *    NEVER_MAPPED_FIELDS.
+ *    NEVER_MAPPED_COLUMNS.
  */
 class FineFieldMapper
 {
@@ -74,13 +74,11 @@ class FineFieldMapper
     public const FINE_FIELDS = self::DOCUMENT_FIELDS + self::SCENARIO_FIELDS;
 
     /**
-     * Fields that must NEVER reach a map column, whatever the model returns.
-     * seguro_vida: Excel row 340 — "O campo do seguro de vida da FINE não será
-     * tido em conta, sendo que o seguro de vida aplicado é o nosso."
+     * Map columns that must NEVER be auto-filled from a FINE, whatever the
+     * model returns. seguroVida: Excel row 340 — "O campo do seguro de vida da
+     * FINE não será tido em conta, sendo que o seguro de vida aplicado é o
+     * nosso."
      */
-    public const NEVER_MAPPED_FIELDS = ['seguro_vida'];
-
-    /** Map columns that may never be auto-filled from a FINE (see above). */
     public const NEVER_MAPPED_COLUMNS = ['seguroVida'];
 
     /** Document-level FundingSimulationMap column => [FINE field, output format]. */
@@ -98,6 +96,12 @@ class FineFieldMapper
         'duracao' => ['prazo_meses', 'years'],
         'multirriscos' => ['seguro_multirriscos', 'money'],
         'outrasObrigacoes' => ['comissoes_iniciais', 'money'],
+        // Despesas e impostos da escritura são linhas SEPARADAS: os impostos
+        // (IMT / Imposto do Selo) não dependem do banco, por isso somá-los às
+        // despesas inflacionava todas as colunas por igual e escondia a
+        // diferença entre bancos, que é o que o mapa serve para mostrar.
+        'custosOperacao' => ['despesas_escritura', 'money'],
+        'impostosEscritura' => ['impostos_escritura', 'money'],
         'spread' => ['spread', 'percent'],
         'euribor' => ['tan', 'percent'], // UI row labelled "TAN"
     ];
@@ -167,15 +171,15 @@ class FineFieldMapper
             $extracted['indexante']['value'] ?? null
         );
 
-        $mapped = $this->mapColumns($extracted, $confidence, self::SCENARIO_MAP_COLUMNS);
+        // The numbers beat the wording. Real FINEs rarely use the word "mista":
+        // the Santander one says "fixa nos primeiros 24 meses e depois
+        // variável", which the text classifier reads as fixa or variável and
+        // files the offer under the wrong tab on the client's comparison. A
+        // fixed period SHORTER than the loan is a mixed rate by definition, and
+        // one that lasts the whole loan is a fixed rate — no wording needed.
+        $type = $this->typeFromRateShape($extracted) ?? $type;
 
-        // Escritura: the map has ONE cell for the deed cost (DPA), so the
-        // expenses and the taxes of the escritura are added into it — both are
-        // paid once, at the escritura, and R1 asks for both.
-        $escritura = $this->sumEscritura($extracted, $confidence);
-        if ($escritura !== null) {
-            $mapped['custosOperacao'] = $escritura;
-        }
+        $mapped = $this->mapColumns($extracted, $confidence, self::SCENARIO_MAP_COLUMNS);
 
         // D2: the structure of the rate replaces any projected instalment.
         $estrutura = $this->buildRateStructure($type, $extracted);
@@ -278,32 +282,45 @@ class FineFieldMapper
         return $this->stripNeverMapped($this->mapColumns($extracted, $confidence, self::MAP_COLUMNS));
     }
 
-    /** Escritura expenses + taxes, summed into the single "DPA" cell. */
-    private function sumEscritura(array $extracted, array $confidence): ?array
+    /**
+     * The index NAME without any rate the document quotes alongside it:
+     * "Euribor a 6 meses (2,536%)" -> "Euribor a 6 meses". The period ("6
+     * meses", "3M") is part of the name and survives; percentages do not.
+     */
+    public static function indexNameOnly(string $indexante): string
     {
-        $parts = [];
-        foreach (['despesas_escritura', 'impostos_escritura'] as $field) {
-            $value = $extracted[$field]['value'] ?? null;
-            if ($value !== null && $value !== '') {
-                $parts[$field] = (float) $value;
-            }
-        }
-        if ($parts === []) {
+        // Parenthesised asides usually hold the quoted value; drop them whole.
+        $s = preg_replace('/\([^)]*\)/u', ' ', $indexante);
+        // Any remaining explicit percentage ("de 2,536%", "= 2.536 %").
+        $s = preg_replace('/\b(de|em|a)?\s*-?\d+[.,]?\d*\s*%/iu', ' ', $s);
+        $s = preg_replace('/[\s,;:+=-]+$/u', '', trim(preg_replace('/\s+/u', ' ', $s)));
+
+        return trim($s);
+    }
+
+    /**
+     * The shape of the rate decides the scenario when the numbers are there:
+     * a fixed period shorter than the loan is a mixed rate, one that covers the
+     * whole loan is a fixed rate. Returns null when there is no fixed period to
+     * reason about, leaving the text classifier in charge.
+     */
+    private function typeFromRateShape(array $extracted): ?string
+    {
+        $fixedMonths = $extracted['taxa_fixa_meses']['value'] ?? null;
+        if ($fixedMonths === null || (float) $fixedMonths <= 0) {
             return null;
         }
 
-        $confidences = array_filter(
-            array_map(fn ($f) => $confidence[$f] ?? null, array_keys($parts)),
-            fn ($c) => $c !== null
-        );
+        $termMonths = $extracted['prazo_meses']['value'] ?? null;
+        if ($termMonths === null || (float) $termMonths <= 0) {
+            // No term to compare against: a stated fixed period still means the
+            // offer has a fixed leg, but not whether anything follows it.
+            return null;
+        }
 
-        return [
-            'value' => self::formatMoneyPt(array_sum($parts)),
-            'source' => implode('+', array_keys($parts)),
-            // The weakest source decides: a summed cell is only as sure as its
-            // least certain part.
-            'confidence' => $confidences === [] ? null : min($confidences),
-        ];
+        return (float) $fixedMonths < (float) $termMonths
+            ? SimulationScenarioType::MISTA
+            : SimulationScenarioType::FIXA;
     }
 
     /**
@@ -319,18 +336,35 @@ class FineFieldMapper
         $spread = $val('spread');
         $indexante = $val('indexante');
 
+        $termMonths = $val('prazo_meses');
+        // A "fixed period" that covers the whole loan is just a fixed rate —
+        // saying "Fixa 360 meses" invites the client to look for what follows.
+        $fixedIsWholeTerm = $fixedMonths && $termMonths && (float) $fixedMonths >= (float) $termMonths;
+
         $parts = [];
-        if ($fixedMonths) {
+        if ($fixedMonths && ! $fixedIsWholeTerm) {
             $parts[] = $fixedRate !== null
                 ? sprintf('Fixa %d meses a %s', (int) $fixedMonths, self::formatPercentPt((float) $fixedRate))
                 : sprintf('Fixa %d meses', (int) $fixedMonths);
-        } elseif ($type === SimulationScenarioType::FIXA && $fixedRate !== null) {
-            $parts[] = 'Fixa a ' . self::formatPercentPt((float) $fixedRate) . ' durante todo o prazo';
+        } elseif ($fixedIsWholeTerm || $type === SimulationScenarioType::FIXA) {
+            $parts[] = $fixedRate !== null
+                ? 'Fixa a ' . self::formatPercentPt((float) $fixedRate) . ' durante todo o prazo'
+                : 'Fixa durante todo o prazo';
         }
 
+        // A loan fixed for its whole term has no variable leg to describe, even
+        // when the document happens to quote a spread elsewhere.
         $variable = [];
+        if ($fixedIsWholeTerm) {
+            $indexante = null;
+            $spread = null;
+        }
         if ($indexante) {
-            $variable[] = trim((string) $indexante);
+            // Only the NAME of the index ("Euribor a 6 meses"), never the value
+            // the FINE quotes next to it ("Euribor a 6 meses (2,536%)"). Today's
+            // Euribor in a field the client reads as the structure of a 30-year
+            // loan is the same misleading number D2 forbids, one step removed.
+            $variable[] = self::indexNameOnly((string) $indexante);
         }
         if ($spread !== null) {
             $variable[] = 'spread ' . self::formatPercentPt((float) $spread);
@@ -352,26 +386,55 @@ class FineFieldMapper
     }
 
     /**
-     * Two scenarios of the same type are the same offer described twice; keep
-     * the first (the FINE lists the headline offer first) and drop the copy so
-     * the GC does not get duplicate tabs.
+     * Drop only scenarios that are the SAME OFFER described twice — identical
+     * mapped values, which is what a FINE repeating its headline offer in a
+     * summary table produces.
+     *
+     * Sharing a type is not enough: "outros" is a catch-all, so two genuinely
+     * different offers (Euribor 3M at 0,90% and Euribor 1M at 1,10%) both land
+     * there, and dropping the second would silently lose an offer the bank
+     * made. Same-type survivors get a numbered label so the GC can tell the
+     * tabs apart.
      */
     private function dedupeScenarios(array $scenarios): array
     {
-        $seen = [];
-        $out = [];
+        $seenPayloads = [];
+        $kept = [];
+
         foreach ($scenarios as $scenario) {
-            $key = $scenario['type'] ?? null;
-            if ($key !== null && isset($seen[$key])) {
+            $fingerprint = json_encode(array_map(
+                fn ($cell) => $cell['value'] ?? null,
+                $scenario['mapped'] ?? []
+            ));
+
+            // An empty scenario carries no offer at all — never keep a second one.
+            if (isset($seenPayloads[$fingerprint])) {
                 continue;
             }
-            if ($key !== null) {
-                $seen[$key] = true;
-            }
-            $out[] = $scenario;
+            $seenPayloads[$fingerprint] = true;
+            $kept[] = $scenario;
         }
 
-        return $out;
+        // Number the labels of any type that survived more than once.
+        $countsByType = [];
+        foreach ($kept as $scenario) {
+            $type = $scenario['type'] ?? null;
+            if ($type !== null) {
+                $countsByType[$type] = ($countsByType[$type] ?? 0) + 1;
+            }
+        }
+
+        $seenByType = [];
+        foreach ($kept as $index => $scenario) {
+            $type = $scenario['type'] ?? null;
+            if ($type === null || ($countsByType[$type] ?? 0) < 2) {
+                continue;
+            }
+            $seenByType[$type] = ($seenByType[$type] ?? 0) + 1;
+            $kept[$index]['label'] = trim(($scenario['label'] ?? '') . ' ' . $seenByType[$type]);
+        }
+
+        return $kept;
     }
 
     /** Drop any column the platform must never take from a FINE (row 340). */
