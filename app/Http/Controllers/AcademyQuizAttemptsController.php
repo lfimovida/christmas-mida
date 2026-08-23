@@ -61,6 +61,17 @@ class AcademyQuizAttemptsController extends Controller
                 ->with('error', 'Este teste de avaliação não está atribuído a si.');
         }
 
+        // LF-271 — o teste do módulo só desbloqueia quando o formando concluiu
+        // TODOS os vídeos do módulo. Validado no servidor (não contornável pela
+        // UI). Integra com a atribuição de teste do #210: o #210 decide QUANDO
+        // o teste é atribuído/enviado; este gate garante o pré-requisito dos
+        // vídeos. Um teste sem módulo, ou de um módulo sem vídeos, não bloqueia.
+        $module = $quiz->module;
+        if ($module && !$module->videosCompletedBy($user->id)) {
+            return redirect()->route('academy.trainee.quizzes')
+                ->with('error', 'Tens de concluir todos os vídeos do módulo antes de iniciar este teste.');
+        }
+
         // Get any active enrollment (optional — trainee may have direct assignment without class)
         $enrollment = AcademyClassEnrollment::where('trainee_id', $trainee->id)
             ->where('status', 'enrolled')

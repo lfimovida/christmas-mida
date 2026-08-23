@@ -229,7 +229,8 @@ Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function 
 
     // Módulos do formando (vídeos + conclusão)
     Route::get('/meus-modulos', [AcademyTraineeModulesController::class, 'index'])->name('academy.trainee.modules');
-    Route::post('/meus-modulos/videos/{videoId}/visto', [AcademyTraineeModulesController::class, 'markReachedEnd'])->where('videoId', '[0-9]+')->name('academy.trainee.modules.video-watched');
+    // Heartbeat de progresso do player (no-skip validado no servidor — LF-271).
+    Route::post('/meus-modulos/videos/{videoId}/progresso', [AcademyTraineeModulesController::class, 'progress'])->where('videoId', '[0-9]+')->name('academy.trainee.modules.video-progress');
     Route::post('/meus-modulos/videos/{videoId}/concluir', [AcademyTraineeModulesController::class, 'complete'])->where('videoId', '[0-9]+')->name('academy.trainee.modules.video-complete');
     
     // Quiz Attempts

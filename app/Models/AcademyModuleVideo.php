@@ -11,6 +11,7 @@ class AcademyModuleVideo extends Model
 
     protected $fillable = [
         'module_id',
+        'section_id',
         'titulo',
         'path',
         'original_name',
@@ -22,6 +23,7 @@ class AcademyModuleVideo extends Model
     protected $casts = [
         'size' => 'integer',
         'ordem' => 'integer',
+        'section_id' => 'integer',
     ];
 
     protected $appends = ['url'];
@@ -29,6 +31,11 @@ class AcademyModuleVideo extends Model
     public function module()
     {
         return $this->belongsTo(AcademyModule::class, 'module_id');
+    }
+
+    public function section()
+    {
+        return $this->belongsTo(AcademyModuleSection::class, 'section_id');
     }
 
     public function progress()

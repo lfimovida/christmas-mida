@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademyModule;
+use App\Models\AcademyModuleSection;
 use App\Models\AcademyModuleVideo;
 use App\Support\UploadLimit;
 use Illuminate\Http\Request;
@@ -33,7 +34,7 @@ class AcademyModulesController extends Controller
         }
         // 'todos' => no filter
 
-        $modules = $query->with('videos')->orderBy('ordem')->get();
+        $modules = $query->with(['videos', 'sections'])->orderBy('ordem')->get();
 
         return Inertia::render('Academy/Modules/Index', [
             'modules' => $modules,
@@ -70,17 +71,24 @@ class AcademyModulesController extends Controller
             'descricao' => 'nullable|string',
             'ordem' => 'required|integer|min:0',
             'is_active' => 'boolean',
+            'sections' => 'nullable|array',
+            'sections.*.key' => 'required|string|max:64',
+            'sections.*.titulo' => 'nullable|string|max:255',
             'videos' => 'nullable|array',
             'videos.*.titulo' => 'nullable|string|max:255',
+            'videos.*.section_key' => 'nullable|string|max:64',
             'videos.*.file' => 'required|file|' . self::VIDEO_MIMES . '|max:' . ($maxMb * 1024),
         ], $this->videoValidationMessages($maxMb));
 
         $module = AcademyModule::create($validated);
 
+        $sectionMap = $this->syncSections($module, $request->input('sections', []));
+
         foreach (array_values($request->input('videos', [])) as $index => $video) {
             $file = $request->file("videos.$index.file");
             if ($file) {
-                $this->createVideo($module, $file, $video['titulo'] ?? null, $index);
+                $sectionId = $sectionMap[$video['section_key'] ?? null] ?? null;
+                $this->createVideo($module, $file, $video['titulo'] ?? null, $index, $sectionId);
             }
         }
 
@@ -89,7 +97,7 @@ class AcademyModulesController extends Controller
 
     public function edit(Request $request, $id)
     {
-        $module = AcademyModule::with('videos')->findOrFail($id);
+        $module = AcademyModule::with(['videos', 'sections'])->findOrFail($id);
 
         return Inertia::render('Academy/Modules/Edit', [
             'module' => $module,
@@ -112,14 +120,21 @@ class AcademyModulesController extends Controller
             'descricao' => 'nullable|string',
             'ordem' => 'required|integer|min:0',
             'is_active' => 'boolean',
+            'sections' => 'nullable|array',
+            'sections.*.id' => 'nullable|integer',
+            'sections.*.key' => 'required|string|max:64',
+            'sections.*.titulo' => 'nullable|string|max:255',
             'videos' => 'nullable|array',
             'videos.*.id' => 'nullable|integer',
             'videos.*.titulo' => 'nullable|string|max:255',
+            'videos.*.section_key' => 'nullable|string|max:64',
             // A row keeps an existing file (has id) OR uploads a new one.
             'videos.*.file' => 'nullable|file|' . self::VIDEO_MIMES . '|max:' . ($maxMb * 1024),
         ], $this->videoValidationMessages($maxMb));
 
         $module->update($validated);
+
+        $sectionMap = $this->syncSections($module, $request->input('sections', []));
 
         $videos = array_values($request->input('videos', []));
 
@@ -135,14 +150,16 @@ class AcademyModulesController extends Controller
         // Apply the submitted order: update kept rows, store newly uploaded files.
         foreach ($videos as $index => $video) {
             $file = $request->file("videos.$index.file");
+            $sectionId = $sectionMap[$video['section_key'] ?? null] ?? null;
 
             if (!empty($video['id'])) {
                 $module->videos()->where('id', $video['id'])->update([
                     'titulo' => isset($video['titulo']) ? trim($video['titulo']) : null,
                     'ordem' => $index,
+                    'section_id' => $sectionId,
                 ]);
             } elseif ($file) {
-                $this->createVideo($module, $file, $video['titulo'] ?? null, $index);
+                $this->createVideo($module, $file, $video['titulo'] ?? null, $index, $sectionId);
             }
         }
 
@@ -159,7 +176,7 @@ class AcademyModulesController extends Controller
         ];
     }
 
-    private function createVideo(AcademyModule $module, $file, ?string $titulo, int $ordem): void
+    private function createVideo(AcademyModule $module, $file, ?string $titulo, int $ordem, ?int $sectionId = null): void
     {
         $path = $file->store('academy/module-videos', 'public');
 
@@ -170,7 +187,51 @@ class AcademyModulesController extends Controller
             'mime_type' => $file->getClientMimeType(),
             'size' => $file->getSize(),
             'ordem' => $ordem,
+            'section_id' => $sectionId,
         ]);
+    }
+
+    /**
+     * Sincroniza as secções submetidas com a base de dados (LF-271).
+     *
+     * Cada secção submetida traz uma `key` estável (do frontend) que os vídeos
+     * usam para se lhe referirem antes de a secção ter id. Devolve o mapa
+     * key => section_id (inclui as recém-criadas). Secções em falta na
+     * submissão são apagadas — os seus vídeos ficam com section_id null
+     * (nullOnDelete), não são perdidos.
+     */
+    private function syncSections(AcademyModule $module, array $sections): array
+    {
+        $sections = array_values($sections);
+        $map = [];
+        $keptIds = [];
+
+        foreach ($sections as $index => $section) {
+            $key = $section['key'] ?? null;
+            if ($key === null) {
+                continue;
+            }
+            $titulo = isset($section['titulo']) && trim($section['titulo']) !== '' ? trim($section['titulo']) : null;
+
+            if (!empty($section['id'])) {
+                $model = $module->sections()->where('id', $section['id'])->first();
+                if ($model) {
+                    $model->update(['titulo' => $titulo, 'ordem' => $index]);
+                    $map[$key] = $model->id;
+                    $keptIds[] = $model->id;
+                    continue;
+                }
+            }
+
+            $model = $module->sections()->create(['titulo' => $titulo, 'ordem' => $index]);
+            $map[$key] = $model->id;
+            $keptIds[] = $model->id;
+        }
+
+        // Remove secções que já não vêm na submissão.
+        $module->sections()->whereNotIn('id', $keptIds ?: [0])->delete();
+
+        return $map;
     }
 
     private function deleteVideoFile(AcademyModuleVideo $video): void

@@ -14,11 +14,15 @@ class AcademyVideoProgress extends Model
     protected $fillable = [
         'user_id',
         'video_id',
+        'furthest_position',
+        'duration',
         'reached_end',
         'completed_at',
     ];
 
     protected $casts = [
+        'furthest_position' => 'float',
+        'duration' => 'float',
         'reached_end' => 'boolean',
         'completed_at' => 'datetime',
     ];
