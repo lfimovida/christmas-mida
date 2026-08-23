@@ -775,22 +775,25 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                     </div>
                 </div>
             ) : (
-                <div className="flex items-start gap-3">
-                    <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
-                        <PersonIcon className="w-6 h-6 text-black" />
+                partner ? (
+                    <div className="flex items-start gap-3">
+                        <div className="bg-accent rounded-full w-10 h-10 sm:w-12 sm:h-12 flex items-center justify-center flex-shrink-0">
+                            <PersonIcon className="w-6 h-6 text-black" />
+                        </div>
+                        <div className="flex flex-col gap-1 min-w-0">
+                            <p className="text-black font-medium text-sm sm:text-base break-words">{partner.name}</p>
+                            <p className="text-gray-600 text-xs sm:text-sm">{partner.phone}</p>
+                            <p className="text-gray-600 text-xs sm:text-sm break-words">{partner.email}</p>
+                        </div>
                     </div>
-                    <div className="flex flex-col gap-1 min-w-0">
-                        {partner ? (
-                            <>
-                                <p className="text-black font-medium text-sm sm:text-base break-words">{partner.name}</p>
-                                <p className="text-gray-600 text-xs sm:text-sm">{partner.phone}</p>
-                                <p className="text-gray-600 text-xs sm:text-sm break-words">{partner.email}</p>
-                            </>
-                        ) : (
-                            <p className="text-black font-medium text-sm sm:text-base">Sem parceiro associado</p>
-                        )}
-                    </div>
-                </div>
+                ) : (
+                    // LF-100111: no partner associated. The card only reaches this
+                    // branch for users who CAN assign one (the render guard hides it
+                    // entirely otherwise), so instead of a fake contact shell with an
+                    // empty avatar we show a quiet empty state; the "Associar" action
+                    // lives in the header.
+                    <p className="text-gray-400 text-sm italic">Ainda sem Parceiro de Negócio associado.</p>
+                )
             )}
         </div>
     );
