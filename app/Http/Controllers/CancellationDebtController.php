@@ -31,27 +31,37 @@ class CancellationDebtController extends Controller
     private function commissionHistoryFor(User $user): array
     {
         $commissions = Commission::where('user_id', $user->id)
-            ->with('commissionStatus:id,name,slug')
+            ->with(['commissionStatus:id,name,slug', 'adjustments'])
             ->orderByDesc('year')
             ->orderByDesc('month')
             ->get();
 
-        $history = $commissions->map(fn (Commission $c) => [
-            'commission_id' => $c->id,
-            'month' => $c->month,
-            'year' => $c->year,
-            'gross_commission' => round((float) $c->gross_commission, 2),
-            'retention_fund' => round((float) $c->retention_fund, 2),
-            'commission_refund_total' => round((float) $c->commission_refund_total, 2),
-            'cancellation_debt_created' => round((float) $c->cancellation_debt_created, 2),
-            'cancellation_debt_deducted' => round((float) $c->cancellation_debt_deducted, 2),
-            // What the agent actually has to receive for that month, after the
-            // retention fund and after any cancelled-policy debt amortization.
-            'net_amount' => round((float) $c->net_amount, 2),
-            'status_slug' => $c->commissionStatus?->slug,
-            'status_name' => $c->commissionStatus?->name ?? 'Desconhecido',
-            'is_outstanding' => in_array($c->commissionStatus?->slug, self::OUTSTANDING_STATUS_SLUGS, true),
-        ])->values();
+        $history = $commissions->map(function (Commission $c) {
+            // "Total Líquido" is the stored net plus the manual acertos, the
+            // same definition the receipt, the PDF and ComissoesController use.
+            // Reading net_amount alone understates what the agent is owed
+            // wherever finance booked an adjustment.
+            $adjustments = (float) $c->adjustments->sum('amount');
+
+            return [
+                'commission_id' => $c->id,
+                'month' => $c->month,
+                'year' => $c->year,
+                'gross_commission' => round((float) $c->gross_commission, 2),
+                'retention_fund' => round((float) $c->retention_fund, 2),
+                'commission_refund_total' => round((float) $c->commission_refund_total, 2),
+                'cancellation_debt_created' => round((float) $c->cancellation_debt_created, 2),
+                'cancellation_debt_deducted' => round((float) $c->cancellation_debt_deducted, 2),
+                'adjustments_total' => round($adjustments, 2),
+                // What the agent actually has to receive for that month, after
+                // the retention fund, any cancelled-policy debt amortization
+                // and the manual acertos.
+                'net_amount' => round((float) $c->net_amount + $adjustments, 2),
+                'status_slug' => $c->commissionStatus?->slug,
+                'status_name' => $c->commissionStatus?->name ?? 'Desconhecido',
+                'is_outstanding' => in_array($c->commissionStatus?->slug, self::OUTSTANDING_STATUS_SLUGS, true),
+            ];
+        })->values();
 
         $totalReceivable = round((float) $history->where('is_outstanding', true)->sum('net_amount'), 2);
 

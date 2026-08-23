@@ -166,8 +166,8 @@ export default function CancellationDebt({
                                 {formatarCurrency(total_receivable)}
                             </p>
                             <p className="text-xs text-sky-600 mt-2">
-                                Comissões já geradas que a empresa ainda tem em atraso para com este agente
-                                (pendentes de recibo ou de pagamento). Os meses já pagos não contam.
+                                Comissões já geradas que ainda estão por pagar a este agente — à espera
+                                de recibo ou de pagamento. Os meses já pagos não contam.
                             </p>
                         </CardContent>
                     </Card>
@@ -191,6 +191,7 @@ export default function CancellationDebt({
                                             <th className="text-right py-2 px-3 font-medium text-gray-600">Comissão a devolver</th>
                                             <th className="text-right py-2 px-3 font-medium text-gray-600">Dívida gerada</th>
                                             <th className="text-right py-2 px-3 font-medium text-gray-600">Descontado</th>
+                                            <th className="text-right py-2 px-3 font-medium text-gray-600">Acertos</th>
                                             <th className="text-left py-2 px-3 font-medium text-gray-600">Estado</th>
                                         </tr>
                                     </thead>
@@ -212,6 +213,9 @@ export default function CancellationDebt({
                                                 <td className="py-2 px-3 text-right whitespace-nowrap text-green-600">
                                                     {row.cancellation_debt_deducted > 0 ? formatarCurrency(row.cancellation_debt_deducted) : '—'}
                                                 </td>
+                                                <td className={`py-2 px-3 text-right whitespace-nowrap ${row.adjustments_total < 0 ? 'text-red-600' : 'text-gray-700'}`}>
+                                                    {row.adjustments_total !== 0 ? formatarCurrency(row.adjustments_total) : '—'}
+                                                </td>
                                                 <td className="py-2 px-3">
                                                     <span className={`px-2 py-0.5 rounded-full text-xs font-medium ${STATUS_STYLES[row.status_slug] || 'bg-gray-100 text-gray-600'}`}>
                                                         {row.status_name}
@@ -222,11 +226,11 @@ export default function CancellationDebt({
                                     </tbody>
                                     <tfoot>
                                         <tr className="border-t-2">
-                                            <td className="py-2 px-3 font-semibold text-gray-700">Total em atraso</td>
+                                            <td className="py-2 px-3 font-semibold text-gray-700">Total por pagar</td>
                                             <td className="py-2 px-3 text-right font-bold text-sky-700 whitespace-nowrap">
                                                 {formatarCurrency(total_receivable)}
                                             </td>
-                                            <td colSpan={4} className="py-2 px-3 text-xs text-gray-500">
+                                            <td colSpan={5} className="py-2 px-3 text-xs text-gray-500">
                                                 Soma dos meses pendentes de recibo ou de pagamento.
                                             </td>
                                         </tr>

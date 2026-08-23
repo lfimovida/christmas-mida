@@ -326,8 +326,11 @@ abstract class BaseCommissionCalculator implements CommissionInterface
             return $fromReceipts;
         }
 
+        // RVS imports can leave start_date NULL. The pre-existing arithmetic
+        // floored at one collected month for those, and changing that here
+        // would silently turn an 11/12 clawback into a full 12/12.
         if (! $policy->start_date) {
-            return 0;
+            return 1;
         }
 
         $startDate = Carbon::parse($policy->start_date);

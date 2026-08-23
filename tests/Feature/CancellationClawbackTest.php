@@ -286,14 +286,19 @@ class CancellationClawbackTest extends TestCase
 
         $commission = Commission::where('user_id', $consultant->id)->where('month', 4)->where('year', 2026)->first();
 
-        if ($commission) {
-            $this->assertSame(
-                0,
-                CommissionPolicy::where('commission_id', $commission->id)->where('status', 'C')->count(),
-                'No devolution row may be written for a carteira cancellation'
-            );
-            $this->assertEqualsWithDelta(0.00, (float) $commission->cancellation_debt_created, 0.01);
-        }
+        // Assert the outcome explicitly instead of guarding on it — a bare
+        // `if ($commission)` would pass silently either way. A month whose only
+        // event is a carteira cancellation has nothing to pay and nothing to
+        // claw back, so the converter correctly writes no commission at all.
+        $this->assertNull(
+            $commission,
+            'A carteira-only cancellation month has no commission to record'
+        );
+        $this->assertSame(
+            0,
+            CommissionPolicy::where('user_id', $consultant->id)->where('status', 'C')->count(),
+            'No devolution row may be written for a carteira cancellation'
+        );
 
         $this->assertSame(
             0.0,
@@ -352,6 +357,84 @@ class CancellationClawbackTest extends TestCase
             (float) $commission->net_amount,
             0.01,
             'The agent must be paid the full month back'
+        );
+    }
+
+    public function test_excluded_row_regeneration_deducts_the_debt_exactly_once(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $type = $this->makeInsuranceType();
+
+        $activeStatus = PolicyStatus::firstWhere('slug', 'active')
+            ?? PolicyStatus::forceCreate(['name' => 'Ativa', 'slug' => 'active']);
+
+        // Two policies so excluding one still leaves a commission behind. 800€
+        // of combined API stays under the 1.000€ first rappel tier, so the
+        // month is pure first-year commission and the arithmetic is exact.
+        foreach (['07/500011', '07/500012'] as $number) {
+            Policy::create([
+                'number' => $number,
+                'start_date' => '2026-04-10',
+                'cancel_date' => null,
+                'is_reactivated' => false,
+                'base_api' => 400,
+                'complementary_api' => 0,
+                'taxpayer_number' => '123456789',
+                'insurance_type_id' => $type->id,
+                'policy_status_id' => $activeStatus->id,
+                'user_id' => $consultant->id,
+            ]);
+        }
+
+        // First generation: gross 96 (2 × 400 × 12%), retention 4.80, net 91.20.
+        $first = (new ConsultantCommission($consultant, 4, 2026))->calculate();
+        CommissionToDBConverter::saveToDatabase($first, $consultant->id);
+
+        $commission = Commission::where('user_id', $consultant->id)->where('month', 4)->where('year', 2026)->first();
+        $this->assertNotNull($commission);
+        $this->assertEqualsWithDelta(96.00, (float) $commission->gross_commission, 0.01);
+
+        // Finance excludes one of the two policies from the month.
+        $excluded = CommissionPolicy::where('commission_id', $commission->id)
+            ->where('policy_number', '07/500011')
+            ->where('status', 'A')
+            ->first();
+        $this->assertNotNull($excluded);
+        $excluded->excluded_at = now();
+        $excluded->exclusion_reason = 'Excluída para o teste';
+        $excluded->save();
+
+        // ...and the agent carries a real 20€ debt.
+        CancellationDebtBalance::create([
+            'user_id' => $consultant->id,
+            'entry_type' => 'imported',
+            'amount' => 20.0,
+            'balance_after' => 20.0,
+            'description' => 'Dívida histórica',
+        ]);
+
+        // Regenerate. The calculator still sees both policies, so the converter
+        // has to strip the excluded one AND amortize the debt — the exclusion
+        // block rebuilds net_amount from gross, which no longer contains the
+        // deduction the generator had applied.
+        $second = (new ConsultantCommission($consultant, 4, 2026))->calculate();
+        $second->cancellation_debt_deducted = 20.0;                       // what CommissionGenerator does
+        $second->net_amount = round($second->net_amount - 20.0, 2);
+
+        CommissionToDBConverter::saveToDatabase($second, $consultant->id);
+
+        $regenerated = Commission::where('user_id', $consultant->id)->where('month', 4)->where('year', 2026)->first();
+        $this->assertNotNull($regenerated);
+
+        // Gross 48 after the exclusion, retention 2.40, net 45.60, minus the 20€ debt.
+        $this->assertEqualsWithDelta(48.00, (float) $regenerated->gross_commission, 0.01);
+        $this->assertEqualsWithDelta(2.40, (float) $regenerated->retention_fund, 0.01);
+        $this->assertEqualsWithDelta(20.00, (float) $regenerated->cancellation_debt_deducted, 0.01);
+        $this->assertEqualsWithDelta(
+            25.60,
+            (float) $regenerated->net_amount,
+            0.01,
+            'The debt must come off the post-exclusion net once — carrying the stale deduction into preDebtNet paid the agent the full 45,60€'
         );
     }
 
