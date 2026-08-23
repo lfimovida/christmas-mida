@@ -258,6 +258,47 @@ class AcademyAutomationTest extends TestCase
 
         // LF-258: the day's document is issued to the trainee (dynamic-email recipient).
         Notification::assertSentOnDemand(AcademyDayDocumentIssuedNotification::class);
+
+        // LF-258/B2: the document is ACTUALLY attached to the trainee so it shows
+        // up under "Meus Documentos" (the email CTA must not land on an empty page).
+        $this->assertDatabaseHas('document_user', [
+            'document_id' => $document->id,
+            'user_id' => $trainee->user->id,
+        ]);
+        $visible = Document::where('academy_specific', true)
+            ->whereHas('assignedUsers', fn ($q) => $q->where('users.id', $trainee->user->id))
+            ->count();
+        $this->assertSame(1, $visible);
+    }
+
+    /** LF-258/B2 — issuing is once-only: a second submit does not re-attach or re-email. */
+    public function test_day_document_is_issued_only_once(): void
+    {
+        Notification::fake();
+
+        $module = $this->makeModule();
+        $class = $this->makeClass('Turma A');
+        $trainee = $this->makeTrainee($class);
+        $enrollment = $this->enroll($class, $trainee);
+
+        $document = Document::create(['name' => 'Manual.pdf', 'academy_specific' => true]);
+        AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class->id, 'module_id' => $module->id,
+            'document_id' => $document->id, 'title' => 'Aula 1',
+            'start_time' => now()->subHours(3), 'end_time' => now()->subHour(), 'status' => 'completed',
+        ]);
+        $quiz = AcademyQuiz::create(['module_id' => $module->id, 'titulo' => 'T', 'pontuacao_maxima' => 10, 'is_active' => true]);
+        $attempt = AcademyQuizAttempt::create([
+            'quiz_id' => $quiz->id, 'trainee_id' => $trainee->id, 'enrollment_id' => $enrollment->id,
+            'started_at' => now(), 'completed_at' => now(), 'status' => 'completed',
+        ]);
+
+        $svc = app(AcademyTestAutomationService::class);
+        $svc->issueDayDocument($attempt);
+        $svc->issueDayDocument($attempt);
+
+        $this->assertSame(1, \Illuminate\Support\Facades\DB::table('document_user')
+            ->where('document_id', $document->id)->where('user_id', $trainee->user->id)->count());
     }
 
     /** LF-258 (part 2) — no document is issued when the day's training has none attached. */
@@ -434,5 +475,239 @@ class AcademyAutomationTest extends TestCase
             'trainee_id' => $trainee->id,
         ]);
         Notification::assertNothingSent();
+    }
+
+    /** LF-258/B3 — the first run must NOT sweep the historic backlog. */
+    public function test_auto_send_ignores_historic_backlog_below_the_floor(): void
+    {
+        Notification::fake();
+
+        $module = $this->makeModule();
+        $class = $this->makeClass('Turma Antiga');
+        $trainee = $this->makeTrainee($class);
+        $this->enroll($class, $trainee);
+
+        AcademyQuiz::create(['module_id' => $module->id, 'titulo' => 'T', 'pontuacao_maxima' => 10, 'is_active' => true]);
+
+        // Ended 200 days ago — far below the default 48h lookback window.
+        AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class->id, 'module_id' => $module->id,
+            'title' => 'Aula histórica',
+            'start_time' => now()->subDays(200), 'end_time' => now()->subDays(200)->addHours(2),
+            'status' => 'scheduled',
+        ]);
+
+        $this->artisan('academy:auto-send-tests')->assertSuccessful();
+
+        $this->assertSame(0, AcademyQuizAssignment::count());
+        $this->assertDatabaseHas('academy_schedules', ['class_id' => $class->id, 'status' => 'scheduled']);
+    }
+
+    /** LF-258/H1 — a NULL end_time must NOT auto-complete (would fire mid-class). */
+    public function test_auto_send_ignores_schedule_with_null_end_time(): void
+    {
+        $module = $this->makeModule();
+        $class = $this->makeClass('Turma');
+        $trainee = $this->makeTrainee($class);
+        $this->enroll($class, $trainee);
+        AcademyQuiz::create(['module_id' => $module->id, 'titulo' => 'T', 'pontuacao_maxima' => 10, 'is_active' => true]);
+
+        AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class->id, 'module_id' => $module->id,
+            'title' => 'Aula sem fim', 'start_time' => now()->subHour(), 'end_time' => null,
+            'status' => 'scheduled',
+        ]);
+
+        $this->artisan('academy:auto-send-tests')->assertSuccessful();
+
+        $this->assertSame(0, AcademyQuizAssignment::count());
+        $this->assertDatabaseHas('academy_schedules', ['class_id' => $class->id, 'status' => 'scheduled']);
+    }
+
+    /** LF-258/H3 — a cancelled turma is never auto-completed / sent. */
+    public function test_auto_send_ignores_cancelled_turma(): void
+    {
+        $module = $this->makeModule();
+        $class = $this->makeClass('Turma Cancelada');
+        $class->update(['status' => 'cancelled']);
+        $trainee = $this->makeTrainee($class);
+        $this->enroll($class, $trainee);
+        AcademyQuiz::create(['module_id' => $module->id, 'titulo' => 'T', 'pontuacao_maxima' => 10, 'is_active' => true]);
+
+        AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class->id, 'module_id' => $module->id,
+            'title' => 'Aula', 'start_time' => now()->subHours(3), 'end_time' => now()->subHour(),
+            'status' => 'scheduled',
+        ]);
+
+        $this->artisan('academy:auto-send-tests')->assertSuccessful();
+
+        $this->assertSame(0, AcademyQuizAssignment::count());
+        $this->assertDatabaseHas('academy_schedules', ['class_id' => $class->id, 'status' => 'scheduled']);
+    }
+
+    /** LF-258 — dry-run reports eligibility without any side effect. */
+    public function test_dry_run_changes_nothing(): void
+    {
+        $module = $this->makeModule();
+        $class = $this->makeClass('Turma');
+        $trainee = $this->makeTrainee($class);
+        $this->enroll($class, $trainee);
+        AcademyQuiz::create(['module_id' => $module->id, 'titulo' => 'T', 'pontuacao_maxima' => 10, 'is_active' => true]);
+
+        AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class->id, 'module_id' => $module->id,
+            'title' => 'Aula', 'start_time' => now()->subHours(3), 'end_time' => now()->subHour(),
+            'status' => 'scheduled',
+        ]);
+
+        $this->artisan('academy:auto-send-tests', ['--dry-run' => true])->assertSuccessful();
+
+        $this->assertSame(0, AcademyQuizAssignment::count());
+        $this->assertDatabaseHas('academy_schedules', ['class_id' => $class->id, 'status' => 'scheduled']);
+    }
+
+    /** LF-261 — no future training of the same module → the trainee is not moved. */
+    public function test_justified_absence_with_no_next_training_does_not_advance(): void
+    {
+        Notification::fake();
+
+        $module = $this->makeModule();
+        $class1 = $this->makeClass('Turma A');
+        $trainee = $this->makeTrainee($class1);
+        $this->enroll($class1, $trainee);
+
+        $missed = AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class1->id, 'module_id' => $module->id,
+            'title' => 'Aula A', 'start_time' => now()->subDay(), 'end_time' => now()->subDay()->addHours(2),
+            'status' => 'scheduled',
+        ]);
+        $session = AcademyScheduleSession::create([
+            'schedule_id' => $missed->id, 'start_time' => now()->subDay(),
+            'end_time' => now()->subDay()->addHours(2), 'ordem' => 0,
+        ]);
+
+        $this->actingAs($this->director)->post(route('academy.schedule.attendance', $missed->id), [
+            'session_id' => $session->id,
+            'attendances' => [['trainee_id' => $trainee->id, 'status' => 'absent', 'justified' => true]],
+        ]);
+
+        $attendance = AcademyScheduleAttendance::where('session_id', $session->id)->first();
+        $this->assertNull($attendance->advanced_at);
+        Notification::assertNothingSent();
+    }
+
+    /** LF-261/H4 — a late-recorded absence must not advance into an already-past training. */
+    public function test_justified_absence_does_not_advance_into_a_past_training(): void
+    {
+        Notification::fake();
+
+        $module = $this->makeModule();
+        $class1 = $this->makeClass('Turma A');
+        $class2 = $this->makeClass('Turma B'); // same-module aula, but in the PAST relative to now
+        $trainee = $this->makeTrainee($class1);
+        $this->enroll($class1, $trainee);
+
+        $missed = AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class1->id, 'module_id' => $module->id,
+            'title' => 'Aula A', 'start_time' => now()->subDays(10), 'end_time' => now()->subDays(10)->addHours(2),
+            'status' => 'scheduled',
+        ]);
+        $session = AcademyScheduleSession::create([
+            'schedule_id' => $missed->id, 'start_time' => now()->subDays(10),
+            'end_time' => now()->subDays(10)->addHours(2), 'ordem' => 0,
+        ]);
+        // After the missed start, but still in the past relative to "now".
+        AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class2->id, 'module_id' => $module->id,
+            'title' => 'Aula B (passada)', 'start_time' => now()->subDays(2), 'end_time' => now()->subDays(2)->addHours(2),
+            'status' => 'scheduled',
+        ]);
+
+        $this->actingAs($this->director)->post(route('academy.schedule.attendance', $missed->id), [
+            'session_id' => $session->id,
+            'attendances' => [['trainee_id' => $trainee->id, 'status' => 'absent', 'justified' => true]],
+        ]);
+
+        $this->assertDatabaseMissing('academy_class_enrollments', ['class_id' => $class2->id, 'trainee_id' => $trainee->id]);
+        $attendance = AcademyScheduleAttendance::where('session_id', $session->id)->first();
+        $this->assertNull($attendance->advanced_at);
+        Notification::assertNothingSent();
+    }
+
+    /** LF-261/M2 — correcting a justified absence to present unwinds the move. */
+    public function test_correcting_justified_absence_reverses_the_advance(): void
+    {
+        Notification::fake();
+
+        $module = $this->makeModule();
+        $class1 = $this->makeClass('Turma A');
+        $class2 = $this->makeClass('Turma B');
+        $trainee = $this->makeTrainee($class1);
+        $this->enroll($class1, $trainee);
+
+        $missed = AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class1->id, 'module_id' => $module->id,
+            'title' => 'Aula A', 'start_time' => now()->subDay(), 'end_time' => now()->subDay()->addHours(2),
+            'status' => 'scheduled',
+        ]);
+        $session = AcademyScheduleSession::create([
+            'schedule_id' => $missed->id, 'start_time' => now()->subDay(),
+            'end_time' => now()->subDay()->addHours(2), 'ordem' => 0,
+        ]);
+        AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class2->id, 'module_id' => $module->id,
+            'title' => 'Aula B', 'start_time' => now()->addWeek(), 'end_time' => now()->addWeek()->addHours(2),
+            'status' => 'scheduled',
+        ]);
+
+        // 1) justified absence → advanced into Turma B
+        $this->actingAs($this->director)->post(route('academy.schedule.attendance', $missed->id), [
+            'session_id' => $session->id,
+            'attendances' => [['trainee_id' => $trainee->id, 'status' => 'absent', 'justified' => true]],
+        ]);
+        $this->assertDatabaseHas('academy_class_enrollments', ['class_id' => $class2->id, 'trainee_id' => $trainee->id]);
+
+        // 2) corrected to present → the Turma B enrollment is unwound and markers cleared
+        $this->actingAs($this->director)->post(route('academy.schedule.attendance', $missed->id), [
+            'session_id' => $session->id,
+            'attendances' => [['trainee_id' => $trainee->id, 'status' => 'present']],
+        ]);
+
+        $this->assertDatabaseMissing('academy_class_enrollments', ['class_id' => $class2->id, 'trainee_id' => $trainee->id]);
+        $attendance = AcademyScheduleAttendance::where('session_id', $session->id)->first();
+        $this->assertNull($attendance->advanced_at);
+        $this->assertNull($attendance->advanced_to_schedule_id);
+    }
+
+    /** LF-258/B2 — editing a schedule without sending document_id must NOT null it (data loss). */
+    public function test_schedule_update_without_document_field_preserves_document_id(): void
+    {
+        $module = $this->makeModule();
+        $class = $this->makeClass('Turma');
+        $document = Document::create(['name' => 'Manual.pdf', 'academy_specific' => true]);
+
+        $schedule = AcademySchedule::create([
+            'schedule_type' => 'aula', 'class_id' => $class->id, 'module_id' => $module->id,
+            'document_id' => $document->id, 'title' => 'Aula 1',
+            'start_time' => now()->addDay(), 'end_time' => now()->addDay()->addHours(2), 'status' => 'scheduled',
+        ]);
+
+        // Edit form that does NOT include document_id in the payload.
+        $this->actingAs($this->director)->patch(route('academy.schedule.update', $schedule->id), [
+            'schedule_type' => 'aula',
+            'class_id' => $class->id,
+            'module_id' => $module->id,
+            'title' => 'Aula 1 (editada)',
+            'sessions' => [
+                ['start_time' => now()->addDay()->format('Y-m-d\TH:i'), 'end_time' => now()->addDay()->addHours(2)->format('Y-m-d\TH:i')],
+            ],
+        ]);
+
+        $this->assertDatabaseHas('academy_schedules', [
+            'id' => $schedule->id,
+            'document_id' => $document->id,
+            'title' => 'Aula 1 (editada)',
+        ]);
     }
 }

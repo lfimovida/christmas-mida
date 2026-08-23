@@ -12,10 +12,13 @@ use Illuminate\Support\Facades\Log;
  * LF-261 — a trainee who cannot attend a training and correctly justifies the
  * absence is automatically moved to the next training.
  *
- * "Next training" = the next future 'aula' schedule that covers the same module
+ * "Next training" = the next FUTURE 'aula' schedule that covers the same module
  * as the missed day, in a DIFFERENT class (turma), so the trainee catches that
  * day's content in the following run of the academy. The trainee is enrolled in
  * that class and notified. Idempotent via the attendance's advanced_at marker.
+ *
+ * A correction path is provided: if an attendance that had been advanced is
+ * later flipped to present / unjustified, reverseAdvance() undoes the move.
  */
 class AcademyAbsenceService
 {
@@ -51,18 +54,18 @@ class AcademyAbsenceService
             return null;
         }
 
-        // Enroll the trainee into the next training's class (no-op if already there).
+        // Enroll the trainee into the next training's class. updateOrCreate so a
+        // previously 'dropped' enrollment is reactivated rather than left dropped
+        // while we tell the trainee they moved (LF-261/M1).
         if ($next->class_id) {
-            AcademyClassEnrollment::firstOrCreate(
+            AcademyClassEnrollment::updateOrCreate(
                 [
                     'class_id' => $next->class_id,
                     'trainee_id' => $attendance->trainee_id,
                 ],
                 [
-                    'enrollment_date' => now()->toDateString(),
                     'status' => 'enrolled',
-                    'attendance_count' => 0,
-                    'absences_count' => 0,
+                    'enrollment_date' => now()->toDateString(),
                 ]
             );
         }
@@ -78,19 +81,71 @@ class AcademyAbsenceService
     }
 
     /**
+     * LF-261/M2 — correction path. When an attendance that WAS advanced is no
+     * longer a justified absence (flipped to present or unjustified), undo the
+     * move: drop the auto-created enrollment in the target turma (only if the
+     * trainee never actually participated there) and clear the advance markers.
+     * Returns true when an advance was reversed.
+     */
+    public function reverseAdvance(AcademyScheduleAttendance $attendance): bool
+    {
+        // Nothing to undo, or it is still a justified absence → leave as-is.
+        if (!$attendance->advanced_at || !$attendance->advanced_to_schedule_id) {
+            return false;
+        }
+        if ($attendance->status === 'absent' && $attendance->justified) {
+            return false;
+        }
+
+        $target = AcademySchedule::find($attendance->advanced_to_schedule_id);
+        if ($target && $target->class_id) {
+            $enrollment = AcademyClassEnrollment::where('class_id', $target->class_id)
+                ->where('trainee_id', $attendance->trainee_id)
+                ->first();
+
+            // Only remove it if the trainee has not participated in that turma
+            // (no attendance recorded, no quiz attempt tied to that enrollment).
+            if ($enrollment) {
+                $participated = AcademyScheduleAttendance::where('trainee_id', $attendance->trainee_id)
+                        ->whereHas('schedule', fn ($q) => $q->where('class_id', $target->class_id))
+                        ->exists()
+                    || $enrollment->quizAttempts()->exists();
+
+                if (!$participated) {
+                    $enrollment->delete();
+                }
+            }
+        }
+
+        $attendance->update([
+            'advanced_at' => null,
+            'advanced_to_schedule_id' => null,
+        ]);
+
+        return true;
+    }
+
+    /**
      * The next future 'aula' for the same module, in a different class, ordered by
-     * start time. Different class so the trainee genuinely moves to the next run
-     * of the training rather than a later day of the one they just missed.
+     * start time. Uses max(missed start, now) as the lower bound so an absence
+     * recorded late never advances the trainee into a training already in the
+     * past (LF-261/H4).
      */
     protected function findNextTraining(AcademySchedule $missedSchedule, $missedStart): ?AcademySchedule
     {
+        $lowerBound = $missedStart;
+        $now = now();
+        if ($now->greaterThan($lowerBound)) {
+            $lowerBound = $now;
+        }
+
         return AcademySchedule::where('schedule_type', 'aula')
             ->where('module_id', $missedSchedule->module_id)
             ->where('id', '!=', $missedSchedule->id)
             ->when($missedSchedule->class_id, fn ($q) => $q->where('class_id', '!=', $missedSchedule->class_id))
             ->whereNotNull('class_id')
             ->whereNotIn('status', ['cancelled', 'completed'])
-            ->where('start_time', '>', $missedStart)
+            ->where('start_time', '>', $lowerBound)
             ->orderBy('start_time')
             ->first();
     }

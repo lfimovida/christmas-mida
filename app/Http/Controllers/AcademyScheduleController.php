@@ -12,6 +12,7 @@ use App\Models\AcademyQuiz;
 use App\Models\AcademyQuizAssignment;
 use App\Models\AcademyScheduleAttendance;
 use App\Models\AcademyScheduleSession;
+use App\Models\Document;
 use App\Services\Academy\AcademyAbsenceService;
 use App\Services\Academy\AcademyTestAutomationService;
 use App\Services\EmailNotificationService;
@@ -46,6 +47,18 @@ class AcademyScheduleController extends Controller
         ]);
     }
 
+    /**
+     * Academy "library" documents selectable as a day's document (LF-258).
+     * academy-specific and not tied to a specific candidate.
+     */
+    protected function academyDocumentOptions()
+    {
+        return Document::where('academy_specific', true)
+            ->whereNull('candidate_id')
+            ->orderBy('name')
+            ->get(['id', 'name']);
+    }
+
     public function create()
     {
         $classes = AcademyClass::where('status', '!=', 'cancelled')->get();
@@ -58,6 +71,7 @@ class AcademyScheduleController extends Controller
             'modules' => $modules,
             'trainers' => $trainers,
             'trainees' => $trainees,
+            'documents' => $this->academyDocumentOptions(),
         ]);
     }
 
@@ -235,6 +249,7 @@ class AcademyScheduleController extends Controller
             'modules' => $modules,
             'trainers' => $trainers,
             'trainees' => $trainees,
+            'documents' => $this->academyDocumentOptions(),
             'enrollments' => $enrollments,
             'isAcademyDirector' => $isAcademyDirector,
             'isTrainer' => $isTrainer,
@@ -378,11 +393,10 @@ class AcademyScheduleController extends Controller
 
         [$summaryStart, $summaryEnd] = $this->summarizeSessions($validated['sessions']);
 
-        $schedule->update([
+        $updatePayload = [
             'schedule_type' => $validated['schedule_type'],
             'class_id' => $validated['class_id'] ?? null,
             'module_id' => $validated['module_id'] ?? null,
-            'document_id' => $validated['document_id'] ?? null,
             'formador_id' => $validated['formador_id'] ?? null,
             'trainee_id' => $validated['trainee_id'] ?? null,
             'title' => $validated['title'],
@@ -390,7 +404,19 @@ class AcademyScheduleController extends Controller
             'location' => $validated['location'] ?? null,
             'start_time' => $summaryStart,
             'end_time' => $summaryEnd,
-        ]);
+        ];
+
+        // document_id (LF-258): only overwrite when the field is actually present
+        // in the request. An edit form that doesn't send document_id must NOT
+        // silently null an existing "documento referente ao dia" (data loss).
+        // An 'other'-type schedule always clears it.
+        if ($validated['schedule_type'] !== 'aula') {
+            $updatePayload['document_id'] = null;
+        } elseif ($request->has('document_id')) {
+            $updatePayload['document_id'] = $validated['document_id'] ?? null;
+        }
+
+        $schedule->update($updatePayload);
 
         $this->syncSessions($schedule, $validated['sessions']);
 
@@ -522,6 +548,7 @@ class AcademyScheduleController extends Controller
             'modules' => $modules,
             'trainers' => collect([$trainer->load('user')]),
             'trainees' => $trainees,
+            'documents' => $this->academyDocumentOptions(),
             'isTrainer' => true,
             'defaultTrainerId' => $trainer->id,
         ]);
@@ -636,8 +663,10 @@ class AcademyScheduleController extends Controller
         }
 
         // Attendance rows that ended up as a justified absence — advanced after the
-        // rollup below (LF-261).
+        // rollup below (LF-261). Rows that were previously advanced but are no
+        // longer a justified absence are reversed (LF-261/M2 correction path).
         $justifiedAbsences = [];
+        $reversals = [];
 
         foreach ($validated['attendances'] ?? [] as $record) {
             // Only allow attendance for enrolled trainees
@@ -664,6 +693,9 @@ class AcademyScheduleController extends Controller
 
             if ($justified) {
                 $justifiedAbsences[] = $attendance;
+            } elseif ($attendance->advanced_at) {
+                // A previously-advanced absence has been corrected to present/unjustified.
+                $reversals[] = $attendance;
             }
         }
 
@@ -701,13 +733,22 @@ class AcademyScheduleController extends Controller
         // LF-261 — move each justified-absent trainee to the next training. Runs
         // after the rollup so counts are settled; the service is idempotent
         // (advanced_at marker) so re-saving the same attendance never re-enrolls.
-        if (!empty($justifiedAbsences)) {
+        if (!empty($justifiedAbsences) || !empty($reversals)) {
             $absenceService = app(AcademyAbsenceService::class);
             foreach ($justifiedAbsences as $attendance) {
                 try {
                     $absenceService->advanceJustifiedAbsentee($attendance->fresh());
                 } catch (\Throwable $e) {
                     Log::warning('Falha ao mover formando para a próxima formação: ' . $e->getMessage(), [
+                        'attendance_id' => $attendance->id,
+                    ]);
+                }
+            }
+            foreach ($reversals as $attendance) {
+                try {
+                    $absenceService->reverseAdvance($attendance->fresh());
+                } catch (\Throwable $e) {
+                    Log::warning('Falha ao reverter movimento do formando: ' . $e->getMessage(), [
                         'attendance_id' => $attendance->id,
                     ]);
                 }

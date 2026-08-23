@@ -63,8 +63,12 @@ Schedule::command('banks:send-daily-reminders')
 // frequência para apanhar as aulas cuja hora de fim já passou; marca-as como
 // concluídas e atribui os testes do módulo aos formandos. Idempotente (só
 // processa aulas ainda não concluídas e não re-atribui testes já atribuídos).
+// NOTE (prod): on prod, schedule:run does not fire (proc_open disabled) — this
+// entry must be mirrored as a direct artisan cron entry on the host, exactly
+// like banks:send-*. See the PR deploy-checklist. The 10-min overlap expiry
+// stops a hard-killed run from leaving a 24h lock that silently pauses sends.
 Schedule::command('academy:auto-send-tests')
     ->everyFiveMinutes()
     ->timezone('Europe/Lisbon')
     ->onOneServer()
-    ->withoutOverlapping();
+    ->withoutOverlapping(10);
