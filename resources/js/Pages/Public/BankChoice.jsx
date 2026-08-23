@@ -36,6 +36,13 @@ export default function BankChoice({
     clientName = null,
     financingType = null,
     analysisDate = null,
+    // LF-100112: todos os cenários preenchidos chegam ao cliente. `scenarios` é
+    // a lista; `defaultScenarioIndex` a aba mostrada primeiro (a que a GC
+    // enviou). Os props antigos `scenario`/`scenarioLabel`/`finesByBank`
+    // mantêm-se como recuo, para a página continuar a funcionar caso o backend
+    // ainda não envie a lista (composição com outros PRs).
+    scenarios = null,
+    defaultScenarioIndex = 0,
     scenario = null,
     scenarioLabel = null,
     finesByBank = {},
@@ -50,11 +57,35 @@ export default function BankChoice({
     const [confirmOpen, setConfirmOpen] = useState(false);
     const [busy, setBusy] = useState(false);
 
+    // A lista de cenários a mostrar. Recuo para os props antigos (um só cenário)
+    // quando `scenarios` não vem, para nunca ficar em branco.
+    const scenarioList = useMemo(() => {
+        if (Array.isArray(scenarios) && scenarios.length > 0) return scenarios;
+        if (scenario) return [{ ...scenario, finesByBank, label: scenarioLabel }];
+        return [];
+    }, [scenarios, scenario, finesByBank, scenarioLabel]);
+
+    // O cliente pode alternar entre os cenários preenchidos. A escolha em curso
+    // (`picked`) é reposta ao mudar de cenário — um banco escolhido num cenário
+    // não deve seguir para outro.
+    const [activeScenarioIdx, setActiveScenarioIdx] = useState(() =>
+        Math.min(Math.max(defaultScenarioIndex || 0, 0), Math.max(scenarioList.length - 1, 0))
+    );
+    const selectScenario = (idx) => {
+        setActiveScenarioIdx(idx);
+        setPicked(null);
+    };
+
+    const activeScenario = scenarioList[activeScenarioIdx] || scenarioList[0] || null;
+    const activeFines = activeScenario?.finesByBank || {};
+    // LF-1090: só há "cenário" a nomear quando existe mais do que um preenchido.
+    const activeLabel = scenarioList.length > 1 ? (activeScenario?.label ?? null) : null;
+
     // Estado do editor a partir do payload do backend (mesma conversão do mapa
     // interno) e tabela totalmente calculada para a vista ativa.
     const scenarioState = useMemo(
-        () => (scenario ? simScenarioFromBackend(scenario, scenario.loan_amount || "") : null),
-        [scenario]
+        () => (activeScenario ? simScenarioFromBackend(activeScenario, activeScenario.loan_amount || "") : null),
+        [activeScenario]
     );
     const table = useMemo(
         () => (scenarioState ? simBuildView(scenarioState, view) : null),
@@ -151,7 +182,7 @@ export default function BankChoice({
                         </div>
                     )}
 
-                    {!scenario || banks.length === 0 ? (
+                    {!activeScenario || banks.length === 0 ? (
                         <div className="mt-8 bg-gray-100 rounded-xl px-4 py-6 text-center">
                             <p className="text-sm text-gray-600">
                                 As simulações ainda não estão disponíveis. A tua Gestora de Crédito entrará em contacto em breve.
@@ -159,8 +190,31 @@ export default function BankChoice({
                         </div>
                     ) : (
                         <>
+                            {/* Seletor de cenário — só quando há mais do que um cenário
+                                preenchido (LF-1090 / LF-100112). Num processo de cenário
+                                único não aparece: o cliente vê a comparação diretamente. */}
+                            {scenarioList.length > 1 && (
+                                <div className="mt-8">
+                                    <p className="text-xs font-bold uppercase tracking-wide text-gray-400 mb-2">Cenários</p>
+                                    <div className="flex flex-wrap gap-2">
+                                        {scenarioList.map((sc, idx) => (
+                                            <button
+                                                key={idx}
+                                                type="button"
+                                                onClick={() => selectScenario(idx)}
+                                                className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${
+                                                    idx === activeScenarioIdx ? "bg-[#E2A90C] text-black" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                                }`}
+                                            >
+                                                {sc.label || `Cenário ${idx + 1}`}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
                             {/* Vistas */}
-                            <div className="flex flex-wrap gap-2 mt-8">
+                            <div className={`flex flex-wrap gap-2 ${scenarioList.length > 1 ? "mt-4" : "mt-8"}`}>
                                 {SIM_VIEWS.map((v) => (
                                     <button
                                         key={v.key}
@@ -175,7 +229,7 @@ export default function BankChoice({
                                 ))}
                             </div>
 
-                            {(table?.title || scenarioLabel) && (
+                            {(table?.title || activeLabel) && (
                                 <div className="mt-4 flex flex-wrap items-center gap-2">
                                     {table?.title && (
                                         <p className="text-sm font-bold text-gray-700">{table.title}</p>
@@ -183,9 +237,9 @@ export default function BankChoice({
                                     {/* O cenário só é nomeado quando existe mais do que um
                                         preenchido — num processo de cenário único não há
                                         "cenários" a mostrar (LF-1090). */}
-                                    {scenarioLabel && (
+                                    {activeLabel && (
                                         <span className="text-xs font-bold text-[#7A5B00] bg-[#E2A90C]/20 rounded-full px-3 py-1">
-                                            {scenarioLabel}
+                                            {activeLabel}
                                         </span>
                                     )}
                                 </div>
@@ -268,9 +322,9 @@ export default function BankChoice({
                                             <td className="text-sm text-gray-700 px-2 py-1.5">FINE do banco</td>
                                             {banks.map((bank, bi) => (
                                                 <td key={bi} className={`text-center rounded-lg px-2 py-1.5 bg-gray-100 ${colCls(bank)}`}>
-                                                    {finesByBank?.[bank] ? (
+                                                    {activeFines?.[bank] ? (
                                                         <a
-                                                            href={route("public.bank-choice.fine", { token, fineId: finesByBank[bank] })}
+                                                            href={route("public.bank-choice.fine", { token, fineId: activeFines[bank] })}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
                                                             className="text-sm font-bold text-[#7A5B00] underline"

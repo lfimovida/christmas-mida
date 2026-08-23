@@ -1,0 +1,236 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BusinessSector;
+use App\Models\FundingProposal;
+use App\Models\FundingSimulationMap;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Inertia\Testing\AssertableInertia as Assert;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * Package AA — LF-100112: the filled simulation-map scenarios reach the CLIENT
+ * on the public bank-choice page, not only the single scenario the GC had
+ * active when it sent (bank_choice_scenario_index).
+ *
+ * Rules under test:
+ *  - every FILLED scenario is surfaced; empty scenarios never are;
+ *  - LF-1090: a scenario is labelled only when more than one is filled;
+ *  - the GC still controls what is sent — bank_choice_scenario_index only picks
+ *    the tab shown first, it never hides the others;
+ *  - the client may pick a bank shown in ANY surfaced scenario.
+ */
+class BankChoiceScenariosTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $creditManager;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'CreditManager', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+
+        $this->creditManager = User::factory()->create();
+        $this->creditManager->assignRole('CreditManager');
+    }
+
+    /**
+     * A funding process with a choice token and the given scenarios.
+     *
+     * @param  array<int, array{index:int, name?:string, type?:?string, banks:array<int, array<string,mixed>>}>  $scenarios
+     */
+    private function makeProcess(array $scenarios, int $sentIndex = 0, string $stage = 'Simulação de Bancos Enviada'): Proposal
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id'         => $this->creditManager->id,
+            'stage'              => $stage,
+            'priority'           => 'media',
+            'number'             => 'TST-' . uniqid(),
+        ]);
+
+        $details = FundingProposal::create([
+            'proposal_id'       => $proposal->id,
+            'financing_type'    => 'Transferência',
+            'requested_capital' => 100000,
+        ]);
+
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id,
+            'name'                => 'João Silva',
+            'email'               => 'joao@teste.pt',
+            'phone_number'        => '912345678',
+            'first_holder'        => true,
+        ])->save();
+
+        foreach ($scenarios as $sc) {
+            foreach ($sc['banks'] as $bank) {
+                FundingSimulationMap::create(array_merge([
+                    'proposal_id'    => $proposal->id,
+                    'scenario_index' => $sc['index'],
+                    'scenario_name'  => $sc['name'] ?? null,
+                    'scenario_type'  => $sc['type'] ?? null,
+                ], $bank));
+            }
+        }
+
+        $proposal->forceFill([
+            'bank_choice_token'          => 'tok-' . $proposal->id . str_repeat('x', 40),
+            'bank_choice_sent_at'        => now(),
+            'bank_choice_scenario_index' => $sentIndex,
+        ])->save();
+
+        return $proposal->fresh();
+    }
+
+    /** A filled bank column (prestacao makes the scenario count as filled). */
+    private function filledBank(string $name, string $prestacao = '350,00€'): array
+    {
+        return ['bank_name' => $name, 'prestacao' => $prestacao, 'duracao' => '30'];
+    }
+
+    // -- Surfacing ----------------------------------------------------------
+
+    public function test_all_filled_scenarios_reach_the_client(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD'), $this->filledBank('BPI')]],
+            ['index' => 1, 'type' => 'variavel_6m', 'banks' => [$this->filledBank('SANTANDER')]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->component('Public/BankChoice')
+                ->has('scenarios', 2)
+                // LF-1090: com mais do que um cenário, cada um é rotulado.
+                ->where('scenarios.0.label', 'Taxa fixa')
+                ->where('scenarios.1.label', 'Taxa variável 6 meses')
+                ->where('defaultScenarioIndex', 0)
+            );
+    }
+
+    public function test_a_single_filled_scenario_has_no_label_lf1090(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD'), $this->filledBank('BPI')]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('scenarios', 1)
+                // Um cenário único não é um "cenário" a nomear (LF-1090).
+                ->where('scenarios.0.label', null)
+                ->where('scenarioLabel', null)
+            );
+    }
+
+    public function test_empty_scenarios_are_never_surfaced(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+            // Cenário vazio: só a coluna do banco, sem valores.
+            ['index' => 1, 'type' => 'mista', 'banks' => [['bank_name' => 'BPI']]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('scenarios', 1)
+                ->where('scenarios.0.type', 'fixa')
+                // Com um só cenário preenchido, volta a não haver rótulo.
+                ->where('scenarios.0.label', null)
+            );
+    }
+
+    public function test_default_scenario_index_follows_the_sent_scenario(): void
+    {
+        // A GC enviou o cenário de índice 1: é a aba mostrada primeiro, mas os
+        // dois continuam a chegar ao cliente.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+            ['index' => 1, 'type' => 'variavel_6m', 'banks' => [$this->filledBank('SANTANDER')]],
+        ], sentIndex: 1);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('scenarios', 2)
+                ->where('defaultScenarioIndex', 1)
+                // O prop de compat aponta para o cenário enviado.
+                ->where('scenario.type', 'variavel_6m')
+            );
+    }
+
+    // -- Choosing across scenarios ------------------------------------------
+
+    public function test_the_client_may_choose_a_bank_from_a_non_default_scenario(): void
+    {
+        // Aba enviada (0) tem CGD/BPI; o outro cenário (1) tem NOVOBANCO.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD'), $this->filledBank('BPI')]],
+            ['index' => 1, 'type' => 'variavel_6m', 'banks' => [$this->filledBank('NOVOBANCO')]],
+        ], sentIndex: 0);
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name' => 'NOVOBANCO',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame('NOVOBANCO', $proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_a_bank_in_no_scenario_and_the_pseudo_bank_are_still_refused(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+            ['index' => 1, 'type' => 'variavel_6m', 'banks' => [$this->filledBank('SANTANDER')]],
+        ]);
+
+        foreach (['Banco Inventado', 'ATUAL'] as $bad) {
+            $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+                'bank_name' => $bad,
+            ])->assertSessionHasErrors('bank_name');
+        }
+
+        $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_a_bank_only_present_in_an_empty_scenario_is_refused(): void
+    {
+        // NOVOBANCO só existe num cenário vazio → não é uma escolha válida,
+        // porque esse cenário nunca chega ao cliente.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+            ['index' => 1, 'type' => 'mista', 'banks' => [['bank_name' => 'NOVOBANCO']]],
+        ]);
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name' => 'NOVOBANCO',
+        ])->assertSessionHasErrors('bank_name');
+
+        $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+}

@@ -45,32 +45,38 @@ class BankChoiceController extends Controller
         $holders = $details?->accountHolders;
         $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
 
-        $scenarios = SimulationMapService::scenariosFor($proposal);
-        $scenario = $this->scenario($proposal, $scenarios);
+        // Every FILLED scenario reaches the client now, not only the one the GC
+        // had active when it sent (LF-100112). Each carries its own FINE-per-bank
+        // map and a display label; `defaultPosition` is the tab shown first (the
+        // one the GC sent — bank_choice_scenario_index). LF-1090: labels are set
+        // only when there is more than one filled scenario.
+        $client = SimulationMapService::clientScenarios(
+            $proposal,
+            $proposal->bank_choice_scenario_index !== null ? (int) $proposal->bank_choice_scenario_index : null
+        );
+        $clientScenarios = $client['scenarios'];
 
-        // FINEs matched to the scenario's bank COLUMNS. The two sides spell the
-        // bank differently ("Caixa Geral de Depósitos" vs the "CGD" column), so
-        // the match is canonical — the old upper-case compare silently dropped
-        // FINEs and the client saw an incomplete comparison (LF-1092).
-        $fines = SimulationMapService::finesForScenario($proposal, $scenario);
+        // Legacy single-scenario props kept alongside the list so nothing that
+        // still reads them breaks: the default (sent) scenario and its fines.
+        $default = $clientScenarios[$client['defaultPosition']] ?? null;
 
         return Inertia::render('Public/BankChoice', [
-            'token'             => $token,
-            'processNumber'     => $proposal->number ?: ('GC ' . $proposal->id),
-            'clientName'        => $firstHolder?->name,
-            'financingType'     => $details?->financing_type,
-            'analysisDate'      => $proposal->bank_choice_sent_at?->format('d-m-Y'),
-            'scenario'          => $scenario,
-            // Rótulo do cenário — só quando o processo tem mais do que um
-            // cenário preenchido (LF-1090: um cenário único não é um "cenário").
-            'scenarioLabel'     => SimulationMapService::filledScenarioCount($scenarios) > 1
-                ? ($scenario['type_label'] ?? $scenario['name'] ?? null)
-                : null,
-            'finesByBank'       => $fines,
-            'selectedBankName'  => $proposal->selected_bank_name,
-            'selectedAt'        => $proposal->bank_selected_at?->format('d-m-Y H:i'),
-            'isClosed'          => in_array($proposal->stage, self::TERMINAL_STAGES, true),
-            'pseudoBank'        => self::PSEUDO_BANK,
+            'token'                 => $token,
+            'processNumber'         => $proposal->number ?: ('GC ' . $proposal->id),
+            'clientName'            => $firstHolder?->name,
+            'financingType'         => $details?->financing_type,
+            'analysisDate'          => $proposal->bank_choice_sent_at?->format('d-m-Y'),
+            // Todos os cenários preenchidos (LF-100112). O cliente alterna entre eles.
+            'scenarios'             => $clientScenarios,
+            'defaultScenarioIndex'  => $client['defaultPosition'],
+            // Compat: o cenário enviado por defeito + as suas FINEs / rótulo.
+            'scenario'              => $default,
+            'scenarioLabel'         => $default['label'] ?? null,
+            'finesByBank'           => $default['finesByBank'] ?? [],
+            'selectedBankName'      => $proposal->selected_bank_name,
+            'selectedAt'            => $proposal->bank_selected_at?->format('d-m-Y H:i'),
+            'isClosed'              => in_array($proposal->stage, self::TERMINAL_STAGES, true),
+            'pseudoBank'            => self::PSEUDO_BANK,
         ]);
     }
 
@@ -90,9 +96,12 @@ class BankChoiceController extends Controller
             return back()->withErrors(['bank_name' => 'Este processo já foi concluído — a escolha já não está disponível.']);
         }
 
-        $scenario = $this->scenario($proposal);
-        $bankNames = collect($scenario['banks'] ?? [])->pluck('bank_name')->map(fn ($b) => mb_strtoupper(trim($b)));
-        if (mb_strtoupper($bankName) === self::PSEUDO_BANK || !$bankNames->contains(mb_strtoupper($bankName))) {
+        // The client may pick any bank shown in ANY filled scenario now
+        // (LF-100112) — not only the one the GC sent — so the choice is checked
+        // against the union of bank columns across all surfaced scenarios. The
+        // pseudo-bank ("ATUAL") is never a valid choice.
+        $selectable = SimulationMapService::selectableBankNames($proposal);
+        if (mb_strtoupper($bankName) === self::PSEUDO_BANK || !in_array(mb_strtoupper($bankName), $selectable, true)) {
             return back()->withErrors(['bank_name' => 'Escolhe um dos bancos apresentados.']);
         }
 
@@ -174,21 +183,5 @@ class BankChoiceController extends Controller
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
         ]);
-    }
-
-    /** The scenario the GC sent (bank_choice_scenario_index, falling back to the first). */
-    private function scenario(Proposal $proposal, ?array $scenarios = null): ?array
-    {
-        $scenarios ??= SimulationMapService::scenariosFor($proposal);
-        if (empty($scenarios)) {
-            return null;
-        }
-        $wanted = (int) ($proposal->bank_choice_scenario_index ?? 0);
-        foreach ($scenarios as $sc) {
-            if ($sc['index'] === $wanted) {
-                return $sc;
-            }
-        }
-        return $scenarios[0];
     }
 }

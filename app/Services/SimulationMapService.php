@@ -187,4 +187,75 @@ class SimulationMapService
 
         return $out;
     }
+
+    /**
+     * The scenarios to surface to the client on the public bank-choice page
+     * (LF-100112). EVERY filled scenario is returned — the client sees them
+     * all and switches between them — each already carrying its own
+     * FINE-per-bank map and a display label.
+     *
+     * The GC stays in control of what is sent: it decides which scenarios to
+     * fill and when to send the report. An empty scenario (a blank tab, or one
+     * carrying only the values inherited from the process) never reaches the
+     * client — the same scenarioIsFilled() rule the internal PDF uses.
+     *
+     * LF-1090: a scenario is LABELLED only when more than one is filled. With a
+     * single filled scenario there are no "scenarios" to name, so the client
+     * page renders exactly as it did before this card (every `label` is null).
+     *
+     * @param  int|null  $sentIndex  the scenario_index the GC had active when
+     *                               it sent the report (bank_choice_scenario_index).
+     *                               Used only to pick the initially-selected tab;
+     *                               it never hides the other filled scenarios.
+     * @return array{scenarios: array<int, array>, defaultPosition: int}
+     */
+    public static function clientScenarios(Proposal $proposal, ?int $sentIndex = null): array
+    {
+        $filled = array_values(array_filter(
+            self::scenariosFor($proposal),
+            fn ($s) => self::scenarioIsFilled($s)
+        ));
+        $multiple = count($filled) > 1;
+
+        $scenarios = [];
+        $defaultPosition = 0;
+        foreach ($filled as $pos => $scenario) {
+            if ($sentIndex !== null && $scenario['index'] === $sentIndex) {
+                $defaultPosition = $pos;
+            }
+            $scenarios[] = array_merge($scenario, [
+                // Só rotulamos o cenário quando há mais do que um preenchido
+                // (LF-1090) — um processo de cenário único não tem "cenários".
+                'label'       => $multiple ? ($scenario['type_label'] ?? $scenario['name'] ?? null) : null,
+                'finesByBank' => self::finesForScenario($proposal, $scenario),
+            ]);
+        }
+
+        return ['scenarios' => $scenarios, 'defaultPosition' => $defaultPosition];
+    }
+
+    /**
+     * Every bank column the client may legitimately pick, upper-cased, across
+     * ALL filled scenarios (LF-100112). Once the client can switch between
+     * scenarios, a valid choice is any bank shown in any of them — validating
+     * against a single scenario would wrongly reject a bank that only appears
+     * in another tab. The pseudo-bank ("ATUAL") is never a choice and is left
+     * out here.
+     *
+     * @return array<int, string>
+     */
+    public static function selectableBankNames(Proposal $proposal): array
+    {
+        $names = [];
+        foreach (self::clientScenarios($proposal)['scenarios'] as $scenario) {
+            foreach ($scenario['banks'] ?? [] as $bank) {
+                $upper = mb_strtoupper(trim((string) ($bank['bank_name'] ?? '')));
+                if ($upper !== '' && $upper !== BankNameMatcher::PSEUDO_BANK) {
+                    $names[$upper] = true;
+                }
+            }
+        }
+
+        return array_keys($names);
+    }
 }
