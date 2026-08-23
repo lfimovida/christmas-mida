@@ -1,52 +1,90 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Proposta Aprovada</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo.png') }}" alt="Logo" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #333; font-weight: bold;">Proposta Aprovada 🎉</h2>
+@section('title', 'Proposta Aprovada')
+@section('preheader', 'Boas notícias — a proposta foi aprovada.')
 
-        <p>Boas notícias — a proposta @if(!empty($data['proposal_number'])) <strong>{{ $data['proposal_number'] }}</strong> @endif foi <strong style="color: #2E9E5B;">aprovada</strong>.</p>
+@section('content')
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Propostas</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Proposta Aprovada 🎉</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Aprovada</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
-            <h3 style="color: #333; margin-top: 0;">Detalhes:</h3>
-            @if(!empty($data['proposal_number']) || isset($data['proposal_id']))
-            <p style="margin: 10px 0;"><strong>Número da Proposta:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}</p>
-            @endif
-            @if(!empty($data['proposal_number']))
-            <p style="margin: 10px 0;"><strong>Número da Proposta:</strong> {{ $data['proposal_number'] }}</p>
-            @endif
-            @if(!empty($data['agent_name']))
-            <p style="margin: 10px 0;"><strong>Agente:</strong> {{ $data['agent_name'] }}</p>
-            @endif
-            @if(!empty($data['status']))
-            <p style="margin: 10px 0;"><strong>Estado:</strong> <span style="color: #2E9E5B; font-weight: bold;">{{ $data['status'] }}</span></p>
-            @endif
-            @if(!empty($data['notes']))
-            <p style="margin: 10px 0;"><strong>Notas:</strong></p>
-            <p style="margin: 10px 0; padding: 10px; background-color: #fff; border-left: 3px solid #2E9E5B; white-space: pre-wrap;">{{ $data['notes'] }}</p>
-            @endif
-        </div>
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Boas notícias — a proposta @if(!empty($data['proposal_number'])) <strong>{{ $data['proposal_number'] }}</strong> @endif foi <strong style="color: #2E9E5B;">aprovada</strong>.</p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <p>Os próximos passos (emissão da apólice e agendamento) seguem na plataforma.</p>
+    {{-- ============ DETALHES ============ --}}
+    <tr>
+        <td style="padding: 18px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
+                        <p style="margin: 0 0 8px; font-size: 12px; font-weight: 900; color: #E2A90C; text-transform: uppercase;">Detalhes</p>
+                        @if(!empty($data['proposal_number']) || isset($data['proposal_id']))
+                        <strong>Número da Proposta:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>
+                        @endif
+                        @if(!empty($data['proposal_number']))
+                        <strong>Número da Proposta:</strong> {{ $data['proposal_number'] }}<br>
+                        @endif
+                        @if(!empty($data['agent_name']))
+                        <strong>Agente:</strong> {{ $data['agent_name'] }}<br>
+                        @endif
+                        @if(!empty($data['status']))
+                        <strong>Estado:</strong> <span style="color: #2E9E5B; font-weight: bold;">{{ $data['status'] }}</span><br>
+                        @endif
+                        @if(!empty($data['notes']))
+                        <strong>Notas:</strong>
+                        <p style="margin: 8px 0 0; padding: 10px; background-color: #FFFFFF; border-left: 3px solid #2E9E5B; white-space: pre-wrap;">{{ $data['notes'] }}</p>
+                        @endif
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        @if(isset($data['proposal_id']))
-        <div style="text-align: center; margin: 30px 0 10px;">
-            <a href="{{ route('proposal.review-insurance-specific', ['id' => $data['proposal_id']]) }}" style="display: inline-block; padding: 12px 30px; background-color: #00A4DF; color: #ffffff; font-weight: bold; text-decoration: none; border-radius: 25px;">Ver Proposta</a>
-        </div>
-        @endif
+    <tr>
+        <td align="center" style="padding: 20px 32px 0;">
+            <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Os próximos passos (emissão da apólice e agendamento) seguem na plataforma.</p>
+        </td>
+    </tr>
 
-        <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;">
+    @if(isset($data['proposal_id']))
+    {{-- ============ BOTÃO ============ --}}
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px;">
+                        <a href="{{ route('proposal.review-insurance-specific', ['id' => $data['proposal_id']]) }}" style="display: inline-block; padding: 14px 32px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Ver Proposta</a>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+    @endif
 
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
-            Esta mensagem foi gerada automaticamente pelo sistema de propostas.
-        </p>
-    </div>
-</body>
-</html>
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Esta mensagem foi gerada automaticamente pelo sistema de propostas.</p>
+        </td>
+    </tr>
+@endsection
