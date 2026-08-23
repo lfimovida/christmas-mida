@@ -5004,7 +5004,20 @@ class ProcessManagementController extends Controller
     private function assertBankManagerProcessScope(Proposal $proposal): void
     {
         $user = Auth::user();
-        if ($user?->getRoleNames()->first() === 'CreditTeamManager'
+
+        // hasRole(), not getRoleNames()->first(). This is a RESTRICTION, so it
+        // must fire whenever the user holds the role — and `first()` returns
+        // whichever of the user's roles has the lowest role id, i.e. it depends
+        // on the order the roles were SEEDED, not on anything about this user.
+        // Basing a security decision on that is fragile even where it happens
+        // to be correct today.
+        //
+        // The exemption is what keeps it correct: CreditManager and CEO manage
+        // every process, so someone who holds one of those AND the GC role stays
+        // global. Without it, a CEO who also carries CreditTeamManager would be
+        // locked out of every process that is not personally hers.
+        if ($user?->hasRole('CreditTeamManager')
+            && !$user->hasAnyRole(['CreditManager', 'CEO'])
             && !$this->proposalAssignedToGc($proposal, $user)) {
             abort(403, 'Sem permissão para gerir os bancos mutuantes deste processo.');
         }
@@ -5103,6 +5116,11 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        // Same per-process scope as the FINE endpoints. Without it the role gate
+        // alone let a Gestora de Crédito write — and, with action=send, EMAIL —
+        // the client report of any process in the system, including another
+        // team's client.
+        $this->assertBankManagerProcessScope($proposal);
 
         $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
         $report->body = $data['body'] ?? '';
