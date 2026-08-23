@@ -97,18 +97,36 @@ export default function BankChoice({
     // A coluna realçada: a escolha registada, ou a seleção em curso.
     const highlighted = selectedBankName || picked;
 
+    // Uma coluna de banco só é uma OPÇÃO quando tem valores próprios de
+    // comparação. As colunas herdadas do processo (valor de aquisição / do
+    // empréstimo), a proveniência do seguro e o próprio nome não contam — uma
+    // coluna sem números não é uma proposta a escolher. Espelha
+    // SimulationMapService::bankColumnHasValue() (o servidor recusa a escolha na
+    // mesma base; aqui é só para não a deixar clicável).
+    const INHERITED_BANK_KEYS = ["bank_name", "seguro_vida_fonte", "valor_aquisicao", "loan_amount"];
+    const bankHasValue = (bankName) => {
+        const col = (activeScenario?.banks || []).find(b => b.bank_name === bankName);
+        if (!col) return false;
+        return Object.entries(col).some(([key, value]) =>
+            !INHERITED_BANK_KEYS.includes(key) && value != null && String(value).trim() !== "");
+    };
+
     // "ATUAL" é a coluna da situação atual do cliente, nunca uma opção a
     // escolher. A comparação é insensível a maiúsculas: o backend recusa a
     // escolha por comparação em maiúsculas, por isso uma coluna gravada como
     // "Atual" ficaria clicável aqui e rejeitada do outro lado.
     const isPseudoBank = (bank) =>
         String(bank || "").trim().toUpperCase() === String(pseudoBank || "").trim().toUpperCase();
-    const selectable = (bank) => !locked && !isPseudoBank(bank);
+    const selectable = (bank) => !locked && !isPseudoBank(bank) && bankHasValue(bank);
 
     const confirmChoice = () => {
         setConfirmOpen(false);
         setBusy(true);
-        router.post(route("public.bank-choice.choose", { token }), { bank_name: picked }, {
+        router.post(route("public.bank-choice.choose", { token }), {
+            bank_name: picked,
+            // A aba em que o cliente estava — o servidor guarda qual foi.
+            scenario_index: activeScenario?.index ?? null,
+        }, {
             preserveScroll: true,
             onFinish: () => setBusy(false),
         });
@@ -398,7 +416,8 @@ export default function BankChoice({
                     <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
                         <h3 className="text-lg font-black text-black mb-3">Confirmar a escolha?</h3>
                         <p className="text-sm text-gray-600 mb-4">
-                            Vais avançar com o teu empréstimo no banco <strong>{displayBank(picked)}</strong>. A escolha fica
+                            Vais avançar com o teu empréstimo no banco <strong>{displayBank(picked)}</strong>
+                            {activeLabel ? <> no cenário <strong>{activeLabel}</strong></> : null}. A escolha fica
                             registada e a nossa equipa é avisada — para a alterares depois, terás de contactar a tua Gestora de Crédito.
                         </p>
                         <div className="flex justify-end gap-2">

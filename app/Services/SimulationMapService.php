@@ -190,30 +190,41 @@ class SimulationMapService
 
     /**
      * The scenarios to surface to the client on the public bank-choice page
-     * (LF-100112). EVERY filled scenario is returned — the client sees them
-     * all and switches between them — each already carrying its own
-     * FINE-per-bank map and a display label.
+     * (LF-100112). EVERY scenario that may go to the client is returned — the
+     * client sees them all and switches between them — each already carrying
+     * its own FINE-per-bank map and a display label.
+     *
+     * Publication gate: scenarioHasAnyValue(), NOT scenarioIsFilled(). The two
+     * predicates answer different questions (see their docblocks). The display
+     * one ignores the legacy "valor_credito" column the current editor no
+     * longer writes, so a map filled before the columns changed reads as
+     * "empty" to it. But #190's send gate lets exactly that map be SENT, so
+     * gating the client page on scenarioIsFilled() locked the client out of a
+     * process the GC believed it had sent. The client page must use the SAME
+     * "may this go to the client?" predicate the send gate uses — otherwise the
+     * two disagree and the email points at a page that shows nothing.
      *
      * The GC stays in control of what is sent: it decides which scenarios to
-     * fill and when to send the report. An empty scenario (a blank tab, or one
-     * carrying only the values inherited from the process) never reaches the
-     * client — the same scenarioIsFilled() rule the internal PDF uses.
+     * fill and when to send the report. A blank tab (only the values inherited
+     * from the process) still never reaches the client — scenarioHasAnyValue()
+     * excludes it.
      *
-     * LF-1090: a scenario is LABELLED only when more than one is filled. With a
-     * single filled scenario there are no "scenarios" to name, so the client
-     * page renders exactly as it did before this card (every `label` is null).
+     * LF-1090: a scenario is LABELLED only when more than one is publishable.
+     * With a single publishable scenario there are no "scenarios" to name, so
+     * the client page renders exactly as before (every `label` is null). The
+     * count uses the same predicate as the filter, so selector and labels agree.
      *
      * @param  int|null  $sentIndex  the scenario_index the GC had active when
      *                               it sent the report (bank_choice_scenario_index).
      *                               Used only to pick the initially-selected tab;
-     *                               it never hides the other filled scenarios.
+     *                               it never hides the other scenarios.
      * @return array{scenarios: array<int, array>, defaultPosition: int}
      */
     public static function clientScenarios(Proposal $proposal, ?int $sentIndex = null): array
     {
         $filled = array_values(array_filter(
             self::scenariosFor($proposal),
-            fn ($s) => self::scenarioIsFilled($s)
+            fn ($s) => self::scenarioHasAnyValue($s)
         ));
         $multiple = count($filled) > 1;
 
@@ -224,7 +235,7 @@ class SimulationMapService
                 $defaultPosition = $pos;
             }
             $scenarios[] = array_merge($scenario, [
-                // Só rotulamos o cenário quando há mais do que um preenchido
+                // Só rotulamos o cenário quando há mais do que um publicável
                 // (LF-1090) — um processo de cenário único não tem "cenários".
                 'label'       => $multiple ? ($scenario['type_label'] ?? $scenario['name'] ?? null) : null,
                 'finesByBank' => self::finesForScenario($proposal, $scenario),
@@ -235,12 +246,58 @@ class SimulationMapService
     }
 
     /**
+     * Whether one bank COLUMN carries a comparison value of its own — the same
+     * "any non-inherited value" test scenarioHasAnyValue() applies per scenario,
+     * applied per bank. A column with only the process-inherited values (or
+     * nothing) is not a real option the client can choose.
+     */
+    public static function bankColumnHasValue(array $bank): bool
+    {
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount'];
+
+        foreach ($bank as $key => $value) {
+            if (in_array($key, $inherited, true)) {
+                continue;
+            }
+            if ($value !== null && trim((string) $value) !== '') {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * The bank columns of ONE scenario the client may legitimately pick,
+     * upper-cased. Excludes the pseudo-bank (however it is spelled — matched
+     * canonically, so "ATUAL." or "atual" are caught, not just the exact
+     * string) and any value-less column (a bank with no comparison numbers is
+     * shown for context but is not an option — LF-303/HIGH review).
+     *
+     * @return array<int, string>
+     */
+    public static function selectableBanksInScenario(array $scenario): array
+    {
+        $names = [];
+        foreach ($scenario['banks'] ?? [] as $bank) {
+            $raw = trim((string) ($bank['bank_name'] ?? ''));
+            if ($raw === '' || BankNameMatcher::canonical($raw) === BankNameMatcher::PSEUDO_BANK) {
+                continue;
+            }
+            if (self::bankColumnHasValue($bank)) {
+                $names[mb_strtoupper($raw)] = true;
+            }
+        }
+
+        return array_keys($names);
+    }
+
+    /**
      * Every bank column the client may legitimately pick, upper-cased, across
-     * ALL filled scenarios (LF-100112). Once the client can switch between
-     * scenarios, a valid choice is any bank shown in any of them — validating
-     * against a single scenario would wrongly reject a bank that only appears
-     * in another tab. The pseudo-bank ("ATUAL") is never a choice and is left
-     * out here.
+     * ALL surfaced scenarios (LF-100112) — the union of selectableBanksInScenario().
+     * Used as the fallback validation set when the client's page did not tell us
+     * which scenario it was on (an old cached page); the normal path validates
+     * against the chosen scenario alone.
      *
      * @return array<int, string>
      */
@@ -248,11 +305,8 @@ class SimulationMapService
     {
         $names = [];
         foreach (self::clientScenarios($proposal)['scenarios'] as $scenario) {
-            foreach ($scenario['banks'] ?? [] as $bank) {
-                $upper = mb_strtoupper(trim((string) ($bank['bank_name'] ?? '')));
-                if ($upper !== '' && $upper !== BankNameMatcher::PSEUDO_BANK) {
-                    $names[$upper] = true;
-                }
+            foreach (self::selectableBanksInScenario($scenario) as $name) {
+                $names[$name] = true;
             }
         }
 

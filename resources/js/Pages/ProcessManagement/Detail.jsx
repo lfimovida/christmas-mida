@@ -1763,19 +1763,21 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         });
     };
 
-    const handleAddScenario = (type = null, { duplicate = false } = {}) => {
+    const handleAddScenario = (type = null) => {
         setScenarios(prev => {
             // Herda as colunas de banco da aba atual (como um cenário criado a
             // partir de uma FINE), para não voltar aos bancos por defeito e
             // desalinhar as colunas entre cenários do mesmo processo.
             const source = prev[activeIdx] || prev[0];
             // LF-303: o cenário Multiopções ("o cliente quer pedir mais dinheiro")
-            // nasce como um campo IDÊNTICO ao de cima — uma cópia completa do
-            // cenário atual — para manter a uniformidade do documento; a GC só
-            // ajusta o valor pedido. Os cenários de taxa (FINE) continuam a
-            // nascer vazios, para a extração cair nas células certas.
+            // nasce IDÊNTICO em ESTRUTURA — mesmas colunas de banco e os valores
+            // herdados do processo (valor de aquisição / do empréstimo) — mas com
+            // as células de oferta VAZIAS, para manter a uniformidade do documento
+            // sem publicar números copiados do cenário de cima que não
+            // correspondem ao novo valor pedido. A GC preenche a oferta do novo
+            // montante. É blankScenarioLike, o mesmo do #190.
             const next = [...prev, source
-                ? (duplicate ? duplicateScenarioLike(source, type) : blankScenarioLike(source, type))
+                ? blankScenarioLike(source, type)
                 : simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition, type)];
             setActiveIdx(next.length - 1);
             return next;
@@ -1802,17 +1804,6 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
             )),
         ])),
         rates: Object.fromEntries(Object.keys(source.rates).map(key => [key, source.banks.map(() => "")])),
-    });
-
-    // LF-303: uma cópia INTEGRAL do cenário atual (todas as despesas e taxas),
-    // para o cenário de multiopções começar idêntico ao de cima e a GC só
-    // alterar o que muda (o valor a pedir). Sem tipo — é um cenário livre.
-    const duplicateScenarioLike = (source, type = null) => ({
-        name: source.name ? `${source.name} (multiopções)` : "",
-        type,
-        banks: [...source.banks],
-        expenses: Object.fromEntries(Object.keys(source.expenses).map(key => [key, [...source.expenses[key]]])),
-        rates: Object.fromEntries(Object.keys(source.rates).map(key => [key, [...source.rates[key]]])),
     });
 
     // Tipos de cenário (LF-343) que ainda não existem no mapa.
@@ -2167,8 +2158,8 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 )}
                 {canEdit && isTransfer && (
                     <button
-                        onClick={() => handleAddScenario(null, { duplicate: true })}
-                        title="Multiopções — o cliente quer pedir mais dinheiro (só Transferência de Crédito). Cria um cenário idêntico ao atual para ajustares os valores."
+                        onClick={() => handleAddScenario(null)}
+                        title="Multiopções — o cliente quer pedir mais dinheiro (só Transferência de Crédito). Cria um cenário com a mesma estrutura para preencheres a oferta do novo montante."
                         className="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
                     >
                         + Multiopções

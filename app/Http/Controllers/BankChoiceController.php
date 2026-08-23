@@ -58,6 +58,11 @@ class BankChoiceController extends Controller
 
         // Legacy single-scenario props kept alongside the list so nothing that
         // still reads them breaks: the default (sent) scenario and its fines.
+        // NOTE: when the scenario the GC sent is not publishable (empty), it is
+        // not in the list, defaultPosition falls back to 0, and this compat prop
+        // therefore points at the FIRST publishable scenario — a deliberate
+        // fallback, not the sent one. The client page reads `scenarios` +
+        // `defaultScenarioIndex`, not this prop, so it is unaffected.
         $default = $clientScenarios[$client['defaultPosition']] ?? null;
 
         return Inertia::render('Public/BankChoice', [
@@ -85,7 +90,10 @@ class BankChoiceController extends Controller
         $proposal = Proposal::where('bank_choice_token', $token)->firstOrFail();
 
         $data = $request->validate([
-            'bank_name' => ['required', 'string', 'max:255'],
+            'bank_name'      => ['required', 'string', 'max:255'],
+            // A aba em que o cliente estava — o mesmo banco pode aparecer em dois
+            // cenários com valores diferentes, por isso guardamos qual foi.
+            'scenario_index' => ['nullable', 'integer', 'min:0'],
         ]);
         $bankName = trim($data['bank_name']);
 
@@ -96,19 +104,51 @@ class BankChoiceController extends Controller
             return back()->withErrors(['bank_name' => 'Este processo já foi concluído — a escolha já não está disponível.']);
         }
 
-        // The client may pick any bank shown in ANY filled scenario now
-        // (LF-100112) — not only the one the GC sent — so the choice is checked
-        // against the union of bank columns across all surfaced scenarios. The
-        // pseudo-bank ("ATUAL") is never a valid choice.
-        $selectable = SimulationMapService::selectableBankNames($proposal);
+        // The client tells us WHICH scenario it chose from (LF-100112). The
+        // choice is validated against THAT scenario's own selectable banks — the
+        // same bank in a different tab carries different money, so the tab is
+        // part of the choice. Only when the page could not name a scenario (an
+        // old cached page) do we fall back to the union of all surfaced
+        // scenarios. The pseudo-bank ("ATUAL") is never a valid choice.
+        $client = SimulationMapService::clientScenarios($proposal);
+        $chosenIndex = $data['scenario_index'] ?? null;
+        $chosenIndex = $chosenIndex === null ? null : (int) $chosenIndex;
+
+        $chosenScenario = null;
+        if ($chosenIndex !== null) {
+            foreach ($client['scenarios'] as $sc) {
+                if ((int) $sc['index'] === $chosenIndex) {
+                    $chosenScenario = $sc;
+                    break;
+                }
+            }
+            // A scenario_index the client cannot legitimately be on (not surfaced).
+            if (! $chosenScenario) {
+                return back()->withErrors(['bank_name' => 'Escolhe um dos bancos apresentados.']);
+            }
+            $selectable = SimulationMapService::selectableBanksInScenario($chosenScenario);
+        } else {
+            $selectable = SimulationMapService::selectableBankNames($proposal);
+        }
+
         if (mb_strtoupper($bankName) === self::PSEUDO_BANK || !in_array(mb_strtoupper($bankName), $selectable, true)) {
             return back()->withErrors(['bank_name' => 'Escolhe um dos bancos apresentados.']);
         }
 
-        DB::transaction(function () use ($proposal, $bankName, $request) {
+        // The scenario label recorded in the history line so staff know which
+        // offer the client accepted (internal record — not gated by LF-1090,
+        // which only governs what the client sees).
+        $scenarioLabel = $chosenScenario
+            ? ($chosenScenario['type_label'] ?? $chosenScenario['name'] ?? null)
+            : null;
+
+        DB::transaction(function () use ($proposal, $bankName, $request, $chosenIndex, $scenarioLabel) {
             $proposal->selected_bank_name = $bankName;
             $proposal->bank_selected_at = now();
             $proposal->bank_selected_confirmed_ip = $request->ip();
+            // Which scenario the client actually chose (may differ from the tab
+            // the GC sent — bank_choice_scenario_index keeps that meaning).
+            $proposal->bank_selected_scenario_index = $chosenIndex;
             // The client's own confirmation is the platform event that moves the
             // process to "Banco Selecionado" — only forward, never a regression.
             $advanced = in_array($proposal->stage, self::ADVANCE_FROM, true);
@@ -123,7 +163,8 @@ class BankChoiceController extends Controller
                 'proposal_id'        => $proposal->id,
                 'proposal_status_id' => $proposal->proposal_status_id,
                 'user_id'            => $proposal->creator_id,
-                'description'        => "Cliente escolheu o banco {$bankName}."
+                'description'        => "Cliente escolheu o banco {$bankName}"
+                    . ($scenarioLabel ? " (cenário: {$scenarioLabel})" : '') . '.'
                     . ($advanced ? ' Processo avançou para Banco Selecionado.' : ''),
             ]);
         });

@@ -9,6 +9,7 @@ use App\Models\FundingSimulationMap;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\User;
+use App\Services\SimulationMapService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
@@ -166,14 +167,15 @@ class BankChoiceScenariosTest extends TestCase
             );
     }
 
-    public function test_default_scenario_index_follows_the_sent_scenario(): void
+    public function test_default_scenario_index_is_a_position_not_the_raw_index(): void
     {
-        // A GC enviou o cenário de índice 1: é a aba mostrada primeiro, mas os
-        // dois continuam a chegar ao cliente.
+        // Índices NÃO contíguos (0 e 5) com o enviado = 5. defaultScenarioIndex
+        // tem de ser a POSIÇÃO na lista (1), não o índice bruto (5) — só assim se
+        // distingue posição de índice.
         $proposal = $this->makeProcess([
             ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
-            ['index' => 1, 'type' => 'variavel_6m', 'banks' => [$this->filledBank('SANTANDER')]],
-        ], sentIndex: 1);
+            ['index' => 5, 'type' => 'variavel_6m', 'banks' => [$this->filledBank('SANTANDER')]],
+        ], sentIndex: 5);
 
         $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
             ->assertOk()
@@ -232,5 +234,173 @@ class BankChoiceScenariosTest extends TestCase
         ])->assertSessionHasErrors('bank_name');
 
         $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+
+    // -- BLOCKER 1: legacy maps stay reachable ------------------------------
+
+    public function test_a_legacy_valor_credito_only_map_still_reaches_the_client(): void
+    {
+        // O único valor por banco é a coluna legada "Valor do crédito"
+        // (guardada em `mensalidade`) — o editor atual já não a escreve, mas o
+        // portão de envio do #190 deixa este mapa ser ENVIADO. A página do
+        // cliente tem de o mostrar, não escondê-lo.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'banks' => [
+                ['bank_name' => 'CGD', 'mensalidade' => '150000,00€'],
+                ['bank_name' => 'BPI', 'mensalidade' => '148000,00€'],
+            ]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('scenarios', 1));
+
+        // E o cliente consegue escolher — outrora ficava trancado.
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'CGD',
+            'scenario_index' => 0,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame('CGD', $proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_a_process_with_no_map_renders_without_error(): void
+    {
+        $proposal = $this->makeProcess([]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('scenarios', 0)
+                ->where('defaultScenarioIndex', 0)
+                ->where('scenario', null)
+                ->where('scenarioLabel', null)
+                ->where('finesByBank', [])
+            );
+    }
+
+    // -- HIGH 2: the chosen scenario is recorded ----------------------------
+
+    public function test_the_chosen_scenario_is_recorded_when_a_bank_sits_in_two_tabs(): void
+    {
+        // CGD em dois cenários com valores diferentes; o cliente escolhe-o a
+        // partir do cenário 1 (taxa variável). O que se guarda tem de identificar
+        // ESSE cenário, não o que a GC enviou.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD', '600,00€')]],
+            ['index' => 1, 'type' => 'variavel_6m', 'banks' => [$this->filledBank('CGD', '450,00€')]],
+        ], sentIndex: 0);
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'CGD',
+            'scenario_index' => 1,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('CGD', $fresh->selected_bank_name);
+        // O cenário que o cliente escolheu (1), distinto do enviado (0).
+        $this->assertSame(1, (int) $fresh->bank_selected_scenario_index);
+        $this->assertSame(0, (int) $fresh->bank_choice_scenario_index);
+
+        $history = \App\Models\ProposalStatusHistory::where('proposal_id', $proposal->id)->latest('id')->first();
+        $this->assertStringContainsString('Taxa variável 6 meses', (string) $history?->description);
+    }
+
+    public function test_a_scenario_index_the_client_cannot_be_on_is_refused(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+        ]);
+
+        // Cenário 9 não existe / não é publicável.
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'CGD',
+            'scenario_index' => 9,
+        ])->assertSessionHasErrors('bank_name');
+
+        $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_choosing_without_a_scenario_index_still_works_via_the_union(): void
+    {
+        // Página antiga em cache: sem scenario_index, valida-se pela união e não
+        // se regista o cenário. A escolha continua a funcionar.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+            ['index' => 1, 'type' => 'variavel_6m', 'banks' => [$this->filledBank('SANTANDER')]],
+        ]);
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name' => 'SANTANDER',
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('SANTANDER', $fresh->selected_bank_name);
+        $this->assertNull($fresh->bank_selected_scenario_index);
+    }
+
+    // -- HIGH 3 / MED 5: value-less & pseudo columns are not choices --------
+
+    public function test_a_value_less_column_is_not_selectable(): void
+    {
+        // CGD tem números; BPI é uma coluna sem valores de comparação (só o nome).
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD'), ['bank_name' => 'BPI']]],
+        ]);
+
+        $this->assertContains('CGD', SimulationMapService::selectableBankNames($proposal));
+        $this->assertNotContains('BPI', SimulationMapService::selectableBankNames($proposal));
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'BPI',
+            'scenario_index' => 0,
+        ])->assertSessionHasErrors('bank_name');
+
+        $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_the_pseudo_bank_however_spelled_is_never_selectable(): void
+    {
+        // "ATUAL." com pontuação: canonicaliza para o pseudo-banco, logo nunca
+        // é uma opção — mesmo tendo números.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'banks' => [$this->filledBank('ATUAL.'), $this->filledBank('CGD')]],
+        ]);
+
+        $this->assertSame('ATUAL', \App\Support\BankNameMatcher::canonical('ATUAL.'));
+        $this->assertNotContains('ATUAL.', SimulationMapService::selectableBankNames($proposal));
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'ATUAL.',
+            'scenario_index' => 0,
+        ])->assertSessionHasErrors('bank_name');
+
+        $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+
+    // -- Per-scenario per-bank money (the whole point of the card) ----------
+
+    public function test_each_scenario_carries_its_own_per_bank_numbers(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [
+                $this->filledBank('CGD', '600,00€'),
+                $this->filledBank('BPI', '610,00€'),
+            ]],
+            ['index' => 1, 'type' => 'variavel_6m', 'banks' => [
+                $this->filledBank('CGD', '450,00€'),
+                $this->filledBank('BPI', '455,00€'),
+            ]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('scenarios.0.banks.0.bank_name', 'CGD')
+                ->where('scenarios.0.banks.0.prestacao', '600,00€')
+                ->where('scenarios.0.banks.1.prestacao', '610,00€')
+                ->where('scenarios.1.banks.0.prestacao', '450,00€')
+                ->where('scenarios.1.banks.1.prestacao', '455,00€')
+            );
     }
 }
