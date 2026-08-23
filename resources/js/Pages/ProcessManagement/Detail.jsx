@@ -630,11 +630,12 @@ function GcManagerCard({ gcManager, canAssign = false, gcOptions = [], proposalI
 
 // Parceiro(a) de Negócio Card (LF-242 / decisão de 13/08)
 // The partner is a reusable CONTACT (memória de contactos, como os bancos) —
-// not a platform user. When none is associated the card renders "Sem parceiro
-// associado". The credit team (permissions.canAssignPartner) can pick an
-// existing contact from the memory OR add a new one inline (nome/email/
-// telefone); everyone else sees the current partner read-only. The channel note
-// composer can then direct a note (email) to this partner.
+// not a platform user. When none is associated the card shows a quiet empty
+// state (LF-100111) and only renders at all for users who can assign one. The
+// credit team (permissions.canAssignPartner) can pick an existing contact from
+// the memory OR add a new one inline (nome/email/telefone); everyone else sees
+// the current partner read-only. The channel note composer can then direct a
+// note (email) to this partner.
 function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], proposalId }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
@@ -4385,12 +4386,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 proposalId={proposal?.id}
                                             />
                                         )}
-                                        <ContactCard
-                                            title="Superior Hierárquico"
-                                            name={superiorData.name}
-                                            phone={superiorData.phone}
-                                            email={superiorData.email}
-                                        />
+                                        {hasSuperior && (
+                                            <ContactCard
+                                                title="Superior Hierárquico"
+                                                name={superiorData.name}
+                                                phone={superiorData.phone}
+                                                email={superiorData.email}
+                                            />
+                                        )}
                                     </div>
                                 )}
                             </div>
@@ -4486,12 +4489,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 proposalId={proposal?.id}
                                             />
                                         )}
-                                        <ContactCard
-                                            title="Superior Hierárquico"
-                                            name={superiorData.name}
-                                            phone={superiorData.phone}
-                                            email={superiorData.email}
-                                        />
+                                        {hasSuperior && (
+                                            <ContactCard
+                                                title="Superior Hierárquico"
+                                                name={superiorData.name}
+                                                phone={superiorData.phone}
+                                                email={superiorData.email}
+                                            />
+                                        )}
                                     </div>
                                 )}
                             </div>
