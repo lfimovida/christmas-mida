@@ -1,0 +1,105 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Http\Controllers\StaffController;
+use App\Models\Supervision;
+use App\Models\User;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use ReflectionMethod;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-336 — when a DE/DDJ/Coordenador is demoted to a role that cannot hold a
+ * team, they must automatically stop being the hierarchical superior of their
+ * team, including in the internal supervision records (registos internos).
+ *
+ * Exercises the central role-change choke point (StaffController::applyRoleChange)
+ * directly, so the assertion is on the observable DB state after a demotion.
+ */
+class DemotionUnlinksSupervisorTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'Consultant'] as $roleName) {
+            Role::findOrCreate($roleName, 'web');
+        }
+
+        // applyRoleChange records who made the change (Auth::id()) and sends the
+        // role-changed notification, so act as a CEO.
+        $this->actingAs($this->makeUser('CEO'));
+    }
+
+    private function makeUser(string $role, array $attrs = []): User
+    {
+        $user = User::factory()->create($attrs);
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function applyRoleChange(User $user, string $newRole): void
+    {
+        $method = new ReflectionMethod(StaffController::class, 'applyRoleChange');
+        $method->setAccessible(true);
+        $method->invoke(app(StaffController::class), $user, $newRole);
+    }
+
+    public function test_demoting_a_team_director_unlinks_their_whole_team(): void
+    {
+        $miguel = $this->makeUser('TeamDirector');
+        $arlindo = $this->makeUser('Consultant', ['supervisor_id' => $miguel->id]);
+        $other = $this->makeUser('Consultant', ['supervisor_id' => $miguel->id]);
+
+        // Open internal supervision record (registo interno) for Arlindo.
+        $supervision = Supervision::create([
+            'user_id' => $arlindo->id,
+            'supervisor_id' => $miguel->id,
+            'start_date' => now()->subMonths(2),
+            'end_date' => null,
+        ]);
+
+        $this->applyRoleChange($miguel, 'Consultant');
+
+        // Both subordinates unlinked...
+        $this->assertNull($arlindo->fresh()->supervisor_id);
+        $this->assertNull($other->fresh()->supervisor_id);
+
+        // ...and the open supervision record is closed, no manual fix needed.
+        $this->assertNotNull($supervision->fresh()->end_date);
+    }
+
+    public function test_demoting_a_coordinator_unlinks_their_team(): void
+    {
+        $coord = $this->makeUser('Coordinator');
+        $sub = $this->makeUser('TeamDirector', ['supervisor_id' => $coord->id]);
+
+        $this->applyRoleChange($coord, 'Consultant');
+
+        $this->assertNull($sub->fresh()->supervisor_id);
+    }
+
+    public function test_promotion_between_supervisory_roles_keeps_the_team(): void
+    {
+        $miguel = $this->makeUser('TeamDirector');
+        $arlindo = $this->makeUser('Consultant', ['supervisor_id' => $miguel->id]);
+
+        $supervision = Supervision::create([
+            'user_id' => $arlindo->id,
+            'supervisor_id' => $miguel->id,
+            'start_date' => now()->subMonths(2),
+            'end_date' => null,
+        ]);
+
+        // TeamDirector -> JuniorDistrictDirector is still a supervisory role.
+        $this->applyRoleChange($miguel, 'JuniorDistrictDirector');
+
+        $this->assertSame($miguel->id, $arlindo->fresh()->supervisor_id);
+        $this->assertNull($supervision->fresh()->end_date);
+    }
+}

@@ -55,6 +55,23 @@ class StaffController extends Controller
     ];
 
     /**
+     * Roles that are allowed to hold a team (be a hierarchical superior).
+     * Mirrors getAllowedSupervisors(). Any role NOT in this set cannot be the
+     * superior of a team — used by LF-336 to auto-unlink a demoted leader.
+     */
+    private const SUPERVISOR_CAPABLE_ROLES = [
+        'SuperAdmin',
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'Coordinator',
+        'CreditManager',
+        'CreditTeamManager',
+        'JuniorDistrictDirector',
+        'TeamDirector',
+    ];
+
+    /**
      * Role names the authenticated user is allowed to assign to others.
      * CEO and SuperAdmin bypass the hierarchy check and can assign any role.
      */
@@ -130,6 +147,14 @@ class StaffController extends Controller
 
         $user->syncRoles([$newRoleName]);
 
+        // LF-336: when a DE/DDJ/Coordenador (or any supervisory role) is demoted to
+        // a role that cannot hold a team, they must automatically stop being the
+        // hierarchical superior of their team — including in the internal supervision
+        // records (registos internos). No manual fix should be required afterwards.
+        if (!in_array($newRoleName, self::SUPERVISOR_CAPABLE_ROLES, true)) {
+            $this->detachAsSupervisor($user);
+        }
+
         if ($oldRoleName === 'Trainee' && in_array($newRoleName, AcademyTrainee::POST_TRAINEE_ROLES, true)) {
             AcademyTrainee::where('user_id', $user->id)
                 ->first()
@@ -166,6 +191,41 @@ class StaffController extends Controller
             ], $user);
         } catch (\Exception $e) {
             Log::warning('Failed to send user role changed notification: ' . $e->getMessage());
+        }
+    }
+
+    /**
+     * LF-336: remove a user as the hierarchical superior of their whole team.
+     *
+     * Called when a supervisory role is demoted to a role that cannot hold a team.
+     * Two things happen, so nobody has to fix links by hand afterwards:
+     *   1. Every direct subordinate (users.supervisor_id === $user->id) is unlinked.
+     *   2. Every open internal supervision record (registos internos) where this
+     *      user is the supervisor is closed with today's date.
+     *
+     * Uses the query builder for the mass unlink so it stays a single statement and
+     * bypasses the model's save guards. No-op when the user leads no one.
+     */
+    private function detachAsSupervisor(User $user): void
+    {
+        $subordinateIds = User::where('supervisor_id', $user->id)->pluck('id');
+
+        if ($subordinateIds->isNotEmpty()) {
+            User::whereIn('id', $subordinateIds)->update(['supervisor_id' => null]);
+        }
+
+        $closedSupervisions = Supervision::where('supervisor_id', $user->id)
+            ->whereNull('end_date')
+            ->update(['end_date' => Carbon::now()]);
+
+        if ($subordinateIds->isNotEmpty() || $closedSupervisions > 0) {
+            Log::info(sprintf(
+                'LF-336: demoted %s (ID %d) unlinked from team — %d subordinate(s) cleared, %d open supervision record(s) closed.',
+                $user->name,
+                $user->id,
+                $subordinateIds->count(),
+                $closedSupervisions
+            ));
         }
     }
 
