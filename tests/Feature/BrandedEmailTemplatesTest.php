@@ -182,4 +182,30 @@ class BrandedEmailTemplatesTest extends TestCase
         $this->assertNotEmpty($html);
         $this->assertBranded($html);
     }
+
+    /**
+     * The shared footer now carries the group's single legal identity
+     * (NIF 517750201). Templates that previously repeated a second, different
+     * entity/NIF in-body (515326720) must no longer do so — otherwise the email
+     * renders two conflicting legal entities. Footer stays the single source.
+     */
+    public function test_single_legal_identity_no_duplicate_entity(): void
+    {
+        $cases = [
+            'emails.notifications.pdeads-eligible' => [
+                'data' => ['consultant_name' => 'Ana', 'active_policies_count' => 5, 'eligible_since' => '01/01/2026'],
+            ],
+            'emails.notifications.trainee-reproved' => [
+                'data' => ['trainee_name' => 'Ana', 'quiz_name' => 'Módulo 1', 'score' => 4, 'max_score' => 10, 'date' => '01/01/2026'],
+            ],
+        ];
+
+        foreach ($cases as $view => $data) {
+            $html = View::make($view, $data)->render();
+            // The redundant in-body entity/NIF must be gone.
+            $this->assertStringNotContainsString('515326720', $html, "$view still repeats the in-body NIF");
+            // The footer's single legal identity must remain.
+            $this->assertStringContainsString('517750201', $html, "$view is missing the footer legal identity");
+        }
+    }
 }

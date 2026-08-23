@@ -51,7 +51,7 @@
 
     <tr>
         <td align="center" style="padding: 18px 32px 0;">
-            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Esta mensagem foi gerada automaticamente pelo sistema de gestão da academia.<br>GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA &mdash; NIF 515326720</p>
+            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Esta mensagem foi gerada automaticamente pelo sistema de gestão da academia.</p>
         </td>
     </tr>
 @endsection
