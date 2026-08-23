@@ -440,6 +440,14 @@ class FundingDocumentRequestService
      */
     public static function notifyValidatedDocumentRemoved(Proposal $proposal, string $documentLabel): bool
     {
+        // A closed process (Cancelado / Descontinuado / Escriturado / Recusado
+        // RGPD) is not waiting on the client — emailing him "reenvie este
+        // documento" with a live upload link would be wrong. ('Recusado RGPD' is
+        // already blocked upstream by canEditProposal; the others are not.)
+        if (in_array($proposal->stage, Proposal::COMPLETED_STAGES, true)) {
+            return false;
+        }
+
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
         $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()

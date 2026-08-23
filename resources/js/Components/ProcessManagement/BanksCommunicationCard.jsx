@@ -13,7 +13,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaExclamationTriangle } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
-import { parseScheduledAt, nextPendingScheduledSend } from '@/lib/bankSchedule';
+import { parseScheduledAt, nextPendingSend, isSendDue } from '@/lib/bankSchedule';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
 const SHORT = {
@@ -49,44 +49,52 @@ export default function BanksCommunicationCard({
     const [collapsed, setCollapsed] = useState(false);
     const [tab, setTab] = useState('lembrete'); // lembrete | personalizar
     const [busy, setBusy] = useState(false);
-    // Ticks forward when a scheduled send's moment passes, so the "agendado para
-    // X às Y" card re-evaluates and clears itself without an F5 (LF-100109).
+    // Ticks forward when a scheduled send's moment passes, so the card copy flips
+    // from "agendado para…" to "a ser enviado…" without an F5 (LF-100109).
     const [now, setNow] = useState(() => Date.now());
 
-    // Próximo envio agendado ainda por sair (o mais próximo no futuro). Um envio
-    // cuja hora já passou deixa de aparecer — disparou.
-    const nextScheduled = useMemo(
-        () => nextPendingScheduledSend(scheduledBankSends, now),
-        [scheduledBankSends, now]
-    );
+    // O envio agendado ainda por sair, segundo o SERVIDOR (status 'pending'). Fica
+    // visível mesmo depois de passar a hora — só sai quando o servidor deixar de o
+    // reportar como pendente (ver o efeito abaixo). PROD não corre o scheduler ao
+    // minuto, por isso escondê-lo pela hora seria mentir que já foi enviado.
+    const nextScheduled = useMemo(() => nextPendingSend(scheduledBankSends), [scheduledBankSends]);
+    const nextScheduledDue = nextScheduled ? isSendDue(nextScheduled, now) : false;
 
-    // When a scheduled send's moment arrives, drop the card AND pull the fresh
-    // server state so the send moves into the history below — both without an F5.
-    // A single timeout aimed at the exact due time, re-armed whenever the pending
-    // set changes, avoids a permanent polling interval.
-    const reloadedFor = useRef(null);
+    // When a pending send reaches its moment: flip the copy AND pull fresh server
+    // state a few times (2s/10s/30s) so the fired send moves into the history and
+    // drops out of "pending" — the card then clears itself. The card is removed
+    // ONLY by the server dropping the send from pending, never by the clock. Each
+    // (send, time) triggers its reload burst once; if the server still reports it
+    // pending after the retries (e.g. the scheduler did not run), the card stays,
+    // honestly showing "a ser enviado…", instead of vanishing.
+    const armedRef = useRef(new Set());
     useEffect(() => {
-        const upcoming = (scheduledBankSends || [])
+        const timers = [];
+        (scheduledBankSends || [])
             .filter((s) => s && s.status === 'pending')
-            .map((s) => parseScheduledAt(s.scheduled_at))
-            .filter((at) => Number.isFinite(at) && at > Date.now())
-            .sort((a, b) => a - b);
-        if (!upcoming.length) return;
-        // +1500ms so the server-side cron has fired before we refetch.
-        const fireAt = upcoming[0] + 1500;
-        const delay = Math.max(0, fireAt - Date.now());
-        const t = setTimeout(() => {
-            setNow(Date.now()); // hides the card immediately
-            if (reloadedFor.current !== fireAt) {
-                reloadedFor.current = fireAt;
-                router.reload({
-                    only: ['scheduledBankSends', 'bankEmailLogs'],
-                    preserveScroll: true,
-                    preserveState: true,
-                });
-            }
-        }, delay);
-        return () => clearTimeout(t);
+            .forEach((s) => {
+                const at = parseScheduledAt(s.scheduled_at);
+                if (!Number.isFinite(at)) return;
+                const key = `${s.id}:${s.scheduled_at}`;
+                const fire = () => {
+                    setNow(Date.now()); // flips copy to "a ser enviado…"
+                    if (armedRef.current.has(key)) return;
+                    armedRef.current.add(key);
+                    [2000, 10000, 30000].forEach((delay) => {
+                        timers.push(setTimeout(() => {
+                            router.reload({
+                                only: ['scheduledBankSends', 'bankEmailLogs'],
+                                preserveScroll: true,
+                                preserveState: true,
+                            });
+                        }, delay));
+                    });
+                };
+                const delay = at - Date.now();
+                if (delay <= 0) fire();
+                else timers.push(setTimeout(fire, delay + 500));
+            });
+        return () => timers.forEach(clearTimeout);
     }, [scheduledBankSends]);
 
     // Banks this process actually emailed, and which of them already replied.
@@ -459,14 +467,26 @@ export default function BanksCommunicationCard({
 
                                     {/* Envio pontual agendado na aba "Personalizar Email". */}
                                     {nextScheduled && (
-                                        <div className="flex flex-wrap items-center gap-2 bg-gray-100 text-gray-700 rounded-xl px-4 py-3 mb-4">
-                                            <FaRegCalendarAlt className="shrink-0 text-accent" />
-                                            <p className="text-sm">
-                                                Há um envio personalizado agendado para o dia{' '}
-                                                <strong>{String(nextScheduled.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
-                                                às <strong>{String(nextScheduled.scheduled_at).slice(11, 16)}</strong>.
-                                            </p>
-                                        </div>
+                                        nextScheduledDue ? (
+                                            <div className="flex flex-wrap items-center gap-2 bg-accent/90 text-black rounded-xl px-4 py-3 mb-4">
+                                                <FaSpinner className="shrink-0 animate-spin" />
+                                                <p className="text-sm">
+                                                    O envio personalizado agendado para{' '}
+                                                    <strong>{String(nextScheduled.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
+                                                    às <strong>{String(nextScheduled.scheduled_at).slice(11, 16)}</strong>{' '}
+                                                    <strong>está a ser enviado…</strong> Assim que sair, passa ao histórico.
+                                                </p>
+                                            </div>
+                                        ) : (
+                                            <div className="flex flex-wrap items-center gap-2 bg-gray-100 text-gray-700 rounded-xl px-4 py-3 mb-4">
+                                                <FaRegCalendarAlt className="shrink-0 text-accent" />
+                                                <p className="text-sm">
+                                                    Há um envio personalizado agendado para o dia{' '}
+                                                    <strong>{String(nextScheduled.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
+                                                    às <strong>{String(nextScheduled.scheduled_at).slice(11, 16)}</strong>.
+                                                </p>
+                                            </div>
+                                        )
                                     )}
 
                                     <p className="text-sm text-gray-600 mb-3">Edita a seleção de Bancos que receberá este lembrete:</p>

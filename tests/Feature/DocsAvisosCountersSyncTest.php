@@ -245,6 +245,131 @@ class DocsAvisosCountersSyncTest extends TestCase
         $this->assertDatabaseMissing('documents', ['id' => $exclusive->id]);
     }
 
+    // Review MED-1: a closed process must NOT email the client to reenviar.
+    public function test_deleting_a_validated_doc_on_a_cancelled_process_does_not_notify(): void
+    {
+        Notification::fake();
+
+        $proposal = $this->makeProcess();
+        $doc = $this->submitDoc($proposal, 'Recibos de vencimento', 'approved');
+        $proposal->update(['stage' => 'Cancelado']);
+
+        $this->actingAs($this->creditManager)
+            ->delete(route('process.delete-document', ['documentId' => $doc->id]))
+            ->assertOk();
+
+        $this->assertDatabaseMissing('documents', ['id' => $doc->id]);
+        Notification::assertNothingSent();
+    }
+
+    // Review MED-3: with two titulares the removal notice must name the holder.
+    public function test_removal_notice_names_the_holder_when_multi_holder(): void
+    {
+        Notification::fake();
+
+        $proposal = $this->makeProcess();
+        // Second holder — same category now exists twice.
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $proposal->proposalDetails->id,
+            'name'                => 'Maria Santos',
+            'email'               => 'maria@teste.pt',
+            'phone_number'        => '912345679',
+            'first_holder'        => false,
+        ])->save();
+
+        $secondHolderId = $proposal->proposalDetails->accountHolders()
+            ->where('first_holder', false)->value('id');
+        $req = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+            ->where('title', 'Recibos de vencimento')->firstOrFail();
+        $doc = Document::create([
+            'proposal_id'                  => $proposal->id,
+            'account_holder_id'            => $secondHolderId,
+            'funding_required_document_id' => $req->id,
+            'name'                         => 'ficheiro.pdf',
+            'path'                         => 'documents/ficheiro.pdf',
+            'submitted_at'                 => now(),
+            'review_status'                => 'approved',
+            'reviewed_at'                  => now(),
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->delete(route('process.delete-document', ['documentId' => $doc->id]))
+            ->assertOk();
+
+        Notification::assertSentOnDemand(
+            FundingDocumentRemovedClientNotification::class,
+            function ($notification, $channels, $notifiable) {
+                $label = $notification->toArray($notifiable)['data']['document_label'] ?? '';
+                return str_contains($label, 'Maria Santos') && str_contains($label, 'Recibos de vencimento');
+            }
+        );
+    }
+
+    // Review MED-4: relink must respect is_per_holder across types, or the
+    // document silently drops out of the validation cycle.
+    public function test_type_change_relink_nulls_holder_when_the_new_slot_is_shared(): void
+    {
+        // Custom types: "TipoPerHolder" has the doc per-holder; "TipoShared" has
+        // the same title as a shared (not-per-holder) slot.
+        FundingRequiredDocument::create([
+            'financing_type' => 'TipoPerHolder', 'title' => 'Documento X',
+            'order' => 1, 'subtitle' => '', 'is_required' => true, 'is_per_holder' => true,
+        ]);
+        $sharedRow = FundingRequiredDocument::create([
+            'financing_type' => 'TipoShared', 'title' => 'Documento X',
+            'order' => 1, 'subtitle' => '', 'is_required' => true, 'is_per_holder' => false,
+        ]);
+
+        $proposal = $this->makeProcess('TipoPerHolder');
+        $holderId = $proposal->proposalDetails->accountHolders()->value('id');
+        $perHolderRow = FundingRequiredDocument::where('financing_type', 'TipoPerHolder')
+            ->where('title', 'Documento X')->value('id');
+        $doc = Document::create([
+            'proposal_id'                  => $proposal->id,
+            'account_holder_id'            => $holderId,
+            'funding_required_document_id' => $perHolderRow,
+            'name'                         => 'x.pdf',
+            'path'                         => 'documents/x.pdf',
+            'submitted_at'                 => now(),
+            'review_status'                => 'approved',
+            'reviewed_at'                  => now(),
+        ]);
+
+        $proposal->proposalDetails->update(['financing_type' => 'TipoShared']);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.docs-request.resend-type-change', ['proposalId' => $proposal->id]), [
+                'old_financing_type' => 'TipoPerHolder',
+            ]);
+
+        // Re-linked to the shared slot AND account_holder_id nulled, so it renders
+        // under the ":null" key the new type expects.
+        $this->assertDatabaseHas('documents', [
+            'id'                           => $doc->id,
+            'funding_required_document_id' => $sharedRow->id,
+            'account_holder_id'            => null,
+        ]);
+    }
+
+    // Review HIGH-3: the "Documentos" library must not surface client/process
+    // documents (which the flat search would then make findable by name).
+    public function test_library_documents_query_excludes_client_documents(): void
+    {
+        $proposal = $this->makeProcess();
+        $clientDoc = $this->submitDoc($proposal, 'Recibos de vencimento', 'approved');
+        $libraryDoc = Document::create([
+            'name' => 'Manual.pdf', 'path' => 'documents/manual.pdf',
+            'size' => 10, 'url' => 'x', 'is_public' => true, 'created_by' => $this->creditManager->id,
+        ]);
+
+        $method = new \ReflectionMethod(\App\Http\Controllers\DocumentsController::class, 'libraryDocumentsQuery');
+        $method->setAccessible(true);
+        $ids = $method->invoke(null, null)->pluck('id')->all();
+
+        $this->assertContains($libraryDoc->id, $ids);
+        $this->assertNotContains($clientDoc->id, $ids, 'Client document leaked into the library listing.');
+    }
+
     // -- LF-299 -------------------------------------------------------------
 
     public function test_submitted_documentation_is_stale_after_three_months(): void
@@ -256,5 +381,10 @@ class DocsAvisosCountersSyncTest extends TestCase
         $stale = $this->makeProcess();
         $stale->update(['docs_approved_at' => now()->subMonths(4)]);
         $this->assertTrue($stale->fresh()->fundingDocsNeedRefresh());
+
+        // A closed process is never "stale" — it is not waiting on the client.
+        $closed = $this->makeProcess();
+        $closed->update(['docs_approved_at' => now()->subMonths(4), 'stage' => 'Escriturado']);
+        $this->assertFalse($closed->fresh()->fundingDocsNeedRefresh());
     }
 }

@@ -71,6 +71,15 @@ class Proposal extends Model
      */
     public const RGPD_PENDING_STAGES = ['Novo', 'RGPD enviado', 'RGPD Submetido'];
 
+    /**
+     * Terminal stages — a process that reached one of these is closed and is no
+     * longer waiting on the client for anything. Single source of truth reused by
+     * ProcessManagementController::COMPLETED_STAGES, the docs-refresh window
+     * (LF-299) and the validated-document-removed notice (LF-100101), so a
+     * cancelled process never emails the client "reenvie este documento".
+     */
+    public const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+
     public static function pendingSideForStage(?string $stage): ?string
     {
         return self::STAGE_TO_PENDING_SIDE[$stage] ?? null;
@@ -764,7 +773,7 @@ class Proposal extends Model
     public function fundingDocsRefreshDueAt(): ?\Carbon\Carbon
     {
         // A closed process is not waiting on fresh documents.
-        if (in_array($this->stage, ['Cancelado', 'Descontinuado', 'Recusado RGPD', 'Escriturado'], true)) {
+        if (in_array($this->stage, self::COMPLETED_STAGES, true)) {
             return null;
         }
         $anchor = $this->docs_approved_at ?? $this->docs_submitted_at;

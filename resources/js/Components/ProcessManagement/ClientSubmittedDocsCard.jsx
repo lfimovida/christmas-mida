@@ -20,6 +20,7 @@ import axios from 'axios';
 import { handleToast } from '@/Components/toast';
 import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
 import { maybeCompressImage } from '@/lib/compressImage';
+import { validationCounterState } from '@/lib/docValidation';
 
 // Cores da marca: accent (#EAB849, dourado), primary (#333, escuro).
 const STATUS = {
@@ -408,6 +409,9 @@ export default function ClientSubmittedDocsCard({
     const allFiles = useMemo(() => allCats.flatMap((c) => c.activeFiles), [allCats]);
     const totalFiles = allFiles.length;
 
+    // LF-100102: permanent "por validar / rejeitados / tudo validado" counter.
+    const counterState = useMemo(() => validationCounterState(validation), [validation]);
+
     const [selected, setSelected] = useState(() => new Set());
     const [collapsed, setCollapsed] = useState(() => new Set());
     const [busy, setBusy] = useState(false);
@@ -736,13 +740,18 @@ export default function ClientSubmittedDocsCard({
                     )}
                     {/* LF-100102: contador permanente de documentos por validar. O
                         número já é calculado no servidor (validation.pending) e até
-                        agora só aparecia num toast de erro. Some — passa a "tudo
-                        validado" — quando não há pendentes. Só enquanto o ciclo está
-                        aberto (documentação submetida e por aprovar). */}
-                    {showSubmissionChrome && validation && validation.total > 0 && (
-                        validation.pending > 0 ? (
+                        agora só aparecia num toast de erro. Três estados: por validar
+                        (azul), rejeitados a aguardar nova submissão (âmbar) e tudo
+                        validado (verde) — nunca dizer "tudo validado" com documentos
+                        rejeitados por reenviar. */}
+                    {showSubmissionChrome && counterState && (
+                        counterState.tone === 'pending' ? (
                             <p className="text-blue-600 font-semibold text-sm mt-0.5">
-                                Ainda falta validar {validation.pending} {validation.pending === 1 ? 'documento' : 'documentos'}.
+                                Ainda falta validar {counterState.count} {counterState.count === 1 ? 'documento' : 'documentos'}.
+                            </p>
+                        ) : counterState.tone === 'rejected' ? (
+                            <p className="text-amber-700 font-semibold text-sm mt-0.5">
+                                {counterState.count} {counterState.count === 1 ? 'documento rejeitado' : 'documentos rejeitados'} — aguarda nova submissão.
                             </p>
                         ) : (
                             <p className="text-green-700 font-semibold text-sm mt-0.5">
@@ -883,9 +892,10 @@ export default function ClientSubmittedDocsCard({
                     <FaExclamationTriangle className="text-amber-500 mt-0.5 shrink-0" />
                     <p className="text-sm text-amber-900 leading-snug">
                         <strong>Documentação submetida há mais de 3 meses.</strong>{' '}
-                        Os documentos do cliente têm de ser atualizados de 3 em 3 meses — pede-lhe
-                        uma nova submissão (recibos, extratos e mapa de responsabilidades recentes)
-                        antes de avançar.
+                        Os documentos do cliente têm de ser atualizados de 3 em 3 meses
+                        {docsRefreshDueAt ? <> (por atualizar desde <strong>{docsRefreshDueAt}</strong>)</> : null} —
+                        pede-lhe uma nova submissão (recibos, extratos e mapa de responsabilidades
+                        recentes) antes de avançar.
                     </p>
                 </div>
             )}
@@ -1142,7 +1152,11 @@ export default function ClientSubmittedDocsCard({
                                                             canReject: canValidate && !f.identity_only && !f.outside_cycle,
                                                             // LF-100101: a validated document deleted
                                                             // notifies the client to reenviar — warn here.
-                                                            docValidated: (f.review_status === 'approved') && !f.identity_only && !f.outside_cycle,
+                                                            // Matches the backend exactly (it fires on
+                                                            // review_status==='approved'); no identity /
+                                                            // outside-cycle exclusion, or the dialog and
+                                                            // the email would disagree.
+                                                            docValidated: f.review_status === 'approved',
                                                         })}
                                                         className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
                                                     >

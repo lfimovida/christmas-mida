@@ -42,7 +42,7 @@ class ProcessManagementController extends Controller
      * the 7-day RGPD window lapses unsigned. Listing it here ahead of that PR
      * is a no-op until proposals start being stamped with that stage.
      */
-    private const COMPLETED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+    private const COMPLETED_STAGES = \App\Models\Proposal::COMPLETED_STAGES;
 
     /**
      * Stages whose value is owned exclusively by the system (set by the RGPD
@@ -603,12 +603,12 @@ class ProcessManagementController extends Controller
         // validation cycle into "Outros documentos". Genuine ad-hoc attachments
         // (no slot, funding_required_document_id NULL) are always kept.
         if (($validated['old_financing_type'] ?? null) !== $newType) {
-            // Titles required by the NEW type → their new slot ids (per-holder
-            // aware: the row id is keyed by title, holder is on the Document).
-            $newSlotIdByTitle = \App\Models\FundingRequiredDocument::forType((string) $newType)
+            // Titles required by the NEW type → the new required-document ROW
+            // (its id AND is_per_holder). Keyed by title, which is the natural
+            // cross-type identity of a slot.
+            $newRowByTitle = \App\Models\FundingRequiredDocument::forType((string) $newType)
                 ->get()
-                ->keyBy('title')
-                ->map(fn ($r) => $r->id);
+                ->keyBy('title');
 
             $slotDocs = \App\Models\Document::where('proposal_id', $proposal->id)
                 ->whereNotNull('funding_required_document_id')
@@ -622,15 +622,20 @@ class ProcessManagementController extends Controller
 
             foreach ($slotDocs as $doc) {
                 $title = $oldTitleById[$doc->funding_required_document_id] ?? null;
+                $newRow = $title !== null ? $newRowByTitle->get($title) : null;
 
                 // Still required by the new type → keep it, re-linked to the new
                 // slot. The client does not have to submit it again.
-                if ($title !== null && $newSlotIdByTitle->has($title)) {
-                    $newId = $newSlotIdByTitle[$title];
-                    if ($doc->funding_required_document_id !== $newId) {
-                        $doc->funding_required_document_id = $newId;
-                        $doc->save();
+                if ($newRow) {
+                    $doc->funding_required_document_id = $newRow->id;
+                    // If the slot is per-holder in one type but not the other, the
+                    // account_holder_id has to follow — a document keyed to a
+                    // holder but pointing at a shared (":null") slot would render
+                    // outside the checklist and silently leave the cycle.
+                    if (!$newRow->is_per_holder) {
+                        $doc->account_holder_id = null;
                     }
+                    $doc->save();
                     continue;
                 }
 
@@ -4297,7 +4302,7 @@ class ProcessManagementController extends Controller
         // can notify him to reenviar. Rejecting is the preferred path (it carries
         // a reason and its own email); this covers the exceptional deletion.
         $wasValidated = $document->review_status === 'approved';
-        $removedLabel = $this->documentClientLabel($document);
+        $removedLabel = $this->documentClientLabel($document, $proposal);
 
         // Delete file from storage. Ad-hoc docs live on the public disk;
         // slot/identity docs are encrypted on the private disk.
@@ -4343,12 +4348,33 @@ class ProcessManagementController extends Controller
      * otherwise the file's own label/name. Mirrors how the validation panel and
      * the rejection email name a document.
      */
-    private function documentClientLabel(Document $document): string
+    private function documentClientLabel(Document $document, Proposal $proposal): string
     {
         // fieldLabel() is the required-document title for a slot doc;
         // identityLabel() names an identity document; otherwise the file's name.
         $label = trim((string) ($document->fieldLabel() ?: $document->identityLabel() ?: $document->name));
-        return $label !== '' ? $label : 'Documento';
+        if ($label === '') {
+            $label = 'Documento';
+        }
+
+        // With two titulares the same category exists twice ("Recibos de
+        // vencimento" for each). The notice goes to the 1st holder's inbox, so
+        // without the name he cannot tell WHICH holder's document to reenviar —
+        // prefix it, exactly as the rejection email does.
+        if ($document->account_holder_id) {
+            $proposal->loadProposalDetails();
+            $holders = $proposal->proposalDetails?->accountHolders()
+                ->orderByDesc('first_holder')->orderBy('id')->get(['id', 'name', 'first_holder']);
+            if ($holders && $holders->count() > 1) {
+                $holder = $holders->firstWhere('id', $document->account_holder_id);
+                $name = trim((string) ($holder?->name ?? ''));
+                if ($name !== '') {
+                    $label = $name . ' — ' . $label;
+                }
+            }
+        }
+
+        return $label;
     }
 
     /**

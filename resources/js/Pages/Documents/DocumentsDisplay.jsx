@@ -159,9 +159,10 @@ const DocumentDisplay = ({ auth, documents }) => {
         if (!q) return null;
         return (documents || [])
             .filter((doc) => {
+                // Match the name only — matching the extension made "pdf" return
+                // every PDF in the library, which is noise, not a search.
                 const name = (doc.name || getFileNameWithoutExtension(doc.path) || "").toLowerCase();
-                const ext = getFileExtension(doc.path || doc.name || "").toLowerCase();
-                return name.includes(q) || ext.includes(q);
+                return name.includes(q);
             })
             .map((doc) => ({
                 type: "file",
