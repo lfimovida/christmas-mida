@@ -13,6 +13,7 @@ import React, { useMemo, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaExclamationTriangle } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
+import { useCollapseMemory } from '@/lib/collapseMemory';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
 const SHORT = {
@@ -45,7 +46,7 @@ export default function BanksCommunicationCard({
     banksRespondedByName = null,
     canManage = false,
 }) {
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('banks-communication');
     const [tab, setTab] = useState('lembrete'); // lembrete | personalizar
     const [busy, setBusy] = useState(false);
 

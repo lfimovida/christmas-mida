@@ -10,6 +10,7 @@ import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/Sim
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { maybeCompressImage } from "@/lib/compressImage";
+import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
@@ -1176,7 +1177,9 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 // Holder Card Component
 function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false }) {
     const [isEditing, setIsEditing] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
+    // separado (LF-1086).
+    const [collapsed, setCollapsed] = useCollapseMemory(`holder:${holderId ?? holderNumber}`);
     const [resendingDocs, setResendingDocs] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
@@ -1433,7 +1436,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('notes');
     // Atribuição da nota + canais de entrega do alerta.
     const [assign, setAssign] = useState({ consultor: false, cliente: false, parceiro: false });
     const [assignOpen, setAssignOpen] = useState(true);
@@ -1693,7 +1696,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
     const [isSaving, setIsSaving] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('simulation-map');
     const [view, setView] = useState("primeiroMes");
     const [activeIdx, setActiveIdx] = useState(0);
 
@@ -1705,10 +1708,18 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
 
     // Reload from backend when props change (after save / navigation).
+    //
+    // A comparação é por CONTEÚDO, não por referência: desde que a página se
+    // recarrega sozinha quando o servidor muda (LF-1087), `initialScenarios`
+    // chega como um array novo em cada atualização de fundo, mesmo quando o
+    // mapa não mexeu — e a dependência por referência descartava o que a GC
+    // estivesse a escrever na grelha. Só se recomeça quando os dados do
+    // servidor são mesmo outros.
+    const backendScenariosKey = JSON.stringify([initialScenarios, defaultLoanCapital, defaultAcquisition]);
     useEffect(() => {
         setScenarios(buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
         setActiveIdx(0);
-    }, [initialScenarios, defaultLoanCapital, defaultAcquisition]);
+    }, [backendScenariosKey]);
 
     const activeScenario = scenarios[activeIdx] || scenarios[0];
     const banks = activeScenario.banks;
@@ -2333,7 +2344,7 @@ const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferê
 function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('details');
     const [resendModalOpen, setResendModalOpen] = useState(false);
     const [isResending, setIsResending] = useState(false);
     const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -2750,7 +2761,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
 // proposal_email_logs ledger; newest first.
 function EmailLogCard({ logs = [] }) {
     const [expanded, setExpanded] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('email-log');
     const visibleLogs = expanded ? logs : logs.slice(0, 5);
 
     return (
@@ -3068,7 +3079,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     const [body, setBody] = useState(clientReport?.body || "");
     const [busy, setBusy] = useState(false);
     const [uploading, setUploading] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('banks-process');
     // FINE escolhida no picker, à espera que a GC diga a que banco pertence.
     const [pendingFine, setPendingFine] = useState(null);
     const [pendingFineBankId, setPendingFineBankId] = useState('');
@@ -3357,7 +3368,116 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {} }) {
+// Etapas terminais: no menu lateral não vivem em "Por etapa" mas em
+// "CONCLUÍDOS", por isso um processo fechado marca a entrada correspondente.
+const SIDE_MENU_COMPLETED_BY_STAGE = {
+    'Escriturado': 'escriturados',
+    'Descontinuado': 'descontinuados',
+    'Cancelado': 'cancelados',
+    'Recusado RGPD': 'recusados-rgpd',
+};
+
+/**
+ * Props que descrevem "onde está o processo" (LF-1087). São as que a sentinela
+ * manda recarregar quando deteta uma mudança do lado do servidor. Ficam de fora
+ * as que não mexem enquanto a página está aberta (listas de bancos, opções de
+ * atribuição, flags de configuração) — não vale a pena pô-las no fio.
+ */
+const LIVE_SYNC_PROPS = [
+    'stateRevision',
+    'proposal',
+    'stages',
+    'unassignedCount',
+    'permissions',
+    'ccDocuments',
+    'sharedRequiredDocuments',
+    'docsSubmitted',
+    'docsApproved',
+    'docsComplete',
+    'docsTotalCount',
+    'docsValidation',
+    'showOtherDocuments',
+    'showSimulationMap',
+    'showBanksCommunication',
+    'stageIsTerminal',
+    'bankSendDraft',
+    'scheduledBankSends',
+    'bankEmailLogs',
+    'bankResponses',
+    'banksDailyReminderTime',
+    'banksRespondedAt',
+    'banksRespondedByName',
+];
+
+const LIVE_SYNC_POLL_MS = 15000;
+
+/**
+ * Mantém o detalhe alinhado com o servidor sem F5 (LF-1087).
+ *
+ * Não recarrega às cegas de X em X segundos: pergunta a um endpoint minúsculo
+ * (`process.detail.state`) qual é a assinatura do estado do processo e só pede
+ * o recarregamento parcial quando ela difere da que veio com a página. Assim a
+ * página não pisca a barra de progresso de meio em meio minuto nem repete o
+ * showDetail inteiro sem motivo — e quando o cliente submete os documentos, a
+ * etapa muda em toda a página (cartão, cartão de pendências e menu lateral) em
+ * poucos segundos.
+ *
+ * Fica em pausa enquanto a utilizadora está a meio de qualquer coisa (a gravar,
+ * a apagar, com um modal aberto): trocar-lhe os dados debaixo das mãos seria
+ * pior do que ficar desatualizado mais uns segundos.
+ */
+function useLiveProcessState({ processId, revision, paused }) {
+    const revisionRef = useRef(revision);
+    const pausedRef = useRef(paused);
+    const inFlightRef = useRef(false);
+
+    useEffect(() => { revisionRef.current = revision; }, [revision]);
+    useEffect(() => { pausedRef.current = paused; }, [paused]);
+
+    useEffect(() => {
+        if (!processId || typeof window === 'undefined') return undefined;
+
+        let cancelled = false;
+
+        const check = async () => {
+            if (cancelled || inFlightRef.current || pausedRef.current) return;
+            // Sem assinatura (processo mock) não há nada para vigiar.
+            if (!revisionRef.current) return;
+            if (document.visibilityState === 'hidden') return;
+
+            inFlightRef.current = true;
+            try {
+                const { data } = await axios.get(route('process.detail.state', { processId }));
+                if (cancelled || !data?.revision || data.revision === revisionRef.current) return;
+                // Marcar já a assinatura nova evita disparar um segundo
+                // recarregamento enquanto o primeiro ainda vem a caminho.
+                revisionRef.current = data.revision;
+                router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true });
+            } catch {
+                // Rede em baixo ou sessão expirada: cala-se e tenta à próxima.
+            } finally {
+                inFlightRef.current = false;
+            }
+        };
+
+        const onVisibilityChange = () => {
+            if (document.visibilityState === 'visible') check();
+        };
+
+        const timer = setInterval(check, LIVE_SYNC_POLL_MS);
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        window.addEventListener('focus', check);
+
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+            window.removeEventListener('focus', check);
+        };
+    }, [processId]);
+}
+
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {}, stateRevision = null }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -4126,6 +4246,27 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
     const issuersData = issuers;
 
+    // O menu lateral passa a marcar a etapa DESTE processo, e não a lista de
+    // onde se entrou nele (LF-1087). Era essa a origem do "no menu lateral
+    // continua a dizer rgpd assinado": a marca seguia o filtro do URL, que fica
+    // congelado enquanto se está dentro do processo, e por isso divergia do
+    // cartão da etapa assim que o processo avançava. Segue o mesmo `currentStage`
+    // otimista dos cartões, para os dois nunca mostrarem etapas diferentes.
+    const sideMenuCompleted = SIDE_MENU_COMPLETED_BY_STAGE[currentStage] ?? null;
+    const sideMenuStage = sideMenuCompleted ? null : currentStage;
+
+    // Vigia o servidor enquanto a página está aberta: o cliente pode submeter os
+    // documentos (e a etapa mudar sozinha) sem esta sessão ter feito nada.
+    useLiveProcessState({
+        processId: proposal?.id ?? processId,
+        revision: stateRevision,
+        paused: isSaving
+            || isDeleting
+            || isDeleteDialogOpen
+            || bankModalOpen
+            || cancelReasonModalOpen,
+    });
+
     const handleStageChange = (stage) => {
         setCurrentStage(stage);
     };
@@ -4248,6 +4389,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     };
 
     return (
+        // Memória do estado minimizado das caixas e das secções de documentos
+        // (LF-1086), por utilizador e por processo.
+        <CollapseMemoryProvider userId={auth?.user?.id} scopeId={proposal?.id ?? processId}>
         <AuthenticatedLayout
             bgColor="bg-secondary"
             user={auth.user}
@@ -4284,8 +4428,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         stages={stagesData}
                         issuers={issuersData}
                         currentPriority={from === 'priority' && filter ? decodeURIComponent(filter) : null}
-                        currentStage={from === 'stage' && filter ? decodeURIComponent(filter) : null}
-                        currentCompleted={from === 'completed' && filter ? decodeURIComponent(filter) : null}
+                        currentStage={sideMenuStage}
+                        currentCompleted={sideMenuCompleted}
                         currentIssuerId={from === 'issuer' && filter ? Number(filter) : null}
                         currentCreditManagerId={from === 'gc' && filter && filter !== 'por-atribuir' ? Number(filter) : null}
                         currentUnassigned={from === 'gc' && filter === 'por-atribuir'}
@@ -4924,6 +5068,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 </div>
             </div>
         </AuthenticatedLayout>
+        </CollapseMemoryProvider>
     );
 }
 

@@ -2296,6 +2296,85 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Assinatura do estado visível de um processo (LF-1087).
+     *
+     * O detalhe fica aberto durante muito tempo enquanto o mundo lá fora se
+     * mexe: o cliente submete os documentos, a etapa avança sozinha, um envio
+     * agendado sai. Sem nada que avise, a página só se atualiza com F5 — foi
+     * assim que o menu lateral ficou a dizer "RGPD assinado" com o processo já
+     * em "documentos submetidos".
+     *
+     * A página compara periodicamente esta assinatura com a que recebeu e só
+     * recarrega quando ela muda. Tem de cobrir tudo o que pode mudar sem ser a
+     * própria utilizadora a mudá-lo:
+     *   • a etapa e o resto da proposta (updated_at cobre pendência, datas, ...);
+     *   • os documentos (submissão do cliente, uploads, validações);
+     *   • os envios agendados aos bancos (um agendamento que sai deixa de estar
+     *     pendente — é o cartão "agendado para X às Y" que não se limpava);
+     *   • o histórico de emails do processo.
+     */
+    private function processStateRevision(Proposal $proposal): string
+    {
+        $documents = Document::where('proposal_id', $proposal->id)
+            ->selectRaw('COUNT(*) AS total, MAX(updated_at) AS last_change')
+            ->first();
+
+        $scheduled = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            ->selectRaw('COUNT(*) AS total, MAX(updated_at) AS last_change')
+            ->first();
+
+        $emails = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->selectRaw('COUNT(*) AS total, MAX(sent_at) AS last_change')
+            ->first();
+
+        return md5(implode('|', [
+            $proposal->stage,
+            (string) $proposal->updated_at,
+            (string) ($documents->total ?? 0),
+            (string) ($documents->last_change ?? ''),
+            (string) ($scheduled->total ?? 0),
+            (string) ($scheduled->last_change ?? ''),
+            (string) ($emails->total ?? 0),
+            (string) ($emails->last_change ?? ''),
+        ]));
+    }
+
+    /**
+     * Sentinela do detalhe: devolve a assinatura acima em JSON (LF-1087).
+     *
+     * Deliberadamente minúsculo. É pedido de poucos em poucos segundos por cada
+     * detalhe aberto, por isso não pode ser o showDetail inteiro; a página só
+     * paga o recarregamento verdadeiro quando há mesmo novidade. `stage` viaja
+     * junto apenas para diagnóstico — quem decide é a assinatura.
+     *
+     * O acesso é o mesmo do detalhe: checkAccess() e a query já filtrada por
+     * visibilidade, para isto não virar uma forma de espreitar processos alheios.
+     */
+    public function detailState($processId)
+    {
+        $this->checkAccess();
+
+        // Processos mock vivem em sessão e não mudam por baixo de ninguém.
+        if (str_starts_with((string) $processId, 'mock_process_')) {
+            return response()->json(['revision' => 'mock', 'stage' => null]);
+        }
+
+        MockModeService::ensureNotMockMode();
+
+        $proposal = (clone $this->getFilteredProposalsQuery())
+            ->where(function ($query) use ($processId) {
+                $query->where('number', $processId)
+                    ->orWhere('id', $processId);
+            })
+            ->firstOrFail();
+
+        return response()->json([
+            'revision' => $this->processStateRevision($proposal),
+            'stage'    => $proposal->stage,
+        ]);
+    }
+
+    /**
      * Show proposal detail page
      */
     public function showDetail($processId, Request $request): Response
@@ -3407,6 +3486,10 @@ class ProcessManagementController extends Controller
             // stage-change round-trip (notification emails delay the redirect-back
             // on sync-queue instances). Terminal stages map to null (side frozen).
             'stagePendingSideMap' => Proposal::STAGE_TO_PENDING_SIDE,
+            // Assinatura do estado com que esta página foi construída. A página
+            // compara-a com a do endpoint-sentinela e recarrega quando diferem
+            // — ver processStateRevision() (LF-1087).
+            'stateRevision' => $this->processStateRevision($proposal),
             'from' => $request->query('from'),
             'filter' => $request->query('filter'),
             'stages' => $sideMenuData['stages'],

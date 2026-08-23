@@ -336,6 +336,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/detalhe/{processId}', [\App\Http\Controllers\ProcessManagementController::class, 'showDetail'])
             ->name('process.detail');
 
+        // Sentinela do detalhe (LF-1087): assinatura do estado do processo, para
+        // a página aberta perceber que algo mudou do lado do servidor (o cliente
+        // submeteu documentos, a etapa avançou sozinha) e se recarregar sozinha.
+        Route::get('/detalhe/{processId}/estado', [\App\Http\Controllers\ProcessManagementController::class, 'detailState'])
+            ->name('process.detail.state');
+
         // API endpoints for drag-and-drop
         Route::patch('/{id}/priority', [\App\Http\Controllers\ProcessManagementController::class, 'updatePriority'])
             ->name('process.update-priority');
