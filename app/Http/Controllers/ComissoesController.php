@@ -314,9 +314,13 @@ class ComissoesController extends Controller
                 return [
                     'id' => $commission->id,
                     'user_id' => $commission->user_id,
-                    'user_name' => $commission->user->name,
-                    'user_email' => $commission->user->email,
-                    'agent_code' => $commission->user->agent_code,
+                    // LF-272: guard against a commission whose user row was removed
+                    // (users are normally set Inactive, but manual prod deletes exist).
+                    // An unguarded ->name here 500s the whole listing when paginating
+                    // to a page that contains such a row (e.g. older March records).
+                    'user_name' => $commission->user->name ?? '(utilizador removido)',
+                    'user_email' => $commission->user->email ?? null,
+                    'agent_code' => $commission->user->agent_code ?? null,
                     'month' => $commission->month,
                     'year' => $commission->year,
                     'status' => $commission->commissionStatus->slug ?? 'pending-receipt',
