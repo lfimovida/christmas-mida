@@ -44,19 +44,26 @@ class SendScheduledBankDocuments extends Command
                     $send->attachments ?? []
                 );
 
+                // dispatchBankDocuments consumes the parked files on every
+                // path, so the column must stop pointing at them either way.
                 if ($blocked) {
-                    $send->update(['status' => 'failed', 'error' => 'Emails aos bancos desativados em Definições de Email.']);
+                    $send->update([
+                        'status' => 'failed',
+                        'attachments' => null,
+                        'error' => 'Emails aos bancos desativados em Definições de Email.',
+                    ]);
                     continue;
                 }
 
                 if ($noDocs) {
-                    $send->update(['status' => 'failed', 'error' => 'Sem documentos para enviar.']);
+                    $send->update(['status' => 'failed', 'attachments' => null, 'error' => 'Sem documentos para enviar.']);
                     continue;
                 }
 
                 $send->update([
                     'status' => empty($failed) ? 'sent' : 'failed',
                     'sent_at' => now(),
+                    'attachments' => null,
                     'error' => empty($failed) ? null : ('Falha: ' . implode(', ', $failed)),
                 ]);
 

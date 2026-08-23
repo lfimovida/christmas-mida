@@ -411,6 +411,8 @@ Route::middleware('auth')->group(function () {
             ->name('process.mark-banks-responded');
         Route::post('/{id}/banco-respondeu', [\App\Http\Controllers\ProcessManagementController::class, 'markBankResponded'])
             ->name('process.bank-responded');
+        Route::post('/{id}/banco-lembretes', [\App\Http\Controllers\ProcessManagementController::class, 'muteBankReminders'])
+            ->name('process.bank-reminders-mute');
         Route::post('/{id}/lembrete-diario-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'setBanksDailyReminder'])
             ->name('process.banks-daily-reminder');
         Route::post('/{id}/escolha-banco/reabrir', [\App\Http\Controllers\ProcessManagementController::class, 'reopenBankChoice'])

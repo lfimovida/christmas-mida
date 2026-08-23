@@ -185,6 +185,18 @@ class RgpdConsentWithdrawalService
                     'purged_at' => now(),
                 ]);
             });
+
+        // Files the Gestora de Crédito attached by hand to an email for a bank
+        // live outside the `documents` table, so walking that table alone left
+        // client paperwork on disk after a withdrawal. They carry no row to
+        // flag, so the whole directory goes.
+        \App\Http\Controllers\ProcessManagementController::purgeBankEmailAttachments($proposal);
+
+        // Nothing may still be queued to go out to a bank from a process whose
+        // consent was withdrawn.
+        \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            ->where('status', 'pending')
+            ->update(['status' => 'cancelled', 'attachments' => null, 'error' => 'Consentimento RGPD retirado.']);
     }
 
     private static function anonymiseProcessNotes(?Proposal $proposal): void

@@ -2,6 +2,7 @@
 
 namespace App\Console\Commands;
 
+use App\Http\Controllers\ProcessManagementController;
 use App\Mail\BankRemindersEscalationMail;
 use App\Mail\ProcessDocumentsToBanksMail;
 use App\Models\BankContact;
@@ -64,9 +65,16 @@ class SendDailyBankReminders extends Command
 
     public function handle(): int
     {
+        // Everything here is reckoned on the office clock, not the server's.
+        // APP_TIMEZONE is UTC while "sai todos os dias às 09:00" means 09:00 in
+        // Lisbon — an hour apart all summer, which was enough to send a 09:00
+        // cadence at 10:00 and to let a 23:30 send be "reminded" on what the
+        // office still calls the same evening.
+        $lisbonNow = ProcessManagementController::lisbonNow();
+
         // Weekdays only — a reminder landing on Saturday is read by nobody
         // and reads as spam on Monday.
-        if (now()->isWeekend()) {
+        if ($lisbonNow->isWeekend()) {
             return self::SUCCESS;
         }
 
@@ -76,17 +84,20 @@ class SendDailyBankReminders extends Command
             return self::SUCCESS;
         }
 
-        $today = now()->toDateString();
-        $nowHm = now()->format('H:i');
+        $today = $lisbonNow->toDateString();
+        $nowHm = $lisbonNow->format('H:i');
+        // Midnight in Lisbon, expressed in the timezone the column is stored in,
+        // so "an earlier day than today" means an earlier day HERE.
+        $startOfToday = $lisbonNow->copy()->startOfDay()->utc();
 
         $due = Proposal::where('banks_auto_reminders_enabled', true)
             ->whereNotNull('banks_daily_reminder_time')
             ->whereNull('banks_responded_at')
             ->whereIn('stage', self::ELIGIBLE_STAGES)
-            // "a partir do segundo dia": the documents have to have gone out on
-            // an earlier calendar day than today.
+            // "a partir do segundo dia": the documents have to have gone out
+            // before today started.
             ->whereNotNull('banks_first_sent_at')
-            ->whereDate('banks_first_sent_at', '<', $today)
+            ->where('banks_first_sent_at', '<', $startOfToday)
             ->where(function ($q) use ($today) {
                 $q->whereNull('banks_daily_reminder_last_sent_on')
                     ->orWhere('banks_daily_reminder_last_sent_on', '<', $today);
@@ -114,21 +125,28 @@ class SendDailyBankReminders extends Command
     /** @return int how many banks were reminded */
     private function remind(Proposal $proposal): int
     {
-        // Banks that were actually contacted on this process, minus the ones
-        // already marked as having replied.
+        // Banks that were actually contacted on this process, minus the ones the
+        // GC has taken out of the cadence — either because they replied, or
+        // because she simply pulled them from the selection (LF-355: "todos os
+        // dias até que ela retire da seleção"). Only the first of those two was
+        // implemented before, so quietening one bank meant recording a reply
+        // that never happened.
         $contacted = ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
             ->orderByDesc('sent_at')
             ->get(['recipient_name', 'recipient_email'])
             ->unique('recipient_name');
-        $responded = ProposalBankResponse::where('proposal_id', $proposal->id)
+        $excluded = ProposalBankResponse::where('proposal_id', $proposal->id)
+            ->where(function ($q) {
+                $q->whereNotNull('responded_at')->orWhereNotNull('reminders_muted_at');
+            })
             ->pluck('bank_name')->all();
 
-        $outstanding = $contacted->reject(fn ($log) => in_array($log->recipient_name, $responded, true));
+        $outstanding = $contacted->reject(fn ($log) => in_array($log->recipient_name, $excluded, true));
 
         // Stamp the dedupe day even when there is nothing to send, so the
         // command does not re-evaluate this proposal every minute all day.
-        $proposal->banks_daily_reminder_last_sent_on = now()->toDateString();
+        $proposal->banks_daily_reminder_last_sent_on = ProcessManagementController::lisbonToday();
         $proposal->save();
 
         if ($outstanding->isEmpty()) {
@@ -182,7 +200,7 @@ class SendDailyBankReminders extends Command
                             'daily_reminder' => true,
                             // So the history line says what this reminder said,
                             // not merely that one went out (LF-1085).
-                            'body_preview' => \App\Http\Controllers\ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),
+                            'body_preview' => ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),
                         ]),
                         'sent_at'         => now(),
                         'created_at'      => now(),

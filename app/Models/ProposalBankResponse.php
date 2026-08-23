@@ -19,6 +19,9 @@ class ProposalBankResponse extends Model
 
     protected $casts = [
         'responded_at' => 'datetime',
+        // "A GC retirou este banco da seleção" (LF-355) — silences the cadence
+        // without claiming the bank replied.
+        'reminders_muted_at' => 'datetime',
     ];
 
     public function proposal()

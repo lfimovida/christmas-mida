@@ -39,6 +39,10 @@ const DEFAULT_REMINDER =
 const MAX_ATTACHMENTS = 10;
 const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
 
+// Keep in step with ProcessManagementController::BANK_ATTACHMENT_EXTENSIONS.
+const ALLOWED_ATTACHMENT_ACCEPT =
+    '.pdf,.doc,.docx,.odt,.rtf,.txt,.xls,.xlsx,.ods,.csv,.ppt,.pptx,.jpg,.jpeg,.png,.gif,.webp,.heic,.zip';
+
 export default function BanksCommunicationCard({
     proposalId,
     bankContacts = [],
@@ -80,7 +84,7 @@ export default function BanksCommunicationCard({
     // announced that every bank had replied (LF-358).
     const contactedCount = contactedBankNames.size;
     const respondedContactedCount = useMemo(
-        () => [...contactedBankNames].filter((name) => responses[name]).length,
+        () => [...contactedBankNames].filter((name) => responses[name]?.responded).length,
         [contactedBankNames, responses]
     );
 
@@ -110,8 +114,8 @@ export default function BanksCommunicationCard({
         // every bank stays available. Ticking one by hand still works — that is
         // how a bank is added to the conversation later.
         include: contactedBankNames.size > 0
-            ? contactedBankNames.has(b.bank_name) && !(bankResponses && bankResponses[b.bank_name])
-            : !(bankResponses && bankResponses[b.bank_name]),
+            ? contactedBankNames.has(b.bank_name) && !bankResponses?.[b.bank_name]?.responded
+            : !bankResponses?.[b.bank_name]?.responded,
     })), [bankContacts, bankResponses, contactedBankNames]);
 
     const [banks, setBanks] = useState(initialBanks);
@@ -263,6 +267,14 @@ export default function BanksCommunicationCard({
             responded ? 'Banco marcado como respondido.' : 'Resposta do banco desmarcada.');
     };
 
+    // "Retirar da seleção" (LF-355) — takes one bank out of the daily cadence
+    // without claiming it answered. Marking a reply that never happened was the
+    // only way to do this before, and it lied to the process's own record.
+    const toggleBankMuted = (bankName, muted) => {
+        post('process.bank-reminders-mute', { bank_name: bankName, muted },
+            muted ? 'Banco retirado dos lembretes automáticos.' : 'Banco de volta aos lembretes automáticos.');
+    };
+
     const composePayload = (extra = {}) => {
         const payload = {
             note,
@@ -396,14 +408,18 @@ export default function BanksCommunicationCard({
                         placeholder="Contacto"
                         className={`flex-1 min-w-0 rounded-lg text-sm px-3 py-1.5 border-0 focus:outline-none focus:ring-2 focus:ring-accent ${b.include ? 'bg-accent/20' : 'bg-gray-100'}`}
                     />
-                    {/* Per-bank reply tracking (LF-118) — the column has a fixed
-                        width on every row so the grid stays aligned; the button
-                        only exists for banks this process actually emailed. A
-                        responded bank leaves the daily reminders. */}
+                    {/* Per-bank state (LF-118/LF-355) — the column has a fixed
+                        width on every row so the grid stays aligned; the
+                        controls only exist for banks this process actually
+                        emailed. Two separate decisions live here: the bank
+                        answered, and the GC took it out of the cadence. Either
+                        stops the reminders; only the first says anything about
+                        the bank, which is why "retirar dos lembretes" had to
+                        exist instead of faking a reply. */}
                     {hasContactedBanks && (
-                        <div className="sm:w-[138px] shrink-0 flex flex-col items-start sm:items-end gap-0.5">
+                        <div className="sm:w-[168px] shrink-0 flex flex-col items-start sm:items-end gap-0.5">
                             {contactedBankNames.has(b.bank_name) && (
-                                responses[b.bank_name] ? (
+                                responses[b.bank_name]?.responded ? (
                                     <button
                                         type="button"
                                         onClick={() => toggleBankResponded(b.bank_name, false)}
@@ -425,7 +441,30 @@ export default function BanksCommunicationCard({
                                     </button>
                                 )
                             )}
-                            {contactedBankNames.has(b.bank_name) && !responses[b.bank_name] && reminderCounts[b.bank_name] > 0 && (
+                            {contactedBankNames.has(b.bank_name) && !responses[b.bank_name]?.responded && (
+                                responses[b.bank_name]?.reminders_muted ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleBankMuted(b.bank_name, false)}
+                                        disabled={!canManage || busy}
+                                        title={`Fora dos lembretes desde ${responses[b.bank_name].reminders_muted_at}. Clica para o repor.`}
+                                        className="text-[11px] font-semibold text-amber-700 underline disabled:opacity-60 whitespace-nowrap"
+                                    >
+                                        Fora dos lembretes · repor
+                                    </button>
+                                ) : (
+                                    <button
+                                        type="button"
+                                        onClick={() => toggleBankMuted(b.bank_name, true)}
+                                        disabled={!canManage || busy}
+                                        title={`Tira ${b.label} dos lembretes automáticos sem registar uma resposta que não houve.`}
+                                        className="text-[11px] text-gray-400 hover:text-gray-600 underline disabled:opacity-60 whitespace-nowrap"
+                                    >
+                                        Retirar dos lembretes
+                                    </button>
+                                )
+                            )}
+                            {contactedBankNames.has(b.bank_name) && !responses[b.bank_name]?.responded && reminderCounts[b.bank_name] > 0 && (
                                 <span className="text-[11px] text-gray-400 whitespace-nowrap">
                                     {reminderCounts[b.bank_name]} lembrete{reminderCounts[b.bank_name] === 1 ? '' : 's'} enviado{reminderCounts[b.bank_name] === 1 ? '' : 's'}
                                 </span>
@@ -475,10 +514,14 @@ export default function BanksCommunicationCard({
                     ref={fileInputRef}
                     type="file"
                     multiple
+                    // Mirrors the server's whitelist so the picker does not
+                    // offer what the send will refuse. The server is the one
+                    // that decides — this only saves a wasted upload.
+                    accept={ALLOWED_ATTACHMENT_ACCEPT}
                     className="hidden"
                     onChange={(e) => addUploads(e.target.files)}
                 />
-                <span className="text-xs text-gray-400">Até {MAX_ATTACHMENTS} ficheiros, 15 MB cada.</span>
+                <span className="text-xs text-gray-400">Até {MAX_ATTACHMENTS} ficheiros, 15 MB cada. Documentos, imagens ou ZIP.</span>
             </div>
 
             {uploads.length > 0 && (

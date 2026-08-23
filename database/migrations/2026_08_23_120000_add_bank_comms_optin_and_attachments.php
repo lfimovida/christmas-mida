@@ -38,17 +38,22 @@ return new class extends Migration
             }
         });
 
-        // Processes already in flight kept the hour they had, so the opt-in has
-        // to follow it: switching every live process off would silently stop a
-        // cadence the GC had running. New processes start off (column default).
-        \Illuminate\Support\Facades\DB::table('proposals')
-            ->whereNotNull('banks_daily_reminder_time')
-            ->update(['banks_auto_reminders_enabled' => true]);
+        // EVERY process starts with the automation OFF — the column default, no
+        // backfill. The tempting version of this migration turned it ON wherever
+        // banks_daily_reminder_time was set, reading that hour as "a GC asked
+        // for reminders here". It is not: the previous code stamped '09:00' on
+        // the proposal at the FIRST send to the banks, with nobody choosing
+        // anything (dispatchBankDocuments, before this branch). Carrying it over
+        // would have armed daily mail towards the banks on every process that
+        // ever sent documentation — precisely the automation the Liliana
+        // rejected on 20/08, live on dev the moment this deployed. A GC who
+        // wants the cadence turns it on in the box; nobody is opted in behind
+        // their back.
 
-        // And the cadence now refuses to run without an anchor, so give the
-        // processes that already talked to a bank the date they did it — the
-        // first row in their email ledger. Without this their running reminders
-        // would go quiet the moment this deploys.
+        // The cadence refuses to run without an anchor, so give the processes
+        // that already talked to a bank the date they did it — the first row in
+        // their email ledger. This one IS safe to backfill: it only bounds when
+        // a cadence may start, and can never start one.
         if (Schema::hasTable('proposal_email_logs')) {
             \Illuminate\Support\Facades\DB::table('proposals')
                 ->whereNull('banks_first_sent_at')
@@ -67,6 +72,62 @@ return new class extends Migration
                     $table->json('attachments')->nullable()->after('document_ids');
                 }
             });
+
+            $this->rewritePendingSendsForTheNewDocumentRule();
+        }
+    }
+
+    /**
+     * document_ids changed meaning under this branch: an empty list used to mean
+     * "attach every submitted document" and now means "attach none".
+     *
+     * Rows already sitting in the table were written under the old rule — and
+     * the box always wrote an empty list — so a schedule the GC created to send
+     * the dossier at 9am tomorrow would fire with no attachment at all and still
+     * be marked as sent. Rewrite them to name the documents the old code would
+     * have zipped (the same set zipProcessDocuments picks with no selection:
+     * ad-hoc files plus submitted slot files). A process with nothing to attach
+     * would have failed under the old rule too, so those rows are cancelled with
+     * the reason spelled out rather than quietly turned into an empty email.
+     */
+    private function rewritePendingSendsForTheNewDocumentRule(): void
+    {
+        $pending = \Illuminate\Support\Facades\DB::table('scheduled_bank_sends')
+            ->where('status', 'pending')
+            ->get(['id', 'proposal_id', 'document_ids']);
+
+        foreach ($pending as $send) {
+            $ids = json_decode((string) $send->document_ids, true);
+            if (!empty($ids)) {
+                continue; // an explicit selection already means what it says
+            }
+
+            $documentIds = \Illuminate\Support\Facades\DB::table('documents')
+                ->where('proposal_id', $send->proposal_id)
+                ->where(function ($q) {
+                    $q->whereNull('funding_required_document_id')
+                        ->orWhereNotNull('submitted_at');
+                })
+                ->pluck('id')
+                ->all();
+
+            if (empty($documentIds)) {
+                \Illuminate\Support\Facades\DB::table('scheduled_bank_sends')
+                    ->where('id', $send->id)
+                    ->update([
+                        'status'     => 'cancelled',
+                        'error'      => 'Cancelado na migração: o agendamento não tinha documentos para enviar.',
+                        'updated_at' => now(),
+                    ]);
+                continue;
+            }
+
+            \Illuminate\Support\Facades\DB::table('scheduled_bank_sends')
+                ->where('id', $send->id)
+                ->update([
+                    'document_ids' => json_encode($documentIds),
+                    'updated_at'   => now(),
+                ]);
         }
     }
 
