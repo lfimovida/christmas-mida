@@ -58,3 +58,13 @@ Schedule::command('banks:send-daily-reminders')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// Envio automático do teste de avaliação da academia (LF-258). Corre com
+// frequência para apanhar as aulas cuja hora de fim já passou; marca-as como
+// concluídas e atribui os testes do módulo aos formandos. Idempotente (só
+// processa aulas ainda não concluídas e não re-atribui testes já atribuídos).
+Schedule::command('academy:auto-send-tests')
+    ->everyFiveMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
