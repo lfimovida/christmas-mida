@@ -101,6 +101,21 @@ class Document extends Model
     }
 
     /**
+     * The URL a payload should hand the frontend for this document.
+     *
+     * Since LF-100075 no file-backed document has a web-served URL: the bytes
+     * live on the private disk and only the authenticated, authorization-checked
+     * `documents.view` route serves them. The stored `url` column survives only
+     * for the academy's external links (a row with no file, just an href) — and
+     * for legacy rows still holding an absolute /storage URL, which we ignore
+     * because that URL stops resolving once the file has been moved.
+     */
+    public function viewUrl(): ?string
+    {
+        return $this->path ? route('documents.view', $this->id) : $this->url;
+    }
+
+    /**
      * The name to present/serve for this document: the system field name when
      * the file fills a slot, the identity-document label for sensitive identity
      * docs, otherwise the original filename (so the client's own filename is

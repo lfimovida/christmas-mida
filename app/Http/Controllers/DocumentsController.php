@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Models\User;
+use App\Services\DocumentStorageService;
 use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -53,7 +54,7 @@ class DocumentsController extends Controller
                 'name' => $doc->name,
                 'path' => $doc->path,
                 'size' => $doc->size,
-                'url' => $doc->url,
+                'url' => $doc->viewUrl(),
                 'is_public' => $doc->is_public,
                 'created_at' => $doc->created_at->format('Y-m-d H:i:s'),
                 'updated_at' => $doc->updated_at->format('Y-m-d H:i:s'),
@@ -132,30 +133,30 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para visualizar este documento.');
             }
 
-            // Plaintext documents live on the public disk.
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                $filePath = Storage::disk('public')->path($document->path);
-                $mimeType = Storage::disk('public')->mimeType($document->path);
-
-                // Return inline response for preview. Filename includes the
-                // extension so a "Save As" from the browser preview keeps it,
-                // and the UTF-8 fallback covers accented names.
-                return response()->file($filePath, [
-                    'Content-Type' => $mimeType,
-                    'Content-Disposition' => $this->inlineDisposition($document),
-                ]);
-            }
-
             // Sensitive documents (identity docs + client-submitted required
-            // documents) live encrypted on the private disk — decrypt and stream
-            // them inline.
-            if ($document->path && Storage::disk('private')->exists($document->path)) {
-                $fileData = \App\Services\DocumentStorageService::getFileStream($document);
+            // documents) are encrypted — decrypt and stream them inline.
+            if ($document->encrypted && DocumentStorageService::diskFor($document->path)) {
+                $fileData = DocumentStorageService::getFileStream($document);
                 return response()->stream(function () use ($fileData) {
                     echo $fileData['contents'];
                 }, 200, [
                     'Content-Type' => $fileData['mime_type'],
                     'Content-Length' => strlen($fileData['contents']),
+                    'Content-Disposition' => $this->inlineDisposition($document),
+                    'X-Content-Type-Options' => 'nosniff',
+                    'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+                ]);
+            }
+
+            // Everything else is stored as-is on the private disk (public for
+            // rows predating documents:move-to-private) and served from the
+            // filesystem — the authorization above is what gates it.
+            // Filename includes the extension so a "Save As" from the browser
+            // preview keeps it, and the UTF-8 fallback covers accented names.
+            $filePath = DocumentStorageService::absolutePath($document);
+            if ($filePath) {
+                return response()->file($filePath, [
+                    'Content-Type' => DocumentStorageService::mimeFor($document),
                     'Content-Disposition' => $this->inlineDisposition($document),
                     'X-Content-Type-Options' => 'nosniff',
                     'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
@@ -189,20 +190,21 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para descarregar este documento.');
             }
 
-            // Plaintext documents live on the public disk.
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
-            }
-
-            // Sensitive documents live encrypted on the private disk — decrypt
-            // and stream them as a download.
-            if ($document->path && Storage::disk('private')->exists($document->path)) {
-                $fileData = \App\Services\DocumentStorageService::getFileStream($document);
+            // Sensitive documents are encrypted — decrypt and stream them as a
+            // download.
+            if ($document->encrypted && DocumentStorageService::diskFor($document->path)) {
+                $fileData = DocumentStorageService::getFileStream($document);
                 return response()->streamDownload(function () use ($fileData) {
                     echo $fileData['contents'];
                 }, $this->friendlyDownloadName($document), [
                     'Content-Type' => $fileData['mime_type'],
                 ]);
+            }
+
+            // Everything else is served straight off whichever disk holds it.
+            $disk = DocumentStorageService::diskFor($document->path);
+            if ($disk) {
+                return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
             }
 
             abort(404, 'Ficheiro não encontrado.');
@@ -243,7 +245,7 @@ class DocumentsController extends Controller
                 'name' => $doc->name,
                 'path' => $doc->path,
                 'size' => $doc->size,
-                'url' => $doc->url,
+                'url' => $doc->viewUrl(),
                 'is_public' => $doc->is_public,
                 'assigned_role' => $doc->assigned_role,
                 'created_at' => $doc->created_at->format('Y-m-d H:i:s'),
@@ -338,14 +340,19 @@ class DocumentsController extends Controller
             }
         }
 
-        $path = $file->store('documents', 'public');
-        $url = asset('storage/' . $path);
+        // Private disk (LF-100075): the library holds client and staff documents,
+        // and on the public disk every one of them was readable at
+        // /storage/documents/{hash}.pdf with no login. Reads go through
+        // view()/download() below, which authorize first.
+        $path = DocumentStorageService::storePersonalFile($file, 'documents');
 
         $document = Document::create([
             'name' => $validated['name'] ?? $file->getClientOriginalName(),
             'path' => $path,
             'size' => $fileSize,
-            'url' => $url,
+            // No absolute URL is persisted any more: the file is not web-served,
+            // and payloads emit the authenticated route instead.
+            'url' => null,
             'is_public' => $validated['is_public'] ?? false,
             'assigned_role' => $validated['assigned_role'] ?? null,
             'created_by' => Auth::id(),
@@ -385,7 +392,7 @@ class DocumentsController extends Controller
                 'is_public' => $document->is_public,
                 'assigned_role' => $document->assigned_role,
                 'assigned_user_ids' => $document->assignedUsers->pluck('id')->toArray(),
-                'url' => $document->url,
+                'url' => $document->viewUrl(),
                 'path' => $document->path,
             ],
             'users' => $users,
@@ -411,10 +418,8 @@ class DocumentsController extends Controller
 
         // Update file if provided
         if ($request->hasFile('file')) {
-            // Delete old file
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                Storage::disk('public')->delete($document->path);
-            }
+            // Delete old file (from either disk — pre-LF-100075 rows are public)
+            DocumentStorageService::deleteFile($document->path);
 
             $file = $request->file('file');
             $fileSize = $file->getSize();
@@ -430,11 +435,8 @@ class DocumentsController extends Controller
                 }
             }
 
-            $path = $file->store('documents', 'public');
-            $url = asset('storage/' . $path);
-
-            $document->path = $path;
-            $document->url = $url;
+            $document->path = DocumentStorageService::storePersonalFile($file, 'documents');
+            $document->url = null;
             $document->size = $fileSize;
         }
 
@@ -477,10 +479,8 @@ class DocumentsController extends Controller
     {
         $document = Document::findOrFail($id);
 
-        // Delete file
-        if ($document->path && Storage::disk('public')->exists($document->path)) {
-            Storage::disk('public')->delete($document->path);
-        }
+        // Delete file (from either disk — pre-LF-100075 rows are public)
+        DocumentStorageService::deleteFile($document->path);
 
         // Detach all user assignments
         $document->assignedUsers()->detach();
@@ -517,13 +517,16 @@ class DocumentsController extends Controller
         if (!$document->is_public) {
             abort(404);
         }
-        if (!$document->path || !Storage::disk('public')->exists($document->path)) {
+        // is_public is the authorization; the file itself sits on the private
+        // disk (LF-100075) and is streamed from here, so an imóvel's public
+        // brochure keeps working while its non-public siblings in the same
+        // folder are no longer reachable by URL.
+        $filePath = DocumentStorageService::absolutePath($document);
+        if (!$filePath) {
             abort(404, 'Ficheiro não encontrado.');
         }
-        $filePath = Storage::disk('public')->path($document->path);
-        $mimeType = Storage::disk('public')->mimeType($document->path);
         return response()->file($filePath, [
-            'Content-Type' => $mimeType,
+            'Content-Type' => DocumentStorageService::mimeFor($document),
             'Content-Disposition' => $this->inlineDisposition($document),
         ]);
     }
@@ -537,10 +540,11 @@ class DocumentsController extends Controller
         if (!$document->is_public) {
             abort(404);
         }
-        if (!$document->path || !Storage::disk('public')->exists($document->path)) {
+        $disk = DocumentStorageService::diskFor($document->path);
+        if (!$disk) {
             abort(404, 'Ficheiro não encontrado.');
         }
-        return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
+        return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
     }
 
     /**

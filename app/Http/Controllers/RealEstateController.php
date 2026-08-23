@@ -221,7 +221,10 @@ class RealEstateController extends Controller
                     return [
                         'id' => $document->id,
                         'name' => $document->name,
-                        'url' => $document->url,
+                        // The file is on the private disk (LF-100075); this
+                        // route serves it to anyone, but only while the document
+                        // is still flagged is_public.
+                        'url' => route('documents.public.download', $document->id),
                         'size' => $document->size,
                     ];
                 })->toArray(),
@@ -247,7 +250,10 @@ class RealEstateController extends Controller
                     return [
                         'id' => $document->id,
                         'name' => $document->name,
-                        'url' => $document->url,
+                        // The file is on the private disk (LF-100075); this
+                        // route serves it to anyone, but only while the document
+                        // is still flagged is_public.
+                        'url' => route('documents.public.download', $document->id),
                         'size' => $document->size,
                     ];
                 })->toArray(),

@@ -8,6 +8,7 @@ use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
+use App\Services\DocumentStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -169,7 +170,10 @@ class RgpdConsentWithdrawalService
             ->each(function ($doc) {
                 if ($doc->path) {
                     try {
-                        Storage::disk('private')->delete($doc->path);
+                        // Both disks: an erasure that left the pre-LF-100075
+                        // public copy in place would keep serving the document
+                        // at /storage/... after the client withdrew consent.
+                        DocumentStorageService::deleteFile($doc->path);
                     } catch (Throwable $e) {
                         Log::warning('RGPD withdraw: failed to delete document file', [
                             'document_id' => $doc->id,

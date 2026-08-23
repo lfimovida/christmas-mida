@@ -603,12 +603,7 @@ class ProcessManagementController extends Controller
                 ->whereNotNull('funding_required_document_id')
                 ->get();
             foreach ($staleDocs as $doc) {
-                if ($doc->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($doc->path)) {
-                    \Illuminate\Support\Facades\Storage::disk('public')->delete($doc->path);
-                }
-                if ($doc->path && \Illuminate\Support\Facades\Storage::disk('private')->exists($doc->path)) {
-                    \Illuminate\Support\Facades\Storage::disk('private')->delete($doc->path);
-                }
+                DocumentStorageService::deleteFile($doc->path);
                 $doc->delete();
             }
         }
@@ -1043,7 +1038,10 @@ class ProcessManagementController extends Controller
     {
         $name = $document->presentationFilename();
 
-        if ($document->path && Storage::disk('private')->exists($document->path)) {
+        // Encrypted documents have to be decrypted in memory; everything else is
+        // streamed straight off whichever disk holds it (private since
+        // LF-100075, public for rows not yet moved).
+        if ($document->encrypted) {
             try {
                 $contents = DocumentStorageService::getDecryptedContents($document);
                 $this->logDocumentsDownloaded($proposal, 1);
@@ -1059,10 +1057,11 @@ class ProcessManagementController extends Controller
             }
         }
 
-        if ($document->path && Storage::disk('public')->exists($document->path)) {
+        $disk = DocumentStorageService::diskFor($document->path);
+        if ($disk) {
             $this->logDocumentsDownloaded($proposal, 1);
 
-            return Storage::disk('public')->download($document->path, $name);
+            return Storage::disk($disk)->download($document->path, $name);
         }
 
         \Log::warning('Download documento: ficheiro não encontrado', [
@@ -1106,7 +1105,7 @@ class ProcessManagementController extends Controller
                 $name = $this->uniqueEntryName($document->presentationFilename(), $addedByFolder[$folder]);
                 $entry = $folder . '/' . $name;
 
-                if ($document->path && Storage::disk('private')->exists($document->path)) {
+                if ($document->encrypted) {
                     try {
                         $zip->addFromString($entry, DocumentStorageService::getDecryptedContents($document));
                         $addedByFolder[$folder][] = $name;
@@ -1121,13 +1120,17 @@ class ProcessManagementController extends Controller
                 }
 
                 // Unencrypted files go in by path, so they never sit in memory.
-                if ($document->path && Storage::disk('public')->exists($document->path)) {
-                    $zip->addFile(Storage::disk('public')->path($document->path), $entry);
+                $absolutePath = DocumentStorageService::absolutePath($document);
+                if ($absolutePath) {
+                    $zip->addFile($absolutePath, $entry);
                     $addedByFolder[$folder][] = $name;
                     $added++;
                     continue;
                 }
 
+                // Legacy rows only: an absolute /storage URL left in the column.
+                // It stops resolving once the file has moved, which is exactly
+                // the point — it is a last-resort fallback, not a read path.
                 if ($document->url) {
                     try {
                         $content = @file_get_contents($document->url);
@@ -2619,7 +2622,7 @@ class ProcessManagementController extends Controller
                             return [
                                 'id' => $doc->id,
                                 'name' => $doc->name,
-                                'url' => $doc->url,
+                                'url' => $doc->viewUrl(),
                                 'size' => $doc->size,
                                 'purged' => $doc->purged_at !== null,
                             ];
@@ -3231,7 +3234,7 @@ class ProcessManagementController extends Controller
                 return [
                     'id' => $doc->id,
                     'name' => $doc->name,
-                    'url' => $doc->url,
+                    'url' => $doc->viewUrl(),
                     'size' => $doc->size,
                 ];
             })->toArray(),
@@ -4139,14 +4142,20 @@ class ProcessManagementController extends Controller
             }
         }
 
-        $path = $file->store('documents', 'public');
-        $url = asset('storage/' . $path);
+        // PRIVATE disk (LF-100075): these are the client's own documents —
+        // identity papers, payslips, bank statements attached to a credit
+        // process. On the public disk each one was readable at
+        // /storage/documents/{hash}.{ext} by anyone at all, and that URL was
+        // both handed to the frontend and stored in the row. Reads go through
+        // documents.view / documents.download, which authorize first.
+        $path = DocumentStorageService::storePersonalFile($file, 'documents');
 
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
             'size' => $fileSize,
-            'url' => $url,
+            // Not web-served any more; payloads emit the authenticated route.
+            'url' => null,
             'proposal_id' => $proposal->id,
             'account_holder_id' => $validated['holder_id'] ?? null,
             'created_by' => Auth::id(),
@@ -4165,7 +4174,7 @@ class ProcessManagementController extends Controller
             'document' => [
                 'id' => $document->id,
                 'name' => $document->name,
-                'url' => $document->url,
+                'url' => $document->viewUrl(),
             ],
         ];
 
@@ -4253,14 +4262,10 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to delete documents');
         }
 
-        // Delete file from storage. Ad-hoc docs live on the public disk;
-        // slot/identity docs are encrypted on the private disk.
-        if ($document->path && Storage::disk('public')->exists($document->path)) {
-            Storage::disk('public')->delete($document->path);
-        }
-        if ($document->path && Storage::disk('private')->exists($document->path)) {
-            Storage::disk('private')->delete($document->path);
-        }
+        // Delete the file from storage. Everything lives on the private disk
+        // since LF-100075; rows predating documents:move-to-private may still
+        // have their only copy on the public one.
+        DocumentStorageService::deleteFile($document->path);
 
         $document->delete();
 
@@ -5024,8 +5029,25 @@ class ProcessManagementController extends Controller
         $this->checkBankManagerAccess();
 
         $fine = \App\Models\BankFine::findOrFail($fineId);
-        if ($fine->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($fine->path)) {
-            \Illuminate\Support\Facades\Storage::disk('public')->delete($fine->path);
+
+        // checkBankManagerAccess() only checks the ROLE, and this route carries
+        // no process id — so without the scope check below any Gestora de
+        // Crédito could delete the FINEs of any process in the system, including
+        // another team's. Same rule the rest of her access uses
+        // (proposalAssignedToGc); CreditManager/CEO stay global.
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($fine->proposal_id);
+        $user = Auth::user();
+        if ($user->getRoleNames()->first() === 'CreditTeamManager'
+            && ! $this->proposalAssignedToGc($proposal, $user)) {
+            abort(403, 'Sem permissão para gerir as FINEs deste processo.');
+        }
+
+        // Delete from both disks: FINEs move to the private disk in LF-100074,
+        // and until that has run a row's only copy is the public one.
+        foreach (['private', 'public'] as $disk) {
+            if ($fine->path && \Illuminate\Support\Facades\Storage::disk($disk)->exists($fine->path)) {
+                \Illuminate\Support\Facades\Storage::disk($disk)->delete($fine->path);
+            }
         }
         $fine->delete();
 
@@ -5340,7 +5362,7 @@ class ProcessManagementController extends Controller
                 } while (in_array($name, $addedNames));
             }
 
-            if ($document->path && Storage::disk('private')->exists($document->path)) {
+            if ($document->encrypted) {
                 try {
                     $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
                     $addedNames[] = $name;
@@ -5350,8 +5372,9 @@ class ProcessManagementController extends Controller
                 }
             }
 
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                $zip->addFile(Storage::disk('public')->path($document->path), $name);
+            $absolutePath = DocumentStorageService::absolutePath($document);
+            if ($absolutePath) {
+                $zip->addFile($absolutePath, $name);
                 $addedNames[] = $name;
                 continue;
             }
