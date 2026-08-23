@@ -17,9 +17,17 @@
 // só este ficheiro — a API dos hooks fica igual.
 //
 // Âmbito: POR UTILIZADOR e POR PROCESSO. É a leitura literal do pedido ("se ela
-// sair do processo e voltar a entrar") e é o único âmbito coerente para as
-// secções de documentos, cujas chaves incluem o nome do titular — memória
-// global aplicá-las-ia a processos onde esses titulares não existem.
+// sair do processo e voltar a entrar") e é a escolha conservadora: a GC nunca
+// encontra uma caixa fechada num processo onde nunca lhe tocou.
+//
+// Tecnicamente daria para ser global — as chaves são posicionais ("1º Titular",
+// "2º Titular", "Documentos Comuns" e o título da categoria), nunca o nome de
+// ninguém, por isso não vai PII nenhuma para o localStorage e as chaves até
+// seriam portáveis entre processos. O que não é portável é o SIGNIFICADO: as
+// categorias dependem do tipo de financiamento e o "2º Titular" só existe em
+// alguns processos, portanto a mesma chave não quer dizer a mesma coisa em todo
+// o lado. Se a L&F preferir global ("minimiza uma vez, fica assim em todos"), é
+// passar `scopeId` a null no provider — o resto fica igual.
 import { createContext, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 
 const STORAGE_PREFIX = 'lf:ui:collapse:v1';

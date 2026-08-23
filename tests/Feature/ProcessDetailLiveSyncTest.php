@@ -2,10 +2,12 @@
 
 namespace Tests\Feature;
 
+use App\Models\BankSendDraft;
 use App\Models\BusinessSector;
 use App\Models\Document;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
+use App\Models\ProposalBankResponse;
 use App\Models\ProposalEmailLog;
 use App\Models\ProposalStatus;
 use App\Models\ScheduledBankSend;
@@ -197,6 +199,61 @@ class ProcessDetailLiveSyncTest extends TestCase
         ]);
 
         $this->assertNotSame($before, $this->stateRevision($proposal));
+    }
+
+    /**
+     * Marcar que um banco respondeu não toca na proposta — é uma linha noutra
+     * tabela. Sem estar na conta, a caixa da comunicação com os bancos ficava
+     * parada mesmo com a sentinela a funcionar.
+     */
+    public function test_the_revision_changes_when_a_bank_replies(): void
+    {
+        $proposal = $this->makeProcess();
+        $before = $this->stateRevision($proposal);
+
+        ProposalBankResponse::create([
+            'proposal_id'  => $proposal->id,
+            'bank_name'    => 'CGD',
+            'responded_at' => now(),
+        ]);
+
+        $this->assertNotSame($before, $this->stateRevision($proposal));
+    }
+
+    /** O rascunho de envio aos bancos também viaja nas props sincronizadas. */
+    public function test_the_revision_changes_when_the_bank_send_draft_moves(): void
+    {
+        $proposal = $this->makeProcess();
+        $before = $this->stateRevision($proposal);
+
+        $draft = new BankSendDraft();
+        $draft->forceFill([
+            'proposal_id' => $proposal->id,
+            'note'        => 'Rascunho',
+        ])->save();
+
+        $this->assertNotSame($before, $this->stateRevision($proposal));
+    }
+
+    /**
+     * As contagens do menu lateral são transversais: mexem quando QUALQUER
+     * processo visível muda de etapa, não só este. Ou a assinatura reage a isso,
+     * ou o menu passa a marcar a etapa certa com números errados ao lado.
+     */
+    public function test_the_revision_changes_when_another_visible_process_moves(): void
+    {
+        $proposal = $this->makeProcess('RGPD enviado');
+        $other = $this->makeProcess('RGPD enviado');
+        $before = $this->stateRevision($proposal);
+
+        $other->stage = 'Documentos em validação';
+        $other->save();
+
+        $this->assertNotSame(
+            $before,
+            $this->stateRevision($proposal),
+            'Um processo vizinho a mudar de etapa muda as contagens do menu lateral.'
+        );
     }
 
     /**

@@ -3407,9 +3407,17 @@ const LIVE_SYNC_PROPS = [
     'banksDailyReminderTime',
     'banksRespondedAt',
     'banksRespondedByName',
+    // AO REBASE SOBRE O #189 (comunicação com os bancos): juntar aqui
+    // 'banksAutoRemindersEnabled', 'banksFirstSentAt' e
+    // 'canSendDocumentsToBanks'. Sem isso, o botão "Enviar para os bancos" e a
+    // etiqueta do primeiro envio ficam parados depois de um envio do cron —
+    // um partial reload só devolve as props que forem pedidas aqui.
 ];
 
-const LIVE_SYNC_POLL_MS = 15000;
+// Meio minuto: a sentinela é barata, mas em produção corre um único VPS e cada
+// detalhe aberto é um cliente a bater à porta. Para o caso de uso (a GC à espera
+// que o cliente submeta os documentos) meio minuto é "tempo real" que chegue.
+const LIVE_SYNC_POLL_MS = 30000;
 
 /**
  * Mantém o detalhe alinhado com o servidor sem F5 (LF-1087).
@@ -3423,14 +3431,23 @@ const LIVE_SYNC_POLL_MS = 15000;
  * poucos segundos.
  *
  * Fica em pausa enquanto a utilizadora está a meio de qualquer coisa (a gravar,
- * a apagar, com um modal aberto): trocar-lhe os dados debaixo das mãos seria
- * pior do que ficar desatualizado mais uns segundos.
+ * a apagar, com um modal aberto, a escrever num campo, ou com qualquer visita
+ * Inertia no ar): trocar-lhe os dados debaixo das mãos seria pior do que ficar
+ * desatualizado mais uns segundos.
  */
 function useLiveProcessState({ processId, revision, paused }) {
     const revisionRef = useRef(revision);
     const pausedRef = useRef(paused);
-    const inFlightRef = useRef(false);
+    const checkingRef = useRef(false);
+    const reloadingRef = useRef(false);
 
+    // A prop `revision` é a única fonte do que a página tem mesmo em mãos, e por
+    // isso é o único sítio que escreve em revisionRef: ela só muda quando um
+    // recarregamento chega ao fim e traz props novas. A assinatura NUNCA é
+    // adiantada à mão — se o reload falhar (rede em baixo, 500, sessão
+    // expirada), fica de pé a assinatura antiga e a ronda seguinte volta a
+    // tentar, em vez de a página ficar convencida de que já está atualizada e só
+    // recuperar caso o processo mude outra vez.
     useEffect(() => { revisionRef.current = revision; }, [revision]);
     useEffect(() => { pausedRef.current = paused; }, [paused]);
 
@@ -3439,24 +3456,56 @@ function useLiveProcessState({ processId, revision, paused }) {
 
         let cancelled = false;
 
+        // Uma visita Inertia em curso seria CANCELADA por um reload nosso, e uma
+        // visita cancelada dispara onCancel/onFinish mas não onSuccess — ou seja,
+        // o formulário do cartão nunca se limpava e a GC voltaria a submeter por
+        // cima de um pedido que o servidor pode já ter gravado. As gravações dos
+        // cartões filhos (titular, notas, mapa, detalhes, ...) são visitas
+        // Inertia que os estados desta página não veem, por isso contam-se as
+        // visitas no ar e a sentinela fica quieta enquanto houver alguma.
+        let visitsInFlight = 0;
+        const offStart = router.on('start', () => { visitsInFlight += 1; });
+        const offFinish = router.on('finish', () => { visitsInFlight = Math.max(0, visitsInFlight - 1); });
+
+        // Alguém a escrever num campo é alguém a meio de uma edição que ainda não
+        // chegou ao servidor.
+        const isEditing = () => {
+            const el = document.activeElement;
+            if (!el) return false;
+            const tag = el.tagName;
+            return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
+        };
+
+        const busy = () => pausedRef.current || visitsInFlight > 0 || isEditing();
+
         const check = async () => {
-            if (cancelled || inFlightRef.current || pausedRef.current) return;
+            if (cancelled || checkingRef.current || reloadingRef.current || busy()) return;
             // Sem assinatura (processo mock) não há nada para vigiar.
             if (!revisionRef.current) return;
             if (document.visibilityState === 'hidden') return;
 
-            inFlightRef.current = true;
+            checkingRef.current = true;
             try {
                 const { data } = await axios.get(route('process.detail.state', { processId }));
                 if (cancelled || !data?.revision || data.revision === revisionRef.current) return;
-                // Marcar já a assinatura nova evita disparar um segundo
-                // recarregamento enquanto o primeiro ainda vem a caminho.
-                revisionRef.current = data.revision;
-                router.reload({ only: LIVE_SYNC_PROPS, preserveScroll: true, preserveState: true });
+                // A resposta demorou o que demorou: reavaliar antes de disparar,
+                // porque entretanto pode ter começado uma gravação.
+                if (busy()) return;
+                reloadingRef.current = true;
+                router.reload({
+                    only: LIVE_SYNC_PROPS,
+                    preserveScroll: true,
+                    preserveState: true,
+                    // Liberta a ronda seguinte aconteça o que acontecer (sucesso,
+                    // erro ou cancelamento). Quem marca a assinatura como vista é
+                    // a prop que vier nas props novas, não este callback.
+                    onFinish: () => { reloadingRef.current = false; },
+                });
             } catch {
                 // Rede em baixo ou sessão expirada: cala-se e tenta à próxima.
+                reloadingRef.current = false;
             } finally {
-                inFlightRef.current = false;
+                checkingRef.current = false;
             }
         };
 
@@ -3471,6 +3520,8 @@ function useLiveProcessState({ processId, revision, paused }) {
         return () => {
             cancelled = true;
             clearInterval(timer);
+            offStart();
+            offFinish();
             document.removeEventListener('visibilitychange', onVisibilityChange);
             window.removeEventListener('focus', check);
         };
@@ -4302,6 +4353,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                     message: errors?.cancel_reason || errors?.stage || 'Erro ao guardar processo',
                     type: 'error',
                 });
+                // A gravação falhou: a etapa continua a ser a que o servidor tem.
+                // Sem isto a escolha otimista ficava no ecrã — e agora que o menu
+                // lateral também a segue (LF-1087), a página inteira passava a
+                // afirmar uma etapa que não existe, sem nada que a corrigisse (a
+                // sentinela só reage a mudanças, e aqui nada mudou).
+                setCurrentStage(proposal?.stage || 'Novo');
             },
             onFinish: () => {
                 setIsSaving(false);

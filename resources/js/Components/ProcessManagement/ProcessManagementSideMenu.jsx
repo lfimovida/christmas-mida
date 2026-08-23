@@ -137,6 +137,20 @@ function ProcessManagementSideMenu({
         { value: "recusados-rgpd", label: "Recusados RGPD", Icon: RecusadosRgpdIcon },
     ], []);
 
+    // A etapa marcada passou a ser a etapa DO PROCESSO aberto (LF-1087), e pode
+    // estar escondida atrás do "Ver mais": com "Novo" e "RGPD Submetido" fora da
+    // lista, "Crédito Aprovado" e "Escrituras Agendada" caem depois dos
+    // primeiros 7. Expandir não pode depender de esta ser a secção que ganha o
+    // auto-scroll abaixo — entrando num processo a partir de "Por prioridade",
+    // quem ganha o scroll é a prioridade, e a etapa ficaria marcada num sítio que
+    // não se vê. Daí ser um efeito à parte.
+    useEffect(() => {
+        if (!currentStage || showMoreStage) return;
+        if (stagesData.findIndex((s) => s.label === currentStage) >= 7) {
+            setShowMoreStage(true);
+        }
+    }, [currentStage, stagesData, showMoreStage]);
+
     // Auto-scroll to selected item when it changes
     useEffect(() => {
         // Only run auto-scroll if menu is open (for mobile) or always for desktop
