@@ -1172,7 +1172,7 @@ class ProposalsController extends Controller
                 'payment_splitting_id' => $proposal->proposalDetails->payment_splitting_id,
                 'user_id' => $proposal->creator_id,
                 'proposal_id'  => $proposal->id,
-                'taxpayer_number' => $proposal->proposalDetails->policyholder->taxpayer_number
+                'taxpayer_number' => $proposal->proposalDetails->policyHolder->taxpayer_number
             ]);
 
             // Send policy created notification

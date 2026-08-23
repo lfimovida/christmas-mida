@@ -116,6 +116,18 @@ class FundingApprovedClientEmailTest extends TestCase
             ->patch(route('process.update-stage', ['id' => $proposal->id]), ['stage' => $stage]);
     }
 
+    /**
+     * The second stage-write path. The notification block is duplicated
+     * byte-for-byte between updateStage and updateStageFromDetail, so it has to
+     * be exercised separately — a fix applied to only one of the two would pass
+     * every test that drives just the first.
+     */
+    private function moveToStageFromDetail(Proposal $proposal, string $stage)
+    {
+        return $this->actingAs($this->creditManager())
+            ->patch(route('process.update-stage-detail', ['id' => $proposal->id]), ['stage' => $stage]);
+    }
+
     public function test_client_is_emailed_when_the_process_reaches_credito_aprovado(): void
     {
         Notification::fake();
@@ -185,6 +197,33 @@ class FundingApprovedClientEmailTest extends TestCase
 
         Notification::assertNothingSentTo(Notification::route('mail', 'nao-e-um-email'));
         Notification::assertCount(0);
+    }
+
+    public function test_client_is_emailed_from_the_detail_page_path_too(): void
+    {
+        Notification::fake();
+        $this->seedType();
+        $proposal = $this->makeProposal();
+
+        $this->moveToStageFromDetail($proposal, 'Crédito Aprovado')->assertRedirect();
+
+        $this->assertSame('Crédito Aprovado', $proposal->fresh()->stage);
+
+        Notification::assertSentOnDemand(
+            FundingApprovedClientNotification::class,
+            fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === self::CLIENT_EMAIL
+        );
+    }
+
+    public function test_detail_page_path_respects_the_toggle(): void
+    {
+        Notification::fake();
+        $this->seedType(false);
+        $proposal = $this->makeProposal();
+
+        $this->moveToStageFromDetail($proposal, 'Crédito Aprovado')->assertRedirect();
+
+        Notification::assertNothingSentTo(Notification::route('mail', self::CLIENT_EMAIL));
     }
 
     /**

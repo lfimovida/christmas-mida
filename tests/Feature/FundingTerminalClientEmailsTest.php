@@ -123,6 +123,16 @@ class FundingTerminalClientEmailsTest extends TestCase
             ->patch(route('process.update-stage', ['id' => $proposal->id]), array_merge(['stage' => $stage], $extra));
     }
 
+    /**
+     * The detail-page path duplicates the same notification block, so the card's
+     * claim is only verified once BOTH paths are shown to reach the client.
+     */
+    private function moveToStageFromDetail(Proposal $proposal, string $stage, array $extra = [])
+    {
+        return $this->actingAs($this->gestoraDeCredito())
+            ->patch(route('process.update-stage-detail', ['id' => $proposal->id]), array_merge(['stage' => $stage], $extra));
+    }
+
     public function test_client_is_emailed_when_the_process_is_discontinued(): void
     {
         Notification::fake();
@@ -163,6 +173,36 @@ class FundingTerminalClientEmailsTest extends TestCase
         $this->moveToStage($proposal, 'Escriturado')->assertSuccessful();
 
         $this->assertSame('Escriturado', $proposal->fresh()->stage);
+
+        Notification::assertSentOnDemand(
+            FundingDeededClientNotification::class,
+            fn ($n, $channels, $notifiable) => $notifiable->routes['mail'] === self::CLIENT_EMAIL
+        );
+    }
+
+    public function test_discontinue_from_the_detail_page_path_also_emails_the_client(): void
+    {
+        Notification::fake();
+        $this->seedType('funding_cancelled_client');
+        $proposal = $this->makeProposal('Documentos requisitados');
+
+        $this->moveToStageFromDetail($proposal, 'Descontinuado', [
+            'cancel_reason' => 'O cliente desistiu da compra.',
+        ])->assertRedirect();
+
+        Notification::assertSentOnDemand(
+            FundingCancelledClientNotification::class,
+            fn ($n, $channels, $notifiable) => $notifiable->routes['mail'] === self::CLIENT_EMAIL
+        );
+    }
+
+    public function test_escritura_from_the_detail_page_path_also_emails_the_client(): void
+    {
+        Notification::fake();
+        $this->seedType('funding_deeded_client');
+        $proposal = $this->makeProposal('Escrituras Agendada');
+
+        $this->moveToStageFromDetail($proposal, 'Escriturado')->assertRedirect();
 
         Notification::assertSentOnDemand(
             FundingDeededClientNotification::class,

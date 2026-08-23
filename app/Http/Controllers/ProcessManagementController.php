@@ -3710,8 +3710,15 @@ class ProcessManagementController extends Controller
 
             // Crédito aprovado (LF-241): até aqui esta etapa só disparava o
             // alerta interno acima e o cliente ficava a saber pelo consultor.
-            // Guarda no oldStage para não reenviar se 'Crédito Aprovado' for
-            // gravado novamente (ex.: regresso à etapa e novo avanço).
+            //
+            // O guard no oldStage evita o reenvio ao RE-GRAVAR um processo que
+            // já está em 'Crédito Aprovado'. Limitação conhecida: se o processo
+            // recuar de etapa e voltar a avançar, o cliente recebe o email outra
+            // vez — não há marca persistida de "já avisado". É o mesmo
+            // comportamento do funding_deeded_client e do
+            // funding_cancelled_client; se algum dia isto incomodar, a correção
+            // é uma coluna do tipo funding_approved_notified_at aplicada aos
+            // três de uma vez, e não só a este.
             if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
                 $approvedData = [
                     'proposal_id'     => $proposal->id,
@@ -3879,8 +3886,15 @@ class ProcessManagementController extends Controller
 
             // Crédito aprovado (LF-241): até aqui esta etapa só disparava o
             // alerta interno acima e o cliente ficava a saber pelo consultor.
-            // Guarda no oldStage para não reenviar se 'Crédito Aprovado' for
-            // gravado novamente (ex.: regresso à etapa e novo avanço).
+            //
+            // O guard no oldStage evita o reenvio ao RE-GRAVAR um processo que
+            // já está em 'Crédito Aprovado'. Limitação conhecida: se o processo
+            // recuar de etapa e voltar a avançar, o cliente recebe o email outra
+            // vez — não há marca persistida de "já avisado". É o mesmo
+            // comportamento do funding_deeded_client e do
+            // funding_cancelled_client; se algum dia isto incomodar, a correção
+            // é uma coluna do tipo funding_approved_notified_at aplicada aos
+            // três de uma vez, e não só a este.
             if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
                 $approvedData = [
                     'proposal_id'     => $proposal->id,
