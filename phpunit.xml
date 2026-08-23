@@ -12,6 +12,13 @@
             <directory>tests/Feature</directory>
         </testsuite>
     </testsuites>
+    <groups>
+        <!-- Slow, schema-rebuilding migration round-trip tests are excluded from
+             the default suite. Run on demand with: php artisan test (group) migrations -->
+        <exclude>
+            <group>migrations</group>
+        </exclude>
+    </groups>
     <source>
         <include>
             <directory>app</directory>

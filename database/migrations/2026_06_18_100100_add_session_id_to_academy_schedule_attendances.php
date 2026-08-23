@@ -69,6 +69,11 @@ return new class extends Migration
             $table->dropUnique(['session_id', 'trainee_id']);
             // Restore the original uniqueness and remove the helper index up()
             // added on schedule_id, so up() can create it again on a re-run.
+            // NOTE: destructive on populated data — up() moved uniqueness from
+            // (schedule_id, trainee_id) to (session_id, trainee_id), so a trainee
+            // with attendance across two sessions of the same schedule now
+            // collides and this recreate raises 1062. Fine for empty/rollback-only
+            // use; on real data, de-duplicate before rolling back.
             $table->unique(['schedule_id', 'trainee_id']);
             $table->dropIndex(['schedule_id']);
             $table->dropColumn('session_id');

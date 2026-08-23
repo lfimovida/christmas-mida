@@ -28,9 +28,10 @@ return new class extends Migration
         ));
 
         // idx_policies_ranking starts with policy_status_id and, after up(), is
-        // the ONLY index backing the policies.policy_status_id foreign key —
-        // InnoDB drops the redundant single-column FK index once the composite
-        // that covers the same leftmost column exists. So we must recreate that
+        // the ONLY index backing the policies.policy_status_id foreign key: on a
+        // fresh install the FK was created after this composite existed, so
+        // InnoDB reused the existing composite instead of creating a dedicated
+        // FK index. So we must recreate that
         // single-column index first; otherwise InnoDB refuses to drop the
         // composite (errno 1553 -> SQLSTATE HY000) and migrate:rollback breaks
         // for everyone, including the DatabaseMigrations trait (LF-100114, same

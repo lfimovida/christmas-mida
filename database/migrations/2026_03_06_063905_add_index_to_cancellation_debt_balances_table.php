@@ -24,8 +24,9 @@ return new class extends Migration
     {
         // The (user_id, created_at) index starts with user_id and, after up(),
         // is the only index backing the cancellation_debt_balances.user_id
-        // foreign key (InnoDB drops the redundant single-column FK index once the
-        // composite exists). Recreate that single-column index first, otherwise
+        // foreign key: on a fresh install the FK was created after this composite
+        // existed, so InnoDB reused the existing composite instead of creating a
+        // dedicated FK index. Recreate that single-column index first, otherwise
         // InnoDB refuses to drop the composite (errno 1553). (LF-100114 — same
         // fix family as the other ranking/index migrations.)
         $indexExists = fn (string $name) => !empty(DB::select(

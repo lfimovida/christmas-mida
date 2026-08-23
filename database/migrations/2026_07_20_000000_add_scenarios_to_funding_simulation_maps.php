@@ -68,6 +68,12 @@ return new class extends Migration
             "SHOW INDEX FROM funding_simulation_maps WHERE Key_name = ?", [$name]
         ));
 
+        // NOTE: recreating the (proposal_id, bank_name) unique is destructive on
+        // populated data — after up() a proposal can legitimately hold two rows
+        // for the same bank across scenario_index 0/1, which now collide and
+        // raise 1062. This down() is a schema reversal for empty/rollback-only
+        // use; on real data, de-duplicate (e.g. keep scenario_index = 0) before
+        // rolling back.
         if (!$indexExists('funding_simulation_maps_proposal_id_bank_name_unique')) {
             Schema::table('funding_simulation_maps', function (Blueprint $table) {
                 $table->unique(['proposal_id', 'bank_name']);

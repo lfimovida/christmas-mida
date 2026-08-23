@@ -27,8 +27,9 @@ return new class extends Migration
     public function down(): void
     {
         // creator_id and business_sector_id are foreign keys whose only backing
-        // indexes are the ones created here (InnoDB dropped the redundant
-        // single-column FK indexes when these overlapping indexes were added).
+        // indexes are the ones created here: on a fresh install these FKs were
+        // added after the composite indexes already existed, so InnoDB reused
+        // the existing composite instead of creating a dedicated FK index.
         // Recreate the single-column FK indexes first, otherwise InnoDB refuses
         // to drop the indexes that back the FKs (errno 1553). (LF-100114.)
         $indexExists = fn (string $name) => !empty(DB::select(

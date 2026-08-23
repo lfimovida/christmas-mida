@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\Group;
 use Tests\TestCase;
 
 /**
@@ -22,7 +23,12 @@ use Tests\TestCase;
  * It drives the migrator directly (not the DatabaseMigrations trait) so it can
  * assert on rollback itself. It rebuilds the schema, so it is intentionally
  * kept in its own file and leaves the database fully migrated at the end.
+ *
+ * Rebuilding the whole schema makes this ~2 min, so it is tagged 'migrations'
+ * and excluded from the default suite in phpunit.xml. Run it on demand with
+ * `php artisan test --group=migrations` (and in CI).
  */
+#[Group('migrations')]
 class MigrationRollbackTest extends TestCase
 {
     private function indexExists(string $table, string $name): bool
