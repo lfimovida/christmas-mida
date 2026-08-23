@@ -473,8 +473,8 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                                         >
                                             <div className="flex items-start justify-between gap-3">
                                                 <div>
-                                                    <span className={`px-2 py-1 rounded-full text-xs font-semibold ${a.atendeu === false ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'}`}>
-                                                        {a.atendeu === false ? 'Não atendeu' : 'Atendeu'}
+                                                    <span className={`px-2 py-1 rounded-full text-xs font-semibold ${a.atendeu === true ? 'bg-green-100 text-green-800' : a.atendeu === false ? 'bg-red-100 text-red-800' : 'bg-gray-100 text-gray-700'}`}>
+                                                        {a.atendeu === true ? 'Atendeu' : a.atendeu === false ? 'Não atendeu' : 'N/D'}
                                                     </span>
                                                     {a.filled_by && (
                                                         <span className="ml-2 text-xs text-gray-500">por {a.filled_by}</span>

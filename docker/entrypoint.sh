@@ -43,6 +43,11 @@ php artisan db:seed --class=ProposalStatusSeeder --force --no-interaction || tru
 # then fill in the authored bodies + screenshots and publish them.
 php artisan db:seed --class=ManualArticlesSeeder --force --no-interaction || true
 php artisan db:seed --class=ManualArticlesContentSeeder --force --no-interaction || true
+# LF-262: seed the "Formulário de Acompanhamento de 30 dias" question set.
+# NOTE: early-returns if ANY active PostTrainingQuestionSet already exists, so on
+# an env where the DA already created a form this is a no-op — it does NOT switch
+# the active set to the XD set. Replacing an existing set is a deliberate decision.
+php artisan db:seed --class=AcompanhamentoQuestionSetSeeder --force --no-interaction || true
 # Re-index the published manual into Mida's knowledge base (no-op if Mida off).
 php artisan mida:ingest-manual --no-interaction || true
 

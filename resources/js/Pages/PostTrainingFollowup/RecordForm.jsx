@@ -15,16 +15,36 @@ import InputError from '@/Components/InputError';
  * Step 1 (screen 08): quem, Atendeu? SIM/NÃO, Observações.
  * Step 2: SIM -> full questionnaire (screen 05); NÃO -> just confirm (screen 09).
  */
+/**
+ * Renders any server-side rejection of the step-1 fields on step 2, so a
+ * failed submit is never invisible (the step-1 block is unmounted by then).
+ */
+function StepTwoErrors({ errors }) {
+    const messages = [errors.atendeu, errors.user_id, errors.observacoes, errors.error].filter(Boolean);
+    if (messages.length === 0) return null;
+    return (
+        <div className="mb-4 rounded-2xl bg-red-50 border border-red-200 p-4 space-y-1">
+            {messages.map((message, i) => (
+                <p key={i} className="text-sm text-red-700">{message}</p>
+            ))}
+        </div>
+    );
+}
+
 export default function RecordForm({ auth, questionSet, users = [], preselectedUserId = null }) {
     const version = questionSet.active_version;
     const questions = version?.questions ?? [];
 
     const [step, setStep] = useState(1);
 
-    const { data, setData, post, processing, errors, transform } = useForm({
+    // atendeu is stored as a NUMBER (1 = sim, 0 = não, '' = unset). Inertia's
+    // useForm posts form state verbatim, so the gate must already be the
+    // boolean-coercible value the server expects ('atendeu' => 'boolean') — a
+    // submit-time transform() is dropped by useForm's memoized closure.
+    const { data, setData, post, processing, errors } = useForm({
         user_id: preselectedUserId ? String(preselectedUserId) : '',
         question_set_version_id: version?.id ?? '',
-        atendeu: '', // '', 'sim', 'nao'
+        atendeu: '', // '', 1, 0
         consultor_nome: '',
         observacoes: '',
         answers: questions.map((q) => ({ question_id: q.id, answer_text: '' })),
@@ -35,7 +55,7 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
         [users, data.user_id]
     );
 
-    const step1Valid = data.user_id && (data.atendeu === 'sim' || data.atendeu === 'nao') && data.observacoes.trim();
+    const step1Valid = data.user_id && (data.atendeu === 1 || data.atendeu === 0) && data.observacoes.trim();
 
     const goToStep2 = () => {
         if (!step1Valid) return;
@@ -51,15 +71,9 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
 
     const submit = (e) => {
         e.preventDefault();
-        const atendeu = data.atendeu === 'sim';
-        transform((payload) => ({
-            user_id: payload.user_id,
-            question_set_version_id: payload.question_set_version_id,
-            atendeu: atendeu ? 1 : 0,
-            consultor_nome: selectedUser?.name || payload.consultor_nome || '',
-            observacoes: payload.observacoes,
-            answers: atendeu ? payload.answers : [],
-        }));
+        // No transform(): form state already holds the exact payload (atendeu is
+        // a number, consultor_nome is tracked on user change). recordStore
+        // ignores the answers when atendeu is falsy, so posting them is harmless.
         post(route('post-training-followup.record.store'), {
             preserveScroll: true,
         });
@@ -93,7 +107,11 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                                     <select
                                         id="user_id"
                                         value={data.user_id}
-                                        onChange={(e) => setData('user_id', e.target.value)}
+                                        onChange={(e) => {
+                                            const id = e.target.value;
+                                            const u = users.find((x) => String(x.id) === String(id));
+                                            setData((prev) => ({ ...prev, user_id: id, consultor_nome: u?.name || '' }));
+                                        }}
                                         className="mt-1 block w-full border-none bg-primary-light rounded-3xl focus:ring-0 text-black"
                                         required
                                     >
@@ -114,9 +132,9 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                                             <input
                                                 type="radio"
                                                 name="atendeu"
-                                                value="sim"
-                                                checked={data.atendeu === 'sim'}
-                                                onChange={(e) => setData('atendeu', e.target.value)}
+                                                value={1}
+                                                checked={data.atendeu === 1}
+                                                onChange={(e) => setData('atendeu', Number(e.target.value))}
                                                 className="text-primary focus:ring-primary"
                                             />
                                             <span className="text-sm text-gray-800">Sim</span>
@@ -125,9 +143,9 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                                             <input
                                                 type="radio"
                                                 name="atendeu"
-                                                value="nao"
-                                                checked={data.atendeu === 'nao'}
-                                                onChange={(e) => setData('atendeu', e.target.value)}
+                                                value={0}
+                                                checked={data.atendeu === 0}
+                                                onChange={(e) => setData('atendeu', Number(e.target.value))}
                                                 className="text-primary focus:ring-primary"
                                             />
                                             <span className="text-sm text-gray-800">Não</span>
@@ -138,7 +156,7 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
 
                                 <div>
                                     <TextAreaInput
-                                        title="Observações *"
+                                        title="Observações"
                                         value={data.observacoes}
                                         onChange={(e) => setData('observacoes', e.target.value)}
                                         errorMessage={errors.observacoes}
@@ -155,16 +173,17 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                         )}
 
                         {/* Step 2 SIM — questionário (XD screen 05) */}
-                        {step === 2 && data.atendeu === 'sim' && (
+                        {step === 2 && data.atendeu === 1 && (
                             <div className="bg-white shadow-sm sm:rounded-3xl overflow-hidden">
                                 <div className="bg-primary px-6 py-4">
                                     <h3 className="text-white font-bold uppercase tracking-wide">Questionário</h3>
                                 </div>
                                 <div className="p-6 space-y-5">
+                                    <StepTwoErrors errors={errors} />
                                     {questions.map((q, index) => (
                                         <div key={q.id}>
                                             <TextAreaInput
-                                                title={`${q.question_text} *`}
+                                                title={q.question_text}
                                                 value={data.answers[index]?.answer_text || ''}
                                                 onChange={(e) => setAnswer(index, e.target.value)}
                                                 rows={2}
@@ -187,8 +206,9 @@ export default function RecordForm({ auth, questionSet, users = [], preselectedU
                         )}
 
                         {/* Step 2 NÃO — confirmar (XD screen 09) */}
-                        {step === 2 && data.atendeu === 'nao' && (
+                        {step === 2 && data.atendeu === 0 && (
                             <div className="bg-white shadow-sm sm:rounded-3xl p-6">
+                                <StepTwoErrors errors={errors} />
                                 <p className="text-gray-700 mb-4">Clique em Enviar para terminar.</p>
                                 <div className="flex flex-col sm:flex-row gap-3">
                                     <SecondaryButton type="button" onClick={() => setStep(1)} disabled={processing}>
