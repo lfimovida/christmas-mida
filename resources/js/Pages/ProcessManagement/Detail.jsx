@@ -142,10 +142,28 @@ function RgpdConsentProofModal({ consent, onClose }) {
         window.print();
     };
 
+    // Locator stamped in the printed footer so a paper/PDF copy can be traced back
+    // to the live process page.
+    const processUrl = typeof window !== 'undefined' ? window.location.href.split('#')[0] : '';
+
     const ConsentRow = ({ label, value }) => (
         <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-gray-100 last:border-0">
             <dt className="font-bold text-gray-900 text-sm">{label}</dt>
             <dd className="text-right text-gray-500 text-sm break-all">{value || '—'}</dd>
+        </div>
+    );
+
+    // Full-bleed footer pinned to the bottom of every printed page (XD RGPD 1–2).
+    // Screen-hidden; the print stylesheet reveals and absolute-positions it.
+    const ProofFooter = ({ pageNum, totalPages }) => (
+        <div className="rgpd-proof-footer hidden bg-primary text-white text-center px-8 py-3 rounded-b-xl">
+            <p className="text-xs">
+                Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD
+            </p>
+            <p className="mt-1 text-[10px] text-gray-300 break-all">
+                {processUrl ? `${processUrl} · ` : ''}Processo N° GC {proof.process_gc ?? '—'} · Página{' '}
+                {pageNum} de {totalPages}
+            </p>
         </div>
     );
 
@@ -162,6 +180,14 @@ function RgpdConsentProofModal({ consent, onClose }) {
                 @media print {
                     @page { size: A4; margin: 0; }
                     #app { display: none !important; }
+                    /* Browsers default "Background graphics" OFF when printing, which
+                       would drop the gold band, table headers and black footer and
+                       render the white text near-invisible. Force colour fidelity. */
+                    #rgpd-proof-printable,
+                    #rgpd-proof-printable * {
+                        -webkit-print-color-adjust: exact;
+                        print-color-adjust: exact;
+                    }
                     .rgpd-print-overlay {
                         position: static !important;
                         background: none !important;
@@ -177,6 +203,21 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         margin: 0 !important;
                     }
                     .rgpd-page-break { break-before: page; page-break-before: always; }
+                    /* Each page section fills a full A4 sheet so its footer can pin to
+                       the bottom of every printed page (XD full-bleed footer). */
+                    .rgpd-proof-page {
+                        position: relative;
+                        min-height: 297mm;
+                        padding-bottom: 26mm;
+                        box-sizing: border-box;
+                    }
+                    .rgpd-proof-footer {
+                        display: block !important;
+                        position: absolute;
+                        bottom: 0;
+                        left: 0;
+                        right: 0;
+                    }
                 }
             `}</style>
             <div
@@ -186,13 +227,6 @@ function RgpdConsentProofModal({ consent, onClose }) {
             >
                 {/* Toolbar — screen only */}
                 <div className="flex justify-end gap-2 p-4 border-b border-gray-100 print:hidden">
-                    <button
-                        type="button"
-                        onClick={onClose}
-                        className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
-                    >
-                        Fechar
-                    </button>
                     <button
                         type="button"
                         onClick={handlePrint}
@@ -211,7 +245,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                 </div>
 
                 {/* ============ PÁGINA 1 ============ */}
-                <div className="px-8 sm:px-12 pt-10 pb-8 text-gray-900">
+                <div className="rgpd-proof-page px-8 sm:px-12 pt-10 pb-8 text-gray-900">
                     {/* Cabeçalho institucional + logótipo */}
                     <div className="flex items-start justify-between gap-6">
                         <p className="text-lg font-bold leading-snug max-w-[80%]">
@@ -236,6 +270,12 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     <p className="mt-4 text-sm text-gray-500">
                         Aceite em{' '}
                         <span className="font-bold text-accent-hover">{proof.signed_at_formatted}</span>
+                        {proof.financing_type ? (
+                            <>
+                                {' · '}Tipo de financiamento:{' '}
+                                <span className="font-bold text-gray-700">{proof.financing_type}</span>
+                            </>
+                        ) : null}
                     </p>
 
                     {/* 1. Consultor Responsável */}
@@ -268,7 +308,12 @@ function RgpdConsentProofModal({ consent, onClose }) {
                             <div className="w-1/4 px-4 py-3">Estado do Consentimento</div>
                             <div className="w-1/4 px-4 py-3">Artigo Legal do Fundamento</div>
                         </div>
-                        <div className="flex border-b border-gray-100 text-sm">
+                        {/* Only the Intermediação consent is actually recorded: the
+                            public signing page (RgpdConsent.jsx) offers a single act
+                            ("Autorizar e avançar") scoped to this credit proposal and
+                            sharing with the lender partners — there is no separate
+                            marketing option, so no marketing row is asserted here. */}
+                        <div className="flex text-sm">
                             <div className="w-1/2 px-4 py-4 text-gray-700">
                                 Intermediação de Crédito e Seguros: Autorização para recolha, tratamento
                                 e transmissão dos dados e documentos às instituições financeiras e
@@ -282,19 +327,6 @@ function RgpdConsentProofModal({ consent, onClose }) {
                                 Regulamento Geral sobre a Proteção de Dados
                             </div>
                         </div>
-                        <div className="flex text-sm">
-                            <div className="w-1/2 px-4 py-4 text-gray-700">
-                                Comunicações de Marketing: Autorização para utilização dos contactos para
-                                envio de campanhas, novidades e divulgação de produtos do Grupo L&F.
-                            </div>
-                            <div className="w-1/4 px-4 py-4 space-y-2">
-                                <p>[&nbsp;&nbsp;] Autorizado</p>
-                                <p className="font-bold">[ X ] Não Autorizado</p>
-                            </div>
-                            <div className="w-1/4 px-4 py-4 text-gray-700">
-                                Regulamento Geral sobre a Proteção de Dados
-                            </div>
-                        </div>
                     </div>
 
                     {/* 4. Declaração de Vinculação */}
@@ -303,15 +335,17 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     </h4>
                     <p className="mt-2 text-sm text-gray-700 leading-relaxed">
                         O titular acima identificado declara que tomou conhecimento, leu e aceitou
-                        expressamente as Condições Gerais de Utilização e a Política de Privacidade do
-                        Grupo L&F vigentes. Mais se declara que o consentimento para o tratamento dos
-                        dados foi obtido de forma livre, específica e informada no momento da submissão
-                        digital do pedido, de acordo com o Artigo 7.º, n.º 1 do RGPD.
+                        expressamente a Política de Privacidade do Grupo L&F vigente. Mais se declara
+                        que o consentimento para o tratamento dos dados foi obtido de forma livre,
+                        específica e informada no momento da submissão digital do pedido, de acordo com
+                        o Artigo 7.º, n.º 1 do RGPD.
                     </p>
+
+                    <ProofFooter pageNum={1} totalPages={2} />
                 </div>
 
                 {/* ============ PÁGINA 2 ============ */}
-                <div className="rgpd-page-break px-8 sm:px-12 pt-10 pb-8 text-gray-900">
+                <div className="rgpd-proof-page rgpd-page-break px-8 sm:px-12 pt-10 pb-8 text-gray-900">
                     {/* 5. Inventário de Documentos Abrangidos */}
                     {Array.isArray(proof.documents) && proof.documents.length > 0 && (
                         <>
@@ -351,9 +385,10 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     <h4 className="mt-6 text-base font-bold">6. Salvaguarda Legal e Direitos</h4>
                     <p className="mt-3 text-sm text-gray-700 leading-relaxed">
                         <span className="font-bold">Prazo de Conservação:</span> Os dados recolhidos para
-                        efeitos de intermediação são conservados pelo prazo de 12 meses após o termo da
-                        relação contratual, ou por 10 anos caso fiquem registados no sistema interno da
-                        empresa, exceto se o consentimento for revogado pelo titular.
+                        efeitos de intermediação são conservados apenas durante o período necessário às
+                        finalidades para que foram recolhidos e pelos prazos legais aplicáveis, sendo
+                        eliminados quando deixarem de ser necessários ou caso o consentimento seja
+                        revogado pelo titular, nos termos da Política de Privacidade do Grupo L&F.
                     </p>
                     <p className="mt-3 text-sm text-gray-700 leading-relaxed">
                         <span className="font-bold">Exercício de Direitos:</span> É garantido ao titular o
@@ -372,10 +407,13 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         </a>
                         .
                     </p>
+
+                    <ProofFooter pageNum={2} totalPages={2} />
                 </div>
 
-                {/* Rodapé */}
-                <div className="bg-primary text-white text-center text-xs px-8 py-4 rounded-b-xl">
+                {/* Rodapé — screen only (each printed page carries its own pinned
+                    footer via <ProofFooter> above). */}
+                <div className="bg-primary text-white text-center text-xs px-8 py-4 rounded-b-xl print:hidden">
                     <p>Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD</p>
                 </div>
             </div>

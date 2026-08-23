@@ -22,8 +22,11 @@ import { handleToast } from '@/Components/toast';
 // Brand palette (tailwind.config.js): accent #EAB849, primary #333333.
 const GOLD = '#EAB849';
 const INK = '#2A2A2A';
-const ROW_ALT = '#F6F6F6';
+const PAGE_BG = '#F2F2F2'; // XD page background
+const ROW_BG = '#FFFFFF'; // XD: pure-white, unstriped rows
+const HIGHLIGHT_BG = '#FBEFCB'; // light-gold band for the grand total
 const BORDER = '#ECECEC';
+const FOOTER_BG = '#000000'; // XD footer band is pure black
 
 const FOOTER_DISCLAIMER =
   'O nosso mapa de simulações serve apenas para fins ilustrativos e não substitui a informação oficial presente na FINE.';
@@ -37,15 +40,15 @@ const FOOTER_LEGAL =
 const styles = StyleSheet.create({
   page: {
     padding: 0,
-    // Reserve the bottom band for the fixed black footer.
-    paddingBottom: 118,
-    backgroundColor: '#FFFFFF',
+    // Reserve the bottom band for the fixed black footer (~68pt tall).
+    paddingBottom: 76,
+    backgroundColor: PAGE_BG,
     color: INK,
     fontFamily: 'Helvetica',
   },
   body: {
     paddingHorizontal: 34,
-    paddingTop: 30,
+    paddingTop: 16,
   },
   headerRow: {
     flexDirection: 'row',
@@ -57,7 +60,7 @@ const styles = StyleSheet.create({
     fontSize: 10,
     fontFamily: 'Helvetica-Bold',
     color: INK,
-    marginBottom: 8,
+    marginBottom: 5,
   },
   eyebrowDate: {
     fontFamily: 'Helvetica',
@@ -74,25 +77,23 @@ const styles = StyleSheet.create({
     borderRadius: 10,
   },
   scenarioLine: {
-    marginTop: 10,
-    fontSize: 15,
+    marginTop: 6,
+    fontSize: 14,
     fontFamily: 'Helvetica-Bold',
     color: INK,
   },
   scenarioHash: { color: GOLD },
-  // Right header column (pills) -----------------------------------------
+  // Right header column (logo + pills) ----------------------------------
   pillsCol: {
     alignItems: 'flex-end',
     maxWidth: 300,
-    // Clear the fixed logo pinned to the top-right corner.
-    marginTop: 42,
   },
   pill: {
     backgroundColor: GOLD,
     borderRadius: 14,
-    paddingVertical: 5,
+    paddingVertical: 3,
     paddingHorizontal: 12,
-    marginBottom: 7,
+    marginBottom: 4,
   },
   pillText: {
     fontSize: 9,
@@ -101,24 +102,47 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   pillValue: { fontFamily: 'Helvetica' },
+  // Logo sits in-flow at the top of the right column, so it renders on the
+  // first page only (never a `fixed` overlay drawn over continuation data).
   logo: {
-    position: 'absolute',
-    top: 22,
-    right: 34,
-    width: 74,
+    width: 64,
+    marginBottom: 8,
   },
   // Table ----------------------------------------------------------------
   sectionTitle: {
     fontSize: 13,
     fontFamily: 'Helvetica-Bold',
     color: INK,
-    marginTop: 26,
-    marginBottom: 10,
+    marginTop: 8,
+    marginBottom: 5,
+  },
+  // Tighter view title for the denser Transferência (two-table) layout.
+  sectionTitleTight: {
+    fontSize: 13,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  // Transferência (XD artboards 09–11): two side-by-side tables.
+  twoTableRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  atualTable: { width: '31%', marginRight: 12 },
+  multiTable: { flex: 1 },
+  // Compact caption for the two sub-tables in the Transferência layout.
+  tableCaption: {
+    fontSize: 10,
+    fontFamily: 'Helvetica-Bold',
+    color: GOLD,
+    marginTop: 2,
+    marginBottom: 3,
   },
   tableHeader: {
     flexDirection: 'row',
     backgroundColor: GOLD,
-    paddingVertical: 9,
+    paddingVertical: 6,
     paddingHorizontal: 8,
     borderTopLeftRadius: 8,
     borderTopRightRadius: 8,
@@ -137,12 +161,12 @@ const styles = StyleSheet.create({
   },
   row: {
     flexDirection: 'row',
-    paddingVertical: 7,
+    paddingVertical: 3,
     paddingHorizontal: 8,
+    backgroundColor: ROW_BG, // pure white, no zebra striping (XD)
     borderBottomWidth: 1,
     borderBottomColor: BORDER,
   },
-  rowAlt: { backgroundColor: ROW_ALT },
   rowLabel: {
     fontSize: 9.5,
     fontFamily: 'Helvetica-Bold',
@@ -156,8 +180,9 @@ const styles = StyleSheet.create({
   },
   totalRow: {
     flexDirection: 'row',
-    paddingVertical: 8,
+    paddingVertical: 5,
     paddingHorizontal: 8,
+    backgroundColor: ROW_BG,
     borderBottomWidth: 1,
     borderBottomColor: BORDER,
   },
@@ -173,14 +198,34 @@ const styles = StyleSheet.create({
     color: INK,
     textAlign: 'center',
   },
-  rateSpacer: { height: 12 },
+  // Highlighted grand total ("Custo total da operação" / "Despesas Totais").
+  totalRowHighlight: {
+    backgroundColor: HIGHLIGHT_BG,
+    borderTopWidth: 2,
+    borderTopColor: GOLD,
+    borderBottomWidth: 0,
+    paddingVertical: 6,
+  },
+  totalLabelHighlight: {
+    fontSize: 11,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
+    textAlign: 'left',
+  },
+  totalTextHighlight: {
+    fontSize: 11,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
+    textAlign: 'center',
+  },
+  rateSpacer: { height: 6 },
   // Footer band ----------------------------------------------------------
   footer: {
     position: 'absolute',
     bottom: 0,
     left: 0,
     right: 0,
-    backgroundColor: INK,
+    backgroundColor: FOOTER_BG,
     paddingVertical: 12,
     paddingHorizontal: 34,
   },
@@ -222,6 +267,86 @@ const Pill = ({ label, value }) => (
   </View>
 );
 
+// A single table (header + expense rows + totals + rates) for a subset of the
+// bank columns. `repeatHeader` marks the title+column-header block `fixed` so it
+// repeats at the top of every continuation page when the table paginates.
+const TableBlock = ({
+  view,
+  title,
+  titleStyle = styles.sectionTitle,
+  headerLabel = 'Bancos',
+  bankIdxs,
+  labelPct,
+  totalRows,
+  repeatHeader,
+  showRateSpacer = true,
+}) => {
+  const n = bankIdxs.length || 1;
+  const colLabel = { width: `${labelPct}%` };
+  const colBank = { width: `${(100 - labelPct) / n}%` };
+  return (
+    <View>
+      {/* Repeating header: view title + column header (react-pdf `fixed`). */}
+      <View fixed={repeatHeader}>
+        {title ? <Text style={titleStyle}>{title}</Text> : null}
+        <View style={styles.tableHeader}>
+          <Text style={[styles.tableHeaderLabel, colLabel]}>{headerLabel}</Text>
+          {bankIdxs.map((bi, i) => (
+            <Text key={i} style={[styles.tableHeaderText, colBank]}>
+              {view.banks[bi]}
+            </Text>
+          ))}
+        </View>
+      </View>
+
+      {view.expenseRows.map((row, rIdx) => (
+        <View key={rIdx} style={styles.row}>
+          <Text style={[styles.rowLabel, colLabel]}>{row.label}</Text>
+          {bankIdxs.map((bi, k) => (
+            <Text key={k} style={[styles.rowText, colBank]}>
+              {row.values[bi] || '-'}
+            </Text>
+          ))}
+        </View>
+      ))}
+
+      {totalRows.map((trow, tIdx) => {
+        const hl = trow.highlight;
+        return (
+          <View
+            key={`total-${tIdx}`}
+            style={[styles.totalRow, hl ? styles.totalRowHighlight : null]}
+          >
+            <Text style={[hl ? styles.totalLabelHighlight : styles.totalLabel, colLabel]}>
+              {trow.label}
+            </Text>
+            {bankIdxs.map((bi, k) => (
+              <Text key={k} style={[hl ? styles.totalTextHighlight : styles.totalText, colBank]}>
+                {trow.values[bi] || '-'}
+              </Text>
+            ))}
+          </View>
+        );
+      })}
+
+      {showRateSpacer && view.rateRows && view.rateRows.length > 0 ? (
+        <View style={styles.rateSpacer} />
+      ) : null}
+
+      {(view.rateRows || []).map((row, rIdx) => (
+        <View key={`rate-${rIdx}`} style={styles.row}>
+          <Text style={[styles.rowLabel, colLabel]}>{row.label}</Text>
+          {bankIdxs.map((bi, k) => (
+            <Text key={k} style={[styles.rowText, colBank]}>
+              {row.values[bi] || '-'}
+            </Text>
+          ))}
+        </View>
+      ))}
+    </View>
+  );
+};
+
 // One page = one view (Mensal / Anual / …), mirroring the XD's per-page layout.
 const ViewPage = ({
   view,
@@ -233,16 +358,20 @@ const ViewPage = ({
   loanAmount,
   logoUrl,
 }) => {
-  const bankCount = (view.banks || []).length || 1;
-  const colLabel = { width: '22%' };
-  const colBank = { width: `${78 / bankCount}%` };
+  const banks = view.banks || [];
   const totalRows =
     view.totalRows || [{ label: 'Despesas Totais', values: view.totalRow, highlight: true }];
+  // Transferência (XD artboards 09–11): the first column is the client's current
+  // loan ("ATUAL"); split it into a "Banco Atual" table beside a "Multiopções"
+  // table of the banks he can transfer to. Driven off the data, not a label.
+  const isTransfer = String(banks[0] || '').toUpperCase() === 'ATUAL';
+  const optionIdxs = banks.map((_, i) => i).slice(1);
+  // #190 note: single-scenario processes have no scenarioName → keep a title
+  // rather than dropping the "# …" line entirely (falls back to financing type).
+  const heading = scenarioName || financingType || 'Simulação';
 
   return (
     <Page size="A4" style={styles.page} orientation="landscape">
-      {logoUrl ? <Image src={logoUrl} style={styles.logo} fixed /> : null}
-
       <View style={styles.body}>
         {/* Header */}
         <View style={styles.headerRow}>
@@ -253,16 +382,17 @@ const ViewPage = ({
               <Text style={styles.eyebrowDate}>{formatarData()}</Text>
             </Text>
             <Text style={styles.titlePill}>Simulações e Comparações</Text>
-            {scenarioName ? (
-              <Text style={styles.scenarioLine}>
-                <Text style={styles.scenarioHash}># </Text>
-                {scenarioName}
-              </Text>
-            ) : null}
+            <Text style={styles.scenarioLine}>
+              <Text style={styles.scenarioHash}># </Text>
+              {heading}
+            </Text>
           </View>
 
-          {/* Right: gold pills (rendered only when data is present) */}
+          {/* Right: logo + gold pills (rendered only when data is present).
+              The logo is in-flow here, so it appears on the first page only and
+              never overlaps continuation-page table data. */}
           <View style={styles.pillsCol}>
+            {logoUrl ? <Image src={logoUrl} style={styles.logo} /> : null}
             {processNumber ? <Pill label="Número do Processo" value={processNumber} /> : null}
             {financingType ? <Pill value={financingType} /> : null}
             {clientName ? <Pill label="Nome Completo" value={clientName} /> : null}
@@ -271,52 +401,47 @@ const ViewPage = ({
           </View>
         </View>
 
-        {/* Table */}
-        <Text style={styles.sectionTitle}>{view.title}</Text>
-
-        <View style={styles.tableHeader}>
-          <Text style={[styles.tableHeaderLabel, colLabel]}>Bancos</Text>
-          {view.banks.map((bank, i) => (
-            <Text key={i} style={[styles.tableHeaderText, colBank]}>
-              {bank}
-            </Text>
-          ))}
-        </View>
-
-        {view.expenseRows.map((row, rIdx) => (
-          <View key={rIdx} style={[styles.row, rIdx % 2 === 1 ? styles.rowAlt : null]}>
-            <Text style={[styles.rowLabel, colLabel]}>{row.label}</Text>
-            {row.values.map((val, bIdx) => (
-              <Text key={bIdx} style={[styles.rowText, colBank]}>
-                {val || '-'}
-              </Text>
-            ))}
+        {/* Table(s) */}
+        {isTransfer ? (
+          <>
+          <Text style={styles.sectionTitleTight}>{view.title}</Text>
+          <View style={styles.twoTableRow}>
+            <View style={styles.atualTable}>
+              <TableBlock
+                view={view}
+                title={null}
+                headerLabel="Banco Atual"
+                bankIdxs={[0]}
+                labelPct={58}
+                totalRows={totalRows}
+                repeatHeader={false}
+                showRateSpacer={false}
+              />
+            </View>
+            <View style={styles.multiTable}>
+              <TableBlock
+                view={view}
+                title={null}
+                headerLabel="Multiopções"
+                bankIdxs={optionIdxs}
+                labelPct={24}
+                totalRows={totalRows}
+                repeatHeader={false}
+                showRateSpacer={false}
+              />
+            </View>
           </View>
-        ))}
-
-        {totalRows.map((trow, tIdx) => (
-          <View key={`total-${tIdx}`} style={styles.totalRow}>
-            <Text style={[styles.totalLabel, colLabel]}>{trow.label}</Text>
-            {trow.values.map((val, bIdx) => (
-              <Text key={bIdx} style={[styles.totalText, colBank]}>
-                {val || '-'}
-              </Text>
-            ))}
-          </View>
-        ))}
-
-        {view.rateRows && view.rateRows.length > 0 ? <View style={styles.rateSpacer} /> : null}
-
-        {view.rateRows.map((row, rIdx) => (
-          <View key={`rate-${rIdx}`} style={styles.row}>
-            <Text style={[styles.rowLabel, colLabel]}>{row.label}</Text>
-            {row.values.map((val, bIdx) => (
-              <Text key={bIdx} style={[styles.rowText, colBank]}>
-                {val || '-'}
-              </Text>
-            ))}
-          </View>
-        ))}
+          </>
+        ) : (
+          <TableBlock
+            view={view}
+            title={view.title}
+            bankIdxs={banks.map((_, i) => i)}
+            labelPct={22}
+            totalRows={totalRows}
+            repeatHeader
+          />
+        )}
       </View>
 
       {/* Footer band + page number */}

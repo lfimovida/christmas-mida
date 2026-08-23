@@ -3014,7 +3014,9 @@ class ProcessManagementController extends Controller
 
                 // GC process number the XD stamps in the title ("Processo N° GC …").
                 $processGc = $proposal->id;
-                $financingType = $proposal->proposalDetails?->financing_type;
+                // Reuse the already-fetched $details rather than re-resolving the
+                // proposalDetails relation.
+                $financingType = $details->financing_type;
 
                 return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $consultantNames, $processGc, $financingType) {
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
