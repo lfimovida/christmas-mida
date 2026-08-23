@@ -1188,6 +1188,25 @@ class ProposalsController extends Controller
                 \Illuminate\Support\Facades\Log::warning('Failed to send policy created notification: ' . $e->getMessage());
             }
 
+            // Pedido de feedback ao cliente (LF-100078). O equivalente nos
+            // créditos é o funding_deeded_client, enviado na escritura; nos
+            // seguros o "negócio fechado" é a emissão da apólice, que é este
+            // ramo. O guard !$existingPolicy acima garante um envio por apólice.
+            try {
+                $policyholder = $proposal->proposalDetails?->policyHolder;
+                $clientEmail = $policyholder?->email;
+
+                if ($clientEmail && filter_var($clientEmail, FILTER_VALIDATE_EMAIL)) {
+                    \App\Services\EmailNotificationService::send('policy_created_client', [
+                        'policy_number' => $policyNumber,
+                        'client_name' => $policyholder->name ?? null,
+                        'proposal_id' => $proposal->id,
+                    ], $policy, $clientEmail);
+                }
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to send policy created client notification: ' . $e->getMessage());
+            }
+
             // Check if consultant reached 5 active policies (PDEADS eligibility - LF-030)
             try {
                 $consultant = \App\Models\User::find($policy->user_id);

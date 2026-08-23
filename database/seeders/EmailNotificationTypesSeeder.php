@@ -563,6 +563,20 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'policy_created_client',
+                'name' => 'Seguro Ativo — Pedido de Feedback (Cliente)',
+                'description' => 'Email ao tomador do seguro quando a apólice é emitida, a pedir avaliação no Google.',
+                'category' => 'policies',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'policy_status_changed',
                 'name' => 'Estado da Apólice Alterado',
                 'description' => 'Quando o estado de uma apólice é alterado (cancelamento/reativação)',
