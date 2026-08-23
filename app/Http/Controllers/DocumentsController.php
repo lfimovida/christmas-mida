@@ -104,20 +104,56 @@ class DocumentsController extends Controller
         return false;
     }
 
+    /**
+     * Mirrors ProcessManagementController::canViewProposalDocuments (LF-253).
+     *
+     * The two have to agree, because this endpoint is now the single chokepoint
+     * for every process document. The process page hides the documentation from
+     * an EXTERNAL consultant — but this route granted it to any creator, so the
+     * same consultant could still read every document of a process of theirs by
+     * asking for /documentos/{id}/ver directly. `is_interno` is therefore a
+     * necessary condition here too.
+     */
     private function userCanSeeProposal(\App\Models\Proposal $proposal, \App\Models\User $user): bool
     {
-        // Mirrors ProcessManagementController::getFilteredProposalsQuery:
-        // these roles see every proposal in the system, so they can see the
-        // documents attached to them too.
-        if ($user->hasAnyRole(['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'])) {
+        // These two see every credit process in the system.
+        if ($user->hasAnyRole(['CreditManager', 'CEO'])) {
             return true;
         }
+
+        // Gestor(a) de Crédito, strictly on a process of hers.
+        if ($user->hasRole('CreditTeamManager') && $this->proposalAssignedToGc($proposal, $user)) {
+            return true;
+        }
+
+        // LF-253: client documentation is internal-only.
+        if (!$user->is_interno) {
+            return false;
+        }
+
+        if ($user->hasAnyRole(['OperationsDirector', 'FinancialDirector'])) {
+            return true;
+        }
+
+        // Internal still needs a relationship to this process — being internal
+        // on its own was never enough on this endpoint.
         if ($proposal->creator_id === $user->id || $proposal->assigned_id === $user->id) {
             return true;
         }
         $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
         return in_array($proposal->creator_id, $teamMemberIds, true)
             || in_array($proposal->assigned_id, $teamMemberIds, true);
+    }
+
+    /**
+     * Same assignment rule as ProcessManagementController::proposalAssignedToGc
+     * (LF-148): assigned to her as case manager, or one of her own.
+     */
+    private function proposalAssignedToGc(\App\Models\Proposal $proposal, \App\Models\User $gc): bool
+    {
+        return (int) $proposal->credit_manager_id === (int) $gc->id
+            || (int) $proposal->creator_id === (int) $gc->id
+            || ($proposal->assigned_id && (int) $proposal->assigned_id === (int) $gc->id);
     }
 
     /**
@@ -513,10 +549,7 @@ class DocumentsController extends Controller
      */
     public function publicView($id)
     {
-        $document = Document::findOrFail($id);
-        if (!$document->is_public) {
-            abort(404);
-        }
+        $document = $this->findPubliclyServableDocument($id);
         // is_public is the authorization; the file itself sits on the private
         // disk (LF-100089) and is streamed from here, so an imóvel's public
         // brochure keeps working while its non-public siblings in the same
@@ -528,6 +561,8 @@ class DocumentsController extends Controller
         return response()->file($filePath, [
             'Content-Type' => DocumentStorageService::mimeFor($document),
             'Content-Disposition' => $this->inlineDisposition($document),
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
         ]);
     }
 
@@ -536,10 +571,7 @@ class DocumentsController extends Controller
      */
     public function publicDownload($id)
     {
-        $document = Document::findOrFail($id);
-        if (!$document->is_public) {
-            abort(404);
-        }
+        $document = $this->findPubliclyServableDocument($id);
         $disk = DocumentStorageService::diskFor($document->path);
         if (!$disk) {
             abort(404, 'Ficheiro não encontrado.');
@@ -548,15 +580,56 @@ class DocumentsController extends Controller
     }
 
     /**
-     * Build an inline Content-Disposition header for previews. Uses the
-     * friendly name plus an ASCII fallback (so accented names don't blow up
-     * Symfony's strict ASCII check on the `filename=` parameter).
+     * The document behind a token-free public URL, or 404.
+     *
+     * `is_public` is a flag on a table that also holds cartões de cidadão,
+     * certidões de registo criminal, recibos de vencimento and commission
+     * receipts. One mis-set flag on any of those would publish it to the open
+     * internet, so the flag alone is not enough to earn a token-free route:
+     * only the kinds of document that are MEANT to be published this way — an
+     * imóvel's brochure — are servable here. Everything attached to a person or
+     * a process is refused whatever its flag says.
+     */
+    private function findPubliclyServableDocument($id): Document
+    {
+        $document = Document::findOrFail($id);
+
+        $publishable = $document->is_public
+            && $document->house_id                  // an imóvel's own document
+            && !$document->encrypted                // never a sensitive document
+            && !$document->is_sensitive
+            && !$document->proposal_id              // never tied to a process
+            && !$document->account_holder_id
+            && !$document->policyholder_id
+            && !$document->insured_person_id
+            && !$document->candidate_id             // never a candidate's file
+            && !$document->commission_id
+            && !$document->salary_payment_id
+            && !$document->academy_specific;
+
+        if (!$publishable) {
+            abort(404);
+        }
+
+        return $document;
+    }
+
+    /**
+     * Build the Content-Disposition header for a preview. Uses the friendly name
+     * plus an ASCII fallback (so accented names don't blow up Symfony's strict
+     * ASCII check on the `filename=` parameter).
+     *
+     * Only the previewable types are served `inline`. The library accepts any
+     * extension, and an .html or .svg rendered inline runs on our own origin
+     * with the viewer's session — so anything else is forced to `attachment`.
      */
     private function inlineDisposition(Document $document): string
     {
         $name = $this->friendlyDownloadName($document);
         return HeaderUtils::makeDisposition(
-            HeaderUtils::DISPOSITION_INLINE,
+            DocumentStorageService::isInlineSafe($document->path)
+                ? HeaderUtils::DISPOSITION_INLINE
+                : HeaderUtils::DISPOSITION_ATTACHMENT,
             $name,
             str_replace('%', '', Str::ascii($name))
         );

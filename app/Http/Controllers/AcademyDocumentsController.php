@@ -422,11 +422,18 @@ class AcademyDocumentsController extends Controller
             $friendly = $this->friendlyDownloadName($document);
             return response()->file($filePath, [
                 'Content-Type' => DocumentStorageService::mimeFor($document),
+                // Only the previewable types render inline; anything else is
+                // forced to attachment, so an uploaded .html/.svg cannot execute
+                // on our origin with the viewer's session.
                 'Content-Disposition' => HeaderUtils::makeDisposition(
-                    HeaderUtils::DISPOSITION_INLINE,
+                    DocumentStorageService::isInlineSafe($document->path)
+                        ? HeaderUtils::DISPOSITION_INLINE
+                        : HeaderUtils::DISPOSITION_ATTACHMENT,
                     $friendly,
                     str_replace('%', '', Str::ascii($friendly))
                 ),
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             // Let genuine 403/404 responses through instead of masking them as 500.

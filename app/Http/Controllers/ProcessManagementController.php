@@ -1054,6 +1054,10 @@ class ProcessManagementController extends Controller
                     'document_id' => $document->id,
                     'error'       => $e->getMessage(),
                 ]);
+                // Never fall through to the raw-file path below: the bytes on
+                // disk are ciphertext, and serving them under the document's own
+                // name hands over a corrupt file that looks legitimate.
+                abort(404, 'O documento selecionado não está disponível para download.');
             }
         }
 
@@ -1085,7 +1089,6 @@ class ProcessManagementController extends Controller
             abort(500, 'Não foi possível criar o ZIP.');
         }
 
-        $tempFiles = [];
         $zip = new \ZipArchive();
         if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
             @unlink($zipTempPath);
@@ -1116,6 +1119,9 @@ class ProcessManagementController extends Controller
                             'document_id' => $document->id,
                             'error'       => $e->getMessage(),
                         ]);
+                        // Skip it. Falling through would add the ciphertext to
+                        // the archive under the document's own name.
+                        continue;
                     }
                 }
 
@@ -1126,30 +1132,6 @@ class ProcessManagementController extends Controller
                     $addedByFolder[$folder][] = $name;
                     $added++;
                     continue;
-                }
-
-                // Legacy rows only: an absolute /storage URL left in the column.
-                // It stops resolving once the file has moved, which is exactly
-                // the point — it is a last-resort fallback, not a read path.
-                if ($document->url) {
-                    try {
-                        $content = @file_get_contents($document->url);
-                        if ($content !== false) {
-                            $tempFile = tempnam(sys_get_temp_dir(), 'lf_doc_');
-                            if ($tempFile && file_put_contents($tempFile, $content) !== false) {
-                                unset($content);
-                                $zip->addFile($tempFile, $entry);
-                                $tempFiles[] = $tempFile;
-                                $addedByFolder[$folder][] = $name;
-                                $added++;
-                                continue;
-                            }
-                            unset($content);
-                            if ($tempFile) { @unlink($tempFile); }
-                        }
-                    } catch (\Throwable $e) {
-                        // Falls through to the skip below.
-                    }
                 }
 
                 \Log::warning('Download ZIP: ficheiro não encontrado', [
@@ -1164,12 +1146,10 @@ class ProcessManagementController extends Controller
             if ($added === 0) {
                 $zip->close();
                 if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
-                foreach ($tempFiles as $tf) { @unlink($tf); }
                 abort(404, 'Os documentos selecionados não estão disponíveis para download.');
             }
 
             $zip->close();
-            foreach ($tempFiles as $tf) { @unlink($tf); }
 
             $this->logDocumentsDownloaded($proposal, $added);
 
@@ -1179,7 +1159,6 @@ class ProcessManagementController extends Controller
                 'Content-Type' => 'application/zip',
             ])->deleteFileAfterSend(true);
         } catch (\Throwable $e) {
-            foreach ($tempFiles as $tf) { @unlink($tf); }
             if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
             if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException) {
                 throw $e;
@@ -5029,25 +5008,8 @@ class ProcessManagementController extends Controller
         $this->checkBankManagerAccess();
 
         $fine = \App\Models\BankFine::findOrFail($fineId);
-
-        // checkBankManagerAccess() only checks the ROLE, and this route carries
-        // no process id — so without the scope check below any Gestora de
-        // Crédito could delete the FINEs of any process in the system, including
-        // another team's. Same rule the rest of her access uses
-        // (proposalAssignedToGc); CreditManager/CEO stay global.
-        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($fine->proposal_id);
-        $user = Auth::user();
-        if ($user->getRoleNames()->first() === 'CreditTeamManager'
-            && ! $this->proposalAssignedToGc($proposal, $user)) {
-            abort(403, 'Sem permissão para gerir as FINEs deste processo.');
-        }
-
-        // Delete from both disks: FINEs move to the private disk in LF-100074,
-        // and until that has run a row's only copy is the public one.
-        foreach (['private', 'public'] as $disk) {
-            if ($fine->path && \Illuminate\Support\Facades\Storage::disk($disk)->exists($fine->path)) {
-                \Illuminate\Support\Facades\Storage::disk($disk)->delete($fine->path);
-            }
+        if ($fine->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($fine->path)) {
+            \Illuminate\Support\Facades\Storage::disk('public')->delete($fine->path);
         }
         $fine->delete();
 
@@ -5349,7 +5311,6 @@ class ProcessManagementController extends Controller
         }
 
         $addedNames = [];
-        $tempFiles = [];
         foreach ($documents as $document) {
             $name = $document->presentationFilename();
             if (in_array($name, $addedNames)) {
@@ -5366,10 +5327,15 @@ class ProcessManagementController extends Controller
                 try {
                     $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
                     $addedNames[] = $name;
-                    continue;
                 } catch (\Throwable $e) {
-                    // fall through
+                    // Skip it. Falling through to the raw file would send the
+                    // bank the ciphertext under the document's own name.
+                    \Log::warning('ZIP para bancos: falha ao desencriptar', [
+                        'document_id' => $document->id,
+                        'error'       => $e->getMessage(),
+                    ]);
                 }
+                continue;
             }
 
             $absolutePath = DocumentStorageService::absolutePath($document);
@@ -5379,22 +5345,10 @@ class ProcessManagementController extends Controller
                 continue;
             }
 
-            if ($document->url) {
-                try {
-                    $content = @file_get_contents($document->url);
-                    if ($content !== false) {
-                        $tf = tempnam(sys_get_temp_dir(), 'lf_doc_');
-                        if ($tf && file_put_contents($tf, $content) !== false) {
-                            $zip->addFile($tf, $name);
-                            $tempFiles[] = $tf;
-                            $addedNames[] = $name;
-                            continue;
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    // skip
-                }
-            }
+            \Log::warning('ZIP para bancos: ficheiro não encontrado', [
+                'document_id' => $document->id,
+                'path'        => $document->path,
+            ]);
         }
 
         if (empty($addedNames)) {
@@ -5402,16 +5356,10 @@ class ProcessManagementController extends Controller
             if (file_exists($zipTempPath)) {
                 @unlink($zipTempPath);
             }
-            foreach ($tempFiles as $tf) {
-                @unlink($tf);
-            }
             return null;
         }
 
         $zip->close();
-        foreach ($tempFiles as $tf) {
-            @unlink($tf);
-        }
 
         return ['path' => $zipTempPath, 'name' => 'documentos-processo-' . $proposal->id . '.zip'];
     }

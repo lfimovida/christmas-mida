@@ -28,6 +28,27 @@ class DocumentStorageService
     public const DISK = 'private';
 
     /**
+     * The only content types a document is ever served under. Everything else
+     * becomes application/octet-stream, so the browser saves it instead of
+     * rendering it on our origin. Keyed by extension on purpose: an encrypted
+     * document's bytes on disk are ciphertext and cannot be sniffed anyway.
+     */
+    private const INLINE_SAFE_TYPES = [
+        'pdf'  => 'application/pdf',
+        'jpg'  => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'png'  => 'image/png',
+        'gif'  => 'image/gif',
+        'webp' => 'image/webp',
+    ];
+
+    /** Whether this document may be rendered inline rather than downloaded. */
+    public static function isInlineSafe(?string $path): bool
+    {
+        return isset(self::INLINE_SAFE_TYPES[strtolower(pathinfo($path ?? '', PATHINFO_EXTENSION))]);
+    }
+
+    /**
      * Which disk actually holds this path: the private one for everything
      * stored since LF-100089, the public one for rows whose file has not been
      * relocated yet (`documents:move-to-private`). Null when neither has it.
@@ -230,32 +251,14 @@ class DocumentStorageService
      */
     private static function getMimeType(string $path): string
     {
-        $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
-
-        $mimeTypes = [
-            'pdf' => 'application/pdf',
-            'jpg' => 'image/jpeg',
-            'jpeg' => 'image/jpeg',
-            'png' => 'image/png',
-        ];
-
-        if (isset($mimeTypes[$extension])) {
-            return $mimeTypes[$extension];
-        }
-
-        // The map above covers the encrypted document types, whose bytes on disk
-        // are ciphertext and so can't be sniffed. Anything else (the document
-        // library takes .docx, .xlsx, …) is stored as-is, so ask the disk.
-        $disk = self::diskFor($path);
-        if ($disk) {
-            try {
-                return Storage::disk($disk)->mimeType($path) ?: 'application/octet-stream';
-            } catch (Exception $e) {
-                // Fall through to the generic type.
-            }
-        }
-
-        return 'application/octet-stream';
+        return self::INLINE_SAFE_TYPES[strtolower(pathinfo($path, PATHINFO_EXTENSION))]
+            // Anything outside the allow-list is served as an opaque download,
+            // never under a type the browser will execute. The document library
+            // accepts any extension, so asking the disk to sniff the type would
+            // let an uploaded .html or .svg come back as text/html INLINE on our
+            // own origin — stored XSS with a valid session behind it. nosniff
+            // does not help when the DECLARED type is the executable one.
+            ?? 'application/octet-stream';
     }
 
     /**

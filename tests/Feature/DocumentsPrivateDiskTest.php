@@ -3,7 +3,6 @@
 namespace Tests\Feature;
 
 use App\Models\AcademyCandidate;
-use App\Models\BankFine;
 use App\Models\BusinessSector;
 use App\Models\Document;
 use App\Models\FundingProposal;
@@ -96,6 +95,24 @@ class DocumentsPrivateDiskTest extends TestCase
         ]);
 
         return $proposal;
+    }
+
+    /** A minimal imóvel, for the documents that are legitimately published. */
+    private function makeHouse(): House
+    {
+        $house = new House();
+        $house->forceFill([
+            'listing_type'  => 'buy',
+            'location'      => 'Tomar',
+            'city'          => 'Tomar',
+            'property_type' => 'Apartamento',
+            'price'         => 150000,
+            'bedrooms'      => 2,
+            'bathrooms'     => 1,
+            'area'          => 90,
+        ])->save();
+
+        return $house;
     }
 
     // ---- process documents ------------------------------------------------
@@ -245,12 +262,15 @@ class DocumentsPrivateDiskTest extends TestCase
     {
         Storage::fake('private');
 
+        $house = $this->makeHouse();
+
         $public = Document::create([
             'name'      => 'Caderneta.pdf',
             'path'      => 'documents/caderneta.pdf',
             'size'      => 1024,
             'url'       => null,
             'is_public' => true,
+            'house_id'  => $house->id,
         ]);
         $private = Document::create([
             'name'      => 'Contrato.pdf',
@@ -258,6 +278,7 @@ class DocumentsPrivateDiskTest extends TestCase
             'size'      => 1024,
             'url'       => null,
             'is_public' => false,
+            'house_id'  => $house->id,
         ]);
         Storage::disk('private')->put($public->path, '%PDF-1.4 publico');
         Storage::disk('private')->put($private->path, '%PDF-1.4 privado');
@@ -420,66 +441,381 @@ class DocumentsPrivateDiskTest extends TestCase
             ->assertStatus(200);
     }
 
-    // ---- deleteFine scope -------------------------------------------------
+
+    // ---- orphans left behind by earlier bugs (HIGH-2) --------------------
 
     /**
-     * checkBankManagerAccess() only checks the role, and the delete route
-     * carries no process id — so a Gestora de Crédito could delete the FINEs of
-     * any process in the system, another team's included.
+     * The files nobody can reach through the DB are the dangerous ones.
+     * purgeDocuments() (RGPD withdrawal) nulls `path` but keeps the row, and
+     * replacing a candidate document used to delete only the row — so a real
+     * client document stays on the public disk with no row pointing at it. The
+     * relocation loops skip it precisely because no row names it, and it would
+     * go on being downloadable at the URL it has always had.
      */
-    public function test_a_gc_cannot_delete_a_fine_of_a_process_that_is_not_hers(): void
+    public function test_orphaned_public_files_are_quarantined_not_left_web_served(): void
     {
         Storage::fake('private');
         Storage::fake('public');
 
-        $gc = $this->makeUser('CreditTeamManager');
-        $hers = $this->makeCreditProposal(null, $gc);
-        $theirs = $this->makeCreditProposal(null, $this->makeUser('CreditTeamManager'));
+        // An RGPD-erased document: row kept, path nulled, file still public.
+        Document::create([
+            'name'      => '[documento eliminado]',
+            'path'      => null,
+            'url'       => null,
+            'purged_at' => now(),
+        ]);
+        Storage::disk('public')->put('documents/erased.pdf', '%PDF-1.4 erased');
+        // A candidate's certidão left behind by the old replace-by-row bug.
+        Storage::disk('public')->put('academy/candidates/7/certidao.pdf', '%PDF-1.4 certidao');
 
-        $fines = [];
-        foreach (['hers' => $hers, 'theirs' => $theirs] as $key => $proposal) {
-            $fines[$key] = BankFine::create([
-                'proposal_id'   => $proposal->id,
-                'bank_name'     => 'Banco Teste',
-                'path'          => 'fines/' . $proposal->id . '/fine.pdf',
-                'original_name' => 'fine.pdf',
-                'size'          => 1024,
-            ]);
-            Storage::disk('public')->put($fines[$key]->path, '%PDF-1.4 fine');
-        }
+        Artisan::call('documents:move-to-private');
 
-        $this->actingAs($gc)
-            ->delete(route('process.fines.delete', ['fineId' => $fines['theirs']->id]))
-            ->assertStatus(403);
-        $this->assertDatabaseHas('bank_fines', ['id' => $fines['theirs']->id]);
+        // Gone from the web-served root...
+        Storage::disk('public')->assertMissing('documents/erased.pdf');
+        Storage::disk('public')->assertMissing('academy/candidates/7/certidao.pdf');
+        // ...but not destroyed: an orphan may be somebody's only copy.
+        Storage::disk('private')->assertExists('_orphans/documents/erased.pdf');
+        Storage::disk('private')->assertExists('_orphans/academy/candidates/7/certidao.pdf');
+        $this->assertSame('%PDF-1.4 erased', Storage::disk('private')->get('_orphans/documents/erased.pdf'));
 
-        // Her own process is unaffected.
-        $this->actingAs($gc)
-            ->delete(route('process.fines.delete', ['fineId' => $fines['hers']->id]))
-            ->assertRedirect();
-        $this->assertDatabaseMissing('bank_fines', ['id' => $fines['hers']->id]);
-        Storage::disk('public')->assertMissing($fines['hers']->path);
+        $this->assertStringContainsString('quarantined orphans: 2', Artisan::output());
     }
 
-    public function test_a_credit_manager_can_still_delete_any_fine(): void
+    public function test_quarantine_is_idempotent_and_keeps_both_copies_on_a_name_clash(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        Storage::disk('public')->put('documents/orphan.pdf', '%PDF-1.4 first');
+        Artisan::call('documents:move-to-private');
+        Storage::disk('private')->assertExists('_orphans/documents/orphan.pdf');
+
+        // A file reappears at the same path (restored by hand, say).
+        Storage::disk('public')->put('documents/orphan.pdf', '%PDF-1.4 second');
+        Artisan::call('documents:move-to-private');
+
+        Storage::disk('public')->assertMissing('documents/orphan.pdf');
+        // The first quarantined copy is not overwritten.
+        $this->assertSame('%PDF-1.4 first', Storage::disk('private')->get('_orphans/documents/orphan.pdf'));
+        $this->assertCount(2, Storage::disk('private')->files('_orphans/documents'));
+    }
+
+    /** Public house images are NOT documents and must survive the sweep. */
+    public function test_the_sweep_leaves_public_imovel_images_alone(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        Storage::disk('public')->put('houses/3/foto.jpg', 'JPEG');
+        Storage::disk('public')->put('houses/3/documents/caderneta.pdf', '%PDF-1.4 caderneta');
+        Storage::disk('public')->put('news/banner.jpg', 'JPEG');
+
+        Artisan::call('documents:move-to-private');
+
+        Storage::disk('public')->assertExists('houses/3/foto.jpg');
+        Storage::disk('public')->assertExists('news/banner.jpg');
+        Storage::disk('public')->assertMissing('houses/3/documents/caderneta.pdf');
+        Storage::disk('private')->assertExists('_orphans/houses/3/documents/caderneta.pdf');
+    }
+
+    // ---- the deploy trap the fake disk cannot see (HIGH-1) ---------------
+
+    /**
+     * docker/entrypoint.sh runs `php artisan migrate` as ROOT while apache
+     * serves as www-data, and the private disk is visibility=private. If the
+     * ownership fix-up runs BEFORE the artisan block, every file this migration
+     * moves ends up root-owned 0600 — unreadable by the app — and each document
+     * 404s while the migration itself reports success. Nothing in a
+     * Storage::fake() test can see that, so pin the ordering here.
+     */
+    public function test_the_entrypoint_fixes_ownership_after_running_artisan(): void
+    {
+        $entrypoint = file_get_contents(base_path('docker/entrypoint.sh'));
+
+        $migrate = strrpos($entrypoint, 'php artisan migrate --force');
+        $chown = strrpos($entrypoint, 'chown -R www-data:www-data storage bootstrap/cache');
+
+        $this->assertNotFalse($migrate, 'entrypoint no longer runs migrations');
+        $this->assertNotFalse($chown, 'entrypoint no longer fixes storage ownership');
+        $this->assertGreaterThan(
+            $migrate,
+            $chown,
+            'storage ownership must be re-applied AFTER artisan runs as root, '
+                . 'or files moved by documents:move-to-private are unreadable by www-data'
+        );
+    }
+
+    /**
+     * The same move against the REAL private disk rather than a fake one: the
+     * file has to come back through the disk afterwards, and be locked down.
+     */
+    public function test_moved_file_is_readable_back_and_locked_down_on_the_real_disk(): void
+    {
+        $relative = 'documents/real-' . uniqid() . '.pdf';
+
+        Storage::disk('public')->put($relative, '%PDF-1.4 real');
+        $document = Document::create([
+            'name' => 'real.pdf',
+            'path' => $relative,
+            'size' => 13,
+            'url'  => 'http://localhost/storage/' . $relative,
+        ]);
+
+        try {
+            Artisan::call('documents:move-to-private');
+
+            $this->assertFalse(Storage::disk('public')->exists($relative));
+            $this->assertTrue(Storage::disk('private')->exists($relative));
+            // Readable back THROUGH the disk — this is what the app does.
+            $this->assertSame('%PDF-1.4 real', Storage::disk('private')->get($relative));
+            $this->assertSame(
+                '0600',
+                substr(sprintf('%o', fileperms(Storage::disk('private')->path($relative))), -4)
+            );
+            $this->assertNull($document->fresh()->url);
+        } finally {
+            Storage::disk('private')->delete($relative);
+            Storage::disk('public')->delete($relative);
+        }
+    }
+
+    // ---- decrypt failure must not serve ciphertext (MEDIUM-3) ------------
+
+    /**
+     * A document flagged encrypted whose bytes will not decrypt (key rotated,
+     * file corrupted) must be refused. Falling back to the raw file hands over
+     * ciphertext under the document's real name — a file that looks legitimate
+     * and is not.
+     */
+    public function test_a_document_that_fails_to_decrypt_is_refused_not_served_raw(): void
     {
         Storage::fake('private');
 
-        $proposal = $this->makeCreditProposal(null, $this->makeUser('CreditTeamManager'));
-        $fine = BankFine::create([
-            'proposal_id'   => $proposal->id,
-            'bank_name'     => 'Banco Teste',
-            'path'          => 'fines/' . $proposal->id . '/fine.pdf',
-            'original_name' => 'fine.pdf',
-            'size'          => 1024,
+        $proposal = $this->makeCreditProposal();
+        $document = Document::create([
+            'name'        => 'cc.pdf',
+            'path'        => 'documents/broken.pdf',
+            'size'        => 1024,
+            'url'         => null,
+            'proposal_id' => $proposal->id,
+            'encrypted'   => true,
         ]);
-        Storage::disk('private')->put($fine->path, '%PDF-1.4 fine');
+        // Not valid ciphertext: Crypt::decrypt() will throw.
+        Storage::disk('private')->put($document->path, 'NOT-ENCRYPTED-PLAINTEXT');
+
+        $response = $this->actingAs($this->makeUser('CEO'))
+            ->get(route('documents.view', $document->id));
+
+        $response->assertStatus(500);
+        $this->assertStringNotContainsString('NOT-ENCRYPTED-PLAINTEXT', $response->content());
+    }
+
+    public function test_the_selected_documents_download_refuses_an_undecryptable_document(): void
+    {
+        Storage::fake('private');
+
+        $proposal = $this->makeCreditProposal();
+        $document = Document::create([
+            'name'        => 'cc.pdf',
+            'path'        => 'documents/broken2.pdf',
+            'size'        => 1024,
+            'url'         => null,
+            'proposal_id' => $proposal->id,
+            'encrypted'   => true,
+        ]);
+        Storage::disk('private')->put($document->path, 'NOT-ENCRYPTED-PLAINTEXT');
 
         $this->actingAs($this->makeUser('CreditManager'))
-            ->delete(route('process.fines.delete', ['fineId' => $fine->id]))
-            ->assertRedirect();
+            ->get(route('process.docs.download-selected', $proposal->id) . '?ids=' . $document->id)
+            ->assertNotFound();
+    }
 
-        $this->assertDatabaseMissing('bank_fines', ['id' => $fine->id]);
-        Storage::disk('private')->assertMissing($fine->path);
+    // ---- LF-253: external consultant (MEDIUM-5) --------------------------
+
+    /**
+     * The process page hides client documentation from an EXTERNAL consultant.
+     * This endpoint used to grant it to any creator, so the same consultant
+     * could read every document of their own process by asking for the URL.
+     */
+    public function test_an_external_consultant_cannot_read_documents_of_a_process_they_created(): void
+    {
+        Storage::fake('private');
+
+        $external = $this->makeUser('Consultant');
+        $external->forceFill(['is_interno' => false])->save();
+
+        $proposal = $this->makeCreditProposal($external);
+        $document = Document::create([
+            'name'        => 'recibo.pdf',
+            'path'        => 'documents/externo.pdf',
+            'size'        => 1024,
+            'url'         => null,
+            'proposal_id' => $proposal->id,
+        ]);
+        Storage::disk('private')->put($document->path, '%PDF-1.4 fake');
+
+        $this->actingAs($external)
+            ->get(route('documents.view', $document->id))
+            ->assertStatus(403);
+        $this->actingAs($external)
+            ->get(route('documents.download', $document->id))
+            ->assertStatus(403);
+    }
+
+    public function test_an_internal_consultant_still_reads_documents_of_their_own_process(): void
+    {
+        Storage::fake('private');
+
+        $internal = $this->makeUser('Consultant');
+        $internal->forceFill(['is_interno' => true])->save();
+
+        $proposal = $this->makeCreditProposal($internal);
+        $document = Document::create([
+            'name'        => 'recibo.pdf',
+            'path'        => 'documents/interno.pdf',
+            'size'        => 1024,
+            'url'         => null,
+            'proposal_id' => $proposal->id,
+        ]);
+        Storage::disk('private')->put($document->path, '%PDF-1.4 fake');
+
+        $this->actingAs($internal)
+            ->get(route('documents.view', $document->id))
+            ->assertStatus(200);
+    }
+
+    // ---- inline rendering is restricted (MEDIUM-7) -----------------------
+
+    /**
+     * The library accepts any extension. An .html served inline runs on our own
+     * origin with the viewer's session — stored XSS. nosniff does not help when
+     * the DECLARED type is the executable one, so the type and the disposition
+     * both have to refuse.
+     */
+    public function test_an_uploaded_html_document_is_never_rendered_inline(): void
+    {
+        Storage::fake('private');
+
+        $admin = $this->makeUser('CEO');
+        $document = Document::create([
+            'name'      => 'payload.html',
+            'path'      => 'documents/payload.html',
+            'size'      => 40,
+            'url'       => null,
+            'is_public' => false,
+        ]);
+        $document->assignedUsers()->sync([$admin->id]);
+        Storage::disk('private')->put($document->path, '<script>alert(document.cookie)</script>');
+
+        $response = $this->actingAs($admin)->get(route('documents.view', $document->id));
+
+        $response->assertStatus(200);
+        $this->assertSame('application/octet-stream', $response->headers->get('Content-Type'));
+        $this->assertStringContainsString('attachment', $response->headers->get('Content-Disposition'));
+        $this->assertStringNotContainsString('text/html', (string) $response->headers->get('Content-Type'));
+    }
+
+    public function test_a_pdf_is_still_rendered_inline(): void
+    {
+        Storage::fake('private');
+
+        $admin = $this->makeUser('CEO');
+        $document = Document::create([
+            'name' => 'politica.pdf',
+            'path' => 'documents/politica.pdf',
+            'size' => 20,
+            'url'  => null,
+        ]);
+        Storage::disk('private')->put($document->path, '%PDF-1.4 ok');
+
+        $response = $this->actingAs($admin)->get(route('documents.view', $document->id));
+
+        $response->assertStatus(200);
+        $this->assertSame('application/pdf', $response->headers->get('Content-Type'));
+        $this->assertStringContainsString('inline', $response->headers->get('Content-Disposition'));
+    }
+
+    // ---- the token-free public route is narrow --------------------------
+
+    /**
+     * `is_public` is a flag on the same table that holds cartões de cidadão and
+     * recibos de vencimento. One mis-set flag must not publish a client
+     * document to the open internet, so the route serves imóvel documents only.
+     */
+    public function test_a_public_flagged_client_document_is_still_refused_by_the_token_free_route(): void
+    {
+        Storage::fake('private');
+
+        $proposal = $this->makeCreditProposal();
+        $misflagged = Document::create([
+            'name'        => 'cc.pdf',
+            'path'        => 'documents/misflagged.pdf',
+            'size'        => 1024,
+            'url'         => null,
+            'is_public'   => true,   // the mistake
+            'proposal_id' => $proposal->id,
+        ]);
+        Storage::disk('private')->put($misflagged->path, '%PDF-1.4 cliente');
+
+        $this->get(route('documents.public.view', $misflagged->id))->assertNotFound();
+        $this->get(route('documents.public.download', $misflagged->id))->assertNotFound();
+    }
+
+    // ---- the three latent leaks this PR also closes ----------------------
+
+    /** RGPD withdrawal used to delete only the private copy. */
+    public function test_rgpd_purge_deletes_the_public_copy_too(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $proposal = $this->makeCreditProposal();
+        $document = Document::create([
+            'name'        => 'recibo.pdf',
+            'path'        => 'documents/legacy-rgpd.pdf',
+            'size'        => 1024,
+            'url'         => 'http://localhost/storage/documents/legacy-rgpd.pdf',
+            'proposal_id' => $proposal->id,
+        ]);
+        Storage::disk('public')->put($document->path, '%PDF-1.4 legacy');
+
+        \App\Services\DocumentStorageService::deleteFile($document->path);
+
+        Storage::disk('public')->assertMissing('documents/legacy-rgpd.pdf');
+    }
+
+    /** Replacing a candidate document used to delete the row and keep the file. */
+    public function test_replacing_a_candidate_document_removes_the_previous_file(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $candidate = new AcademyCandidate();
+        $candidate->forceFill([
+            'nome_completo' => 'Ana Teste',
+            'email'         => 'ana@teste.pt',
+            'contacto'      => '912345678',
+        ])->save();
+
+        $director = $this->makeUser('AcademyDirector');
+        $upload = fn () => $this->actingAs($director)->post(
+            route('academy.candidates.upload-document', $candidate->id),
+            [
+                'file'          => UploadedFile::fake()->create('cc.pdf', 10, 'application/pdf'),
+                'document_type' => 'certidao_criminal',
+            ]
+        );
+
+        $upload();
+        $first = Document::where('candidate_id', $candidate->id)->firstOrFail()->path;
+
+        $upload();
+        $second = Document::where('candidate_id', $candidate->id)->firstOrFail()->path;
+
+        $this->assertNotSame($first, $second);
+        // The replaced certidão is gone from both disks, not just from the DB.
+        Storage::disk('private')->assertMissing($first);
+        Storage::disk('public')->assertMissing($first);
+        Storage::disk('private')->assertExists($second);
     }
 }

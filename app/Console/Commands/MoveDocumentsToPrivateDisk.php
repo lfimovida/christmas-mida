@@ -47,10 +47,18 @@ class MoveDocumentsToPrivateDisk extends Command
         'houses/', // only the .../documents/ files, which is where doc rows point
     ];
 
+    /**
+     * Where an unreferenced public file is parked instead of being left
+     * web-served. Not deleted: an orphan may still be somebody's only copy.
+     */
+    private const QUARANTINE = '_orphans';
+
     private int $moved = 0;
     private int $skipped = 0;
     private int $missing = 0;
     private int $urlsCleared = 0;
+    private int $failed = 0;
+    private int $quarantined = 0;
 
     public function handle(): int
     {
@@ -58,7 +66,8 @@ class MoveDocumentsToPrivateDisk extends Command
 
         // Artisan reuses the command instance, so a second call in the same
         // process would otherwise report the first run's numbers on top.
-        $this->moved = $this->skipped = $this->missing = $this->urlsCleared = 0;
+        $this->moved = $this->skipped = $this->missing = 0;
+        $this->urlsCleared = $this->failed = $this->quarantined = 0;
 
         foreach (Document::whereNotNull('path')->cursor() as $document) {
             $this->relocate('Document #' . $document->id, $document, $dryRun);
@@ -73,17 +82,25 @@ class MoveDocumentsToPrivateDisk extends Command
         }
 
         $this->info(sprintf(
-            'Files moved: %d | already private: %d | missing: %d | stale URLs cleared: %d',
+            'Files moved: %d | already private: %d | missing: %d | stale URLs cleared: %d'
+                . ' | quarantined orphans: %d | failed: %d',
             $this->moved,
             $this->skipped,
             $this->missing,
-            $this->urlsCleared
+            $this->urlsCleared,
+            $this->quarantined,
+            $this->failed
         ));
+
+        if ($this->failed > 0) {
+            $this->error("{$this->failed} file(s) could not be moved and are STILL on the public disk — re-run the command.");
+        }
 
         // A missing file is a pre-existing inconsistency (a row whose file was
         // deleted by hand), not a failure of this command — report it loudly but
-        // don't fail the deploy over it.
-        return self::SUCCESS;
+        // don't fail the deploy over it. A failed MOVE is different: the file is
+        // still exposed, so the exit code has to say so.
+        return $this->failed > 0 ? self::FAILURE : self::SUCCESS;
     }
 
     /**
@@ -119,9 +136,12 @@ class MoveDocumentsToPrivateDisk extends Command
             // Stream the copy rather than reading the file into memory, and copy
             // before deleting: the two disks can sit on different filesystems,
             // and a half-done move must not lose the document.
+            $expectedSize = Storage::disk('public')->size($path);
+
             $source = Storage::disk('public')->readStream($path);
             if ($source === false || $source === null) {
                 $this->error("{$label}: could not read the public file, leaving it in place");
+                $this->failed++;
                 return;
             }
 
@@ -132,10 +152,27 @@ class MoveDocumentsToPrivateDisk extends Command
 
             if (!Storage::disk($private)->exists($path)) {
                 $this->error("{$label}: copy failed, leaving the public file in place");
+                $this->failed++;
                 return;
             }
 
-            @chmod(Storage::disk($private)->path($path), 0600);
+            // Compare sizes before deleting the original. exists() alone would
+            // accept a short write (a full disk truncates silently), and the
+            // next step is irreversible.
+            $writtenSize = Storage::disk($private)->size($path);
+            if ($writtenSize !== $expectedSize) {
+                $this->error(sprintf(
+                    '%s: short write (%d of %d bytes) — public original kept, private copy discarded',
+                    $label,
+                    $writtenSize,
+                    $expectedSize
+                ));
+                Storage::disk($private)->delete($path);
+                $this->failed++;
+                return;
+            }
+
+            $this->harden($path);
             Storage::disk('public')->delete($path);
             $this->clearStaleUrl($row, $dryRun);
         }
@@ -160,10 +197,15 @@ class MoveDocumentsToPrivateDisk extends Command
     }
 
     /**
-     * Remove the emptied public directories, so nothing keeps resolving under
-     * /storage/. Only the directories this command owns are touched, and only
-     * when they hold no files: an orphan (a file whose row is gone) is reported
-     * instead of being silently discarded.
+     * Clear out the public directories this command owns, so nothing under them
+     * keeps resolving at /storage/. Files no row points at are NOT left behind:
+     * they are the most dangerous ones. purgeDocuments() (RGPD withdrawal) sets
+     * `path` to null but keeps the row, and replacing a candidate document used
+     * to delete only the row — both leave a real client document on the public
+     * disk that no query can reach, so the loops above skip it and it would go
+     * on being downloadable at the URL it has always had. They are moved into a
+     * private quarantine rather than deleted, because an orphan may still be
+     * somebody's only copy of the file.
      */
     private function pruneEmptyPublicDirs(): void
     {
@@ -200,20 +242,91 @@ class MoveDocumentsToPrivateDisk extends Command
             return;
         }
 
-        $files = $public->files($directory);
-        $subdirectories = $public->directories($directory);
+        foreach ($public->files($directory) as $orphan) {
+            $this->quarantine($orphan);
+        }
 
-        if (empty($files) && empty($subdirectories)) {
+        // Re-read: the directory is only removable once the orphans are out.
+        if (empty($public->files($directory)) && empty($public->directories($directory))) {
             $public->deleteDirectory($directory);
+        }
+    }
+
+    /**
+     * Move one unreferenced public file into the private quarantine, keeping its
+     * original relative path so it can be identified (and restored) later.
+     */
+    private function quarantine(string $path): void
+    {
+        $private = Storage::disk(DocumentStorageService::DISK);
+        $destination = self::QUARANTINE . '/' . $path;
+
+        if ($private->exists($destination)) {
+            // Already quarantined by an earlier run and re-created since, or a
+            // name collision. Keep both.
+            $destination = self::QUARANTINE . '/' . $path . '.' . now()->format('YmdHis');
+        }
+
+        $source = Storage::disk('public')->readStream($path);
+        if ($source === false || $source === null) {
+            $this->error("orphan public/{$path}: could not be read — STILL web-served");
+            $this->failed++;
             return;
         }
 
-        if (!empty($files)) {
-            $this->warn(sprintf(
-                'public/%s still holds %d unreferenced file(s) — left in place for manual review',
-                $directory,
-                count($files)
-            ));
+        $private->writeStream($destination, $source);
+        if (is_resource($source)) {
+            fclose($source);
+        }
+
+        if (!$private->exists($destination)) {
+            $this->error("orphan public/{$path}: quarantine copy failed — STILL web-served");
+            $this->failed++;
+            return;
+        }
+
+        $this->harden($destination);
+        Storage::disk('public')->delete($path);
+
+        $this->warn(sprintf(
+            'orphan public/%s (no DB row) -> %s:%s — review before deleting',
+            $path,
+            DocumentStorageService::DISK,
+            $destination
+        ));
+        $this->quarantined++;
+    }
+
+    /**
+     * Lock a freshly written private file down, and hand it to the user the web
+     * server runs as.
+     *
+     * Deploys run artisan as ROOT (docker/entrypoint.sh) while apache serves as
+     * www-data, and the private disk is visibility=private — so a root-owned
+     * 0600 file is one the application cannot read back, and the document would
+     * 404 straight after a migration that reported success. The owner is copied
+     * from the disk root rather than hardcoded, so this holds wherever it runs.
+     */
+    private function harden(string $path): void
+    {
+        $disk = Storage::disk(DocumentStorageService::DISK);
+        $full = $disk->path($path);
+
+        @chmod($full, 0600);
+
+        if (!function_exists('posix_geteuid') || posix_geteuid() !== 0) {
+            return;
+        }
+
+        $root = $disk->path('');
+        $owner = @fileowner($root);
+        $group = @filegroup($root);
+
+        if ($owner !== false && $owner !== 0) {
+            @chown($full, $owner);
+        }
+        if ($group !== false && $group !== 0) {
+            @chgrp($full, $group);
         }
     }
 }
