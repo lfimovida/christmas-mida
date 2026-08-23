@@ -592,6 +592,22 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'user_id',
                 ],
             ],
+            [
+                // LF-242: quando o consultor insere (faz upload de) o recibo da sua
+                // comissão, a Gestora de Crédito (Liliana) tem de ser avisada por email.
+                'key' => 'commission_receipt_uploaded',
+                'name' => 'Recibo de Comissão Inserido',
+                'description' => 'Quando um consultor insere (faz upload de) o recibo de uma comissão. Avisa a Gestora de Crédito para dar seguimento ao pagamento.',
+                'category' => 'commissions',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CreditManager'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
 
             // Reminders (aniversários de clientes + apólices em risco)
             [

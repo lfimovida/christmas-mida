@@ -216,6 +216,25 @@ class CommissionReceiptController extends Controller
                 }
             }
 
+            // LF-242: when the consultant inserts their own receipt, notify the
+            // Gestora de Crédito (Liliana) so she can follow up on the payment.
+            // Only fires for the commission owner uploading — not for a
+            // FinancialDirector/CEO managing someone else's receipt.
+            if ((int) $commission->user_id === (int) $user->id) {
+                try {
+                    \App\Services\EmailNotificationService::send('commission_receipt_uploaded', [
+                        'commission_id' => $commission->id,
+                        'consultant_name' => $user->name,
+                        'agent_code' => $user->agent_code,
+                        'month' => $commission->month,
+                        'year' => $commission->year,
+                        'file_name' => $receipt->file_name,
+                    ], $commission);
+                } catch (\Exception $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to send commission receipt uploaded notification: ' . $e->getMessage());
+                }
+            }
+
             DB::commit();
 
             return response()->json([
