@@ -3045,6 +3045,12 @@ class ProcessManagementController extends Controller
                         'client_nif'   => $isCoordinator ? 'N/A' : $consent->client_nif,
                         'client_phone' => $isCoordinator ? 'N/A' : $consent->client_phone,
                         'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
+                        // Granular marketing consent — the REAL recorded value:
+                        // true → "Autorizado", false → "Não Autorizado",
+                        // null → "Não recolhido" (consent predates the feature).
+                        // Not a fabricated static row; reads what the client
+                        // actually answered at signing time.
+                        'marketing_consent' => $consent->marketing_consent,
                         // Documentos abrangidos por este consentimento: os documentos
                         // exigidos do tipo de financiamento (âmbito conhecido à partida,
                         // mesmo antes da submissão) + os partilhados. Vista ao vivo —

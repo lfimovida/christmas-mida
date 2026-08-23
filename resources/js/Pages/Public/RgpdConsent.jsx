@@ -8,6 +8,9 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
         email: clientData?.email || "",
         nif: clientData?.nif || "",
         phone: clientData?.phone || "",
+        // Consentimento de marketing OPCIONAL — separado e nunca obrigatório
+        // para o consentimento de intermediação. Começa desmarcado (opt-in).
+        marketing_consent: false,
     });
 
     // Modal-only form for the post-acceptance withdrawal flow. NIF acts as a
@@ -176,6 +179,39 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     <p className="mt-2 px-3 text-center text-xs text-neutral-500">
                                         Ex.: cartão de cidadão, comprovativos de rendimento, extratos bancários e certidões.
                                     </p>
+                                </div>
+
+                                {/* Consentimento de marketing OPCIONAL — visualmente
+                                    separado do consentimento obrigatório de
+                                    intermediação. Deixar por marcar NÃO impede
+                                    "Autorizar e avançar". */}
+                                <div className="mx-auto mt-6 max-w-lg rounded-2xl border border-neutral-200 bg-[#F7F7F7] px-5 py-4 text-left">
+                                    <label htmlFor="marketing_consent" className="flex cursor-pointer items-start gap-3">
+                                        <input
+                                            id="marketing_consent"
+                                            type="checkbox"
+                                            checked={data.marketing_consent}
+                                            onChange={(e) => setData("marketing_consent", e.target.checked)}
+                                            className="mt-0.5 h-5 w-5 flex-shrink-0 rounded border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]"
+                                        />
+                                        <span className="text-sm leading-relaxed text-neutral-700">
+                                            <span className="font-bold text-black">Autorizo receber comunicações de marketing</span>{" "}
+                                            (opcional). Aceito que a{" "}
+                                            <strong className="font-bold text-black">Liberdade Financeira Lda.</strong>{" "}
+                                            utilize os meus contactos para me enviar novidades, campanhas e
+                                            ofertas. Este consentimento é independente e não é necessário para
+                                            avançar com a análise de crédito. Podes retirá-lo a qualquer momento,
+                                            nos termos da nossa{" "}
+                                            <a
+                                                href={route("privacy-policy")}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="font-bold text-[#E2A90C] underline"
+                                            >
+                                                Política de Privacidade
+                                            </a>.
+                                        </span>
+                                    </label>
                                 </div>
 
                                 <button

@@ -71,6 +71,10 @@ class RgpdConsentController extends Controller
                 'email' => ['required', 'email', 'max:255'],
                 'nif'   => ['required', 'digits:9'],
                 'phone' => ['required', 'string', 'max:30'],
+                // Optional, granular marketing consent — deliberately NOT
+                // required: leaving it unchecked must not block "Autorizar e
+                // avançar" (the mandatory intermediação consent stands alone).
+                'marketing_consent' => ['nullable', 'boolean'],
             ], [
                 'name.required'  => 'Indica o teu nome.',
                 'email.required' => 'Indica o teu email.',
@@ -80,14 +84,23 @@ class RgpdConsentController extends Controller
                 'phone.required' => 'Indica o teu contacto telefónico.',
             ]);
 
+            // Record the real answer (true/false) as a first-class Art. 7 fact,
+            // stamped at signing time with the same ip/user-agent already
+            // captured for the intermediação consent below. boolval() coerces a
+            // missing checkbox to an explicit `false` ("asked, declined") — this
+            // is distinct from the pre-feature `null` ("never asked").
+            $marketingConsent = (bool) ($validated['marketing_consent'] ?? false);
+
             $consent->update([
-                'client_name'       => $validated['name'],
-                'client_email'      => $validated['email'],
-                'client_nif'        => $validated['nif'],
-                'client_phone'      => $validated['phone'],
-                'signed_at'         => now(),
-                'signed_ip'         => $request->ip(),
-                'signed_user_agent' => substr((string) $request->userAgent(), 0, 255),
+                'client_name'          => $validated['name'],
+                'client_email'         => $validated['email'],
+                'client_nif'           => $validated['nif'],
+                'client_phone'         => $validated['phone'],
+                'signed_at'            => now(),
+                'signed_ip'            => $request->ip(),
+                'signed_user_agent'    => substr((string) $request->userAgent(), 0, 255),
+                'marketing_consent'    => $marketingConsent,
+                'marketing_consent_at' => now(),
             ]);
 
             // Propagate the holder-confirmed data back to the account holder so

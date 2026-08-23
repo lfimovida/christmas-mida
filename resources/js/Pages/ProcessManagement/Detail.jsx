@@ -273,6 +273,24 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         Aceite em <strong>{proof.signed_at_formatted}</strong>
                     </p>
 
+                    {/* Consentimento de marketing granular — imprime o valor REAL
+                        recolhido no momento da assinatura, nunca um valor fabricado.
+                        true → "Autorizado", false → "Não Autorizado",
+                        undefined/null → "Não recolhido" (consentimento anterior a
+                        esta funcionalidade). */}
+                    <div className="rounded-lg bg-gray-50 p-4 mb-4">
+                        <p className="text-xs font-bold text-gray-700 mb-2 uppercase tracking-wide">
+                            Comunicações de marketing
+                        </p>
+                        <p className="text-sm text-gray-900">
+                            {proof.marketing_consent === true
+                                ? "Autorizado"
+                                : proof.marketing_consent === false
+                                ? "Não Autorizado"
+                                : "Não recolhido"}
+                        </p>
+                    </div>
+
                     <p className="text-xs text-gray-500 leading-relaxed">
                         Este registo serve como prova do consentimento dado pelo cliente
                         ao abrigo do RGPD (Art. 7.1). Os dados pessoais foram confirmados

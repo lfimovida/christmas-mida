@@ -17,6 +17,10 @@ class ProposalRgpdConsent extends Model
         'signed_at' => 'datetime',
         'rejected_at' => 'datetime',
         'superseded_at' => 'datetime',
+        // Nullable on purpose: null = "not collected" (consent predates the
+        // granular-marketing feature). Laravel's boolean cast preserves null.
+        'marketing_consent' => 'boolean',
+        'marketing_consent_at' => 'datetime',
     ];
 
     protected static function boot(): void
