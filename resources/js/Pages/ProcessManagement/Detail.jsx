@@ -1174,7 +1174,7 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 // shown only after the client has submitted (gated by the caller).
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
     const [resendingDocs, setResendingDocs] = useState(false);
@@ -1272,6 +1272,14 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
 
             {/* Conteúdo colapsável */}
             {collapsed ? null : (<>
+            {/* Titular acrescentado a meio do processo: as datas do RGPD e dos
+                documentos dele começam aqui, não no início do processo. */}
+            {addedAt && (
+                <p className="mb-4 text-xs text-gray-500">
+                    Adicionado ao processo em <strong>{addedAt}</strong>
+                    {addedBy ? <> por <strong>{addedBy}</strong></> : null}.
+                </p>
+            )}
             {/* Contact Information */}
             <div className="mb-6 space-y-4">
                 {/* Name Field */}
@@ -1424,6 +1432,151 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
 
 
             </>)}
+        </div>
+    );
+}
+
+// "Adicionar 2.º Titular" — a titular joining a process already under way
+// (LF-100084). Collapsed to a single button until the gestor(a) opens it,
+// because on most processes there is nothing to add here.
+//
+// The consequences are spelled out before the button, not after: adding a
+// titular sends him an RGPD request and takes the process back to "RGPD
+// enviado" while he catches up. What is NOT undone matters just as much — the
+// 1st titular keeps everything he already submitted and everything already
+// validated — so the card says both.
+function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
+    const [open, setOpen] = useState(false);
+    const [confirming, setConfirming] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [form, setForm] = useState({ name: '', email: '', phone: '', birth_date: '', nif: '' });
+    const [errors, setErrors] = useState({});
+
+    // Past the RGPD phase the process visibly moves backwards, so the button
+    // asks for confirmation naming the stage it is leaving.
+    const rewinds = !['Novo', 'RGPD enviado'].includes(currentStage);
+
+    const update = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
+
+    const handleSubmit = () => {
+        if (rewinds && !confirming) {
+            setConfirming(true);
+            return;
+        }
+        setConfirming(false);
+
+        setSaving(true);
+        setErrors({});
+        router.post(route('process.add-holder', { proposalId }), form, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setOpen(false);
+                setForm({ name: '', email: '', phone: '', birth_date: '', nif: '' });
+            },
+            onError: (errs) => {
+                setErrors(errs || {});
+                handleToast({
+                    message: 'Não foi possível adicionar o 2.º titular',
+                    description: Object.values(errs || {})[0] || 'Verifica os dados e tenta novamente.',
+                    type: 'error',
+                });
+            },
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    const field = (label, name, type = 'text', placeholder = '') => (
+        <div>
+            <label className="block text-sm font-bold text-gray-700 mb-2">{label}</label>
+            <input
+                type={type}
+                value={form[name]}
+                onChange={update(name)}
+                placeholder={placeholder}
+                className="w-full px-4 py-2 border rounded-lg text-sm bg-white border-gray-300 text-gray-700"
+            />
+            {errors[name] && <p className="mt-1 text-xs text-red-600">{errors[name]}</p>}
+        </div>
+    );
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <div className="flex justify-between items-center gap-4">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                    Adicionar 2.º Titular
+                </h3>
+                <button
+                    type="button"
+                    onClick={() => setOpen((v) => !v)}
+                    className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover transition-colors"
+                >
+                    {open ? 'Cancelar' : '+ Adicionar'}
+                </button>
+            </div>
+
+            {!open ? (
+                <p className="mt-3 text-sm text-gray-600">
+                    O processo tem apenas {firstHolderName ? <strong>{firstHolderName}</strong> : 'um titular'} como
+                    titular. Se o crédito passar a ser pedido por duas pessoas, acrescenta aqui o 2.º titular.
+                </p>
+            ) : (
+                <div className="mt-5 space-y-4">
+                    <div className="rounded-lg bg-amber-50 text-amber-800 text-sm px-4 py-3 space-y-1">
+                        <p>
+                            <strong>O que acontece a seguir:</strong> o novo titular recebe o pedido de RGPD dele
+                            e, depois de assinar, o pedido de documentos é reenviado ao 1.º titular com as
+                            categorias dos dois. O prazo de 30 dias da documentação recomeça nessa altura.
+                        </p>
+                        {rewinds && (
+                            <p>
+                                O processo recua de <strong>«{currentStage}»</strong> para
+                                <strong> «RGPD enviado»</strong> enquanto isso — mas a documentação já submetida
+                                pelo 1.º titular, e as validações já feitas, mantêm-se.
+                            </p>
+                        )}
+                    </div>
+
+                    {errors.titular && (
+                        <p className="text-sm text-red-600">{errors.titular}</p>
+                    )}
+
+                    {field('Nome', 'name', 'text', 'Nome completo')}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {field('Data de Nascimento', 'birth_date', 'date')}
+                        {field('NIF (opcional)', 'nif', 'text', 'Preenchido pelo titular no RGPD')}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {field('Email', 'email', 'email', 'titular2@email.pt')}
+                        {field('Contacto Telefónico', 'phone', 'tel', '+351 911 111 111')}
+                    </div>
+
+                    <div className="flex justify-end">
+                        <button
+                            type="button"
+                            onClick={handleSubmit}
+                            disabled={saving}
+                            className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50"
+                        >
+                            {saving ? 'A adicionar…' : 'Adicionar e enviar RGPD'}
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            <DeleteConfirmationDialog
+                isOpen={confirming}
+                onClose={() => setConfirming(false)}
+                onConfirm={handleSubmit}
+                title="Adicionar 2.º titular a um processo em curso"
+                description={
+                    `O processo está em «${currentStage}» e vai recuar para «RGPD enviado» até `
+                    + `${form.name || 'o novo titular'} assinar o RGPD e entregar os documentos dele. `
+                    + 'A documentação que o 1.º titular já submeteu — e as validações já feitas — mantêm-se, '
+                    + 'e o pedido de documentos é reenviado com as categorias dos dois assim que ele assinar.'
+                }
+                confirmText="Adicionar titular"
+                loading={saving}
+            />
         </div>
     );
 }
@@ -3414,6 +3567,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         canDeleteDocuments: false,
         canEditFundingDetails: false,
         canEditAccountHolder: false,
+        canAddAccountHolder: false,
         canAddProcessNote: false,
         canUploadDocuments: false,
         canViewDocuments: false,
@@ -4707,8 +4861,17 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 onRgpdResend={() => handleRgpdResend(holder2Data.id)}
                                                 rgpdResending={!!rgpdResending[holder2Data.id]}
                                                 onShowRgpdProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder2Data.id))}
+                                                addedAt={holder2Data.added_at_formatted}
+                                                addedBy={holder2Data.added_by_name}
                                             />
                                         </div>
+                                    )}
+                                    {!hasSecondHolder && effectivePermissions.canAddAccountHolder && (
+                                        <AddSecondHolderCard
+                                            proposalId={proposal?.id}
+                                            currentStage={currentStage}
+                                            firstHolderName={holder1Data.holderName || holder1Data.name}
+                                        />
                                     )}
                                 </div>
                             </section>

@@ -350,6 +350,10 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateAccountHolder'])
             ->name('process.update-holder');
 
+        // Add a 2.º titular to a process already running (LF-100084)
+        Route::post('/{proposalId}/holder', [\App\Http\Controllers\ProcessManagementController::class, 'addAccountHolder'])
+            ->name('process.add-holder');
+
         // DEV-ONLY reminder-day simulator (404s in production; see controller)
         Route::post('/{proposalId}/dev/simulate-reminder-day', [\App\Http\Controllers\DevReminderDebugController::class, 'simulateReminderDay'])
             ->name('process.dev.simulate-reminder-day');
