@@ -2,6 +2,8 @@
 
 namespace App\Services\Fine;
 
+use App\Support\SimulationScenarioType;
+
 /**
  * Normalizes a FINE (Ficha de Informação Normalizada Europeia) extraction and
  * maps the canonical fields onto the Mapa de Simulações row columns.
@@ -14,68 +16,194 @@ namespace App\Services\Fine;
  * onto the map are PT-formatted strings that mirror the editor's own onBlur
  * formatting (simFmtMoney / simFmtPct in Detail.jsx) so a prefilled cell looks
  * identical to one the GC typed by hand.
+ *
+ * Two binding rules from the 20/08 meeting ("FINEs - Análise pela Mida") and
+ * from Excel row 340 shape what may come out of here:
+ *
+ *  - D1/R1 — SELECTIVE extraction. A FINE is long and full of material the
+ *    client does not need; only the rate structure (fixed period + rate,
+ *    spread), the instalment, the seguro multirriscos, the escritura expenses
+ *    and taxes, the term and the amount are captured.
+ *  - D2/L1 — NO future variable-rate projection. The Euribor 2–3 years out is
+ *    unknown, so a future instalment computed from today's index is misleading.
+ *    Only the instalment the FINE states for the initial period is taken; the
+ *    rest of the variable leg is communicated as SPREAD + rate STRUCTURE
+ *    (estruturaTaxa), never as a number.
+ *  - Row 340 — the FINE's own seguro de vida is IGNORED. The life premium on
+ *    the map is ours (Real Vida simulator), never the bank's. See
+ *    NEVER_MAPPED_FIELDS.
  */
 class FineFieldMapper
 {
     /**
-     * Canonical FINE schema (Banco de Portugal Instrução 19/2017, Anexo I,
-     * Parte A). key => normalization type.
+     * Fields that describe the document/property and are shared by every offer
+     * scenario inside it. key => normalization type.
      */
-    public const FINE_FIELDS = [
-        'mutuante_nome' => 'string',              // 1. Mutuante — Nome
-        'montante_credito' => 'money',            // 3. Montante e moeda do empréstimo
-        'moeda' => 'string',
-        'prazo_meses' => 'months',                // 3. Duração do empréstimo
-        'tipo_credito' => 'string',               // 3. Tipo de empréstimo
-        'tipo_taxa' => 'string',                  // 3. Tipo de taxa de juro (fixa/variável/mista)
-        'taeg' => 'percent',                      // 4. TAEG
-        'tan' => 'percent',                       // 4. Taxa de juro (TAN)
-        'spread' => 'percent',                    // 4. spread
-        'indexante' => 'string',                  // 4. indexante (Euribor …)
-        'indexante_valor' => 'percent',           // 4. valor do indexante
-        'montante_total_reembolsar' => 'money',   // 3. Montante total a reembolsar (MTIC)
-        'valor_imovel' => 'money',                // 3. Valor do imóvel para efeitos da ficha
-        'racio_ltv' => 'percent',                 // 3. rácio montante/valor do imóvel (LTV)
-        'prestacao' => 'money',                   // 6. Montante da prestação inicial
-        'periodicidade' => 'string',              // 5. Periodicidade das prestações
-        'numero_prestacoes' => 'int',             // 5. Número de prestações
-        'seguro_vida' => 'money',                 // 8. Seguro de vida (valor)
-        'seguro_multirriscos' => 'money',         // 8. Seguro multirriscos (valor)
-        'comissoes' => 'string',                  // 4. Comissões / despesas
-        'reembolso_antecipado' => 'string',       // 9. Reembolso antecipado
-        'conta_obrigatoria' => 'string',          // 8. Conta de depósitos à ordem
+    public const DOCUMENT_FIELDS = [
+        'mutuante_nome' => 'string',   // 1. Mutuante — Nome
+        'moeda' => 'string',           // 3. Moeda do empréstimo
+        'valor_imovel' => 'money',     // 3. Valor do imóvel para efeitos da ficha
     ];
 
     /**
-     * FundingSimulationMap column (editor key) => [FINE field, output format].
+     * Fields captured PER SCENARIO (per offer described in the FINE). This is
+     * exactly the R1 set — nothing else is extracted.
+     */
+    public const SCENARIO_FIELDS = [
+        'tipo_cenario' => 'string',              // one of SimulationScenarioType::keys()
+        'montante_credito' => 'money',           // 3. Montante do empréstimo
+        'prazo_meses' => 'months',               // 3. Duração do empréstimo
+        'tipo_taxa' => 'string',                 // 3. fixa / variável / mista
+        'taxa_fixa_meses' => 'months',           // duração do período de taxa fixa
+        'taxa_fixa_taxa' => 'percent',           // taxa do período fixo
+        'spread' => 'percent',                   // 4. spread
+        'indexante' => 'string',                 // 4. indexante (Euribor 6M/12M)
+        'tan' => 'percent',                      // 4. TAN do período inicial
+        'prestacao' => 'money',                  // 6. prestação do período INICIAL
+        'seguro_multirriscos' => 'money',        // 8. seguro multirriscos (mensal)
+        'despesas_escritura' => 'money',         // 4./7. despesas de escritura
+        'impostos_escritura' => 'money',         // impostos da escritura (IMT/IS)
+        'comissoes_iniciais' => 'money',         // 4. comissões iniciais do banco
+    ];
+
+    /**
+     * Canonical FINE schema = document-level + scenario-level. Kept as one flat
+     * constant because a FINE that describes a single offer (and every
+     * extraction stored before LF-343) arrives as a flat object.
+     */
+    public const FINE_FIELDS = self::DOCUMENT_FIELDS + self::SCENARIO_FIELDS;
+
+    /**
+     * Fields that must NEVER reach a map column, whatever the model returns.
+     * seguro_vida: Excel row 340 — "O campo do seguro de vida da FINE não será
+     * tido em conta, sendo que o seguro de vida aplicado é o nosso."
+     */
+    public const NEVER_MAPPED_FIELDS = ['seguro_vida'];
+
+    /** Map columns that may never be auto-filled from a FINE (see above). */
+    public const NEVER_MAPPED_COLUMNS = ['seguroVida'];
+
+    /** Document-level FundingSimulationMap column => [FINE field, output format]. */
+    public const DOCUMENT_MAP_COLUMNS = [
+        'valorAquisicao' => ['valor_imovel', 'money'],
+    ];
+
+    /**
+     * Per-scenario FundingSimulationMap column (editor key) => [FINE field, format].
      * Only columns that actually exist on the map are auto-filled.
      */
-    public const MAP_COLUMNS = [
-        'valorAquisicao'   => ['valor_imovel', 'money'],
-        'valorEmprestimo'  => ['montante_credito', 'money'],
-        'prestacao'        => ['prestacao', 'money'],
-        'duracao'          => ['prazo_meses', 'years'],
-        'seguroVida'       => ['seguro_vida', 'money'],
-        'multirriscos'     => ['seguro_multirriscos', 'money'],
-        'spread'           => ['spread', 'percent'],
-        'euribor'          => ['tan', 'percent'], // UI row labelled "TAN"
+    public const SCENARIO_MAP_COLUMNS = [
+        'valorEmprestimo' => ['montante_credito', 'money'],
+        'prestacao' => ['prestacao', 'money'],
+        'duracao' => ['prazo_meses', 'years'],
+        'multirriscos' => ['seguro_multirriscos', 'money'],
+        'outrasObrigacoes' => ['comissoes_iniciais', 'money'],
+        'spread' => ['spread', 'percent'],
+        'euribor' => ['tan', 'percent'], // UI row labelled "TAN"
     ];
 
+    /** Backward-compatible alias: the flat column map (document + scenario). */
+    public const MAP_COLUMNS = self::DOCUMENT_MAP_COLUMNS + self::SCENARIO_MAP_COLUMNS;
+
     /**
-     * Take the model's decoded JSON (a map of field => {value, confidence}) and
-     * produce normalized extracted values, per-field confidence, and the map
-     * column prefill.
+     * Take the model's decoded JSON and produce normalized extracted values,
+     * per-field confidence, the per-scenario prefills and the flat prefill.
+     *
+     * Accepts both shapes:
+     *  - { field: {value, confidence}, ..., cenarios: [ {field: {...}}, ... ] }
+     *  - a flat object with no "cenarios" (a single-offer FINE, and every
+     *    extraction produced before LF-343).
      *
      * @param  array  $modelFields  Decoded JSON "fields" object from the model.
-     * @return array{extracted: array, confidence: array, mapped: array}
+     * @return array{extracted: array, confidence: array, mapped: array, scenarios: array}
      */
     public function normalize(array $modelFields): array
+    {
+        $rawScenarios = $modelFields['cenarios'] ?? $modelFields['scenarios'] ?? null;
+        unset($modelFields['cenarios'], $modelFields['scenarios']);
+
+        // No explicit scenario list: the flat object IS the single scenario.
+        if (! is_array($rawScenarios) || $rawScenarios === []) {
+            $rawScenarios = [$modelFields];
+        }
+
+        [$docExtracted, $docConfidence] = $this->normalizeFields($modelFields, self::DOCUMENT_FIELDS);
+        $docMapped = $this->mapColumns($docExtracted, $docConfidence, self::DOCUMENT_MAP_COLUMNS);
+
+        $scenarios = [];
+        foreach ($rawScenarios as $rawScenario) {
+            if (! is_array($rawScenario)) {
+                continue;
+            }
+            $scenarios[] = $this->normalizeScenario($rawScenario, $docMapped);
+        }
+        $scenarios = $this->dedupeScenarios($scenarios);
+
+        // Flat view = document fields + the FIRST scenario. Keeps the pre-LF-343
+        // callers (and stored extractions) working unchanged.
+        $first = $scenarios[0] ?? ['extracted' => [], 'confidence' => [], 'mapped' => []];
+
+        return [
+            'extracted' => $docExtracted + $first['extracted'],
+            'confidence' => $docConfidence + $first['confidence'],
+            'mapped' => $this->stripNeverMapped($docMapped + $first['mapped']),
+            'scenarios' => $scenarios,
+        ];
+    }
+
+    /**
+     * Normalize one offer scenario and build its map-column prefill.
+     *
+     * @return array{type: ?string, label: ?string, extracted: array, confidence: array, mapped: array}
+     */
+    public function normalizeScenario(array $rawScenario, array $documentMapped = []): array
+    {
+        [$extracted, $confidence] = $this->normalizeFields($rawScenario, self::SCENARIO_FIELDS);
+
+        // The model's own label wins; the bank's wording ("taxa mista") is the
+        // fallback, and the indexante only decides when neither says anything.
+        $type = SimulationScenarioType::fromText(
+            ($extracted['tipo_cenario']['value'] ?? null) ?: ($extracted['tipo_taxa']['value'] ?? null),
+            $extracted['indexante']['value'] ?? null
+        );
+
+        $mapped = $this->mapColumns($extracted, $confidence, self::SCENARIO_MAP_COLUMNS);
+
+        // Escritura: the map has ONE cell for the deed cost (DPA), so the
+        // expenses and the taxes of the escritura are added into it — both are
+        // paid once, at the escritura, and R1 asks for both.
+        $escritura = $this->sumEscritura($extracted, $confidence);
+        if ($escritura !== null) {
+            $mapped['custosOperacao'] = $escritura;
+        }
+
+        // D2: the structure of the rate replaces any projected instalment.
+        $estrutura = $this->buildRateStructure($type, $extracted);
+        if ($estrutura !== null) {
+            $mapped['estruturaTaxa'] = $estrutura;
+        }
+
+        return [
+            'type' => $type,
+            'label' => SimulationScenarioType::label($type),
+            'extracted' => $extracted,
+            'confidence' => $confidence,
+            'mapped' => $this->stripNeverMapped($documentMapped + $mapped),
+        ];
+    }
+
+    /**
+     * Normalize a raw {field: {value, confidence, basis}} object against a schema.
+     *
+     * @return array{0: array, 1: array}
+     */
+    private function normalizeFields(array $raw, array $schema): array
     {
         $extracted = [];
         $confidence = [];
 
-        foreach (self::FINE_FIELDS as $field => $type) {
-            $entry = $modelFields[$field] ?? null;
+        foreach ($schema as $field => $type) {
+            $entry = $raw[$field] ?? null;
             $rawValue = null;
             $conf = null;
             $basis = null;
@@ -106,25 +234,21 @@ class FineFieldMapper
             $confidence[$field] = $conf !== null ? max(0.0, min(1.0, $conf)) : null;
         }
 
-        return [
-            'extracted' => $extracted,
-            'confidence' => $confidence,
-            'mapped' => $this->mapToRow($extracted, $confidence),
-        ];
+        return [$extracted, $confidence];
     }
 
     /**
-     * Build the prefill for the map row: only columns whose source FINE field
+     * Build the prefill for a set of columns: only those whose source FINE field
      * yielded a value. Each carries the PT-formatted string, the source field
      * name and the source field's confidence.
      *
      * @return array<string, array{value: string, source: string, confidence: ?float}>
      */
-    public function mapToRow(array $extracted, array $confidence): array
+    private function mapColumns(array $extracted, array $confidence, array $columns): array
     {
         $mapped = [];
 
-        foreach (self::MAP_COLUMNS as $column => [$field, $format]) {
+        foreach ($columns as $column => [$field, $format]) {
             $value = $extracted[$field]['value'] ?? null;
             if ($value === null || $value === '') {
                 continue;
@@ -140,6 +264,121 @@ class FineFieldMapper
                 'source' => $field,
                 'confidence' => $confidence[$field] ?? null,
             ];
+        }
+
+        return $mapped;
+    }
+
+    /**
+     * Backward-compatible entry point (pre-LF-343 callers and tests): map a flat
+     * extraction onto the map columns.
+     */
+    public function mapToRow(array $extracted, array $confidence): array
+    {
+        return $this->stripNeverMapped($this->mapColumns($extracted, $confidence, self::MAP_COLUMNS));
+    }
+
+    /** Escritura expenses + taxes, summed into the single "DPA" cell. */
+    private function sumEscritura(array $extracted, array $confidence): ?array
+    {
+        $parts = [];
+        foreach (['despesas_escritura', 'impostos_escritura'] as $field) {
+            $value = $extracted[$field]['value'] ?? null;
+            if ($value !== null && $value !== '') {
+                $parts[$field] = (float) $value;
+            }
+        }
+        if ($parts === []) {
+            return null;
+        }
+
+        $confidences = array_filter(
+            array_map(fn ($f) => $confidence[$f] ?? null, array_keys($parts)),
+            fn ($c) => $c !== null
+        );
+
+        return [
+            'value' => self::formatMoneyPt(array_sum($parts)),
+            'source' => implode('+', array_keys($parts)),
+            // The weakest source decides: a summed cell is only as sure as its
+            // least certain part.
+            'confidence' => $confidences === [] ? null : min($confidences),
+        ];
+    }
+
+    /**
+     * The rate STRUCTURE in words — what replaces the forbidden projection (D2).
+     * "Fixa 24 meses a 3,1%, depois Euribor a 6 meses + spread 0,9%".
+     */
+    private function buildRateStructure(?string $type, array $extracted): ?array
+    {
+        $val = fn (string $f) => $extracted[$f]['value'] ?? null;
+
+        $fixedMonths = $val('taxa_fixa_meses');
+        $fixedRate = $val('taxa_fixa_taxa');
+        $spread = $val('spread');
+        $indexante = $val('indexante');
+
+        $parts = [];
+        if ($fixedMonths) {
+            $parts[] = $fixedRate !== null
+                ? sprintf('Fixa %d meses a %s', (int) $fixedMonths, self::formatPercentPt((float) $fixedRate))
+                : sprintf('Fixa %d meses', (int) $fixedMonths);
+        } elseif ($type === SimulationScenarioType::FIXA && $fixedRate !== null) {
+            $parts[] = 'Fixa a ' . self::formatPercentPt((float) $fixedRate) . ' durante todo o prazo';
+        }
+
+        $variable = [];
+        if ($indexante) {
+            $variable[] = trim((string) $indexante);
+        }
+        if ($spread !== null) {
+            $variable[] = 'spread ' . self::formatPercentPt((float) $spread);
+        }
+        if ($variable !== []) {
+            $label = implode(' + ', $variable);
+            $parts[] = $parts === [] ? $label : 'depois ' . $label;
+        }
+
+        if ($parts === []) {
+            return null;
+        }
+
+        return [
+            'value' => implode(', ', $parts),
+            'source' => 'estrutura_taxa',
+            'confidence' => null,
+        ];
+    }
+
+    /**
+     * Two scenarios of the same type are the same offer described twice; keep
+     * the first (the FINE lists the headline offer first) and drop the copy so
+     * the GC does not get duplicate tabs.
+     */
+    private function dedupeScenarios(array $scenarios): array
+    {
+        $seen = [];
+        $out = [];
+        foreach ($scenarios as $scenario) {
+            $key = $scenario['type'] ?? null;
+            if ($key !== null && isset($seen[$key])) {
+                continue;
+            }
+            if ($key !== null) {
+                $seen[$key] = true;
+            }
+            $out[] = $scenario;
+        }
+
+        return $out;
+    }
+
+    /** Drop any column the platform must never take from a FINE (row 340). */
+    private function stripNeverMapped(array $mapped): array
+    {
+        foreach (self::NEVER_MAPPED_COLUMNS as $column) {
+            unset($mapped[$column]);
         }
 
         return $mapped;

@@ -148,6 +148,11 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
               {processId && (
                 <Text style={styles.dateSection}>Processo N° GC {processId}</Text>
               )}
+              {/* LF-1090 / anotação #29: a identificação do cenário só sai no
+                  PDF quando o processo tem mais do que um cenário preenchido —
+                  quem chama passa scenarioName=null nos processos de cenário
+                  único (tudo o que não é transferência, tipicamente), onde
+                  "cenário" não quer dizer nada para o cliente. */}
               {scenarioName ? (
                 <Text style={styles.dateSection}>Cenário: {scenarioName}</Text>
               ) : null}

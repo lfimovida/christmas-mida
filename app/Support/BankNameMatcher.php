@@ -1,0 +1,105 @@
+<?php
+
+namespace App\Support;
+
+/**
+ * Canonical bank identity for the credit process, shared by every place that has
+ * to decide "is this the same bank?".
+ *
+ * Two vocabularies exist side by side and never agreed with each other:
+ *  - bank_contacts.bank_name / bank_fines.bank_name hold the registered name
+ *    ("Caixa Geral de Depósitos", "Crédito Agrícola");
+ *  - funding_simulation_maps.bank_name holds the short column header the GC
+ *    types into the Mapa de Simulações ("CGD", "CA").
+ *
+ * The public bank-choice page used to key FINEs by mb_strtoupper(bank_name), so
+ * a FINE registered under the long name never matched the "CGD" column and the
+ * client saw a bank with no FINE (LF-1092 / anotação #30). Everything goes
+ * through canonical() now.
+ */
+class BankNameMatcher
+{
+    /** Canonical short code => the aliases (normalized) that mean the same bank. */
+    public const ALIASES = [
+        'CGD' => ['cgd', 'caixa geral de depositos', 'caixa geral depositos', 'caixa', 'caixa geral'],
+        'BPI' => ['bpi', 'banco bpi', 'bpi banco', 'banco bpi sa'],
+        'SANTANDER' => ['santander', 'banco santander', 'santander totta', 'banco santander totta', 'banco santander consumer'],
+        'UCI' => ['uci', 'union de creditos inmobiliarios', 'uci portugal'],
+        'CA' => ['ca', 'credito agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo'],
+        'BANKINTER' => ['bankinter', 'banco bankinter', 'bankinter portugal'],
+        'NOVOBANCO' => ['novobanco', 'novo banco', 'nb'],
+        'MILLENNIUM' => ['millennium', 'millennium bcp', 'bcp', 'banco comercial portugues'],
+        'ABANCA' => ['abanca', 'abanca portugal'],
+        'EUROBIC' => ['eurobic', 'banco bic', 'bic'],
+        'CEMAH' => ['cemah', 'caixa economica montepio', 'montepio', 'banco montepio'],
+    ];
+
+    /** The pseudo-column of Transferência scenarios (the client's current loan). */
+    public const PSEUDO_BANK = 'ATUAL';
+
+    /**
+     * Lowercase, unaccent and collapse punctuation/whitespace so "Crédito
+     * Agrícola", "credito agricola" and "CRÉDITO  AGRÍCOLA," all compare equal.
+     */
+    public static function normalize(?string $name): string
+    {
+        $s = mb_strtolower(trim((string) $name));
+        if ($s === '') {
+            return '';
+        }
+
+        // Strip accents — iconv keeps the base letters ("agrícola" -> "agricola").
+        $ascii = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s);
+        if ($ascii !== false) {
+            $s = $ascii;
+        }
+        $s = preg_replace('/[^a-z0-9]+/i', ' ', $s);
+        $s = preg_replace('/\b(banco|bank|s\.?a\.?|sa|lda|portugal)\b/i', ' ', $s);
+
+        return trim(preg_replace('/\s+/', ' ', mb_strtolower($s)));
+    }
+
+    /**
+     * The canonical code for a bank name. Unknown banks fall back to their own
+     * normalized name upper-cased, so two spellings of the same unknown bank
+     * still meet as long as they normalize alike.
+     */
+    public static function canonical(?string $name): string
+    {
+        $norm = self::normalize($name);
+        if ($norm === '') {
+            return '';
+        }
+
+        foreach (self::ALIASES as $code => $aliases) {
+            if (in_array($norm, $aliases, true)) {
+                return $code;
+            }
+        }
+
+        // Prefix match: "cgd habitacao", "santander totta credito habitacao".
+        foreach (self::ALIASES as $code => $aliases) {
+            foreach ($aliases as $alias) {
+                if ($alias !== '' && str_starts_with($norm, $alias . ' ')) {
+                    return $code;
+                }
+            }
+        }
+
+        return mb_strtoupper($norm);
+    }
+
+    /** Whether two bank names denote the same bank. */
+    public static function matches(?string $a, ?string $b): bool
+    {
+        $ca = self::canonical($a);
+
+        return $ca !== '' && $ca === self::canonical($b);
+    }
+
+    /** Short display code for a registered bank name ("Banco BPI" -> "BPI"). */
+    public static function short(?string $name): string
+    {
+        return self::canonical($name);
+    }
+}

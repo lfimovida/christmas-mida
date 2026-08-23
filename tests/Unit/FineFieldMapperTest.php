@@ -70,26 +70,23 @@ class FineFieldMapperTest extends TestCase
     {
         // BPI-style FINE: "valor médio ANUAL 354,14" tagged basis=anual.
         $result = $this->mapper->normalize([
-            'seguro_vida' => ['value' => '354,14', 'confidence' => 0.9, 'basis' => 'anual'],
-            'seguro_multirriscos' => ['value' => '120,00', 'confidence' => 0.8, 'basis' => 'mensal'],
+            'seguro_multirriscos' => ['value' => '354,14', 'confidence' => 0.9, 'basis' => 'anual'],
         ]);
 
         // Annual value divided by 12 -> monthly.
-        $this->assertSame(29.51, $result['extracted']['seguro_vida']['value']);
-        // Monthly basis left untouched.
-        $this->assertSame(120.0, $result['extracted']['seguro_multirriscos']['value']);
+        $this->assertSame(29.51, $result['extracted']['seguro_multirriscos']['value']);
         // Formatted map cell reflects the monthly value.
-        $this->assertSame('29,51€', $result['mapped']['seguroVida']['value']);
+        $this->assertSame('29,51€', $result['mapped']['multirriscos']['value']);
     }
 
     public function test_insurance_defaults_to_untouched_without_basis(): void
     {
         // No basis tag -> value trusted as-is (prompt already asks for monthly).
         $result = $this->mapper->normalize([
-            'seguro_vida' => ['value' => '29,51', 'confidence' => 0.9],
+            'seguro_multirriscos' => ['value' => '29,51', 'confidence' => 0.9],
         ]);
 
-        $this->assertSame(29.51, $result['extracted']['seguro_vida']['value']);
+        $this->assertSame(29.51, $result['extracted']['seguro_multirriscos']['value']);
     }
 
     /** @dataProvider monthsProvider */
@@ -137,7 +134,6 @@ class FineFieldMapperTest extends TestCase
             'prazo_meses' => ['value' => '360', 'confidence' => 0.99],
             'spread' => ['value' => '1,0', 'confidence' => 0.85],
             'tan' => ['value' => '3,5', 'confidence' => 0.6],
-            'seguro_vida' => ['value' => '25,00', 'confidence' => 0.4],
         ];
 
         $result = $this->mapper->normalize($modelFields);
@@ -151,12 +147,126 @@ class FineFieldMapperTest extends TestCase
         $this->assertSame('1%', $mapped['spread']['value']);
         // "tan" feeds the map's TAN column, whose editor key is "euribor".
         $this->assertSame('3,5%', $mapped['euribor']['value']);
-        $this->assertSame('25,00€', $mapped['seguroVida']['value']);
 
         // Confidence is carried through per mapped column.
         $this->assertSame(0.95, $mapped['valorAquisicao']['confidence']);
-        $this->assertSame(0.4, $mapped['seguroVida']['confidence']);
         $this->assertSame('valor_imovel', $mapped['valorAquisicao']['source']);
+    }
+
+    /**
+     * Excel row 340 / LF-100079: "O campo do seguro de vida da FINE não será
+     * tido em conta, sendo que o seguro de vida aplicado é o nosso." Whatever
+     * the model returns, the life-insurance cell is never prefilled from a FINE.
+     */
+    public function test_life_insurance_from_the_fine_never_reaches_the_map(): void
+    {
+        $result = $this->mapper->normalize([
+            'montante_credito' => ['value' => '160000', 'confidence' => 0.9],
+            'seguro_vida' => ['value' => '25,00', 'confidence' => 0.99],
+            'cenarios' => [
+                ['tipo_cenario' => ['value' => 'fixa'], 'seguro_vida' => ['value' => '31,20', 'confidence' => 1.0]],
+            ],
+        ]);
+
+        $this->assertArrayNotHasKey('seguroVida', $result['mapped']);
+        $this->assertArrayNotHasKey('seguroVida', $result['scenarios'][0]['mapped']);
+        // And it is not even part of the canonical schema any more.
+        $this->assertArrayNotHasKey('seguro_vida', FineFieldMapper::FINE_FIELDS);
+        $this->assertNotContains('seguroVida', array_keys(FineFieldMapper::MAP_COLUMNS));
+    }
+
+    /** A FINE describes several offers; each becomes one typed scenario (LF-343). */
+    public function test_normalize_splits_the_fine_into_typed_scenarios(): void
+    {
+        $result = $this->mapper->normalize([
+            'mutuante_nome' => ['value' => 'Caixa Geral de Depósitos', 'confidence' => 0.99],
+            'valor_imovel' => ['value' => '200000', 'confidence' => 0.9],
+            'cenarios' => [
+                [
+                    'tipo_cenario' => ['value' => 'variavel_6m', 'confidence' => 0.9],
+                    'montante_credito' => ['value' => '160000', 'confidence' => 0.9],
+                    'prazo_meses' => ['value' => '360', 'confidence' => 0.9],
+                    'spread' => ['value' => '0,85', 'confidence' => 0.8],
+                    'tan' => ['value' => '3,1', 'confidence' => 0.8],
+                    'indexante' => ['value' => 'Euribor a 6 meses', 'confidence' => 0.9],
+                    'prestacao' => ['value' => '683,20', 'confidence' => 0.8],
+                ],
+                [
+                    'tipo_taxa' => ['value' => 'taxa mista', 'confidence' => 0.8],
+                    'taxa_fixa_meses' => ['value' => '24', 'confidence' => 0.9],
+                    'taxa_fixa_taxa' => ['value' => '3,1', 'confidence' => 0.9],
+                    'spread' => ['value' => '0,9', 'confidence' => 0.8],
+                    'indexante' => ['value' => 'Euribor a 12 meses', 'confidence' => 0.9],
+                ],
+            ],
+        ]);
+
+        $this->assertCount(2, $result['scenarios']);
+        $this->assertSame('variavel_6m', $result['scenarios'][0]['type']);
+        $this->assertSame('Taxa variável 6 meses', $result['scenarios'][0]['label']);
+        $this->assertSame('mista', $result['scenarios'][1]['type']);
+
+        // Document-level values ride along with every scenario…
+        $this->assertSame('200000,00€', $result['scenarios'][1]['mapped']['valorAquisicao']['value']);
+        // …and the scenario's own values only belong to it.
+        $this->assertSame('160000,00€', $result['scenarios'][0]['mapped']['valorEmprestimo']['value']);
+        $this->assertArrayNotHasKey('valorEmprestimo', $result['scenarios'][1]['mapped']);
+
+        // The flat view stays the first scenario, so pre-LF-343 callers work.
+        $this->assertSame('683,20€', $result['mapped']['prestacao']['value']);
+    }
+
+    /**
+     * Decision D2 (20/08): the future variable rate is never computed. What the
+     * map shows instead is the rate STRUCTURE, in words.
+     */
+    public function test_rate_structure_replaces_a_projected_instalment(): void
+    {
+        $result = $this->mapper->normalize([
+            'cenarios' => [[
+                'tipo_cenario' => ['value' => 'mista'],
+                'taxa_fixa_meses' => ['value' => '24'],
+                'taxa_fixa_taxa' => ['value' => '3,1'],
+                'indexante' => ['value' => 'Euribor a 6 meses'],
+                'spread' => ['value' => '0,9'],
+            ]],
+        ]);
+
+        $this->assertSame(
+            'Fixa 24 meses a 3,1%, depois Euribor a 6 meses + spread 0,9%',
+            $result['scenarios'][0]['mapped']['estruturaTaxa']['value']
+        );
+    }
+
+    /** The map has one escritura cell, so expenses and taxes are added into it. */
+    public function test_escritura_expenses_and_taxes_are_summed_into_one_cell(): void
+    {
+        $result = $this->mapper->normalize([
+            'cenarios' => [[
+                'despesas_escritura' => ['value' => '600', 'confidence' => 0.8],
+                'impostos_escritura' => ['value' => '1200', 'confidence' => 0.6],
+            ]],
+        ]);
+
+        $cell = $result['scenarios'][0]['mapped']['custosOperacao'];
+        $this->assertSame('1800,00€', $cell['value']);
+        $this->assertSame('despesas_escritura+impostos_escritura', $cell['source']);
+        // A summed cell is only as certain as its least certain part.
+        $this->assertSame(0.6, $cell['confidence']);
+    }
+
+    /** The same offer described twice does not become two identical tabs. */
+    public function test_duplicate_scenario_types_are_collapsed(): void
+    {
+        $result = $this->mapper->normalize([
+            'cenarios' => [
+                ['tipo_cenario' => ['value' => 'fixa'], 'prestacao' => ['value' => '700']],
+                ['tipo_cenario' => ['value' => 'fixa'], 'prestacao' => ['value' => '999']],
+            ],
+        ]);
+
+        $this->assertCount(1, $result['scenarios']);
+        $this->assertSame('700,00€', $result['scenarios'][0]['mapped']['prestacao']['value']);
     }
 
     public function test_normalize_skips_missing_and_empty_fields(): void
