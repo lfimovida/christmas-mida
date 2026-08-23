@@ -9,7 +9,7 @@ use Illuminate\Console\Command;
 use Illuminate\Support\Facades\Storage;
 
 /**
- * LF-100075 — move client and staff documents off the public disk.
+ * LF-100089 — move client and staff documents off the public disk.
  *
  * Until now every ad-hoc upload (process documents, the document library, the
  * academy's documents and candidate files, imóvel documents, vales) landed under
@@ -31,7 +31,7 @@ class MoveDocumentsToPrivateDisk extends Command
     protected $signature = 'documents:move-to-private
                             {--dry-run : List what would move without touching any file}';
 
-    protected $description = 'Move client/personal documents from the public disk to the private disk (LF-100075)';
+    protected $description = 'Move client/personal documents from the public disk to the private disk (LF-100089)';
 
     /**
      * Public-disk directories this command owns. Anything else under

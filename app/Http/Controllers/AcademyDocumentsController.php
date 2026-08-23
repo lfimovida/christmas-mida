@@ -218,7 +218,7 @@ class AcademyDocumentsController extends Controller
                 }
             }
 
-            // Private disk (LF-100075): academy documents carry names, diplomas
+            // Private disk (LF-100089): academy documents carry names, diplomas
             // and follow-up notes on identified people, and on the public disk
             // every one was readable at /storage/academy/documents/... with no
             // login. Reads go through academy.documents.view/download, which
@@ -409,7 +409,7 @@ class AcademyDocumentsController extends Controller
                 return redirect($document->url);
             }
 
-            // Serve from whichever disk holds it — private since LF-100075,
+            // Serve from whichever disk holds it — private since LF-100089,
             // public for rows documents:move-to-private has not reached. The
             // access check above is what gates the bytes.
             $filePath = DocumentStorageService::absolutePath($document);

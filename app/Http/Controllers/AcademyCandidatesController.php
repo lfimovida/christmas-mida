@@ -605,7 +605,7 @@ class AcademyCandidatesController extends Controller
             }
         }
 
-        // PRIVATE disk (LF-100075). A candidate's file is the most sensitive set
+        // PRIVATE disk (LF-100089). A candidate's file is the most sensitive set
         // in the academy — cartão de cidadão, certidão de registo criminal,
         // habilitações, comprovativo de IBAN, fotografia — and on the public
         // disk each one was readable at /storage/academy/candidates/{id}/{hash}

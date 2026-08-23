@@ -103,7 +103,7 @@ class Document extends Model
     /**
      * The URL a payload should hand the frontend for this document.
      *
-     * Since LF-100075 no file-backed document has a web-served URL: the bytes
+     * Since LF-100089 no file-backed document has a web-served URL: the bytes
      * live on the private disk and only the authenticated, authorization-checked
      * `documents.view` route serves them. The stored `url` column survives only
      * for the academy's external links (a row with no file, just an href) — and

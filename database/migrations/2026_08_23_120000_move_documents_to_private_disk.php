@@ -5,7 +5,7 @@ use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Log;
 
 /**
- * LF-100075 — relocate already-uploaded documents to the private disk on deploy.
+ * LF-100089 — relocate already-uploaded documents to the private disk on deploy.
  *
  * The code change alone only protects documents uploaded from now on; everything
  * already under storage/app/public/ stays readable at /storage/... until it is
@@ -21,11 +21,11 @@ return new class extends Migration
     {
         try {
             Artisan::call('documents:move-to-private');
-            Log::info('LF-100075 documents:move-to-private', ['output' => Artisan::output()]);
+            Log::info('LF-100089 documents:move-to-private', ['output' => Artisan::output()]);
         } catch (\Throwable $e) {
             // A file-move failure must not abort the schema migration and leave
             // the deploy half-applied — report it and let the command be re-run.
-            Log::error('LF-100075 documents:move-to-private failed', ['error' => $e->getMessage()]);
+            Log::error('LF-100089 documents:move-to-private failed', ['error' => $e->getMessage()]);
         }
     }
 

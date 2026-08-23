@@ -170,7 +170,7 @@ class RgpdConsentWithdrawalService
             ->each(function ($doc) {
                 if ($doc->path) {
                     try {
-                        // Both disks: an erasure that left the pre-LF-100075
+                        // Both disks: an erasure that left the pre-LF-100089
                         // public copy in place would keep serving the document
                         // at /storage/... after the client withdrew consent.
                         DocumentStorageService::deleteFile($doc->path);

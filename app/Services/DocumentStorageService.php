@@ -18,7 +18,7 @@ use Exception;
 class DocumentStorageService
 {
     /**
-     * The only disk that may hold a client/personal document (LF-100075).
+     * The only disk that may hold a client/personal document (LF-100089).
      *
      * `public` is symlinked to public/storage and served by the web server with
      * no authentication at all, so a document there is readable by anyone who
@@ -29,7 +29,7 @@ class DocumentStorageService
 
     /**
      * Which disk actually holds this path: the private one for everything
-     * stored since LF-100075, the public one for rows whose file has not been
+     * stored since LF-100089, the public one for rows whose file has not been
      * relocated yet (`documents:move-to-private`). Null when neither has it.
      *
      * Read paths call this instead of hardcoding a disk so an installation
@@ -260,7 +260,7 @@ class DocumentStorageService
 
     /**
      * Delete a stored file from BOTH disks. Deleting only the private one would
-     * leave a pre-LF-100075 public copy serving at /storage/... forever.
+     * leave a pre-LF-100089 public copy serving at /storage/... forever.
      */
     public static function deleteFile(?string $path): void
     {
@@ -304,7 +304,7 @@ class DocumentStorageService
      */
     public static function deleteDocument(Document $document): bool
     {
-        // Delete the file from wherever it is — a row predating LF-100075 may
+        // Delete the file from wherever it is — a row predating LF-100089 may
         // still have its only copy on the public disk, and leaving that behind
         // would keep it readable at /storage/... after the record is gone.
         self::deleteFile($document->path);

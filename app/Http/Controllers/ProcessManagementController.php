@@ -1040,7 +1040,7 @@ class ProcessManagementController extends Controller
 
         // Encrypted documents have to be decrypted in memory; everything else is
         // streamed straight off whichever disk holds it (private since
-        // LF-100075, public for rows not yet moved).
+        // LF-100089, public for rows not yet moved).
         if ($document->encrypted) {
             try {
                 $contents = DocumentStorageService::getDecryptedContents($document);
@@ -4142,7 +4142,7 @@ class ProcessManagementController extends Controller
             }
         }
 
-        // PRIVATE disk (LF-100075): these are the client's own documents —
+        // PRIVATE disk (LF-100089): these are the client's own documents —
         // identity papers, payslips, bank statements attached to a credit
         // process. On the public disk each one was readable at
         // /storage/documents/{hash}.{ext} by anyone at all, and that URL was
@@ -4263,7 +4263,7 @@ class ProcessManagementController extends Controller
         }
 
         // Delete the file from storage. Everything lives on the private disk
-        // since LF-100075; rows predating documents:move-to-private may still
+        // since LF-100089; rows predating documents:move-to-private may still
         // have their only copy on the public one.
         DocumentStorageService::deleteFile($document->path);
 

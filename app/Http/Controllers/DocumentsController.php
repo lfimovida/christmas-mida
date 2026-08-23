@@ -340,7 +340,7 @@ class DocumentsController extends Controller
             }
         }
 
-        // Private disk (LF-100075): the library holds client and staff documents,
+        // Private disk (LF-100089): the library holds client and staff documents,
         // and on the public disk every one of them was readable at
         // /storage/documents/{hash}.pdf with no login. Reads go through
         // view()/download() below, which authorize first.
@@ -418,7 +418,7 @@ class DocumentsController extends Controller
 
         // Update file if provided
         if ($request->hasFile('file')) {
-            // Delete old file (from either disk — pre-LF-100075 rows are public)
+            // Delete old file (from either disk — pre-LF-100089 rows are public)
             DocumentStorageService::deleteFile($document->path);
 
             $file = $request->file('file');
@@ -479,7 +479,7 @@ class DocumentsController extends Controller
     {
         $document = Document::findOrFail($id);
 
-        // Delete file (from either disk — pre-LF-100075 rows are public)
+        // Delete file (from either disk — pre-LF-100089 rows are public)
         DocumentStorageService::deleteFile($document->path);
 
         // Detach all user assignments
@@ -518,7 +518,7 @@ class DocumentsController extends Controller
             abort(404);
         }
         // is_public is the authorization; the file itself sits on the private
-        // disk (LF-100075) and is streamed from here, so an imóvel's public
+        // disk (LF-100089) and is streamed from here, so an imóvel's public
         // brochure keeps working while its non-public siblings in the same
         // folder are no longer reachable by URL.
         $filePath = DocumentStorageService::absolutePath($document);

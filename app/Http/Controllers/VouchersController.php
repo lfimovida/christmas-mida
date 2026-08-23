@@ -78,7 +78,7 @@ class VouchersController extends Controller
             abort(403, 'Não tem permissão para descarregar este voucher.');
         }
 
-        // Serve from whichever disk holds it — private since LF-100075, public
+        // Serve from whichever disk holds it — private since LF-100089, public
         // for rows documents:move-to-private has not reached.
         $disk = DocumentStorageService::diskFor($voucher->path);
         if (!$disk) {
@@ -176,7 +176,7 @@ class VouchersController extends Controller
             }
         }
 
-        // PRIVATE disk (LF-100075): a vale is issued to a named person and was
+        // PRIVATE disk (LF-100089): a vale is issued to a named person and was
         // readable at /storage/vouchers/{hash} by anyone. download() below is
         // the only way in, and it already checks owner-or-admin.
         $path = DocumentStorageService::storePersonalFile($file, 'vouchers');

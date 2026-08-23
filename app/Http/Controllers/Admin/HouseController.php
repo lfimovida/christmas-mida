@@ -190,7 +190,7 @@ class HouseController extends Controller
                     }
                 }
 
-                // PRIVATE disk (LF-100075): an imóvel's documents include
+                // PRIVATE disk (LF-100089): an imóvel's documents include
                 // caderneta predial and certidões that name the owner. Public
                 // ones are still served — by documents.public.view/download,
                 // which check the is_public flag — but the file itself is no
@@ -437,7 +437,7 @@ class HouseController extends Controller
                         }
                     }
 
-                    // PRIVATE disk (LF-100075) — see the store() counterpart.
+                    // PRIVATE disk (LF-100089) — see the store() counterpart.
                     $path = DocumentStorageService::storePersonalFile($file, 'houses/' . $house->id . '/documents');
 
                     $docName = isset($documentNames[$index]) && !empty($documentNames[$index])
@@ -577,7 +577,7 @@ class HouseController extends Controller
         }
 
         // Delete the directory on BOTH disks: the images are still public, the
-        // documents moved to the private one (LF-100075).
+        // documents moved to the private one (LF-100089).
         Storage::disk('public')->deleteDirectory('houses/' . $house->id);
         Storage::disk(DocumentStorageService::DISK)->deleteDirectory('houses/' . $house->id);
 
@@ -629,7 +629,7 @@ class HouseController extends Controller
             }
         }
 
-        // PRIVATE disk (LF-100075) — see the store() counterpart.
+        // PRIVATE disk (LF-100089) — see the store() counterpart.
         $path = DocumentStorageService::storePersonalFile($file, 'houses/' . $house->id . '/documents');
 
         $document = Document::create([
