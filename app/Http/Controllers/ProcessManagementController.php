@@ -3708,6 +3708,23 @@ class ProcessManagementController extends Controller
                 }
             }
 
+            // Crédito aprovado (LF-241): até aqui esta etapa só disparava o
+            // alerta interno acima e o cliente ficava a saber pelo consultor.
+            // Guarda no oldStage para não reenviar se 'Crédito Aprovado' for
+            // gravado novamente (ex.: regresso à etapa e novo avanço).
+            if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
+                $approvedData = [
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'old_stage'       => $oldStage,
+                    'new_stage'       => $newStage,
+                    'client_name'     => $clientName,
+                ];
+                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
+                }
+            }
+
             // Escritura: além do genérico 'funding_stage_changed' acima, envia um
             // email dedicado ao responsável (staff) e ao cliente. Guarda no
             // oldStage para não reenviar se 'Escriturado' for gravado novamente.
@@ -3857,6 +3874,23 @@ class ProcessManagementController extends Controller
                 \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
                 if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
+                }
+            }
+
+            // Crédito aprovado (LF-241): até aqui esta etapa só disparava o
+            // alerta interno acima e o cliente ficava a saber pelo consultor.
+            // Guarda no oldStage para não reenviar se 'Crédito Aprovado' for
+            // gravado novamente (ex.: regresso à etapa e novo avanço).
+            if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
+                $approvedData = [
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'old_stage'       => $oldStage,
+                    'new_stage'       => $newStage,
+                    'client_name'     => $clientName,
+                ];
+                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
                 }
             }
 
