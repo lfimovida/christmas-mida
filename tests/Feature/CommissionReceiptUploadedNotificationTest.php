@@ -13,11 +13,14 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * LF-242 — when a consultant inserts (uploads) a commission receipt, the Gestora
- * de Crédito (Liliana, role CreditManager) must be emailed.
+ * LF-242 — when a consultant inserts (uploads) a commission receipt, the Direção
+ * Financeira (Liliana, role FinancialDirector) must be emailed. FinancialDirector
+ * is the role that can open the email's CTA (comissoes/financeira) without a 403.
  *
- * Validates the notification type/setting shipped by the migration and that the
- * gated recipient resolves to the CreditManager, and only to her.
+ * Validates the notification type/setting shipped by the migration, that the gated
+ * recipient resolves to the FinancialDirector (and only her), and — critically —
+ * that the blade template actually COMPILES (Notification::fake() never renders it,
+ * which is how a prior orphaned-@endif crash slipped through).
  */
 class CommissionReceiptUploadedNotificationTest extends TestCase
 {
@@ -27,7 +30,7 @@ class CommissionReceiptUploadedNotificationTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['CreditManager', 'Consultant', 'FinancialDirector'] as $roleName) {
+        foreach (['FinancialDirector', 'Consultant', 'CreditManager'] as $roleName) {
             Role::findOrCreate($roleName, 'web');
         }
     }
@@ -40,7 +43,7 @@ class CommissionReceiptUploadedNotificationTest extends TestCase
         return $user;
     }
 
-    public function test_migration_seeds_an_enabled_type_targeting_the_credit_manager(): void
+    public function test_migration_seeds_an_enabled_type_targeting_the_financial_director(): void
     {
         $type = EmailNotificationType::where('key', 'commission_receipt_uploaded')->first();
 
@@ -51,14 +54,14 @@ class CommissionReceiptUploadedNotificationTest extends TestCase
         $this->assertNotNull($setting);
         $this->assertTrue((bool) $setting->is_enabled);
         $this->assertSame('roles', $setting->recipient_type);
-        $this->assertContains('CreditManager', $setting->recipient_roles);
+        $this->assertContains('FinancialDirector', $setting->recipient_roles);
     }
 
-    public function test_the_credit_manager_is_notified_and_others_are_not(): void
+    public function test_the_financial_director_is_notified_and_others_are_not(): void
     {
         Notification::fake();
 
-        $liliana = $this->makeUser('CreditManager');
+        $liliana = $this->makeUser('FinancialDirector');
         $consultant = $this->makeUser('Consultant');
 
         EmailNotificationService::send('commission_receipt_uploaded', [
@@ -75,7 +78,7 @@ class CommissionReceiptUploadedNotificationTest extends TestCase
     {
         Notification::fake();
 
-        $liliana = $this->makeUser('CreditManager');
+        $liliana = $this->makeUser('FinancialDirector');
 
         $type = EmailNotificationType::where('key', 'commission_receipt_uploaded')->first();
         EmailNotificationSetting::where('email_notification_type_id', $type->id)
@@ -88,5 +91,36 @@ class CommissionReceiptUploadedNotificationTest extends TestCase
         ]);
 
         Notification::assertNothingSent();
+    }
+
+    /**
+     * The blade template must actually compile and render — with full data AND with
+     * only the required field present (all optionals absent). Guards against the
+     * orphaned-@endif / directive-glued-to-prose class of crash.
+     */
+    public function test_the_email_template_renders_without_throwing(): void
+    {
+        $liliana = $this->makeUser('FinancialDirector');
+
+        $full = new CommissionReceiptUploadedNotification([
+            'consultant_name' => 'Arlindo Teste',
+            'agent_code' => '12345',
+            'month' => 7,
+            'year' => 2026,
+            'file_name' => 'recibo.pdf',
+        ]);
+        $fullHtml = $full->toMail($liliana)->render();
+        $this->assertStringContainsString('Arlindo Teste', $fullHtml);
+        $this->assertStringContainsString('Julho 2026', $fullHtml);
+        // On the gold layout, not the legacy blue palette.
+        $this->assertStringContainsString('email-header.png', $fullHtml);
+        $this->assertStringNotContainsString('#00A4DF', $fullHtml);
+
+        // Minimal data: consultant name only, every optional field absent.
+        $minimal = new CommissionReceiptUploadedNotification([
+            'consultant_name' => 'Arlindo',
+        ]);
+        $minimalHtml = $minimal->toMail($liliana)->render();
+        $this->assertStringContainsString('Arlindo', $minimalHtml);
     }
 }

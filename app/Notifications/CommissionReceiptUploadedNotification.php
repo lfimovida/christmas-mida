@@ -5,8 +5,8 @@ namespace App\Notifications;
 use Illuminate\Database\Eloquent\Model;
 
 /**
- * LF-242: enviada à Gestora de Crédito quando um consultor insere o recibo da
- * sua comissão. Identifica o consultor e o período da comissão.
+ * LF-242: enviada à Direção Financeira (Liliana) quando um consultor insere o
+ * recibo da sua comissão. Identifica o consultor e o período da comissão.
  */
 class CommissionReceiptUploadedNotification extends BaseNotification
 {
@@ -18,12 +18,14 @@ class CommissionReceiptUploadedNotification extends BaseNotification
 
     public function __construct(array $data = [], ?Model $relatedModel = null)
     {
-        // Pre-compute the human period ("Julho 2026") so the view stays dumb
-        // and the value survives queue serialization.
+        // Pre-compute the human period ("Julho 2026") and the ready-to-print phrase
+        // (" de Julho 2026" / "") so the blade never glues a directive to prose —
+        // that is what produced the orphaned-@endif compile crash.
         if (!empty($data['month']) && !empty($data['year'])) {
             $monthName = self::MONTHS_PT[(int) $data['month']] ?? $data['month'];
             $data['period'] = "{$monthName} {$data['year']}";
         }
+        $data['period_phrase'] = !empty($data['period']) ? " de {$data['period']}" : '';
 
         parent::__construct($data, $relatedModel);
     }

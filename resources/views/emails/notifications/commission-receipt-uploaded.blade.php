@@ -7,8 +7,6 @@
     @php
         $consultantName = $data['consultant_name'] ?? 'N/A';
         $agentCode      = $data['agent_code'] ?? null;
-        $period         = $data['period'] ?? null;
-        $fileName       = $data['file_name'] ?? null;
     @endphp
 
     {{-- ============ TÍTULO ============ --}}
@@ -37,7 +35,7 @@
                             @if($agentCode)
                                 (código <strong>{{ $agentCode }}</strong>)
                             @endif
-                            inseriu o recibo da sua comissão{{ $period ? ' de ' : '' }}@if($period)<strong>{{ $period }}</strong>@endif.
+                            inseriu o recibo da sua comissão{{ $data['period_phrase'] ?? '' }}.
                         </p>
                     </td>
                 </tr>
