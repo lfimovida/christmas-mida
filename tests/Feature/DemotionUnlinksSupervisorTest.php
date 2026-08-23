@@ -26,7 +26,7 @@ class DemotionUnlinksSupervisorTest extends TestCase
     {
         parent::setUp();
 
-        foreach (['CEO', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'Consultant'] as $roleName) {
+        foreach (['CEO', 'TeamDirector', 'JuniorDistrictDirector', 'Coordinator', 'FinancialDirector', 'Inactive', 'Consultant'] as $roleName) {
             Role::findOrCreate($roleName, 'web');
         }
 
@@ -101,5 +101,47 @@ class DemotionUnlinksSupervisorTest extends TestCase
 
         $this->assertSame($miguel->id, $arlindo->fresh()->supervisor_id);
         $this->assertNull($supervision->fresh()->end_date);
+    }
+
+    /**
+     * Regression guard for the Luís Bicho case: a PROMOTION into a director role
+     * that is absent from SUPERVISOR_CAPABLE_ROLES (FinancialDirector) but OUTRANKS
+     * a Coordinator must NOT wipe the team. The rank gate is what protects this.
+     */
+    public function test_promoting_a_coordinator_into_a_director_keeps_the_team(): void
+    {
+        $bicho = $this->makeUser('Coordinator');
+        $sub = $this->makeUser('TeamDirector', ['supervisor_id' => $bicho->id]);
+
+        $this->applyRoleChange($bicho, 'FinancialDirector');
+
+        $this->assertSame($bicho->id, $sub->fresh()->supervisor_id);
+    }
+
+    /**
+     * The archive() action is the most common real "no longer a leader" event and
+     * must run the detach hook. Exercised over the real HTTP route (not the private
+     * method) so a future inline syncRoles() regression is caught.
+     */
+    public function test_archiving_a_team_director_detaches_their_team_over_http(): void
+    {
+        $ceo = $this->makeUser('CEO');
+        $miguel = $this->makeUser('TeamDirector');
+        $arlindo = $this->makeUser('Consultant', ['supervisor_id' => $miguel->id]);
+
+        $supervision = Supervision::create([
+            'user_id' => $arlindo->id,
+            'supervisor_id' => $miguel->id,
+            'start_date' => now()->subMonths(2),
+            'end_date' => null,
+        ]);
+
+        $this->actingAs($ceo)
+            ->post(route('staff.archive', $miguel->id))
+            ->assertRedirect();
+
+        $this->assertTrue($miguel->fresh()->hasRole('Inactive'));
+        $this->assertNull($arlindo->fresh()->supervisor_id);
+        $this->assertNotNull($supervision->fresh()->end_date);
     }
 }
