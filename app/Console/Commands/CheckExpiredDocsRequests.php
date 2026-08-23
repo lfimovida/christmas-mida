@@ -7,6 +7,7 @@ use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatusHistory;
 use App\Services\EmailNotificationService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 
@@ -48,14 +49,45 @@ use Illuminate\Support\Facades\Log;
  *
  * Nothing is destroyed: the documents, the verdicts and the history all stay,
  * only the stage changes and both sides are emailed.
+ *
+ * TWO GUARDS keep the promise that the cancellation is never a surprise, and
+ * both matter on the day this ships. The reminder ladder only reaches days 5 to
+ * 30, so a process already PAST day 30 when the rule goes live would get no
+ * warning at all and then a cancellation email — precisely what the copy swears
+ * cannot happen. A process is therefore cancelled only when:
+ *
+ *   1. its day 30 falls on or after the enforcement cutoff (--not-before, or
+ *      config reminders.docs.cancel_not_before / DOCS_CANCEL_NOT_BEFORE). The
+ *      operator sets this to the deploy date, so no window that closed under
+ *      the old 90-day rule is ever taken; and
+ *   2. its deadline is at most --grace-days (7) in the past. This one needs no
+ *      configuration and is what makes the DEFAULT safe: a process cancelled
+ *      normally is 1 day past its deadline, so one 17 days past is a process
+ *      this command was never watching. It also survives a cron outage of up to
+ *      a week without exempting legitimate processes.
+ *
+ * Both skips are reported rather than silent, so --dry-run tells the operator
+ * exactly what is being held back and why — those processes need a human, not a
+ * cron. Run `docs:check-expired --dry-run` against production before the first
+ * scheduled run: it writes nothing and sends nothing.
  */
 class CheckExpiredDocsRequests extends Command
 {
     protected $signature = 'docs:check-expired
         {--days= : Number of days the client has to submit the documents}
-        {--proposal= : Limit to a single proposal id (used by the dev reminder simulator)}';
+        {--proposal= : Limit to a single proposal id (used by the dev reminder simulator)}
+        {--dry-run : List what would be cancelled without changing anything or sending any email}
+        {--not-before= : Only cancel windows whose last day (day 30) falls on or after this date (Y-m-d)}
+        {--grace-days= : Skip processes more than this many days past their deadline (default 7)}';
 
     protected $description = 'Cancel credit processes whose documentation was not completed within the 30-day window, notifying client and staff.';
+
+    /**
+     * How far past its deadline a process may be and still be cancelled by the
+     * cron. Beyond this it predates the rule — or the cron has been down long
+     * enough that a human should look — and it is left alone.
+     */
+    public const LEGACY_GRACE_DAYS = 7;
 
     public function handle(): int
     {
@@ -63,11 +95,34 @@ class CheckExpiredDocsRequests extends Command
             ? (int) $this->option('days')
             : Proposal::DOCS_WINDOW_DAYS;
         $proposalId = $this->option('proposal') ? (int) $this->option('proposal') : null;
+        $dryRun = (bool) $this->option('dry-run');
+        $graceDays = $this->option('grace-days') !== null
+            ? (int) $this->option('grace-days')
+            : self::LEGACY_GRACE_DAYS;
+
+        $notBefore = $this->resolveNotBefore();
+        if ($notBefore === false) {
+            $this->error('--not-before (or DOCS_CANCEL_NOT_BEFORE) must be a date in Y-m-d format.');
+
+            return self::FAILURE;
+        }
+
+        if ($dryRun) {
+            $this->info('DRY RUN — nothing is changed and no email is sent.');
+        }
+        if ($notBefore) {
+            $this->line('Vigência: só cancela janelas que terminem em ' . $notBefore->format('d-m-Y') . ' ou depois.');
+        }
 
         // Coarse SQL pre-filter (UTC, one day of slack) — the exact day is
         // decided per process in Lisbon time below, where a partial submission
         // no longer buys an exemption but a complete one does.
         $candidates = Proposal::query()
+            // Funding only. The documental flow exists nowhere else, and
+            // documentsSubmissionComplete() returns false on an empty slot list
+            // — so a stray non-funding row carrying these columns would read as
+            // "incomplete" and be cancelled.
+            ->where('business_sector_id', 2)
             ->whereIn('stage', Proposal::DOCS_WINDOW_STAGES)
             ->whereNotNull('docs_request_sent_at')
             ->whereNull('docs_approved_at')
@@ -76,6 +131,7 @@ class CheckExpiredDocsRequests extends Command
             ->get();
 
         $processed = 0;
+        $held = 0;
         foreach ($candidates as $proposal) {
             try {
                 $daysElapsed = $proposal->docsWindowDay();
@@ -85,6 +141,27 @@ class CheckExpiredDocsRequests extends Command
 
                 $proposal->loadProposalDetails();
                 if (!$proposal->docsWindowExpires()) {
+                    continue;
+                }
+
+                $deadline = $proposal->docsWindowDeadline();
+
+                if ($notBefore && $deadline && $deadline->lt($notBefore)) {
+                    $held++;
+                    $this->warn("Retido (anterior à vigência): processo {$proposal->id} — dia {$daysElapsed}, prazo terminou em {$deadline->format('d-m-Y')}. Precisa de decisão manual.");
+                    continue;
+                }
+
+                $daysPastDeadline = $daysElapsed - $days;
+                if ($daysPastDeadline > $graceDays) {
+                    $held++;
+                    $this->warn("Retido ({$daysPastDeadline} dias após o prazo, limite {$graceDays}): processo {$proposal->id} — dia {$daysElapsed}. Não recebeu o aviso do dia 30; precisa de decisão manual.");
+                    continue;
+                }
+
+                if ($dryRun) {
+                    $processed++;
+                    $this->line("[dry-run] Cancelaria o processo {$proposal->id} ({$proposal->number}) — dia {$daysElapsed}, prazo " . ($deadline?->format('d-m-Y') ?? '?') . '.');
                     continue;
                 }
 
@@ -145,14 +222,49 @@ class CheckExpiredDocsRequests extends Command
             }
         }
 
+        if ($held > 0) {
+            $this->warn("{$held} processo(s) retido(s) — fora da vigência ou demasiado depois do prazo. Nenhum foi cancelado.");
+        }
+
         if ($processed === 0) {
             $this->info('No expired docs requests.');
 
             return self::SUCCESS;
         }
 
-        $this->info("Processed {$processed} expired docs request(s).");
+        $this->info($dryRun
+            ? "[dry-run] {$processed} processo(s) seriam cancelados."
+            : "Processed {$processed} expired docs request(s).");
 
         return self::SUCCESS;
+    }
+
+    /**
+     * The enforcement cutoff: the option wins over the config, and an empty
+     * value means "no cutoff" (the grace window is then the only guard).
+     *
+     * Returns false — not null — on an unparseable date, so a typo in the
+     * deploy config fails the run loudly instead of quietly cancelling
+     * everything it was meant to protect.
+     *
+     * @return Carbon|null|false
+     */
+    private function resolveNotBefore()
+    {
+        $raw = $this->option('not-before') ?: config('reminders.docs.cancel_not_before');
+        $raw = is_string($raw) ? trim($raw) : $raw;
+        if (empty($raw)) {
+            return null;
+        }
+
+        try {
+            $date = Carbon::createFromFormat('Y-m-d', $raw, Proposal::DOCS_WINDOW_TIMEZONE)->startOfDay();
+
+            // createFromFormat rolls "2026-13-45" over into a real date instead
+            // of refusing it; round-tripping is what catches that.
+            return $date->format('Y-m-d') === $raw ? $date : false;
+        } catch (\Throwable $e) {
+            return false;
+        }
     }
 }

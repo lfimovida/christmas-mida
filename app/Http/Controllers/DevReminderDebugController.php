@@ -79,7 +79,16 @@ class DevReminderDebugController extends Controller
         if ($window === 'rgpd') {
             Artisan::call('rgpd:check-expired', ['--proposal' => $proposal->id]);
         } else {
-            Artisan::call('docs:check-expired', ['--proposal' => $proposal->id]);
+            // --grace-days: the simulator just backdated the request to day N,
+            // so at day 60 the process is 30 days past its deadline and the
+            // command's legacy guard would hold it. That guard is there to
+            // spare processes that predate the rule, and this one was anchored
+            // a second ago; handing it the simulated day always clears it,
+            // which is what "simulate the far end of the window" asks for.
+            Artisan::call('docs:check-expired', [
+                '--proposal'   => $proposal->id,
+                '--grace-days' => $day,
+            ]);
         }
         $output .= trim(Artisan::output()) . "\n";
         Artisan::call('reminders:credit-process', ['--proposal' => $proposal->id]);

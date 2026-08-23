@@ -2448,6 +2448,10 @@ class ProcessManagementController extends Controller
             $slotUploads = Document::where('proposal_id', $proposal->id)
                 ->whereNotNull('funding_required_document_id')
                 ->whereNotNull('submitted_at')
+                // fieldLabel() falls back to a per-document query for the title
+                // when the relation is not loaded (lazy loading is off), so
+                // labelling the panel would cost one query per file.
+                ->with('fundingRequiredDocument')
                 ->get()
                 ->groupBy(fn ($d) => $d->funding_required_document_id . ':' . ($d->account_holder_id ?? 'null'));
             // Identity documents given at creation. They ride on the CC checklist
@@ -2521,10 +2525,13 @@ class ProcessManagementController extends Controller
                 // names its side (LF-100077), and "Cartão de Cidadão (frente)
                 // (1)" would bury the one word that identifies the file.
                 $docs = ($slotUploads->get($key) ?? collect())->values();
-                $labelCounts = $docs->map(fn ($d) => $d->fieldLabel() ?: $d->name)->countBy();
+                // One label per file, computed once: the collision count and the
+                // label itself both need it, and it used to be built twice.
+                $bases = $docs->map(fn ($d) => $d->fieldLabel() ?: $d->name);
+                $labelCounts = $bases->countBy();
                 $seen = [];
-                foreach ($docs as $d) {
-                    $base = $d->fieldLabel() ?: $d->name;
+                foreach ($docs as $i => $d) {
+                    $base = $bases[$i];
                     $seen[$base] = ($seen[$base] ?? 0) + 1;
                     $label = $labelCounts[$base] > 1 ? "{$base} ({$seen[$base]})" : $base;
                     $files[] = [

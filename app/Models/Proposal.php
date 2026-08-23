@@ -358,9 +358,14 @@ class Proposal extends Model
             ->whereNotNull('funding_required_document_id');
     }
 
-    public function documentsSubmissionComplete(): bool
+    /**
+     * $slotSummary lets a caller that has just built the submitted-only summary
+     * hand it over instead of paying for it twice — the slot traversal is three
+     * queries. It must be a fundingDocumentSlotSummary(true) result.
+     */
+    public function documentsSubmissionComplete(?array $slotSummary = null): bool
     {
-        $summary = $this->fundingDocumentSlotSummary(true);
+        $summary = $slotSummary ?? $this->fundingDocumentSlotSummary(true);
 
         return $summary['total'] > 0 && $summary['filled'] === $summary['total'];
     }
@@ -416,10 +421,13 @@ class Proposal extends Model
      * exempt exactly the processes those emails are threatening.
      *
      * Requires proposalDetails to be loaded (the slot count reads them).
+     *
+     * $slotSummary is passed through to documentsSubmissionComplete() by callers
+     * that already hold a fundingDocumentSlotSummary(true).
      */
-    public function docsWindowExpires(): bool
+    public function docsWindowExpires(?array $slotSummary = null): bool
     {
-        $nothingOwed = $this->documentsSubmissionComplete() && !$this->docsReturnedToClient();
+        $nothingOwed = $this->documentsSubmissionComplete($slotSummary) && !$this->docsReturnedToClient();
 
         return in_array($this->stage, self::DOCS_WINDOW_STAGES, true)
             && $this->docs_request_sent_at !== null

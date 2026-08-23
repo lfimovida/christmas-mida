@@ -258,7 +258,10 @@ class SendCreditProcessReminders extends Command
         // never drift into promising one thing and doing another. A complete
         // set awaiting validation, or a stage moved past documentation by hand,
         // is not on the cancelling track and must not be told it expires.
-        $canExpire = $proposal->docsWindowExpires();
+        //
+        // $summary is handed over because the predicate would otherwise walk the
+        // slots a second time — three more queries per reminder email.
+        $canExpire = $proposal->docsWindowExpires($summary);
 
         // The documentation was sent back and has not come in again — exactly
         // the window between the devolution and the next submission.

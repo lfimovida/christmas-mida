@@ -68,7 +68,11 @@
                     <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
                         <span style="color: #000000; font-size: 22px; font-weight: 900;">
                             @if($tier === 'last')
-                                Descontinuado
+                                {{-- "Cancelado", não "Descontinuado": é a etapa
+                                     para onde o processo vai, é o que fica no
+                                     histórico e é a palavra que o corpo deste
+                                     mesmo email usa logo a seguir. --}}
+                                Cancelado
                             @elseif($tier === 'ending')
                                 está a terminar
                             @elseif($isPartial)

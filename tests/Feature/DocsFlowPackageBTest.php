@@ -236,7 +236,9 @@ class DocsFlowPackageBTest extends TestCase
     public function test_a_complete_submission_awaiting_validation_is_never_cancelled(): void
     {
         // The ball is on the credit team's side — the deadline is the client's.
-        $proposal = $this->makeProcess(stage: 'Documentos em validação', day: 45, submitted: true);
+        // Day 31 (not some day far past it) so the exemption is what spares the
+        // process, and not the command's legacy guard.
+        $proposal = $this->makeProcess(stage: 'Documentos em validação', day: 31, submitted: true);
         $this->fillEverySlot($proposal);
 
         $this->assertSame('Documentos em validação', $this->runExpiry($proposal)->stage);
@@ -259,7 +261,7 @@ class DocsFlowPackageBTest extends TestCase
         // Since the 19/08 decision the GC files what the client emails her. The
         // client's silence on the link must not then cancel a process whose
         // documentation is complete.
-        $proposal = $this->makeProcess(day: 45);
+        $proposal = $this->makeProcess(day: 31);
         $this->fillEverySlot($proposal, createdBy: $this->creditManager->id);
 
         $this->assertSame('Documentos requisitados', $this->runExpiry($proposal)->stage);
@@ -269,12 +271,12 @@ class DocsFlowPackageBTest extends TestCase
     {
         // A rejected upload is still a file in its slot, so the set reads as
         // complete — but the client owes corrections, and the reminders have
-        // spent five days telling him the process will be cancelled.
-        $proposal = $this->makeProcess(day: 45);
+        // spent the last five days telling him the process will be cancelled.
+        $proposal = $this->makeProcess(day: 31);
         $this->fillEverySlot($proposal);
         $proposal->forceFill([
             'docs_submitted_at'        => null,
-            'docs_last_rejection_at'   => now()->subDays(45),
+            'docs_last_rejection_at'   => now()->subDays(5),
             'docs_last_rejection_note' => '• João Silva — Recibos de vencimento: ilegível.',
         ])->save();
 
@@ -303,6 +305,78 @@ class DocsFlowPackageBTest extends TestCase
                 ->where('description', 'like', '%cancelado automaticamente%')->first(),
             'O cancelamento tem de ficar registado no histórico.'
         );
+    }
+
+    // ——— O cancelamento nunca é surpresa: as duas travas de docs:check-expired ———
+
+    public function test_a_process_long_past_its_deadline_is_held_not_cancelled(): void
+    {
+        // A escada de lembretes vai do dia 5 ao 30. Um processo no dia 47 —
+        // legal com a regra antiga dos 90 dias — nunca recebeu aviso nenhum, por
+        // isso cancelá-lo seria exatamente a surpresa que o email promete não
+        // haver. Fica retido à espera de decisão humana.
+        $proposal = $this->makeProcess(day: 47);
+
+        $this->assertSame('Documentos requisitados', $this->runExpiry($proposal)->stage);
+    }
+
+    public function test_the_grace_window_still_cancels_after_a_short_cron_outage(): void
+    {
+        // A trava não pode isentar processos legítimos só porque o cron esteve
+        // em baixo uns dias: o dia 30 desses caiu dentro da vigência e o aviso
+        // do último dia chegou a sair.
+        $proposal = $this->makeProcess(day: 36);
+
+        $this->assertSame('Cancelado', $this->runExpiry($proposal)->stage);
+    }
+
+    public function test_not_before_holds_a_window_that_closed_before_the_cutoff(): void
+    {
+        $proposal = $this->makeProcess(day: 31);
+
+        // O dia 30 deste processo foi ontem; um corte de vigência marcado para
+        // hoje deixa-o de fora.
+        Artisan::call('docs:check-expired', [
+            '--proposal'   => $proposal->id,
+            '--not-before' => now()->format('Y-m-d'),
+        ]);
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+
+        // Com o corte antes do prazo, o mesmo processo é cancelado.
+        Artisan::call('docs:check-expired', [
+            '--proposal'   => $proposal->id,
+            '--not-before' => now()->subDays(10)->format('Y-m-d'),
+        ]);
+        $this->assertSame('Cancelado', $proposal->fresh()->stage);
+    }
+
+    public function test_dry_run_changes_nothing_and_sends_nothing(): void
+    {
+        $proposal = $this->makeProcess(day: 31);
+        $emailsBefore = ProposalEmailLog::count();
+
+        Artisan::call('docs:check-expired', ['--proposal' => $proposal->id, '--dry-run' => true]);
+
+        $this->assertStringContainsString('Cancelaria o processo', Artisan::output());
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+        $this->assertSame($emailsBefore, ProposalEmailLog::count(), 'O dry-run não pode enviar email nenhum.');
+        $this->assertNull(
+            ProposalStatusHistory::where('proposal_id', $proposal->id)
+                ->where('description', 'like', '%cancelado automaticamente%')->first(),
+            'O dry-run não pode escrever no histórico.'
+        );
+    }
+
+    public function test_a_non_funding_proposal_is_never_touched(): void
+    {
+        // Defensivo: documentsSubmissionComplete() devolve false com zero slots,
+        // por isso uma linha de outro setor que trouxesse estas colunas leria
+        // como "documentação incompleta" e seria cancelada.
+        BusinessSector::firstOrCreate(['id' => 1], ['name' => 'Seguros', 'slug' => 'seguros']);
+        $proposal = $this->makeProcess(day: 31);
+        $proposal->forceFill(['business_sector_id' => 1])->save();
+
+        $this->assertSame('Documentos requisitados', $this->runExpiry($proposal)->stage);
     }
 
     public function test_the_reminder_ladder_stops_at_the_thirty_day_window(): void
@@ -365,11 +439,16 @@ class DocsFlowPackageBTest extends TestCase
         $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
     }
 
-    public function test_resubmitting_without_new_files_still_returns_to_validation(): void
+    public function test_resubmitting_the_same_files_after_a_devolution_returns_to_validation(): void
     {
-        // A devolution the client answers by removing the rejected file and
-        // re-submitting what was already on the link: the stage still has to
-        // follow, or the process sits in "Documentos requisitados" forever.
+        // A devolution the client answers by re-submitting what was already on
+        // the link, without adding anything: the stage still has to follow, or
+        // the process sits in "Documentos requisitados" forever.
+        //
+        // Nothing special carries this case. reject() nulls docs_submitted_at,
+        // so the re-submission is not seen as one — it takes the ordinary first
+        // submission path, which is exactly what has to keep being true, and is
+        // why the history assertion belongs here and not only in the test below.
         $proposal = $this->makeProcess(stage: 'Documentos em validação', submitted: true);
         $this->giveCcAtCreation($proposal);
         $holder = $this->holders($proposal)[0];
@@ -377,8 +456,34 @@ class DocsFlowPackageBTest extends TestCase
         $doc->forceFill(['review_status' => 'rejected', 'review_note' => 'Ilegível'])->save();
 
         \App\Services\FundingDocumentRequestService::reject($proposal, $this->creditManager, 'Ilegível');
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
 
-        $this->post('/publico/docs/' . $proposal->docs_request_token . '/submit');
+        $this->post('/publico/docs/' . $proposal->docs_request_token . '/submit')
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
+        $this->assertNotNull(
+            ProposalStatusHistory::where('proposal_id', $proposal->id)
+                ->where('description', 'like', '%aguarda validação%')->first(),
+            'A transição de volta a validação tem de ficar registada no histórico.'
+        );
+    }
+
+    /**
+     * The counterpart: a re-submission that really has nothing to publish — the
+     * documentation is still on file with the team (docs_submitted_at set) and
+     * no upload was added since. The controller refuses it before the service
+     * is reached, so the stage stays where it is and nothing is emailed.
+     */
+    public function test_resubmitting_with_a_submission_already_on_file_is_refused(): void
+    {
+        $proposal = $this->makeProcess(stage: 'Documentos em validação', submitted: true);
+        $this->giveCcAtCreation($proposal);
+        $holder = $this->holders($proposal)[0];
+        $this->slotUpload($proposal, $this->requirements()->first(), $holder);
+
+        $this->post('/publico/docs/' . $proposal->docs_request_token . '/submit')
+            ->assertSessionHasErrors('submit');
 
         $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
     }

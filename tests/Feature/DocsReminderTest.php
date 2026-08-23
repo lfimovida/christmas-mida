@@ -350,7 +350,10 @@ class DocsReminderTest extends TestCase
 
         $this->assertTrue($payload['can_expire']);
         $this->assertTrue($payload['is_final_day']);
-        $this->assertStringContainsString('Descontinuado', $body);
+        // "Cancelado" é a etapa para onde o processo vai e a palavra que o corpo
+        // do email usa; o cabeçalho dizia "Descontinuado", que é outra etapa.
+        $this->assertStringContainsString('Cancelado', $body);
+        $this->assertStringNotContainsString('Descontinuado', $body);
         $this->assertStringContainsString('Os ficheiros estão ilegíveis.', $body);
     }
 
