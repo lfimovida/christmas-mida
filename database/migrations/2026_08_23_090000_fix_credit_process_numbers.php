@@ -37,9 +37,9 @@ return new class extends Migration
         $blanked = DB::table('proposals')->where('number', '')->update(['number' => null]);
 
         // 2. Any pre-existing duplicate has to go before the unique index, or the
-        //    migration fails on production. The oldest row keeps the number it has
-        //    already been referenced by; the newer ones move to the end of the
-        //    sequence.
+        //    index creation fails. Bare-sequence duplicates are resolved here (the
+        //    oldest row keeps the number); a duplicated LEGACY number aborts the
+        //    migration instead — see resolveDuplicates().
         $renumbered = $this->resolveDuplicates();
 
         // 3. Fill in the missing numbers, oldest process first.
@@ -47,9 +47,16 @@ return new class extends Migration
 
         // 4. Now the column can carry the constraint that makes a future
         //    collision impossible instead of silent.
-        Schema::table('proposals', function (Blueprint $table) {
-            $table->unique('number', 'proposals_number_unique');
-        });
+        //
+        //    Adding an index is DDL, so it is not covered by the transaction the
+        //    steps above run in: a crash between phases leaves the index created
+        //    but the migration unrecorded, and the retry would die with
+        //    "1061 Duplicate key name". Checking first makes the re-run a no-op.
+        if (!$this->uniqueIndexExists()) {
+            Schema::table('proposals', function (Blueprint $table) {
+                $table->unique('number', 'proposals_number_unique');
+            });
+        }
 
         Log::info('LF-349 process numbering fix', [
             'blanked_to_null'   => $blanked,
@@ -63,13 +70,39 @@ return new class extends Migration
         // Only the constraint is reversible. The numbers themselves stay: they
         // are handed to clients as the reference for their process, so taking
         // them back would be the destructive direction, not the safe one.
-        Schema::table('proposals', function (Blueprint $table) {
-            $table->dropUnique('proposals_number_unique');
-        });
+        if ($this->uniqueIndexExists()) {
+            Schema::table('proposals', function (Blueprint $table) {
+                $table->dropUnique('proposals_number_unique');
+            });
+        }
+    }
+
+    private function uniqueIndexExists(): bool
+    {
+        // Schema::hasIndex, not an information_schema query: MariaDB materialises
+        // information_schema.statistics for every table in every schema before
+        // applying the WHERE, which is slow enough to look like a hang.
+        return Schema::hasIndex('proposals', 'proposals_number_unique');
     }
 
     /**
+     * Resolve duplicates so the unique index can be created.
+     *
+     * A LEGACY duplicate stops the deploy instead of being fixed automatically.
+     * The reasoning is specific to what production actually holds: exactly one
+     * process carries a bare 5xxx number, so any duplicate existing today is
+     * necessarily legacy-vs-legacy. Auto-resolving it would hand the newer row a
+     * bare 50xx — silently rewriting an LFS.mm.nnn that has been quoted to the
+     * client, the bank and the process documents for a year, with nothing but a
+     * log line as evidence. That is precisely the harm this migration is meant
+     * to prevent, so it is a human decision, not a migration's.
+     *
+     * Bare-sequence duplicates can only come from the new scheme's known race,
+     * where neither value has any history worth preserving, so those still
+     * resolve automatically.
+     *
      * @return array<int, array{id: int, from: string, to: string}>
+     * @throws \RuntimeException when a legacy LFS number is duplicated
      */
     private function resolveDuplicates(): array
     {
@@ -79,6 +112,18 @@ return new class extends Migration
             ->groupBy('number')
             ->havingRaw('COUNT(*) > 1')
             ->pluck('number');
+
+        $legacy = $duplicated->filter(fn ($number) => preg_match('/^LFS\./i', (string) $number) === 1);
+
+        if ($legacy->isNotEmpty()) {
+            throw new \RuntimeException(
+                'LF-349: número(s) de processo legado(s) duplicado(s) em proposals.number: '
+                . $legacy->implode(', ')
+                . '. A migração foi interrompida de propósito: renumerar um número LFS já comunicado ao cliente '
+                . 'e ao banco tem de ser uma decisão humana. Corrija os duplicados à mão (decidindo qual processo '
+                . 'mantém o número) e volte a correr a migração.'
+            );
+        }
 
         $fixed = [];
 

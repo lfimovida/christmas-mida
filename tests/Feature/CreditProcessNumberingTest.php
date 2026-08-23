@@ -176,6 +176,21 @@ class CreditProcessNumberingTest extends TestCase
     }
 
     /**
+     * The backfill must not make every affected process look freshly modified
+     * the morning after the deploy — the GC sorts and scans by updated_at.
+     */
+    public function test_backfill_does_not_touch_updated_at(): void
+    {
+        $id = $this->insertUnnumbered('2026-06-01 10:00:00');
+        $before = DB::table('proposals')->where('id', $id)->value('updated_at');
+
+        Proposal::backfillMissingNumbers();
+
+        $this->assertSame('5001', Proposal::find($id)->number);
+        $this->assertSame($before, DB::table('proposals')->where('id', $id)->value('updated_at'));
+    }
+
+    /**
      * Several unnumbered processes must not all collapse onto NULL-is-unique
      * being the only thing keeping them apart — the unique index has to tolerate
      * many NULLs (insurance relies on it).

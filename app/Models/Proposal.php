@@ -202,7 +202,14 @@ class Proposal extends Model
                 // Straight to the database: saving the model would re-enter the
                 // saving() hook and re-sync pending_side off the stage, which is
                 // not this backfill's business.
-                self::where('id', $proposal->id)->update(['number' => $number]);
+                //
+                // updated_at is pinned to itself so the backfill does not make
+                // every affected process look freshly modified the morning after
+                // the deploy — the GC sorts and scans by that column.
+                self::where('id', $proposal->id)->update([
+                    'number'     => $number,
+                    'updated_at' => DB::raw('updated_at'),
+                ]);
             }
 
             $assigned[] = ['id' => $proposal->id, 'number' => $number];
