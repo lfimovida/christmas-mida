@@ -3312,7 +3312,7 @@ class ProcessManagementController extends Controller
             'canAssignGc' => $this->canAssignGc($proposal),
             // Associar Parceiro(a) de Negócio — the credit team decides which
             // partner a process is tied to.
-            'canAssignPartner' => $this->canAssignBusinessPartner(),
+            'canAssignPartner' => $this->canAssignBusinessPartner($proposal),
         ];
 
         // Assignable GCs for the "Atribuir Gestor(a) de Crédito" select. Only
@@ -6264,16 +6264,33 @@ class ProcessManagementController extends Controller
 
     /**
      * Who may associate / change / clear the Parceiro(a) de Negócio of a credit
-     * process. The credit team owns this decision — the same roles that send
-     * documents to the banks and edit the acquisition value.
+     * process. The credit team decides anywhere; the consultant decides on his
+     * OWN process (LF-100085).
+     *
+     * The consultant is the one who knows the partner — it is his introduction —
+     * and until he can associate one the partner cannot be picked as a recipient
+     * of process notes, since that checkbox is gated on the process having a
+     * partner at all. Widening this gate is what makes the notes half work; the
+     * notes path itself needed no change.
+     *
+     * Scoped with the same ownership test used everywhere else in this
+     * controller (creator or assignee). Called without a proposal — as the route
+     * middleware effectively is — a consultant gets no blanket permission.
      */
-    private function canAssignBusinessPartner(): bool
+    private function canAssignBusinessPartner(?Proposal $proposal = null): bool
     {
-        return in_array(
-            Auth::user()?->getRoleNames()->first(),
-            ['CreditTeamManager', 'CreditManager', 'CEO'],
-            true
-        );
+        $user = Auth::user();
+        $role = $user?->getRoleNames()->first();
+
+        if (in_array($role, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            return true;
+        }
+
+        if ($role === 'Consultant' && $proposal) {
+            return $proposal->creator_id === $user->id || $proposal->assigned_id === $user->id;
+        }
+
+        return false;
     }
 
     /**
@@ -6307,7 +6324,7 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
-        if (!$this->canAssignBusinessPartner()) {
+        if (!$this->canAssignBusinessPartner($proposal)) {
             abort(403, 'Não tens permissão para associar o Parceiro de Negócio neste processo.');
         }
 
