@@ -121,181 +121,262 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
 }
 
 // Proof-of-consent modal. Opens when the gestor clicks the green "RGPD aceite"
-// pill. Surfaces exactly the data the client confirmed when signing, plus the
-// technical evidence (timestamp + IP) so it can serve as record-keeping per
-// RGPD Art. 7.1 (burden of proof). "Imprimir" uses the browser's native print
-// dialog so the gestor can save a PDF locally without server-side generation.
+// pill. Restyled (LF-225) to the "DESIGN DE DOCUMENTOS" XD (RGPD páginas 1–2):
+// a branded, print-ready A4 document that stands in as the client's consent
+// proof (RGPD Art. 7.1 — burden of proof on us). "Imprimir" uses the browser's
+// native print dialog so the gestor can save a PDF locally without server-side
+// generation.
+//
+// Data notes: the app models consent as a single binary act, so the "Histórico
+// de Consentimento Granular" table renders "Intermediação de Crédito e Seguros"
+// as Autorizado (the client signed) and "Comunicações de Marketing" as Não
+// Autorizado (not separately collected today). The document inventory is a flat
+// list because required documents carry no category metadata yet — the XD's
+// Pessoal/Financeira/Patrimonial grouping needs that field before it can render.
 function RgpdConsentProofModal({ consent, onClose }) {
     if (!consent?.proof) return null;
     const { proof, holder_name, is_first_holder } = consent;
-    const holderLabel = is_first_holder ? '1º titular' : '2º titular';
+    const holderTab = is_first_holder ? '1º Titular' : '2º Titular';
 
     const handlePrint = () => {
         window.print();
     };
 
+    const ConsentRow = ({ label, value }) => (
+        <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-gray-100 last:border-0">
+            <dt className="font-bold text-gray-900 text-sm">{label}</dt>
+            <dd className="text-right text-gray-500 text-sm break-all">{value || '—'}</dd>
+        </div>
+    );
+
     // Rendered through a portal to <body> (sibling of Inertia's #app) so the
-    // print stylesheet can collapse the whole app to a single proof page.
+    // print stylesheet can collapse the whole app to the clean proof pages.
     return createPortal(
         <div
-            className="rgpd-print-overlay fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+            className="rgpd-print-overlay fixed inset-0 z-50 bg-black/50 flex items-start justify-center overflow-y-auto p-4"
             onClick={onClose}
         >
-            {/* Print-only CSS: hide the entire app (the multi-page process
-                detail behind this modal) and neutralise the fixed overlay so
-                the output is a single clean proof page — not 5 repeats of it. */}
+            {/* Print-only CSS: hide the app behind the modal, neutralise the
+                overlay, force A4 and honour the section page-break. */}
             <style>{`
                 @media print {
+                    @page { size: A4; margin: 0; }
                     #app { display: none !important; }
                     .rgpd-print-overlay {
                         position: static !important;
                         background: none !important;
                         padding: 0 !important;
                         display: block !important;
+                        overflow: visible !important;
                     }
                     #rgpd-proof-printable {
                         box-shadow: none !important;
                         border-radius: 0 !important;
                         max-width: none !important;
                         width: 100% !important;
+                        margin: 0 !important;
                     }
+                    .rgpd-page-break { break-before: page; page-break-before: always; }
                 }
             `}</style>
             <div
-                className="bg-white rounded-xl max-w-lg w-full shadow-xl"
+                className="bg-white rounded-xl w-full max-w-3xl shadow-xl my-4"
                 onClick={(e) => e.stopPropagation()}
                 id="rgpd-proof-printable"
             >
-                <div className="p-6 sm:p-8">
-                    <div className="flex items-start justify-between gap-4 mb-4">
-                        <div>
-                            <h3 className="text-lg font-bold text-gray-900">
-                                Prova de consentimento RGPD
-                            </h3>
-                            <p className="text-sm text-gray-600 mt-1">
-                                {holderLabel}{holder_name ? ` — ${holder_name}` : ''}
-                            </p>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="text-gray-400 hover:text-gray-600 print:hidden"
-                            aria-label="Fechar"
-                        >
-                            <FaTimes className="w-4 h-4" />
-                        </button>
+                {/* Toolbar — screen only */}
+                <div className="flex justify-end gap-2 p-4 border-b border-gray-100 print:hidden">
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
+                    >
+                        Fechar
+                    </button>
+                    <button
+                        type="button"
+                        onClick={handlePrint}
+                        className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:opacity-90"
+                    >
+                        Imprimir / Guardar PDF
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="ml-1 text-gray-400 hover:text-gray-600"
+                        aria-label="Fechar"
+                    >
+                        <FaTimes className="w-4 h-4" />
+                    </button>
+                </div>
+
+                {/* ============ PÁGINA 1 ============ */}
+                <div className="px-8 sm:px-12 pt-10 pb-8 text-gray-900">
+                    {/* Cabeçalho institucional + logótipo */}
+                    <div className="flex items-start justify-between gap-6">
+                        <p className="text-lg font-bold leading-snug max-w-[80%]">
+                            Grupo Liberdade Financeira, Unipessoal Lda.{' '}
+                            <span className="font-normal">
+                                (Intermediário de Crédito registado no Banco de Portugal sob o n.º 0007611)
+                            </span>
+                        </p>
+                        <img src="/img/logo-black.png" alt="Grupo L&F" className="w-20 h-auto flex-shrink-0" />
                     </div>
 
-                    <div className="rounded-lg bg-gray-50 p-4 mb-4">
-                        <p className="text-xs font-bold text-gray-700 mb-3 uppercase tracking-wide">
-                            Dados que o cliente autorizou a tratar
-                        </p>
-                        <dl className="space-y-2 text-sm text-gray-900">
-                            {proof.client_name && (
-                                <div className="flex justify-between gap-3">
-                                    <dt className="font-semibold text-gray-700">Nome</dt>
-                                    <dd className="text-right break-all">{proof.client_name}</dd>
-                                </div>
-                            )}
-                            {proof.client_email && (
-                                <div className="flex justify-between gap-3">
-                                    <dt className="font-semibold text-gray-700">Email</dt>
-                                    <dd className="text-right break-all">{proof.client_email}</dd>
-                                </div>
-                            )}
-                            {proof.client_nif && (
-                                <div className="flex justify-between gap-3">
-                                    <dt className="font-semibold text-gray-700">NIF</dt>
-                                    <dd className="text-right">{proof.client_nif}</dd>
-                                </div>
-                            )}
-                            {proof.client_phone && (
-                                <div className="flex justify-between gap-3">
-                                    <dt className="font-semibold text-gray-700">Contacto telefónico</dt>
-                                    <dd className="text-right">{proof.client_phone}</dd>
-                                </div>
-                            )}
+                    {/* Faixa-título */}
+                    <div className="mt-6 inline-block rounded-full bg-accent px-6 py-2.5">
+                        <span className="text-white text-xl font-extrabold">
+                            Prova de consentimento –{' '}
+                        </span>
+                        <span className="text-white text-xl font-medium">
+                            Processo N° GC {proof.process_gc ?? '—'}
+                        </span>
+                    </div>
+
+                    <p className="mt-4 text-sm text-gray-500">
+                        Aceite em{' '}
+                        <span className="font-bold text-accent-hover">{proof.signed_at_formatted}</span>
+                    </p>
+
+                    {/* 1. Consultor Responsável */}
+                    <p className="mt-6 text-base">
+                        <span className="font-bold">1. Consultor Responsável:</span>{' '}
+                        <span className="text-gray-600">{proof.consultant_name || 'Não atribuído'}</span>
+                    </p>
+
+                    {/* 2. Identificação do Titular */}
+                    <h4 className="mt-5 text-base font-bold">
+                        2. Identificação do Titular dos Dados Consentidos:
+                    </h4>
+                    <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+                        <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                            {holderTab}
+                        </div>
+                        <dl>
+                            <ConsentRow label="Nome" value={proof.client_name} />
+                            <ConsentRow label="NIF" value={proof.client_nif} />
+                            <ConsentRow label="Email" value={proof.client_email} />
+                            <ConsentRow label="Contacto telefónico" value={proof.client_phone} />
                         </dl>
                     </div>
 
-                    {/* Documentos abrangidos por este consentimento. Antes da
-                        submissão mostra o âmbito (docs exigidos do tipo) marcado
-                        "a submeter"; depois mostra os ficheiros reais entregues. */}
-                    {Array.isArray(proof.documents) && proof.documents.length > 0 && (
-                        <div className="rounded-lg bg-gray-50 p-4 mb-4">
-                            <p className="text-xs font-bold text-gray-700 mb-3 uppercase tracking-wide">
-                                Documentos abrangidos por este consentimento
-                            </p>
-                            {!proof.docs_submitted ? (
-                                <>
-                                    <p className="text-xs text-gray-500 mb-2">
-                                        ⏳ A submeter (ainda não entregues):
-                                    </p>
-                                    <ul className="space-y-1 text-sm text-gray-900">
-                                        {proof.documents.map((doc, i) => (
-                                            <li key={i} className="flex items-start gap-2">
-                                                <span className="text-gray-400">•</span>
-                                                <span>{doc.title}</span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </>
-                            ) : (
-                                <>
-                                    <ul className="space-y-2 text-sm text-gray-900">
-                                        {proof.documents.map((doc, i) => (
-                                            <li key={i} className="flex items-start gap-2">
-                                                <span>{doc.satisfied ? '✅' : '⚠️'}</span>
-                                                <span>
-                                                    <strong>{doc.title}</strong>
-                                                    {doc.files && doc.files.length > 0 ? (
-                                                        <span className="text-gray-600"> — {doc.files.join(', ')}</span>
-                                                    ) : doc.satisfied ? (
-                                                        <span className="text-gray-500"> — entregue</span>
-                                                    ) : (
-                                                        <span className="text-gray-500"> — em falta</span>
-                                                    )}
-                                                </span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                    {proof.docs_submitted_at_formatted && (
-                                        <p className="text-xs text-gray-500 mt-3">
-                                            Documentos submetidos em <strong>{proof.docs_submitted_at_formatted}</strong>
-                                        </p>
-                                    )}
-                                </>
-                            )}
+                    {/* 3. Histórico de Consentimento Granular */}
+                    <h4 className="mt-6 text-base font-bold">3. Histórico de Consentimento Granular</h4>
+                    <div className="mt-3 overflow-hidden rounded-xl border border-gray-100">
+                        <div className="flex bg-accent text-white text-sm font-bold">
+                            <div className="w-1/2 px-4 py-3">Finalidade do Tratamento</div>
+                            <div className="w-1/4 px-4 py-3">Estado do Consentimento</div>
+                            <div className="w-1/4 px-4 py-3">Artigo Legal do Fundamento</div>
                         </div>
+                        <div className="flex border-b border-gray-100 text-sm">
+                            <div className="w-1/2 px-4 py-4 text-gray-700">
+                                Intermediação de Crédito e Seguros: Autorização para recolha, tratamento
+                                e transmissão dos dados e documentos às instituições financeiras e
+                                seguradoras mutuantes parceiras.
+                            </div>
+                            <div className="w-1/4 px-4 py-4 space-y-2">
+                                <p className="font-bold">[ X ] Autorizado</p>
+                                <p>[&nbsp;&nbsp;] Não Autorizado</p>
+                            </div>
+                            <div className="w-1/4 px-4 py-4 text-gray-700">
+                                Regulamento Geral sobre a Proteção de Dados
+                            </div>
+                        </div>
+                        <div className="flex text-sm">
+                            <div className="w-1/2 px-4 py-4 text-gray-700">
+                                Comunicações de Marketing: Autorização para utilização dos contactos para
+                                envio de campanhas, novidades e divulgação de produtos do Grupo L&F.
+                            </div>
+                            <div className="w-1/4 px-4 py-4 space-y-2">
+                                <p>[&nbsp;&nbsp;] Autorizado</p>
+                                <p className="font-bold">[ X ] Não Autorizado</p>
+                            </div>
+                            <div className="w-1/4 px-4 py-4 text-gray-700">
+                                Regulamento Geral sobre a Proteção de Dados
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 4. Declaração de Vinculação */}
+                    <h4 className="mt-6 text-base font-bold">
+                        4. Declaração de Vinculação à Política de Privacidade
+                    </h4>
+                    <p className="mt-2 text-sm text-gray-700 leading-relaxed">
+                        O titular acima identificado declara que tomou conhecimento, leu e aceitou
+                        expressamente as Condições Gerais de Utilização e a Política de Privacidade do
+                        Grupo L&F vigentes. Mais se declara que o consentimento para o tratamento dos
+                        dados foi obtido de forma livre, específica e informada no momento da submissão
+                        digital do pedido, de acordo com o Artigo 7.º, n.º 1 do RGPD.
+                    </p>
+                </div>
+
+                {/* ============ PÁGINA 2 ============ */}
+                <div className="rgpd-page-break px-8 sm:px-12 pt-10 pb-8 text-gray-900">
+                    {/* 5. Inventário de Documentos Abrangidos */}
+                    {Array.isArray(proof.documents) && proof.documents.length > 0 && (
+                        <>
+                            <h4 className="text-base font-bold">5. Inventário de Documentos Abrangidos</h4>
+                            <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+                                <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                                    Documentos Abrangidos
+                                </div>
+                                <ul>
+                                    {proof.documents.map((doc, i) => (
+                                        <li
+                                            key={i}
+                                            className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-gray-100 last:border-0"
+                                        >
+                                            <span className="font-bold text-gray-900 text-sm">{doc.title}</span>
+                                            <span className="text-right text-gray-500 text-sm">
+                                                {doc.satisfied
+                                                    ? (doc.files && doc.files.length > 0
+                                                        ? `Entregue — ${doc.files.join(', ')}`
+                                                        : 'Entregue')
+                                                    : 'A submeter (ainda não entregue)'}
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            {proof.docs_submitted && proof.docs_submitted_at_formatted && (
+                                <p className="mt-2 text-xs text-gray-500">
+                                    Documentos submetidos em{' '}
+                                    <strong>{proof.docs_submitted_at_formatted}</strong>
+                                </p>
+                            )}
+                        </>
                     )}
 
-                    <p className="text-sm text-gray-700 mb-4">
-                        Aceite em <strong>{proof.signed_at_formatted}</strong>
+                    {/* 6. Salvaguarda Legal e Direitos */}
+                    <h4 className="mt-6 text-base font-bold">6. Salvaguarda Legal e Direitos</h4>
+                    <p className="mt-3 text-sm text-gray-700 leading-relaxed">
+                        <span className="font-bold">Prazo de Conservação:</span> Os dados recolhidos para
+                        efeitos de intermediação são conservados pelo prazo de 12 meses após o termo da
+                        relação contratual, ou por 10 anos caso fiquem registados no sistema interno da
+                        empresa, exceto se o consentimento for revogado pelo titular.
                     </p>
-
-                    <p className="text-xs text-gray-500 leading-relaxed">
-                        Este registo serve como prova do consentimento dado pelo cliente
-                        ao abrigo do RGPD (Art. 7.1). Os dados pessoais foram confirmados
-                        pelo cliente no momento da assinatura; os documentos indicados são
-                        os abrangidos por este consentimento.
+                    <p className="mt-3 text-sm text-gray-700 leading-relaxed">
+                        <span className="font-bold">Exercício de Direitos:</span> É garantido ao titular o
+                        direito de acesso, retificação, limitação ou apagamento ("direito ao esquecimento")
+                        dos seus dados pessoais. Para exercer estes direitos ou retirar este consentimento,
+                        o titular deverá enviar um pedido por escrito para o e-mail:
+                        financiamento@lfimovida.pt, contactar o consultor responsável ou clicar no link de
+                        retirada de consentimento disponível no email.
                     </p>
+                    <p className="mt-3 text-sm text-gray-700 leading-relaxed">
+                        <span className="font-bold">Autoridade de Controlo:</span> O titular tem o direito de
+                        apresentar reclamação diretamente junto da Comissão Nacional de Proteção de Dados
+                        (CNPD) através do endereço{' '}
+                        <a href="https://www.cnpd.pt/" className="font-bold text-accent-hover underline">
+                            https://www.cnpd.pt/
+                        </a>
+                        .
+                    </p>
+                </div>
 
-                    <div className="flex justify-end gap-2 mt-6 print:hidden">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
-                        >
-                            Fechar
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handlePrint}
-                            className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:opacity-90"
-                        >
-                            Imprimir / Guardar PDF
-                        </button>
-                    </div>
+                {/* Rodapé */}
+                <div className="bg-primary text-white text-center text-xs px-8 py-4 rounded-b-xl">
+                    <p>Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD</p>
                 </div>
             </div>
         </div>,
@@ -1688,7 +1769,7 @@ const FINE_MAP_FIELDS = {
 };
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false }) {
+function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -1929,6 +2010,16 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
     // Use the PDF generator hook — one PDF per scenario, with the 3 views.
     const { handleDownloadPdf, getPdfBlob, isGenerating } = useSimulationMapPdfGenerator({
         processId,
+        // XD header pills (LF-263). processNumber = LFS.MM.NNN, clientName = 1º
+        // titular, financingType = tipo de crédito. loanAmount doubles as the
+        // "Valor em dívida" pill. Rendered only when present, so absent fields
+        // (e.g. AA's future per-scenario "Taxa") simply don't draw a pill.
+        processNumber,
+        clientName,
+        financingType,
+        loanAmount: defaultLoanCapital
+            ? `${Number(defaultLoanCapital).toLocaleString('pt-PT', { minimumFractionDigits: 2 })} €`
+            : "",
         scenarioName: activeScenario.name,
         views: SIM_PDF_VIEW_ORDER.map(key => simBuildView(activeScenario, key)),
     });
@@ -4864,6 +4955,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <SimulationMapCard
                                     processId={processId}
                                     proposalId={proposal?.id}
+                                    processNumber={displayNumber}
+                                    clientName={holder1Data?.name || ""}
                                     initialScenarios={proposal?.simulationScenarios || []}
                                     canEdit={effectivePermissions.canEditSimulationMap}
                                     defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
