@@ -5,6 +5,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { FaUser, FaSpinner } from "react-icons/fa";
 import { useEffect, useState } from "react";
 
@@ -19,6 +20,8 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
         client_name: "",
         client_email: "",
         client_phone: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
     });
 
     // Add conversion tracking function
@@ -269,6 +272,12 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
                                         </a>
                                     </label>
                                 </div>
+
+                                {/* Marketing Consent (optional — unlike the two above) */}
+                                <MarketingConsentCheckbox
+                                    checked={data.marketing_consent}
+                                    onChange={(value) => setData('marketing_consent', value)}
+                                />
 
                                 {consentError && (
                                     <p className="text-sm text-red-600">{consentError}</p>

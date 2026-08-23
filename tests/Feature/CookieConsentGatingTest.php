@@ -1,0 +1,77 @@
+<?php
+
+namespace Tests\Feature;
+
+use Tests\TestCase;
+
+/**
+ * LF-254 — the marketing tags must not load before consent.
+ *
+ * The banner itself is React and this repo has no JS test runner, so what is
+ * guarded here is the part that made the site non-compliant in the first place:
+ * Google Ads and the Meta Pixel hardcoded into the root template, running on
+ * every page view before anyone was asked anything. If they ever come back to
+ * app.blade.php, no amount of banner UI helps.
+ */
+class CookieConsentGatingTest extends TestCase
+{
+    private function rootTemplate(): string
+    {
+        return file_get_contents(resource_path('views/app.blade.php'));
+    }
+
+    public function test_the_root_template_does_not_load_the_marketing_tags_itself(): void
+    {
+        $blade = $this->rootTemplate();
+
+        $this->assertStringNotContainsString('googletagmanager.com', $blade);
+        $this->assertStringNotContainsString('connect.facebook.net', $blade);
+
+        // The <noscript> pixel is ungateable — it fires on parse, before any JS
+        // could check consent — so it must be gone, not merely moved.
+        $this->assertStringNotContainsString('facebook.com/tr', $blade);
+    }
+
+    public function test_the_root_template_publishes_the_tag_ids_for_the_consent_gate(): void
+    {
+        $blade = $this->rootTemplate();
+
+        $this->assertStringContainsString('window.__lfTracking', $blade);
+        $this->assertStringContainsString("config('tracking.google_ads_id')", $blade);
+        $this->assertStringContainsString("config('tracking.meta_pixel_id')", $blade);
+    }
+
+    public function test_tag_ids_are_configurable_and_default_to_the_previously_inlined_ones(): void
+    {
+        // Defaults preserved so no environment needs changing for the existing
+        // tags to keep working once consent is given.
+        $this->assertSame('AW-17872324702', config('tracking.google_ads_id'));
+        $this->assertSame('2216717332158595', config('tracking.meta_pixel_id'));
+    }
+
+    public function test_both_trackers_are_injected_only_behind_the_marketing_gate(): void
+    {
+        $tracking = file_get_contents(resource_path('js/lib/tracking.js'));
+
+        // Exactly one call site each, and both inside the consent check.
+        $this->assertSame(1, substr_count($tracking, 'loadGoogleAds(googleAdsId)'));
+        $this->assertSame(1, substr_count($tracking, 'loadMetaPixel(metaPixelId)'));
+
+        $gate = strpos($tracking, "if (hasConsent('marketing'))");
+        $this->assertNotFalse($gate, 'The loader must gate on the marketing category.');
+        $this->assertGreaterThan($gate, strpos($tracking, 'loadGoogleAds(googleAdsId)'));
+        $this->assertGreaterThan($gate, strpos($tracking, 'loadMetaPixel(metaPixelId)'));
+    }
+
+    public function test_the_consent_store_denies_every_optional_category_until_asked(): void
+    {
+        $store = file_get_contents(resource_path('js/lib/cookieConsent.js'));
+
+        // hasConsent() must answer false when nothing has been decided — prior
+        // consent is the whole point.
+        $this->assertStringContainsString(
+            'return consent ? consent[category] === true : false;',
+            $store,
+        );
+    }
+}

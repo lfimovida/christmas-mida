@@ -1,0 +1,174 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AcademyCandidate;
+use App\Models\BusinessSector;
+use App\Models\MarketingConsent;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Tests\TestCase;
+
+/**
+ * LF-255 — the marketing-communications checkbox on the public forms.
+ *
+ * What matters legally is not that the box exists but that the answer is stored
+ * as given: an opt-in only when actually ticked, a decline recorded when not,
+ * and the submission going through either way.
+ */
+class MarketingConsentTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        // ContactController refuses to run without a configured recipient and
+        // bails out early on the "log" mail driver.
+        config([
+            'mail.contact.contact' => 'geral@lfimovida.pt',
+            'mail.default' => 'array',
+        ]);
+    }
+
+    private function contactPayload(array $overrides = []): array
+    {
+        return array_merge([
+            'name' => 'Ana Silva',
+            'phone' => '912345678',
+            'email' => 'Ana.Silva@Example.com',
+            'message' => 'Gostaria de mais informações.',
+        ], $overrides);
+    }
+
+    public function test_contact_form_records_an_opt_in_when_the_box_is_ticked(): void
+    {
+        $this->post(route('contact.store'), $this->contactPayload([
+            'marketing_consent' => true,
+        ]))->assertRedirect(route('about'));
+
+        $consent = MarketingConsent::latestFor('ana.silva@example.com');
+
+        $this->assertNotNull($consent);
+        $this->assertTrue($consent->consented);
+        $this->assertNotNull($consent->consented_at);
+        $this->assertSame(MarketingConsent::SOURCE_CONTACT, $consent->source);
+        $this->assertSame('Ana Silva', $consent->name);
+        // The wording shown is stored so an old consent stays evidenced.
+        $this->assertSame(MarketingConsent::CONSENT_TEXT, $consent->consent_text);
+    }
+
+    public function test_contact_form_records_a_decline_when_the_box_is_left_unticked(): void
+    {
+        $this->post(route('contact.store'), $this->contactPayload([
+            'marketing_consent' => false,
+        ]))->assertRedirect(route('about'));
+
+        $consent = MarketingConsent::latestFor('ana.silva@example.com');
+
+        $this->assertNotNull($consent, 'A decline must be recorded too — it doubles as a suppression list.');
+        $this->assertFalse($consent->consented);
+        $this->assertNull($consent->consented_at);
+    }
+
+    public function test_contact_form_still_submits_when_the_field_is_absent_entirely(): void
+    {
+        // Consent is optional: omitting it must never be a validation error, and
+        // must never be read as a yes.
+        $this->post(route('contact.store'), $this->contactPayload())
+            ->assertSessionHasNoErrors()
+            ->assertRedirect(route('about'));
+
+        $this->assertFalse(MarketingConsent::latestFor('ana.silva@example.com')->consented);
+    }
+
+    public function test_recruitment_form_links_the_consent_to_the_candidate(): void
+    {
+        $this->post(route('recrutamento.store'), [
+            'nomeCompleto' => 'Bruno Costa',
+            'email' => 'bruno.costa@gmail.com',
+            'contacto' => '+351912345678',
+            'marketing_consent' => true,
+        ])->assertSessionHasNoErrors();
+
+        $candidate = AcademyCandidate::where('email', 'bruno.costa@gmail.com')->firstOrFail();
+        $consent = MarketingConsent::latestFor('bruno.costa@gmail.com');
+
+        $this->assertNotNull($consent);
+        $this->assertTrue($consent->consented);
+        $this->assertSame(MarketingConsent::SOURCE_RECRUITMENT, $consent->source);
+        $this->assertTrue($consent->consentable->is($candidate));
+    }
+
+    public function test_recruitment_form_defaults_to_no_consent(): void
+    {
+        $this->post(route('recrutamento.store'), [
+            'nomeCompleto' => 'Carla Dias',
+            'email' => 'carla.dias@gmail.com',
+            'contacto' => '+351912345679',
+        ])->assertSessionHasNoErrors();
+
+        $this->assertFalse(MarketingConsent::latestFor('carla.dias@gmail.com')->consented);
+    }
+
+    public function test_financing_form_links_the_consent_to_the_proposal(): void
+    {
+        // The controller needs the funding sector and its entry status to exist.
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+
+        if (!ProposalStatus::where('slug', 'funding-pending-validation')->exists()) {
+            (new ProposalStatus())->forceFill([
+                'slug' => 'funding-pending-validation',
+                'name' => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        $this->post(route('financiamento.store'), [
+            'requested_capital' => 150000,
+            'financing_type' => 'Nova Aquisição',
+            'client_name' => 'Diogo Ferreira',
+            'client_email' => 'Diogo.Ferreira@Example.com',
+            'client_phone' => '912345680',
+            'marketing_consent' => true,
+        ])->assertSessionHasNoErrors();
+
+        $proposal = Proposal::where('business_sector_id', 2)->latest('id')->firstOrFail();
+        $consent = MarketingConsent::latestFor('diogo.ferreira@example.com');
+
+        $this->assertNotNull($consent);
+        $this->assertTrue($consent->consented);
+        $this->assertSame(MarketingConsent::SOURCE_FINANCING, $consent->source);
+        $this->assertTrue($consent->consentable->is($proposal));
+    }
+
+    public function test_consent_is_never_inferred_from_a_previous_submission(): void
+    {
+        $this->post(route('contact.store'), $this->contactPayload([
+            'marketing_consent' => true,
+        ]));
+
+        $this->post(route('contact.store'), $this->contactPayload([
+            'marketing_consent' => false,
+        ]));
+
+        // Both answers are kept, and the newest one is what counts.
+        $this->assertSame(2, MarketingConsent::where('email', 'ana.silva@example.com')->count());
+        $this->assertFalse(MarketingConsent::latestFor('ana.silva@example.com')->consented);
+    }
+
+    public function test_email_is_normalised_so_one_person_is_one_identity(): void
+    {
+        $this->post(route('contact.store'), $this->contactPayload([
+            'email' => '  MiXeD.Case@Example.COM ',
+            'marketing_consent' => true,
+        ]));
+
+        $this->assertDatabaseHas('marketing_consents', [
+            'email' => 'mixed.case@example.com',
+            'consented' => true,
+        ]);
+    }
+}

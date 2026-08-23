@@ -14,6 +14,7 @@ import ContactPreferenceModal from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 
 export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [isResult, setIsResult] = useState(false);
@@ -31,6 +32,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
         policyHolderNIFIsForeign: false,
         email: "",
         phone: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
         birthday: "",
         payment: "",
         version: "",
@@ -294,6 +297,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             policyHolderNIF: formData.policyHolderNIF || undefined,
             email: isPublic ? formData.email : undefined,
             phone: isPublic ? formData.phone : undefined,
+            marketing_consent: isPublic ? formData.marketing_consent : undefined,
         };
 
         setLoading(true);
@@ -432,6 +436,10 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                         />
                                     </div>
                                 </div>
+                                <MarketingConsentCheckbox
+                                    checked={formData.marketing_consent}
+                                    onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
+                                />
                             </section>
                         )}
                         {/* Required Fields Section */}

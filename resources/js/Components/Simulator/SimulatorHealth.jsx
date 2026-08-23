@@ -14,6 +14,7 @@ import Loader from "../Loader";
 import MonetaryInput from "../MonetaryInput";
 import { handleToast } from "@/Components/toast";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 
 export default function SimulatorHealth({ familyRelationships, isPublic = false }) {
     const [loading, setLoading] = useState(false);
@@ -49,6 +50,8 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
         houseHolders: [],
         email: "",
         phone: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
     });
 
     const handleInputChange = (e) => {
@@ -174,6 +177,10 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                     />
                                 </div>
                             </div>
+                            <MarketingConsentCheckbox
+                                checked={formData.marketing_consent}
+                                onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
+                            />
                         </div>
                     ) : (
                         <div className="w-full md:w-1/5">

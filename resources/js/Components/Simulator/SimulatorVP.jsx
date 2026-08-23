@@ -17,6 +17,7 @@ import PrintableVPResult from "./PrintableVPResult";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 
 export default function SimulatorVP({
     paymentSplittings,
@@ -44,6 +45,8 @@ export default function SimulatorVP({
         risk52Value: null,
         email: "",
         phone: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
     });
     const [loading, setLoading] = useState(false);
     const [simulationError, setSimulationError] = useState(null); // { message, type }
@@ -670,6 +673,10 @@ export default function SimulatorVP({
                                         />
                                     </div>
                                 </div>
+                                <MarketingConsentCheckbox
+                                    checked={formData.marketing_consent}
+                                    onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
+                                />
                             </section>
                         )}
                         {!isPublic && (

@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\AccountHolder;
 use App\Models\FundingProposal;
 use App\Models\GeneralSetting;
+use App\Models\MarketingConsent;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -42,7 +43,15 @@ class FinanciamentoController extends Controller
             'client_name' => 'required|string|max:255',
             'client_email' => 'required|string|email|max:255',
             'client_phone' => 'required|string|max:255',
+            // Optional by design: marketing consent must never gate a
+            // financing request.
+            'marketing_consent' => 'sometimes|boolean',
         ]);
+
+        // Kept out of $validated so it does not leak into the notification
+        // template's payload.
+        unset($validated['marketing_consent']);
+        $marketingConsent = $request->boolean('marketing_consent');
 
         try {
             DB::beginTransaction();
@@ -97,6 +106,16 @@ class FinanciamentoController extends Controller
             $fundingProposal->accountHolders()->save($accountHolder);
 
             DB::commit();
+
+            // After the commit, like the notification below: losing the consent
+            // row must not cost us the lead.
+            MarketingConsent::record(
+                MarketingConsent::SOURCE_FINANCING,
+                $validated['client_email'],
+                $marketingConsent,
+                $proposal,
+                $validated['client_name'],
+            );
 
             // Send email notification
             try {

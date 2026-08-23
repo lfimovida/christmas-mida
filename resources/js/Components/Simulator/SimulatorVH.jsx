@@ -14,6 +14,7 @@ import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
@@ -42,6 +43,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         risks: [],
         email: "",
         phone: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
     });
 
     const handleInputChange = (e) => {
@@ -199,6 +202,10 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     />
                                 </div>
                             </div>
+                            <MarketingConsentCheckbox
+                                checked={formData.marketing_consent}
+                                onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
+                            />
                         </section>
                     )}
                     {!isPublic && (
