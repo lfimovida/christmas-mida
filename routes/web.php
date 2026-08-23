@@ -443,6 +443,10 @@ Route::middleware('auth')->group(function () {
         // back a prefill suggestion. Feature-flag gated (404 when disabled).
         Route::post('/{id}/analyze-fine', [\App\Http\Controllers\ProcessManagementController::class, 'analyzeFine'])
             ->name('process.analyze-fine');
+        // Explicit SUBMIT of an analysed FINE (#187 review, HIGH-1). Analysing only
+        // previews; this is the confirm step that publishes the FINE as a BankFine.
+        Route::post('/{id}/analyze-fine/submit', [\App\Http\Controllers\ProcessManagementController::class, 'submitAnalysedFine'])
+            ->name('process.fines.submit-analysed');
 
         Route::patch('/{id}/pending-side', [\App\Http\Controllers\ProcessManagementController::class, 'updatePendingSide'])
             ->name('process.update-pending-side');

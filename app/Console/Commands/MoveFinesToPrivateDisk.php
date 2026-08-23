@@ -33,7 +33,7 @@ class MoveFinesToPrivateDisk extends Command
         $disk = ProcessManagementController::FINE_DISK;
         $dryRun = (bool) $this->option('dry-run');
 
-        $moved = $skipped = $missing = 0;
+        $moved = $skipped = $missing = $failed = 0;
 
         foreach (BankFine::whereNotNull('path')->cursor() as $fine) {
             if (Storage::disk($disk)->exists($fine->path)) {
@@ -59,7 +59,11 @@ class MoveFinesToPrivateDisk extends Command
                 // different filesystems, and a half-done move must not lose the PDF.
                 Storage::disk($disk)->put($fine->path, Storage::disk('public')->get($fine->path));
                 if (! Storage::disk($disk)->exists($fine->path)) {
+                    // The public file stays readable — that's the leak this command
+                    // exists to close, so it MUST surface in the exit code (#187
+                    // review HIGH-3), not just as a warning line.
                     $this->error("FINE #{$fine->id}: copy failed, leaving the public file in place");
+                    $failed++;
                     continue;
                 }
                 $this->harden($fine->path);
@@ -69,6 +73,14 @@ class MoveFinesToPrivateDisk extends Command
             $moved++;
         }
 
+        // MED-1 (#187 review): the loop above is row-driven, so a stray file with no
+        // BankFine row (a FINE whose row was deleted without its file) stays publicly
+        // readable. Sweep the directory itself and quarantine any such orphan.
+        $quarantined = 0;
+        if (! $dryRun) {
+            $quarantined = $this->quarantinePublicOrphans();
+        }
+
         // BankFine::path is relative to whichever disk holds it, so nothing to
         // repoint — but the emptied public directories (and the symlinked copies
         // they expose) must go, or the old URLs keep resolving to leftovers.
@@ -76,9 +88,15 @@ class MoveFinesToPrivateDisk extends Command
             $this->pruneEmptyPublicFineDirs();
         }
 
-        $this->info("FINEs moved: {$moved} | already private: {$skipped} | missing: {$missing}");
+        $this->info("FINEs moved: {$moved} | already private: {$skipped} | missing: {$missing} | copy failed: {$failed} | orphans quarantined: {$quarantined}");
+        if ($quarantined > 0) {
+            $this->warn("{$quarantined} orphaned public FINE file(s) were moved to private quarantine (fines-quarantine/). "
+                . "NOTE: this count is from THIS environment only — run the command on production to sweep prod.");
+        }
 
-        return $missing > 0 ? self::FAILURE : self::SUCCESS;
+        // A missing-on-both-disks row is a data anomaly; a copy failure is an open
+        // leak. Either is an incomplete move, so fail loudly.
+        return ($missing > 0 || $failed > 0) ? self::FAILURE : self::SUCCESS;
     }
 
     /**
@@ -105,16 +123,69 @@ class MoveFinesToPrivateDisk extends Command
             return;
         }
 
-        $root = $disk->path('');
+        $root = rtrim($disk->path(''), '/');
         $owner = @fileowner($root);
         $group = @filegroup($root);
 
-        if ($owner !== false && $owner !== 0) {
-            @chown($full, $owner);
+        // MED-2 (#187 review): chown the FILE *and every directory this command
+        // created above it*, walking up to the disk root — exactly what the
+        // entrypoint's `chown -R storage` does. A private disk is visibility=private,
+        // so fines/ and fines/{proposal_id} land 0700 root-owned when the command
+        // runs as root; without chowning them www-data cannot traverse and every
+        // migrated FINE 404s. (The same copy-paste bug is in #191's
+        // MoveDocumentsToPrivateDisk::harden() — flag it for that PR.)
+        $target = $full;
+        while (true) {
+            if ($owner !== false && $owner !== 0) {
+                @chown($target, $owner);
+            }
+            if ($group !== false && $group !== 0) {
+                @chgrp($target, $group);
+            }
+            $parent = dirname($target);
+            if ($parent === $target || strlen($parent) <= strlen($root)) {
+                break; // reached (or passed) the disk root — stop before touching it
+            }
+            $target = $parent;
         }
-        if ($group !== false && $group !== 0) {
-            @chgrp($full, $group);
+    }
+
+    /**
+     * Move stray files under public/fines/** that have NO BankFine row into a
+     * PRIVATE quarantine dir (fines-quarantine/), so an orphan is never left
+     * publicly readable. Returns the number quarantined. Files that DO belong to a
+     * row are left to the row-driven loop above (moving them here would orphan the
+     * row's path).
+     */
+    private function quarantinePublicOrphans(): int
+    {
+        $public = Storage::disk('public');
+        if (! $public->exists('fines')) {
+            return 0;
         }
+
+        $rowPaths = BankFine::whereNotNull('path')->pluck('path')->all();
+        $private = Storage::disk(ProcessManagementController::FINE_DISK);
+        $quarantined = 0;
+
+        foreach ($public->allFiles('fines') as $file) {
+            if (in_array($file, $rowPaths, true)) {
+                continue; // belongs to a row (or a failed copy) — not an orphan
+            }
+
+            $dest = 'fines-quarantine/' . ltrim(substr($file, strlen('fines/')), '/');
+            $private->put($dest, $public->get($file));
+            if (! $private->exists($dest)) {
+                $this->error("Orphan {$file}: quarantine copy failed, leaving it in place");
+                continue;
+            }
+            $this->harden($dest);
+            $public->delete($file);
+            $this->warn("Orphan (no BankFine row) quarantined: public/{$file} -> {$private->path($dest)}");
+            $quarantined++;
+        }
+
+        return $quarantined;
     }
 
     /**

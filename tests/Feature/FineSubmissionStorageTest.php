@@ -92,9 +92,14 @@ class FineSubmissionStorageTest extends TestCase
         return $this->makeUser('CreditManager');
     }
 
-    // ---- analyzeFine ALSO submits the FINE (FINEs submetidas) ------------
+    // ---- HIGH-1: analysing PREVIEWS, it does not PUBLISH ------------------
 
-    public function test_analyze_fine_registers_bank_fine_on_private_disk_with_bank_linkage(): void
+    /**
+     * The core of HIGH-1 (#187 review): "Analisar FINE" extracts and previews but
+     * creates NO BankFine. Nothing is published to the client until the explicit,
+     * confirmed submit step (submitAnalysedFine).
+     */
+    public function test_analyze_fine_previews_without_creating_a_bank_fine(): void
     {
         config(['services.fine.enabled' => true]);
         Storage::fake('private');
@@ -116,34 +121,140 @@ class FineSubmissionStorageTest extends TestCase
 
         $response->assertStatus(200);
         $response->assertJson(['success' => true]);
+        // Preview only: it returns an extraction_id to submit later, and NO bank_fine.
+        $this->assertNotNull($response->json('extraction_id'));
+        $this->assertNull($response->json('bank_fine'));
+
+        // Nothing published: no BankFine exists at all.
+        $this->assertSame(0, BankFine::where('proposal_id', $proposal->id)->count());
+
+        // The extraction is completed and its file sits on the PRIVATE disk only,
+        // unreferenced by any BankFine (so no route can stream it yet).
+        $extraction = \App\Models\FineExtraction::findOrFail($response->json('extraction_id'));
+        $this->assertSame('completed', $extraction->status);
+        Storage::disk('private')->assertExists($extraction->stored_path);
+        Storage::disk('public')->assertMissing($extraction->stored_path);
+    }
+
+    /**
+     * The proven exploit: before this fix an anonymous GET on the bank-choice token
+     * returned a merely-analysed FINE, 200. With analysing no longer publishing,
+     * there is no BankFine, so the client stream route (the exact URL that was
+     * exploited) has nothing to serve — anonymous or not.
+     */
+    public function test_analyse_does_not_expose_the_fine_to_the_client_token(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+        $this->stubExtractionSuccess();
+
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+        $proposal->forceFill(['bank_choice_token' => 'tok-' . uniqid()])->save();
+
+        $extractionId = $this->actingAs($this->analyst())->post(
+            route('process.analyze-fine', $proposal->id),
+            ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
+        )->assertStatus(200)->json('extraction_id');
+
+        // Nothing was published.
+        $this->assertSame(0, BankFine::where('proposal_id', $proposal->id)->count());
+
+        // The exploited URL — anonymous GET on the token — now 404s for every id an
+        // attacker could try (there is simply no BankFine to stream).
+        foreach ([$extractionId, 1, 999] as $guess) {
+            $this->get(route('public.bank-choice.fine', [
+                'token'  => $proposal->bank_choice_token,
+                'fineId' => $guess,
+            ]))->assertNotFound();
+        }
+    }
+
+    // ---- HIGH-2: failure persists nothing; retries do not duplicate -------
+
+    public function test_failed_extraction_persists_nothing_and_retries_do_not_duplicate(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+
+        $this->mock(FineExtractionService::class, function ($mock) {
+            $mock->shouldReceive('extractFromPdf')->andThrow(new \RuntimeException('boom'));
+        });
+
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        // Three failed analyses of the same PDF — the action the toast tells the GC
+        // to retry. None of them may leave a BankFine or a stray private file.
+        for ($i = 0; $i < 3; $i++) {
+            $response = $this->actingAs($this->analyst())->post(
+                route('process.analyze-fine', $proposal->id),
+                ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
+            );
+            $response->assertStatus(422);
+            $response->assertJson(['success' => false]);
+            $this->assertNull($response->json('bank_fine'));
+        }
+
+        // Zero BankFines (no dup client links / email attachments), and every
+        // extraction is marked failed with its file removed.
+        $this->assertSame(0, BankFine::where('proposal_id', $proposal->id)->count());
+        $this->assertSame(0, count(Storage::disk('private')->allFiles('fines/' . $proposal->id)));
+        foreach (\App\Models\FineExtraction::where('proposal_id', $proposal->id)->get() as $ex) {
+            $this->assertSame('failed', $ex->status);
+            $this->assertNull($ex->stored_path);
+        }
+    }
+
+    // ---- submitAnalysedFine: the explicit SUBMIT half --------------------
+
+    /** Analyse, then confirm → BankFine created on the private disk, bank linkage kept. */
+    public function test_submit_analysed_fine_creates_bank_fine_on_private_disk_with_bank_linkage(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+        Storage::fake('public');
+        $this->stubExtractionSuccess();
+
+        $bank = BankContact::create(['bank_name' => 'Banco Teste']);
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        $extractionId = $this->actingAs($this->analyst())->post(
+            route('process.analyze-fine', $proposal->id),
+            [
+                'fine'            => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'),
+                'bank_name'       => 'Banco Teste',
+                'bank_contact_id' => $bank->id,
+            ]
+        )->json('extraction_id');
+
+        $response = $this->actingAs($this->analyst())->postJson(
+            route('process.fines.submit-analysed', $proposal->id),
+            ['extraction_id' => $extractionId, 'bank_contact_id' => $bank->id, 'bank_name' => 'Banco Teste']
+        );
+
+        $response->assertStatus(200);
+        $response->assertJson(['success' => true]);
         $response->assertJsonPath('bank_fine.bank_contact_id', $bank->id);
 
-        // A BankFine now exists — this is what feeds "FINEs submetidas" (bankFines).
         $fine = BankFine::where('proposal_id', $proposal->id)->firstOrFail();
         $this->assertSame($bank->id, $fine->bank_contact_id);
         $this->assertSame('Banco Teste', $fine->bank_name);
         $this->assertStringStartsWith('fines/' . $proposal->id, $fine->path);
 
-        // LF-100074: stored ONCE, and on the private disk only.
+        // LF-100074: on the private disk only, and the URL is the authenticated stream.
         Storage::disk('private')->assertExists($fine->path);
         Storage::disk('public')->assertMissing($fine->path);
-
-        // The returned URL is the authenticated stream, never a /storage path.
         $response->assertJsonPath(
             'bank_fine.url',
             route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id])
         );
         $this->assertStringNotContainsString('/storage/', $response->json('bank_fine.url'));
 
-        // The FineExtraction points at the SAME stored file (no second copy).
-        $this->assertDatabaseHas('fine_extractions', [
-            'proposal_id' => $proposal->id,
-            'stored_path' => $fine->path,
-            'status'      => 'completed',
-        ]);
+        // Reuses the analysed file — the BankFine path IS the extraction's stored_path.
+        $extraction = \App\Models\FineExtraction::findOrFail($extractionId);
+        $this->assertSame($extraction->stored_path, $fine->path);
     }
 
-    public function test_analyze_fine_free_text_bank_registers_fine_without_contact(): void
+    public function test_submit_analysed_fine_free_text_bank_without_contact(): void
     {
         config(['services.fine.enabled' => true]);
         Storage::fake('private');
@@ -151,13 +262,14 @@ class FineSubmissionStorageTest extends TestCase
 
         $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
 
-        // No bank_contact_id (free-text column) — the FINE keeps the typed name.
-        $this->actingAs($this->analyst())->post(
+        $extractionId = $this->actingAs($this->analyst())->post(
             route('process.analyze-fine', $proposal->id),
-            [
-                'fine'      => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'),
-                'bank_name' => 'Banco Livre',
-            ]
+            ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Livre']
+        )->json('extraction_id');
+
+        $this->actingAs($this->analyst())->postJson(
+            route('process.fines.submit-analysed', $proposal->id),
+            ['extraction_id' => $extractionId, 'bank_name' => 'Banco Livre']
         )->assertStatus(200);
 
         $this->assertDatabaseHas('bank_fines', [
@@ -167,32 +279,111 @@ class FineSubmissionStorageTest extends TestCase
         ]);
     }
 
-    public function test_analyze_fine_keeps_bank_fine_even_when_extraction_fails(): void
+    /** HIGH-2 dedup: submitting the same analysis twice yields ONE BankFine. */
+    public function test_submitting_the_same_analysis_twice_does_not_duplicate(): void
     {
         config(['services.fine.enabled' => true]);
         Storage::fake('private');
+        $this->stubExtractionSuccess();
 
-        // Extraction hard-fails AFTER the file is stored + submitted.
-        $this->mock(FineExtractionService::class, function ($mock) {
-            $mock->shouldReceive('extractFromPdf')->andThrow(new \RuntimeException('boom'));
-        });
-
+        $bank = BankContact::create(['bank_name' => 'Banco Teste']);
         $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
 
-        $response = $this->actingAs($this->analyst())->post(
+        $extractionId = $this->actingAs($this->analyst())->post(
             route('process.analyze-fine', $proposal->id),
-            ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
-        );
+            ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_contact_id' => $bank->id]
+        )->json('extraction_id');
 
-        // Extraction error surfaced separately (422) — but the FINE is still saved.
-        $response->assertStatus(422);
-        $response->assertJson(['success' => false]);
+        $payload = ['extraction_id' => $extractionId, 'bank_contact_id' => $bank->id];
+        $first = $this->actingAs($this->analyst())->postJson(route('process.fines.submit-analysed', $proposal->id), $payload);
+        $second = $this->actingAs($this->analyst())->postJson(route('process.fines.submit-analysed', $proposal->id), $payload);
+
+        $first->assertStatus(200);
+        $second->assertStatus(200);
+        // Same row returned both times, and the file still exists.
+        $this->assertSame($first->json('bank_fine.id'), $second->json('bank_fine.id'));
+        $this->assertSame(1, BankFine::where('proposal_id', $proposal->id)->count());
         $fine = BankFine::where('proposal_id', $proposal->id)->firstOrFail();
         Storage::disk('private')->assertExists($fine->path);
-        $this->assertDatabaseHas('fine_extractions', [
-            'proposal_id' => $proposal->id,
-            'status'      => 'failed',
-        ]);
+    }
+
+    /** HIGH-2 dedup: a new FINE for the same bank REPLACES the previous one (file + row). */
+    public function test_submitting_a_second_analysis_replaces_the_fine_for_the_same_bank(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+        $this->stubExtractionSuccess();
+
+        $bank = BankContact::create(['bank_name' => 'Banco Teste']);
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        $submit = function () use ($proposal, $bank) {
+            $extractionId = $this->actingAs($this->analyst())->post(
+                route('process.analyze-fine', $proposal->id),
+                ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_contact_id' => $bank->id]
+            )->json('extraction_id');
+            return $this->actingAs($this->analyst())->postJson(
+                route('process.fines.submit-analysed', $proposal->id),
+                ['extraction_id' => $extractionId, 'bank_contact_id' => $bank->id]
+            );
+        };
+
+        $first = $submit();
+        $oldFine = BankFine::findOrFail($first->json('bank_fine.id'));
+        $oldPath = $oldFine->path;
+
+        $second = $submit();
+
+        // One row for the bank, and it is the NEW one; the old file is gone.
+        $this->assertSame(1, BankFine::where('proposal_id', $proposal->id)->count());
+        $this->assertNotSame($first->json('bank_fine.id'), $second->json('bank_fine.id'));
+        Storage::disk('private')->assertMissing($oldPath);
+    }
+
+    public function test_cannot_submit_an_extraction_belonging_to_another_proposal(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+        $this->stubExtractionSuccess();
+
+        $a = $this->makeCreditProposal($this->makeUser('Consultant'));
+        $b = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        $extractionId = $this->actingAs($this->analyst())->post(
+            route('process.analyze-fine', $a->id),
+            ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
+        )->json('extraction_id');
+
+        // Submitting proposal A's extraction under proposal B must not work.
+        $this->actingAs($this->analyst())
+            ->postJson(route('process.fines.submit-analysed', $b->id), ['extraction_id' => $extractionId])
+            ->assertNotFound();
+        $this->assertSame(0, BankFine::where('proposal_id', $b->id)->count());
+    }
+
+    // ---- MED-3: the Gestora de Crédito can use her own feature -----------
+
+    public function test_gc_can_analyse_and_submit_on_her_own_process(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+        $this->stubExtractionSuccess();
+
+        $gc = $this->makeUser('CreditTeamManager');
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $gc);
+
+        // Previously canEditProposal('simulation_map') gave the GC a 403 here.
+        $extractionId = $this->actingAs($gc)->post(
+            route('process.analyze-fine', $proposal->id),
+            ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
+        )->assertStatus(200)->json('extraction_id');
+
+        $this->actingAs($gc)->postJson(
+            route('process.fines.submit-analysed', $proposal->id),
+            ['extraction_id' => $extractionId, 'bank_name' => 'Banco Teste']
+        )->assertStatus(200);
+
+        $this->assertSame(1, BankFine::where('proposal_id', $proposal->id)->count());
     }
 
     // ---- LF-100074: private storage + authenticated streaming -------------
@@ -454,6 +645,58 @@ class FineSubmissionStorageTest extends TestCase
 
         Storage::disk('public')->assertMissing($fine->path);
         $this->assertSame('%PDF-1.4 private', Storage::disk('private')->get($fine->path));
+    }
+
+    /**
+     * MED-1 (#187 review): a stray public file with NO BankFine row (its row was
+     * deleted without the file) must not stay publicly readable — the sweep moves
+     * it into private quarantine.
+     */
+    public function test_move_command_quarantines_orphan_public_files(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        // An orphan: file on the public disk, no BankFine row pointing at it.
+        Storage::disk('public')->put('fines/' . $proposal->id . '/orphan.pdf', '%PDF-1.4 orphan');
+
+        $this->artisan('fines:move-to-private')->assertExitCode(0);
+
+        Storage::disk('public')->assertMissing('fines/' . $proposal->id . '/orphan.pdf');
+        Storage::disk('private')->assertExists('fines-quarantine/' . $proposal->id . '/orphan.pdf');
+        $this->assertSame('%PDF-1.4 orphan', Storage::disk('private')->get('fines-quarantine/' . $proposal->id . '/orphan.pdf'));
+    }
+
+    /**
+     * HIGH-3 (#187 review): the security migration must FAIL LOUDLY on an
+     * incomplete move, not swallow it into a log line. An anomalous row (file gone
+     * from both disks) makes the command exit non-zero; the migration must throw.
+     */
+    public function test_the_security_migration_throws_when_the_move_is_incomplete(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        $migration = require base_path('database/migrations/2026_08_22_120000_move_fines_to_private_disk.php');
+
+        // Happy path first: nothing to move → the migration does NOT throw.
+        $migration->up();
+
+        // Now an incomplete move: a row whose file is missing on both disks.
+        BankFine::create([
+            'proposal_id'   => $proposal->id,
+            'bank_name'     => 'Banco Teste',
+            'path'          => 'fines/' . $proposal->id . '/gone.pdf',
+            'original_name' => 'gone.pdf',
+            'size'          => 1024,
+        ]);
+
+        $this->expectException(\RuntimeException::class);
+        $migration->up();
     }
 
     /**

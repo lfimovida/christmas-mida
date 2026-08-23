@@ -5045,6 +5045,12 @@ class ProcessManagementController extends Controller
                 \Illuminate\Support\Facades\Storage::disk($disk)->delete($fine->path);
             }
         }
+        // A FINE submitted via "Analisar e submeter" shares its file with the
+        // FineExtraction that produced it; null that pointer so it doesn't dangle at
+        // a path we just deleted (#187 review LOW).
+        if ($fine->path) {
+            FineExtraction::where('stored_path', $fine->path)->update(['stored_path' => null]);
+        }
         $fine->delete();
 
         return redirect()->back()->with('success', 'FINE removida.');
@@ -5097,12 +5103,22 @@ class ProcessManagementController extends Controller
 
         $contents = Storage::disk($disk)->get($fine->path);
 
+        // HeaderUtils::makeDisposition escapes the name correctly and adds a
+        // filename* for accented PT names (Simulação…pdf), which the hand-built
+        // addslashes header mangled (#187 review LOW).
+        $name = $fine->original_name ?: ('FINE-' . $fine->id . '.pdf');
+        $disposition = \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
+            \Symfony\Component\HttpFoundation\HeaderUtils::DISPOSITION_INLINE,
+            $name,
+            preg_replace('/[^\x20-\x7e]/', '_', $name) // ASCII fallback
+        );
+
         return response()->stream(function () use ($contents) {
             echo $contents;
         }, 200, [
             'Content-Type'           => 'application/pdf',
             'Content-Length'         => strlen($contents),
-            'Content-Disposition'    => 'inline; filename="' . addslashes($fine->original_name ?: ('FINE-' . $fine->id . '.pdf')) . '"',
+            'Content-Disposition'    => $disposition,
             'X-Content-Type-Options' => 'nosniff',
             'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
         ]);
@@ -5715,8 +5731,10 @@ class ProcessManagementController extends Controller
      * FINE auto-analysis (Phase 1): accept an uploaded FINE PDF for a bank row of
      * the Mapa de Simulações, run it through the extraction service, store the
      * file + extracted JSON + per-field confidence + raw model response, and
-     * return the prefill suggestion. Nothing is written onto the map here — the
-     * GC reviews the suggestion, confirms it, and saves the map as usual.
+     * return the prefill suggestion. Nothing is written onto the map here, and —
+     * since HIGH-1 of the #187 review — nothing is submitted to the client either:
+     * NO BankFine is created. The GC reviews the suggestion and, on confirm,
+     * submitAnalysedFine both applies the values and publishes the FINE.
      */
     public function analyzeFine(Request $request, $id)
     {
@@ -5725,13 +5743,14 @@ class ProcessManagementController extends Controller
             abort(404);
         }
 
-        $this->checkAccess();
+        // MED-3 (#187 review): analysing is a bank-manager action, so it uses the
+        // SAME gate as uploadFine/deleteFine — the Gestora de Crédito (the intended
+        // user per #185) is in this set. It used to require canEditProposal
+        // 'simulation_map' (CreditManager/CEO only), so the GC got a 403 on the very
+        // button rendered for her.
+        $this->checkBankManagerAccess();
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
-
-        if (! $this->canEditProposal($proposal, 'simulation_map')) {
-            abort(403, 'You do not have permission to analyse FINE documents');
-        }
 
         $validated = $request->validate([
             'fine' => 'required|file|mimes:pdf|max:20480', // 20 MB
@@ -5744,46 +5763,25 @@ class ProcessManagementController extends Controller
 
         $file = $request->file('fine');
 
-        // One upload = one analysis + one submitted FINE. Store the PDF ONCE, at
-        // fines/{proposal_id} on the PRIVATE disk — the exact place uploadFine puts
-        // a submitted FINE — so the very same file is viewable (viewFine),
-        // streamable and deletable (deleteFine) as a normal submission, and is
-        // also the file we feed to the extractor (no second copy).
+        // HIGH-1 (#187 review): ANALYSING MUST NOT PUBLISH. This endpoint only
+        // extracts and previews — it creates NO BankFine, so nothing here reaches
+        // the client (BankChoiceController::finesByBank and the client-report email
+        // are both driven by BankFine rows). A GC can analyse several candidate
+        // FINEs to compare them without any of them being sent to the client. The
+        // actual submission is a separate, explicit step: submitAnalysedFine below,
+        // reached only by confirming the review dialog.
+        //
+        // The PDF is stored on the PRIVATE disk (LF-100074) at fines/{proposal_id}
+        // — the exact place a submitted FINE lives — so that submitAnalysedFine can
+        // promote it into a BankFine with no second copy. Until that promotion the
+        // file is unreferenced by any BankFine, so no route can stream it.
         $storedPath = $file->store('fines/' . $proposal->id, self::FINE_DISK);
-
-        // Resolve the bank exactly like uploadFine: a known BankContact keeps its
-        // canonical name; a free-text column keeps the map's typed bank_name.
-        $bank = !empty($validated['bank_contact_id'])
-            ? \App\Models\BankContact::find($validated['bank_contact_id'])
-            : null;
-
-        // Register the submitted FINE FIRST, before extraction runs. A validly
-        // uploaded FINE must never be lost just because the AI extraction later
-        // errors — the file is already stored and is a real submission.
-        $bankFine = \App\Models\BankFine::create([
-            'proposal_id' => $proposal->id,
-            'bank_contact_id' => $bank?->id,
-            'bank_name' => $bank?->bank_name ?? ($validated['bank_name'] ?? null),
-            'path' => $storedPath,
-            'original_name' => $file->getClientOriginalName(),
-            'size' => $file->getSize(),
-            'uploaded_by' => Auth::id(),
-        ]);
-
-        $bankFinePayload = [
-            'id' => $bankFine->id,
-            'bank_contact_id' => $bankFine->bank_contact_id,
-            'bank_name' => $bankFine->bank_name,
-            'original_name' => $bankFine->original_name,
-            'url' => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $bankFine->id]),
-        ];
 
         $extraction = FineExtraction::create([
             'proposal_id' => $proposal->id,
             'scenario_index' => $validated['scenario_index'] ?? 0,
             'bank_name' => $validated['bank_name'] ?? null,
             'original_filename' => $file->getClientOriginalName(),
-            // Point the extraction record at the same public file we stored above.
             'stored_path' => $storedPath,
             'status' => 'processing',
             'created_by' => Auth::id(),
@@ -5803,13 +5801,12 @@ class ProcessManagementController extends Controller
 
             return response()->json([
                 'success' => true,
+                // The frontend hands this back to submitAnalysedFine on confirm.
                 'extraction_id' => $extraction->id,
                 'mapped' => $result['mapped'],
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
-                // The submitted FINE the frontend adds to "FINEs submetidas".
-                'bank_fine' => $bankFinePayload,
             ]);
         } catch (\Throwable $e) {
             Log::error('FINE extraction failed', [
@@ -5818,20 +5815,126 @@ class ProcessManagementController extends Controller
                 'error' => $e->getMessage(),
             ]);
 
+            // HIGH-2 (#187 review): a failed extraction persists NOTHING that could
+            // be retried into a duplicate. No BankFine was created, and the stored
+            // PDF is removed here so repeated failed analyses of the same file don't
+            // pile up unreferenced copies on the private disk.
+            if (Storage::disk(self::FINE_DISK)->exists($storedPath)) {
+                Storage::disk(self::FINE_DISK)->delete($storedPath);
+            }
             $extraction->update([
                 'status' => 'failed',
                 'error_message' => $e->getMessage(),
+                'stored_path' => null,
             ]);
 
-            // The FINE is still a valid submission — the BankFine stays. Surface the
-            // extraction error separately; the frontend still refreshes the list so
-            // the submitted FINE appears even though the prefill couldn't be built.
             return response()->json([
                 'success' => false,
                 'message' => $e->getMessage() ?: 'Não foi possível analisar a FINE.',
-                'bank_fine' => $bankFinePayload,
             ], 422);
         }
+    }
+
+    /**
+     * Promote an analysed FINE into a submitted FINE (BankFine) — the SUBMIT half
+     * that analyzeFine deliberately does not do (HIGH-1 #187 review).
+     *
+     * Reached only when the GC confirms the review dialog, so publishing to the
+     * client is always an explicit act. Idempotent and de-duplicated so a
+     * double-click, or re-analysing then submitting again for the same bank, never
+     * produces two client download links / two email attachments (HIGH-2).
+     */
+    public function submitAnalysedFine(Request $request, $id)
+    {
+        if (! config('services.fine.enabled')) {
+            abort(404);
+        }
+
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        $validated = $request->validate([
+            'extraction_id'   => ['required', 'integer'],
+            'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+            'bank_name'       => ['nullable', 'string', 'max:255'],
+        ]);
+
+        // Scope the extraction to THIS proposal, and require a completed analysis:
+        // you cannot submit another process's file, nor one whose extraction failed
+        // (that file was already deleted).
+        $extraction = FineExtraction::where('id', $validated['extraction_id'])
+            ->where('proposal_id', $proposal->id)
+            ->where('status', 'completed')
+            ->firstOrFail();
+
+        $storedPath = $extraction->stored_path;
+        if (! $storedPath || ! Storage::disk(self::FINE_DISK)->exists($storedPath)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'O ficheiro analisado já não está disponível. Analise a FINE novamente.',
+            ], 422);
+        }
+
+        // Resolve the bank exactly like uploadFine: a known BankContact keeps its
+        // canonical name; a free-text column keeps the typed bank_name.
+        $bank = !empty($validated['bank_contact_id'])
+            ? \App\Models\BankContact::find($validated['bank_contact_id'])
+            : null;
+        $bankName = $bank?->bank_name ?? ($validated['bank_name'] ?? $extraction->bank_name);
+
+        // Idempotent: this exact analysed file is already a submitted FINE (e.g. a
+        // double-click). Return it rather than deleting-then-recreating, which would
+        // delete the file out from under the new row.
+        $already = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->where('path', $storedPath)
+            ->first();
+        if ($already) {
+            return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $already)]);
+        }
+
+        // De-dup by bank column (HIGH-2): one submitted FINE per bank. Replacing a
+        // previous FINE for the same bank drops its file (private + any legacy
+        // public copy) so no orphan and no stale client link survive.
+        \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->when(
+                $bank,
+                fn ($q) => $q->where('bank_contact_id', $bank->id),
+                fn ($q) => $q->whereNull('bank_contact_id')->where('bank_name', $bankName)
+            )
+            ->get()
+            ->each(function ($old) {
+                foreach ([self::FINE_DISK, 'public'] as $disk) {
+                    if ($old->path && Storage::disk($disk)->exists($old->path)) {
+                        Storage::disk($disk)->delete($old->path);
+                    }
+                }
+                $old->delete();
+            });
+
+        $bankFine = \App\Models\BankFine::create([
+            'proposal_id'     => $proposal->id,
+            'bank_contact_id' => $bank?->id,
+            'bank_name'       => $bankName,
+            'path'            => $storedPath,
+            'original_name'   => $extraction->original_filename,
+            'size'            => Storage::disk(self::FINE_DISK)->size($storedPath),
+            'uploaded_by'     => Auth::id(),
+        ]);
+
+        return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $bankFine)]);
+    }
+
+    /** The submitted-FINE shape the frontend adds to "FINEs submetidas". */
+    private function finePayload(Proposal $proposal, \App\Models\BankFine $fine): array
+    {
+        return [
+            'id'              => $fine->id,
+            'bank_contact_id' => $fine->bank_contact_id,
+            'bank_name'       => $fine->bank_name,
+            'original_name'   => $fine->original_name,
+            'url'             => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id]),
+        ];
     }
 
     /**
