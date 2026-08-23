@@ -26,14 +26,28 @@ use Inertia\Inertia;
 class AcademyTraineeModulesController extends Controller
 {
     /**
-     * Tolerância (segundos) de avanço entre reportes de progresso. Cobre
-     * buffering/latência entre heartbeats do player; um salto para a frente
-     * maior do que isto é considerado skip e rejeitado no servidor.
+     * Tolerância (segundos) de avanço EXTRA por reporte, para além do tempo real
+     * decorrido desde o último reporte (buffering/jitter/latência). O teto de
+     * avanço por heartbeat é (agora - updated_at) + esta tolerância — não um
+     * valor fixo — de modo a que percorrer o vídeo custe tempo real (impede o
+     * "walk" de +Ns em loop e o truque do playbackRate elevado).
      */
-    private const FWD_TOLERANCE = 10.0;
+    private const FWD_TOLERANCE = 8.0;
 
-    /** Margem (segundos) para considerar o vídeo visto "até ao fim". */
-    private const END_EPSILON = 2.0;
+    /**
+     * Fração da duração (autoritativa) a partir da qual o vídeo é considerado
+     * visto "até ao fim". Uma FRAÇÃO (não uma margem fixa em segundos): uma
+     * duração minúscula/absurda não satisfaz reached_end trivialmente.
+     */
+    private const END_FRACTION = 0.98;
+
+    /**
+     * Duração mínima (segundos) que aceitamos FIXAR no primeiro reporte quando o
+     * staff não definiu a duração do vídeo. Evita que um pedido forjado com uma
+     * duração minúscula (ex.: duration=1) se torne "autoritativa" e conclua o
+     * vídeo de imediato.
+     */
+    private const MIN_PINNABLE_DURATION = 5.0;
 
     /**
      * Chave de ordenação global de um vídeo dentro do módulo: secção (ordem) e
@@ -110,7 +124,11 @@ class AcademyTraineeModulesController extends Controller
                 'titulo' => $v->titulo ?: $v->original_name,
                 'url' => $v->url,
                 'furthest_position' => (float) ($p?->furthest_position ?? 0),
-                'duration' => $p?->duration !== null ? (float) $p->duration : null,
+                // Duração autoritativa (vídeo) tem precedência; a do progresso é
+                // só fallback informativo.
+                'duration' => $v->duration !== null
+                    ? (float) $v->duration
+                    : ($p?->duration !== null ? (float) $p->duration : null),
                 'reached_end' => (bool) ($p?->reached_end),
                 'completed' => $p?->completed_at !== null,
                 'completed_at' => $p?->completed_at?->toISOString(),
@@ -176,6 +194,15 @@ class AcademyTraineeModulesController extends Controller
             'duration' => 'nullable|numeric|min:0',
         ]);
 
+        // MED-5: só aceita progresso em módulos do currículo ATIVO do formando
+        // (ativo + do tipo do seu cargo). Impede escrever progresso num vídeo de
+        // outro tipo/perfil ou de um módulo arquivado.
+        if (!$this->videoInTraineeCurriculum($video, $user)) {
+            return response()->json([
+                'message' => 'Este vídeo não faz parte da tua formação.',
+            ], 403);
+        }
+
         // O vídeo tem de estar desbloqueado para o formando (gate sequencial).
         if (!$this->videoUnlockedForUser($video, $user->id)) {
             return response()->json([
@@ -190,14 +217,18 @@ class AcademyTraineeModulesController extends Controller
         $p->furthest_position ??= 0;
 
         $position = (float) $data['position'];
-        $duration = isset($data['duration']) ? (float) $data['duration'] : $p->duration;
+        $reported = isset($data['duration']) ? (float) $data['duration'] : null;
 
-        // Já concluído/visto até ao fim → navegação livre; apenas guarda a
-        // duração se ainda não a tínhamos, sem re-validar saltos.
+        // BLOCKER 1: a duração é AUTORITATIVA (vídeo), NUNCA a do pedido. O valor
+        // reportado só serve para o fallback de "fixar no primeiro reporte".
+        $authDuration = $this->authoritativeDuration($video, $reported);
+        // Mantém a coluna do progresso alinhada (apenas informativa).
+        if ($authDuration !== null) {
+            $p->duration = $authDuration;
+        }
+
+        // Já concluído/visto até ao fim → navegação livre, sem re-validar saltos.
         if ($p->reached_end) {
-            if ($duration && !$p->duration) {
-                $p->duration = $duration;
-            }
             $p->save();
 
             return response()->json([
@@ -206,8 +237,19 @@ class AcademyTraineeModulesController extends Controller
             ]);
         }
 
-        // NO-SKIP: rejeita qualquer salto para além do ponto máximo já visto.
-        if ($position > $p->furthest_position + self::FWD_TOLERANCE) {
+        // BLOCKER 2: o avanço por reporte está limitado pelo TEMPO REAL decorrido
+        // desde o último reporte (+ tolerância). Concluir uma hora de vídeo passa
+        // a custar ~uma hora — um "walk" de +Ns em loop (ou playbackRate=16) é
+        // rejeitado porque não há tempo real que o justifique. Numa linha nova
+        // (sem updated_at) o teto inicial é apenas a tolerância.
+        $elapsed = ($p->exists && $p->updated_at)
+            ? max(0.0, now()->getTimestamp() - $p->updated_at->getTimestamp())
+            : 0.0;
+        $maxForward = $elapsed + self::FWD_TOLERANCE;
+
+        if ($position > $p->furthest_position + $maxForward) {
+            // Não guarda (não toca em updated_at) — o relógio de tempo real
+            // continua a contar a partir do último reporte aceite.
             return response()->json([
                 'message' => 'Não é possível avançar o vídeo. Continua a ver a partir do último ponto visto.',
                 'furthest_position' => (float) $p->furthest_position,
@@ -217,12 +259,10 @@ class AcademyTraineeModulesController extends Controller
         if ($position > $p->furthest_position) {
             $p->furthest_position = $position;
         }
-        if ($duration) {
-            $p->duration = $duration;
-        }
 
-        // reached_end decidido no servidor (nunca por flag do cliente).
-        if ($p->duration && $p->furthest_position >= $p->duration - self::END_EPSILON) {
+        // reached_end decidido no servidor, por FRAÇÃO da duração AUTORITATIVA
+        // (nunca por um flag do cliente nem pela duração do pedido).
+        if ($authDuration !== null && $p->furthest_position >= self::END_FRACTION * $authDuration) {
             $p->reached_end = true;
         }
 
@@ -235,6 +275,60 @@ class AcademyTraineeModulesController extends Controller
     }
 
     /**
+     * Resolve a duração AUTORITATIVA de um vídeo (segundos), sem NUNCA confiar na
+     * duração de um único pedido para a decisão de reached_end:
+     *
+     *  1. Se o staff definiu (ou já foi fixada) uma duração no vídeo, é essa.
+     *  2. Caso contrário, "fixa no primeiro reporte": guarda a primeira duração
+     *     PLAUSÍVEL reportada (>= MIN_PINNABLE_DURATION) e trata-a a partir daí
+     *     como autoritativa. Uma duração minúscula/ausente não é fixada — o
+     *     reached_end fica simplesmente por atingir até o staff a definir.
+     *
+     * (Nota/futuro: adicionar ffprobe à imagem e extrair a duração no upload
+     *  em AcademyModulesController::createVideo eliminaria este passo manual.)
+     */
+    private function authoritativeDuration(AcademyModuleVideo $video, ?float $reported): ?float
+    {
+        if ($video->duration !== null && $video->duration > 0) {
+            return (float) $video->duration;
+        }
+
+        if ($reported !== null && $reported >= self::MIN_PINNABLE_DURATION) {
+            $video->duration = $reported;
+            $video->save();
+
+            return $reported;
+        }
+
+        return null;
+    }
+
+    /**
+     * O vídeo pertence ao currículo ATIVO do formando? (MED-5)
+     *
+     * Espelha a seleção de index(): módulo ativo e — quando o cargo do formando
+     * mapeia para um tipo reconhecido — do mesmo tipo. Sem tipo reconhecido, o
+     * index() mostra todos os módulos ativos (fallback), por isso aqui também se
+     * aceita qualquer módulo ativo.
+     */
+    private function videoInTraineeCurriculum(AcademyModuleVideo $video, $user): bool
+    {
+        $trainee = AcademyTrainee::where('user_id', $user->id)->with('candidate')->first();
+        if (!$trainee) {
+            return false;
+        }
+
+        $module = $video->module;
+        if (!$module || !$module->is_active) {
+            return false;
+        }
+
+        $tipo = AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido);
+
+        return $tipo === null || $module->tipo === $tipo;
+    }
+
+    /**
      * Marca o vídeo como concluído. Exige (validado no servidor) que o vídeo
      * tenha sido visto até ao fim e que esteja desbloqueado.
      */
@@ -242,6 +336,11 @@ class AcademyTraineeModulesController extends Controller
     {
         $user = Auth::user();
         $video = AcademyModuleVideo::findOrFail($videoId);
+
+        // MED-5: só permite concluir vídeos do currículo ATIVO do formando.
+        if (!$this->videoInTraineeCurriculum($video, $user)) {
+            return back()->withErrors(['video' => 'Este vídeo não faz parte da tua formação.']);
+        }
 
         if (!$this->videoUnlockedForUser($video, $user->id)) {
             return back()->withErrors(['video' => 'Este vídeo ainda está bloqueado.']);

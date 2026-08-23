@@ -35,13 +35,39 @@ export default function Create({ auth, maxUploadMb = 2048, uploadTooLarge = fals
     // just to be refused by the server (LF-100061).
     const maxUploadBytes = maxUploadMb * 1024 * 1024;
 
-    const addVideo = () => setData('videos', [...data.videos, { titulo: '', section_key: '', file: null }]);
+    const addVideo = () => setData('videos', [...data.videos, { titulo: '', section_key: '', file: null, duration: '' }]);
 
     const updateVideo = (index, field, value) => {
         const videos = data.videos.map((video, i) =>
             i === index ? { ...video, [field]: value } : video
         );
         setData('videos', videos);
+    };
+
+    // Lê a duração (segundos) dos metadados do ficheiro escolhido para PRÉ-PREENCHER
+    // o campo (o staff confirma). É esta duração, no servidor, que decide o
+    // "visto até ao fim" do no-skip (LF-271) — nunca a enviada pelo player do
+    // formando.
+    const probeDuration = (index, file) => {
+        try {
+            const url = URL.createObjectURL(file);
+            const probe = document.createElement('video');
+            probe.preload = 'metadata';
+            probe.onloadedmetadata = () => {
+                const secs = isFinite(probe.duration) ? Math.round(probe.duration) : null;
+                URL.revokeObjectURL(url);
+                if (secs && secs > 0) {
+                    setData((prev) => ({
+                        ...prev,
+                        videos: prev.videos.map((v, i) => (i === index ? { ...v, duration: String(secs) } : v)),
+                    }));
+                }
+            };
+            probe.onerror = () => URL.revokeObjectURL(url);
+            probe.src = url;
+        } catch (_) {
+            // Sem metadados → o staff introduz a duração manualmente.
+        }
     };
 
     const handleFileChange = (index, e) => {
@@ -66,6 +92,9 @@ export default function Create({ auth, maxUploadMb = 2048, uploadTooLarge = fals
             i === index ? { ...video, file, fileError: null } : video
         );
         setData('videos', videos);
+        if (file) {
+            probeDuration(index, file);
+        }
     };
 
     const removeVideo = (index) => {
@@ -96,6 +125,9 @@ export default function Create({ auth, maxUploadMb = 2048, uploadTooLarge = fals
             formData.append(`videos[${index}][titulo]`, video.titulo || '');
             if (video.section_key) {
                 formData.append(`videos[${index}][section_key]`, video.section_key);
+            }
+            if (video.duration !== undefined && video.duration !== null && video.duration !== '') {
+                formData.append(`videos[${index}][duration]`, video.duration);
             }
             if (video.file) {
                 formData.append(`videos[${index}][file]`, video.file);
@@ -295,6 +327,23 @@ export default function Create({ auth, maxUploadMb = 2048, uploadTooLarge = fals
                                                                 </option>
                                                             ))}
                                                         </select>
+                                                    </div>
+                                                    <div>
+                                                        <InputLabel htmlFor={`video_duration_${index}`} value="Duração (segundos) *" />
+                                                        <TextInput
+                                                            id={`video_duration_${index}`}
+                                                            type="number"
+                                                            min="1"
+                                                            value={video.duration ?? ''}
+                                                            onChange={(e) => updateVideo(index, 'duration', e.target.value)}
+                                                            className="mt-1 block w-full"
+                                                            placeholder="Ex: 320"
+                                                        />
+                                                        <p className="mt-1 text-xs text-gray-500">
+                                                            Preenchida automaticamente a partir do ficheiro — confirma o valor.
+                                                            É esta duração que impede o formando de saltar o vídeo.
+                                                        </p>
+                                                        <InputError message={errors[`videos.${index}.duration`]} className="mt-2" />
                                                     </div>
                                                     <div>
                                                         <InputLabel htmlFor={`video_file_${index}`} value="Ficheiro de vídeo *" />

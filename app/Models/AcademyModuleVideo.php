@@ -18,12 +18,16 @@ class AcademyModuleVideo extends Model
         'mime_type',
         'size',
         'ordem',
+        'duration',
     ];
 
     protected $casts = [
         'size' => 'integer',
         'ordem' => 'integer',
         'section_id' => 'integer',
+        // Duração autoritativa (segundos) — fonte de verdade do reached_end,
+        // preenchida pelo staff ou fixada no primeiro reporte plausível.
+        'duration' => 'float',
     ];
 
     protected $appends = ['url'];

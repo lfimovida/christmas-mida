@@ -84,9 +84,16 @@ function VideoPlayer({ video, onCompleted }) {
 
     const handleEnded = useCallback(() => {
         const el = videoRef.current;
-        const dur = el?.duration && isFinite(el.duration) ? el.duration : maxWatchedRef.current;
-        maxWatchedRef.current = dur;
-        sendBeat(dur, true);
+        // MED-6: no fim real da reprodução, reporta a posição final verdadeira
+        // quando o elemento expõe uma duração finita; caso contrário reporta
+        // apenas o ponto máximo já visto. NUNCA fabrica uma duração — o servidor
+        // usa a sua duração autoritativa (o campo `duration` que sendBeat envia
+        // é só a duração real do elemento, ou null quando não é finita).
+        const endPosition = el?.duration && isFinite(el.duration) ? el.duration : maxWatchedRef.current;
+        if (endPosition > maxWatchedRef.current) {
+            maxWatchedRef.current = endPosition;
+        }
+        sendBeat(maxWatchedRef.current, true);
     }, [sendBeat]);
 
     const handleComplete = () => {

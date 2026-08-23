@@ -77,6 +77,9 @@ class AcademyModulesController extends Controller
             'videos' => 'nullable|array',
             'videos.*.titulo' => 'nullable|string|max:255',
             'videos.*.section_key' => 'nullable|string|max:64',
+            // Duração autoritativa (segundos) — usada pelo servidor para decidir
+            // o "visto até ao fim" no no-skip (LF-271). Confirmada pelo staff.
+            'videos.*.duration' => 'nullable|numeric|min:1',
             'videos.*.file' => 'required|file|' . self::VIDEO_MIMES . '|max:' . ($maxMb * 1024),
         ], $this->videoValidationMessages($maxMb));
 
@@ -88,7 +91,7 @@ class AcademyModulesController extends Controller
             $file = $request->file("videos.$index.file");
             if ($file) {
                 $sectionId = $sectionMap[$video['section_key'] ?? null] ?? null;
-                $this->createVideo($module, $file, $video['titulo'] ?? null, $index, $sectionId);
+                $this->createVideo($module, $file, $video['titulo'] ?? null, $index, $sectionId, $video['duration'] ?? null);
             }
         }
 
@@ -128,6 +131,8 @@ class AcademyModulesController extends Controller
             'videos.*.id' => 'nullable|integer',
             'videos.*.titulo' => 'nullable|string|max:255',
             'videos.*.section_key' => 'nullable|string|max:64',
+            // Duração autoritativa (segundos) — ver store().
+            'videos.*.duration' => 'nullable|numeric|min:1',
             // A row keeps an existing file (has id) OR uploads a new one.
             'videos.*.file' => 'nullable|file|' . self::VIDEO_MIMES . '|max:' . ($maxMb * 1024),
         ], $this->videoValidationMessages($maxMb));
@@ -153,13 +158,19 @@ class AcademyModulesController extends Controller
             $sectionId = $sectionMap[$video['section_key'] ?? null] ?? null;
 
             if (!empty($video['id'])) {
-                $module->videos()->where('id', $video['id'])->update([
+                $attributes = [
                     'titulo' => isset($video['titulo']) ? trim($video['titulo']) : null,
                     'ordem' => $index,
                     'section_id' => $sectionId,
-                ]);
+                ];
+                // Só sobrepõe a duração autoritativa quando o staff a fornece —
+                // não apaga um valor já fixado/definido ao deixar o campo vazio.
+                if (isset($video['duration']) && $video['duration'] !== '' && $video['duration'] !== null) {
+                    $attributes['duration'] = (float) $video['duration'];
+                }
+                $module->videos()->where('id', $video['id'])->update($attributes);
             } elseif ($file) {
-                $this->createVideo($module, $file, $video['titulo'] ?? null, $index, $sectionId);
+                $this->createVideo($module, $file, $video['titulo'] ?? null, $index, $sectionId, $video['duration'] ?? null);
             }
         }
 
@@ -176,7 +187,7 @@ class AcademyModulesController extends Controller
         ];
     }
 
-    private function createVideo(AcademyModule $module, $file, ?string $titulo, int $ordem, ?int $sectionId = null): void
+    private function createVideo(AcademyModule $module, $file, ?string $titulo, int $ordem, ?int $sectionId = null, $duration = null): void
     {
         $path = $file->store('academy/module-videos', 'public');
 
@@ -188,6 +199,9 @@ class AcademyModulesController extends Controller
             'size' => $file->getSize(),
             'ordem' => $ordem,
             'section_id' => $sectionId,
+            // Duração autoritativa (segundos) confirmada pelo staff; null cai no
+            // fallback de "fixar no primeiro reporte" (LF-271 no-skip).
+            'duration' => ($duration !== null && $duration !== '') ? (float) $duration : null,
         ]);
     }
 
