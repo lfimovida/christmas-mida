@@ -1,259 +1,512 @@
 // SimulationMapPdfGenerator.jsx
+//
+// "Mapa de Simulações e Comparações" — the document the GC sends to the banks
+// (LF-263). Restyled to the "DESIGN DE DOCUMENTOS" XD artboards 03–05 / 09–11:
+// a light A4-landscape document with gold pill header, a white striped table
+// per view, and a black legal footer band. One <Page> per view so every page
+// carries the full header + footer, exactly like the XD.
+//
+// #190/#207 (AA) interaction — the header pills "Número do Processo" (LFS),
+// "Nome Completo", financing type and "Valor em dívida" are proposal/scenario
+// fields. Those the parent already has are threaded through as props and shown
+// when present. The XD's "Taxa" pill (e.g. "Taxa Mista") is NOT a discrete field
+// in the current scenario model, so it is omitted here — wire it up once AA's
+// scenario structure exposes a rate-type per scenario. The table body still
+// consumes the exact same `views` projection, so nothing about the scenario
+// data shape changes.
 import React, { useState } from 'react';
 import { Document, Page, Text, View, StyleSheet, pdf, Image } from '@react-pdf/renderer';
 import { saveAs } from 'file-saver';
 import { handleToast } from '@/Components/toast';
-import { FaSpinner } from 'react-icons/fa';
 
-// Definindo estilos para o PDF no estilo Liberty (mesmo padrão dos outros PDFs)
+// Brand palette (tailwind.config.js): accent #EAB849, primary #333333.
+const GOLD = '#EAB849';
+const INK = '#2A2A2A';
+const PAGE_BG = '#F2F2F2'; // XD page background
+const ROW_BG = '#FFFFFF'; // XD: pure-white, unstriped rows
+const HIGHLIGHT_BG = '#FBEFCB'; // light-gold band for the grand total
+const BORDER = '#ECECEC';
+const FOOTER_BG = '#000000'; // XD footer band is pure black
+
+const FOOTER_DISCLAIMER =
+  'O nosso mapa de simulações serve apenas para fins ilustrativos e não substitui a informação oficial presente na FINE.';
+const FOOTER_LEGAL =
+  'Intermediação de Crédito: Serviços prestados por LIBERDADE FINANCEIRA, LDA (NIF 517750201), pertencente ao GRUPO LIBERDADE FINANCEIRA. ' +
+  'Registo BdP n.º 0007611. Sede: Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão. Mutuantes: Caixa Geral de Depósitos, S.A.; ' +
+  'Banco BPI, S.A.; Banco Santander Totta, S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa Central – Caixa Central de ' +
+  'Crédito Agrícola Mútuo, C.R.L.; Bankinter, S.A. - Sucursal em Portugal. É proibida a receção ou entrega de valores aos consumidores no ' +
+  'âmbito desta atividade. Supervisão: Banco de Portugal.';
+
 const styles = StyleSheet.create({
   page: {
     padding: 0,
-    // Reserve the bottom band for the fixed disclaimer footer — without this,
-    // a table ending near the page bottom is drawn under the footer instead of
-    // wrapping to the next page. Must stay taller than the rendered footer
-    // block (two 8pt lines at bottom:18 ≈ 40pt top edge).
-    paddingBottom: 60,
-    backgroundColor: '#2A2A2A',
-    color: 'white',
+    // Reserve the bottom band for the fixed black footer (~68pt tall).
+    paddingBottom: 76,
+    backgroundColor: PAGE_BG,
+    color: INK,
     fontFamily: 'Helvetica',
   },
-  header: {
-    padding: 40,
-    paddingBottom: 20,
+  body: {
+    paddingHorizontal: 34,
+    paddingTop: 16,
   },
-  title: {
-    fontSize: 32,
-    fontWeight: 'bold',
-    marginBottom: 30,
-  },
-  logoSection: {
-    position: 'absolute',
-    top: 24,
-    right: 40,
-    width: 150,
-    alignItems: 'center',
-    justifyContent: 'center',
-  },
-  flexRow: {
+  headerRow: {
     flexDirection: 'row',
     justifyContent: 'space-between',
+    alignItems: 'flex-start',
   },
-  // Metrics sized so the tallest table (Até fim do empréstimo: 13 data rows,
-  // several multi-line labels, + Spread/TAN) fits one landscape page above the
-  // footer band — the tables are wrap={false}, so an oversized table cannot
-  // paginate and would overflow into the footer.
-  tableContainer: {
-    marginTop: 12,
-    marginBottom: 12,
+  // Left header column ---------------------------------------------------
+  eyebrow: {
+    fontSize: 10,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
+    marginBottom: 5,
   },
-  tableTitle: {
-    fontSize: 16,
-    fontWeight: 'bold',
-    marginBottom: 10,
-    color: '#FFB100',
+  eyebrowDate: {
+    fontFamily: 'Helvetica',
+    color: GOLD,
+  },
+  titlePill: {
+    alignSelf: 'flex-start',
+    backgroundColor: GOLD,
+    color: '#FFFFFF',
+    fontSize: 20,
+    fontFamily: 'Helvetica-Bold',
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    borderRadius: 10,
+  },
+  scenarioLine: {
+    marginTop: 6,
+    fontSize: 14,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
+  },
+  scenarioHash: { color: GOLD },
+  // Right header column (logo + pills) ----------------------------------
+  pillsCol: {
+    alignItems: 'flex-end',
+    maxWidth: 300,
+  },
+  pill: {
+    backgroundColor: GOLD,
+    borderRadius: 14,
+    paddingVertical: 3,
+    paddingHorizontal: 12,
+    marginBottom: 4,
+  },
+  pillText: {
+    fontSize: 9,
+    color: '#FFFFFF',
+    fontFamily: 'Helvetica-Bold',
+    textAlign: 'right',
+  },
+  pillValue: { fontFamily: 'Helvetica' },
+  // Logo sits in-flow at the top of the right column, so it renders on the
+  // first page only (never a `fixed` overlay drawn over continuation data).
+  logo: {
+    width: 64,
+    marginBottom: 8,
+  },
+  // Table ----------------------------------------------------------------
+  sectionTitle: {
+    fontSize: 13,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
+    marginTop: 8,
+    marginBottom: 5,
+  },
+  // Tighter view title for the denser Transferência (two-table) layout.
+  sectionTitleTight: {
+    fontSize: 13,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
+    marginTop: 4,
+    marginBottom: 4,
+  },
+  // Transferência (XD artboards 09–11): two side-by-side tables.
+  twoTableRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  atualTable: { width: '31%', marginRight: 12 },
+  multiTable: { flex: 1 },
+  // Compact caption for the two sub-tables in the Transferência layout.
+  tableCaption: {
+    fontSize: 10,
+    fontFamily: 'Helvetica-Bold',
+    color: GOLD,
+    marginTop: 2,
+    marginBottom: 3,
   },
   tableHeader: {
     flexDirection: 'row',
-    backgroundColor: '#FFB100',
-    padding: 7,
-    marginBottom: 2,
+    backgroundColor: GOLD,
+    paddingVertical: 6,
+    paddingHorizontal: 8,
+    borderTopLeftRadius: 8,
+    borderTopRightRadius: 8,
+  },
+  tableHeaderLabel: {
+    fontSize: 10,
+    fontFamily: 'Helvetica-Bold',
+    color: '#FFFFFF',
+    textAlign: 'left',
   },
   tableHeaderText: {
-    fontSize: 11,
-    fontWeight: 'bold',
-    color: '#333',
+    fontSize: 10,
+    fontFamily: 'Helvetica-Bold',
+    color: '#FFFFFF',
     textAlign: 'center',
   },
-  tableRow: {
+  row: {
     flexDirection: 'row',
+    paddingVertical: 3,
+    paddingHorizontal: 8,
+    backgroundColor: ROW_BG, // pure white, no zebra striping (XD)
     borderBottomWidth: 1,
-    borderBottomColor: '#444',
-    padding: 5,
-    backgroundColor: '#333',
+    borderBottomColor: BORDER,
   },
-  tableRowText: {
-    fontSize: 10,
-    color: 'white',
-    textAlign: 'center',
-  },
-  tableRowLabel: {
-    fontSize: 10,
-    color: 'white',
-    fontWeight: 'bold',
+  rowLabel: {
+    fontSize: 9.5,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
     textAlign: 'left',
   },
-  tableTotalRow: {
+  rowText: {
+    fontSize: 9.5,
+    color: INK,
+    textAlign: 'center',
+  },
+  totalRow: {
     flexDirection: 'row',
-    backgroundColor: '#1E3A8A',
-    padding: 7,
-    marginTop: 4,
+    paddingVertical: 5,
+    paddingHorizontal: 8,
+    backgroundColor: ROW_BG,
+    borderBottomWidth: 1,
+    borderBottomColor: BORDER,
   },
-  tableTotalText: {
-    fontSize: 11,
-    fontWeight: 'bold',
-    color: 'white',
-    textAlign: 'center',
-  },
-  tableTotalLabel: {
-    fontSize: 11,
-    fontWeight: 'bold',
-    color: 'white',
+  totalLabel: {
+    fontSize: 10,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
     textAlign: 'left',
   },
-  // Column widths for 7 columns (1 label + 6 banks)
-  colLabel: { width: '20%' },
-  colBank: { width: '13.33%' },
+  totalText: {
+    fontSize: 10,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
+    textAlign: 'center',
+  },
+  // Highlighted grand total ("Custo total da operação" / "Despesas Totais").
+  totalRowHighlight: {
+    backgroundColor: HIGHLIGHT_BG,
+    borderTopWidth: 2,
+    borderTopColor: GOLD,
+    borderBottomWidth: 0,
+    paddingVertical: 6,
+  },
+  totalLabelHighlight: {
+    fontSize: 11,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
+    textAlign: 'left',
+  },
+  totalTextHighlight: {
+    fontSize: 11,
+    fontFamily: 'Helvetica-Bold',
+    color: INK,
+    textAlign: 'center',
+  },
+  rateSpacer: { height: 6 },
+  // Footer band ----------------------------------------------------------
   footer: {
     position: 'absolute',
-    bottom: 18,
-    left: 40,
-    right: 40,
-    textAlign: 'center',
-    fontSize: 8,
-    lineHeight: 1.3,
-    color: '#888',
+    bottom: 0,
+    left: 0,
+    right: 0,
+    backgroundColor: FOOTER_BG,
+    paddingVertical: 12,
+    paddingHorizontal: 34,
   },
-  dateSection: {
-    marginTop: 10,
-    fontSize: 12,
-    color: '#888',
+  footerDisclaimer: {
+    fontSize: 8.5,
+    color: '#FFFFFF',
+    marginBottom: 6,
+    lineHeight: 1.3,
+  },
+  footerLegal: {
+    fontSize: 7,
+    color: '#C9C9C9',
+    lineHeight: 1.35,
+    maxWidth: '92%',
+  },
+  pageNumber: {
+    position: 'absolute',
+    bottom: 12,
+    right: 34,
+    fontSize: 9,
+    fontFamily: 'Helvetica-Bold',
+    color: '#FFFFFF',
   },
 });
 
-// Componente para o conteúdo do PDF
-const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId, logoUrl = null }) => {
-  // Formatar data do documento
-  const formatarData = () => {
-    const data = new Date();
-    const dia = String(data.getDate()).padStart(2, '0');
-    const mes = String(data.getMonth() + 1).padStart(2, '0');
-    const ano = data.getFullYear();
-    return `${dia}-${mes}-${ano}`;
-  };
+const formatarData = () => {
+  const d = new Date();
+  const dia = String(d.getDate()).padStart(2, '0');
+  const mes = String(d.getMonth() + 1).padStart(2, '0');
+  return `${dia}-${mes}-${d.getFullYear()}`;
+};
 
-  const firstView = views[0] || { banks: [] };
-  const bankCount = (firstView.banks || []).length || 1;
-  // 20% for the label column, the remaining 80% split across the banks.
-  const colBank = { width: `${80 / bankCount}%` };
+const Pill = ({ label, value }) => (
+  <View style={styles.pill}>
+    <Text style={styles.pillText}>
+      {label ? `${label}: ` : ''}
+      <Text style={styles.pillValue}>{value}</Text>
+    </Text>
+  </View>
+);
 
+// A single table (header + expense rows + totals + rates) for a subset of the
+// bank columns. `repeatHeader` marks the title+column-header block `fixed` so it
+// repeats at the top of every continuation page when the table paginates.
+const TableBlock = ({
+  view,
+  title,
+  titleStyle = styles.sectionTitle,
+  headerLabel = 'Bancos',
+  bankIdxs,
+  labelPct,
+  totalRows,
+  repeatHeader,
+  showRateSpacer = true,
+}) => {
+  const n = bankIdxs.length || 1;
+  const colLabel = { width: `${labelPct}%` };
+  const colBank = { width: `${(100 - labelPct) / n}%` };
   return (
-    <Document>
-      <Page size="A4" style={styles.page} orientation="landscape">
-        {/* Cabeçalho */}
-        <View style={styles.header}>
-          <View style={styles.flexRow}>
-            <View>
-              <Text style={styles.title}>MAPA DE SIMULAÇÕES</Text>
-              {processId && (
-                <Text style={styles.dateSection}>Processo N° GC {processId}</Text>
-              )}
-              {scenarioName ? (
-                <Text style={styles.dateSection}>Cenário: {scenarioName}</Text>
-              ) : null}
-              {loanAmount ? (
-                <Text style={styles.dateSection}>Valor do empréstimo: {loanAmount}</Text>
-              ) : null}
-              <Text style={styles.dateSection}>Data: {formatarData()}</Text>
-            </View>
-
-            {/* Seção para o logo */}
-            <View style={styles.logoSection}>
-              {logoUrl ? (
-                <Image src={logoUrl} style={{ width: 150 }} />
-              ) : (
-                <View style={{ width: 150, height: 60, justifyContent: 'center', alignItems: 'center' }}>
-                  <Text style={{ fontSize: 16, color: '#FFB100', fontWeight: 'bold' }}>GRUPO L&F</Text>
-                </View>
-              )}
-            </View>
-          </View>
-
-          {/* Uma tabela por vista (Mensal / Anual / Até fim do empréstimo) */}
-          {views.map((view, vIndex) => (
-            <View key={vIndex} style={styles.tableContainer} wrap={false}>
-              <Text style={styles.tableTitle}>{view.title}</Text>
-
-              {/* Cabeçalho da tabela */}
-              <View style={styles.tableHeader}>
-                <Text style={[styles.tableHeaderText, styles.colLabel]}>Bancos</Text>
-                {view.banks.map((bank, index) => (
-                  <Text key={index} style={[styles.tableHeaderText, colBank]}>
-                    {bank}
-                  </Text>
-                ))}
-              </View>
-
-              {/* Linhas de despesas */}
-              {view.expenseRows.map((row, rowIndex) => (
-                <View key={rowIndex} style={styles.tableRow}>
-                  <Text style={[styles.tableRowLabel, styles.colLabel]}>{row.label}</Text>
-                  {row.values.map((val, bankIndex) => (
-                    <Text key={bankIndex} style={[styles.tableRowText, colBank]}>
-                      {val || '-'}
-                    </Text>
-                  ))}
-                </View>
-              ))}
-
-              {/* Linha(s) de Total. No período completo vêm 3 linhas
-                  (recorrentes + escritura = custo total da operação, esta em destaque). */}
-              {(view.totalRows || [{ label: 'Despesas Totais', values: view.totalRow, highlight: true }]).map((trow, tIndex) => (
-                <View key={`total-${tIndex}`} style={trow.highlight ? styles.tableTotalRow : styles.tableRow}>
-                  <Text style={[trow.highlight ? styles.tableTotalLabel : styles.tableRowLabel, styles.colLabel]}>
-                    {trow.label}
-                  </Text>
-                  {trow.values.map((val, bankIndex) => (
-                    <Text key={bankIndex} style={[trow.highlight ? styles.tableTotalText : styles.tableRowText, colBank]}>
-                      {val || '-'}
-                    </Text>
-                  ))}
-                </View>
-              ))}
-
-              {/* Taxas (Spread / TAN) */}
-              {view.rateRows.map((row, rowIndex) => (
-                <View key={`rate-${rowIndex}`} style={styles.tableRow}>
-                  <Text style={[styles.tableRowLabel, styles.colLabel]}>{row.label}</Text>
-                  {row.values.map((val, bankIndex) => (
-                    <Text key={bankIndex} style={[styles.tableRowText, colBank]}>
-                      {val || '-'}
-                    </Text>
-                  ))}
-                </View>
-              ))}
-            </View>
+    <View>
+      {/* Repeating header: view title + column header (react-pdf `fixed`). */}
+      <View fixed={repeatHeader}>
+        {title ? <Text style={titleStyle}>{title}</Text> : null}
+        <View style={styles.tableHeader}>
+          <Text style={[styles.tableHeaderLabel, colLabel]}>{headerLabel}</Text>
+          {bankIdxs.map((bi, i) => (
+            <Text key={i} style={[styles.tableHeaderText, colBank]}>
+              {view.banks[bi]}
+            </Text>
           ))}
-
         </View>
+      </View>
 
-        {/* Rodapé — TEM de ser filho direto de <Page>: position absolute no
-            react-pdf é relativo ao contentor pai, e dentro do wrapper de
-            conteúdo o "bottom" media a partir do fim do conteúdo — era isso
-            que o desenhava em cima das últimas linhas da tabela. */}
-        <View style={styles.footer} fixed>
-          <Text>Este Mapa de Simulações apresenta valores meramente ilustrativos e não substitui a informação oficial constante nas FINE emitidas pelos bancos.</Text>
-          <Text>{`Documento gerado em ${formatarData()} - GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA`}</Text>
+      {view.expenseRows.map((row, rIdx) => (
+        <View key={rIdx} style={styles.row}>
+          <Text style={[styles.rowLabel, colLabel]}>{row.label}</Text>
+          {bankIdxs.map((bi, k) => (
+            <Text key={k} style={[styles.rowText, colBank]}>
+              {row.values[bi] || '-'}
+            </Text>
+          ))}
         </View>
-      </Page>
-    </Document>
+      ))}
+
+      {totalRows.map((trow, tIdx) => {
+        const hl = trow.highlight;
+        return (
+          <View
+            key={`total-${tIdx}`}
+            style={[styles.totalRow, hl ? styles.totalRowHighlight : null]}
+          >
+            <Text style={[hl ? styles.totalLabelHighlight : styles.totalLabel, colLabel]}>
+              {trow.label}
+            </Text>
+            {bankIdxs.map((bi, k) => (
+              <Text key={k} style={[hl ? styles.totalTextHighlight : styles.totalText, colBank]}>
+                {trow.values[bi] || '-'}
+              </Text>
+            ))}
+          </View>
+        );
+      })}
+
+      {showRateSpacer && view.rateRows && view.rateRows.length > 0 ? (
+        <View style={styles.rateSpacer} />
+      ) : null}
+
+      {(view.rateRows || []).map((row, rIdx) => (
+        <View key={`rate-${rIdx}`} style={styles.row}>
+          <Text style={[styles.rowLabel, colLabel]}>{row.label}</Text>
+          {bankIdxs.map((bi, k) => (
+            <Text key={k} style={[styles.rowText, colBank]}>
+              {row.values[bi] || '-'}
+            </Text>
+          ))}
+        </View>
+      ))}
+    </View>
   );
 };
 
-// Hook personalizado para gerar PDF — um PDF por cenário, com as 3 vistas.
-export const useSimulationMapPdfGenerator = ({ processId, scenarioName, loanAmount, views = [] }) => {
+// One page = one view (Mensal / Anual / …), mirroring the XD's per-page layout.
+const ViewPage = ({
+  view,
+  scenarioName,
+  processId,
+  processNumber,
+  clientName,
+  financingType,
+  loanAmount,
+  logoUrl,
+}) => {
+  const banks = view.banks || [];
+  const totalRows =
+    view.totalRows || [{ label: 'Despesas Totais', values: view.totalRow, highlight: true }];
+  // Transferência (XD artboards 09–11): the first column is the client's current
+  // loan ("ATUAL"); split it into a "Banco Atual" table beside a "Multiopções"
+  // table of the banks he can transfer to. Driven off the data, not a label.
+  const isTransfer = String(banks[0] || '').toUpperCase() === 'ATUAL';
+  const optionIdxs = banks.map((_, i) => i).slice(1);
+  // #190 note: single-scenario processes have no scenarioName → keep a title
+  // rather than dropping the "# …" line entirely (falls back to financing type).
+  const heading = scenarioName || financingType || 'Simulação';
+
+  return (
+    <Page size="A4" style={styles.page} orientation="landscape">
+      <View style={styles.body}>
+        {/* Header */}
+        <View style={styles.headerRow}>
+          {/* Left: title block */}
+          <View>
+            <Text style={styles.eyebrow}>
+              {processId ? `Grupo L&F – Processo N° GC ${processId}  ` : 'Grupo L&F  '}
+              <Text style={styles.eyebrowDate}>{formatarData()}</Text>
+            </Text>
+            <Text style={styles.titlePill}>Simulações e Comparações</Text>
+            <Text style={styles.scenarioLine}>
+              <Text style={styles.scenarioHash}># </Text>
+              {heading}
+            </Text>
+          </View>
+
+          {/* Right: logo + gold pills (rendered only when data is present).
+              The logo is in-flow here, so it appears on the first page only and
+              never overlaps continuation-page table data. */}
+          <View style={styles.pillsCol}>
+            {logoUrl ? <Image src={logoUrl} style={styles.logo} /> : null}
+            {processNumber ? <Pill label="Número do Processo" value={processNumber} /> : null}
+            {financingType ? <Pill value={financingType} /> : null}
+            {clientName ? <Pill label="Nome Completo" value={clientName} /> : null}
+            <Pill label="Data de Análise" value={formatarData()} />
+            {loanAmount ? <Pill label="Valor em dívida" value={loanAmount} /> : null}
+          </View>
+        </View>
+
+        {/* Table(s) */}
+        {isTransfer ? (
+          <>
+          <Text style={styles.sectionTitleTight}>{view.title}</Text>
+          <View style={styles.twoTableRow}>
+            <View style={styles.atualTable}>
+              <TableBlock
+                view={view}
+                title={null}
+                headerLabel="Banco Atual"
+                bankIdxs={[0]}
+                labelPct={58}
+                totalRows={totalRows}
+                repeatHeader={false}
+                showRateSpacer={false}
+              />
+            </View>
+            <View style={styles.multiTable}>
+              <TableBlock
+                view={view}
+                title={null}
+                headerLabel="Multiopções"
+                bankIdxs={optionIdxs}
+                labelPct={24}
+                totalRows={totalRows}
+                repeatHeader={false}
+                showRateSpacer={false}
+              />
+            </View>
+          </View>
+          </>
+        ) : (
+          <TableBlock
+            view={view}
+            title={view.title}
+            bankIdxs={banks.map((_, i) => i)}
+            labelPct={22}
+            totalRows={totalRows}
+            repeatHeader
+          />
+        )}
+      </View>
+
+      {/* Footer band + page number */}
+      <View style={styles.footer} fixed>
+        <Text style={styles.footerDisclaimer}>{FOOTER_DISCLAIMER}</Text>
+        <Text style={styles.footerLegal}>{FOOTER_LEGAL}</Text>
+      </View>
+      <Text
+        style={styles.pageNumber}
+        fixed
+        render={({ pageNumber, totalPages }) => `${pageNumber}/${totalPages}`}
+      />
+    </Page>
+  );
+};
+
+const SimulationMapDocument = ({
+  views = [],
+  scenarioName,
+  loanAmount,
+  processId,
+  processNumber,
+  clientName,
+  financingType,
+  logoUrl = null,
+}) => (
+  <Document>
+    {views.map((view, i) => (
+      <ViewPage
+        key={i}
+        view={view}
+        scenarioName={scenarioName}
+        processId={processId}
+        processNumber={processNumber}
+        clientName={clientName}
+        financingType={financingType}
+        loanAmount={loanAmount}
+        logoUrl={logoUrl}
+      />
+    ))}
+  </Document>
+);
+
+// Hook — um PDF por cenário, com as várias vistas (uma página cada).
+export const useSimulationMapPdfGenerator = ({
+  processId,
+  processNumber,
+  clientName,
+  financingType,
+  scenarioName,
+  loanAmount,
+  views = [],
+}) => {
   const [isGenerating, setIsGenerating] = useState(false);
 
-  // Função para gerar o nome do arquivo
   const getFilename = () => {
     const date = new Date();
-    const dateStr = `${date.getDate().toString().padStart(2, '0')}-${(date.getMonth() + 1).toString().padStart(2, '0')}-${date.getFullYear()}`;
+    const dateStr = `${date.getDate().toString().padStart(2, '0')}-${(date.getMonth() + 1)
+      .toString()
+      .padStart(2, '0')}-${date.getFullYear()}`;
     const processStr = processId ? `_GC${processId}` : '';
     const scenarioStr = scenarioName ? `_${String(scenarioName).replace(/\s+/g, '-')}` : '';
     return `mapa_simulacoes${processStr}${scenarioStr}_${dateStr}.pdf`;
   };
 
-  // Gera o PDF como Blob (usado no download e ao anexar ao email do cliente).
   const buildBlob = async () =>
     await pdf(
       <SimulationMapDocument
@@ -261,11 +514,13 @@ export const useSimulationMapPdfGenerator = ({ processId, scenarioName, loanAmou
         scenarioName={scenarioName}
         loanAmount={loanAmount}
         processId={processId}
-        logoUrl="/img/logo.png"
+        processNumber={processNumber}
+        clientName={clientName}
+        financingType={financingType}
+        logoUrl="/img/logo-black.png"
       />
     ).toBlob();
 
-  // Devolve o PDF (Blob) sem descarregar — para anexar ao relatório do cliente.
   const getPdfBlob = async () => {
     try {
       return await buildBlob();
@@ -275,14 +530,11 @@ export const useSimulationMapPdfGenerator = ({ processId, scenarioName, loanAmou
     }
   };
 
-  // Função para baixar o PDF (regenerado a cada clique — os dados mudam com a edição/cenário)
   const handleDownloadPdf = async () => {
     setIsGenerating(true);
     try {
       const blob = await buildBlob();
-
       saveAs(blob, getFilename());
-
       handleToast({
         message: 'PDF baixado com sucesso!',
         type: 'success',
@@ -304,4 +556,3 @@ export const useSimulationMapPdfGenerator = ({ processId, scenarioName, loanAmou
 };
 
 export default useSimulationMapPdfGenerator;
-

@@ -71,10 +71,13 @@ class RgpdConsentController extends Controller
                 'email' => ['required', 'email', 'max:255'],
                 'nif'   => ['required', 'digits:9'],
                 'phone' => ['required', 'string', 'max:30'],
-                // Optional, granular marketing consent — deliberately NOT
-                // required: leaving it unchecked must not block "Autorizar e
-                // avançar" (the mandatory intermediação consent stands alone).
-                'marketing_consent' => ['nullable', 'boolean'],
+                // NOTE: marketing_consent is intentionally NOT validated here. It
+                // is optional and must never block "Autorizar e avançar" — and a
+                // plain HTML checkbox submits the literal "on", which a
+                // ['nullable','boolean'] rule would reject with a 422 that takes
+                // the whole mandatory form down. It is read below via
+                // $request->boolean(), which coerces "on"/1/true and a missing
+                // field without ever failing.
             ], [
                 'name.required'  => 'Indica o teu nome.',
                 'email.required' => 'Indica o teu email.',
@@ -86,10 +89,12 @@ class RgpdConsentController extends Controller
 
             // Record the real answer (true/false) as a first-class Art. 7 fact,
             // stamped at signing time with the same ip/user-agent already
-            // captured for the intermediação consent below. boolval() coerces a
-            // missing checkbox to an explicit `false` ("asked, declined") — this
-            // is distinct from the pre-feature `null` ("never asked").
-            $marketingConsent = (bool) ($validated['marketing_consent'] ?? false);
+            // captured for the intermediação consent below. $request->boolean()
+            // coerces a missing checkbox — and the literal "on" a plain HTML
+            // checkbox submits — to a clean bool, so a stray "on" can never block
+            // the mandatory flow. A stored `false` ("asked, declined") is
+            // distinct from the pre-feature `null` ("never asked").
+            $marketingConsent = $request->boolean('marketing_consent');
 
             $consent->update([
                 'client_name'          => $validated['name'],

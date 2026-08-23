@@ -200,8 +200,11 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             <strong className="font-bold text-black">Liberdade Financeira Lda.</strong>{" "}
                                             utilize os meus contactos para me enviar novidades, campanhas e
                                             ofertas. Este consentimento é independente e não é necessário para
-                                            avançar com a análise de crédito. Podes retirá-lo a qualquer momento,
-                                            nos termos da nossa{" "}
+                                            avançar com a análise de crédito. Podes cancelar estas comunicações
+                                            a qualquer momento, contactando{" "}
+                                            <span className="font-bold text-black">financiamento@lfimovida.pt</span>{" "}
+                                            ou através da ligação de cancelamento no rodapé dos nossos emails.
+                                            Sabe mais na nossa{" "}
                                             <a
                                                 href={route("privacy-policy")}
                                                 target="_blank"

@@ -128,6 +128,12 @@ class RgpdConsentWithdrawalService
                 'client_email'       => self::PURGED_PLACEHOLDER,
                 'client_phone'       => null,
                 'signed_user_agent'  => null,
+                // A full Art. 17 withdrawal revokes every consent, including the
+                // optional marketing one — otherwise the proof artifact would
+                // keep asserting "Autorizado" for a withdrawn titular. Stamp the
+                // moment so the audit trail stays internally consistent.
+                'marketing_consent'    => false,
+                'marketing_consent_at' => now(),
             ]);
         });
     }

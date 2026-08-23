@@ -3004,7 +3004,21 @@ class ProcessManagementController extends Controller
                     ->get()
                     ->groupBy('account_holder_id');
 
-                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist) {
+                // Consultor responsável name for the proof header (XD section 1).
+                // Resolved in a single query to respect preventLazyLoading.
+                $consultantIds = $allConsents->flatten()
+                    ->pluck('consultant_id')->filter()->unique()->all();
+                $consultantNames = !empty($consultantIds)
+                    ? \App\Models\User::whereIn('id', $consultantIds)->pluck('name', 'id')
+                    : collect();
+
+                // GC process number the XD stamps in the title ("Processo N° GC …").
+                $processGc = $proposal->id;
+                // Reuse the already-fetched $details rather than re-resolving the
+                // proposalDetails relation.
+                $financingType = $details->financing_type;
+
+                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $consultantNames, $processGc, $financingType) {
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
                     $consent = $holderConsents->firstWhere('superseded_at', null)
                         ?? $holderConsents->first();
@@ -3044,6 +3058,10 @@ class ProcessManagementController extends Controller
                         'client_email' => $isCoordinator ? 'anonymized@example.com' : $consent->client_email,
                         'client_nif'   => $isCoordinator ? 'N/A' : $consent->client_nif,
                         'client_phone' => $isCoordinator ? 'N/A' : $consent->client_phone,
+                        // Header fields for the branded proof document (LF-225 XD).
+                        'process_gc'      => $processGc,
+                        'consultant_name' => $consultantNames->get($consent->consultant_id),
+                        'financing_type'  => $financingType,
                         'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
                         // Granular marketing consent — the REAL recorded value:
                         // true → "Autorizado", false → "Não Autorizado",
