@@ -3487,7 +3487,9 @@ class ProcessManagementController extends Controller
                 ])->values(),
             'clientReport' => (function () use ($proposal) {
                 $r = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
-                return $r ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at] : ['body' => '', 'status' => null, 'sent_at' => null];
+                return $r
+                    ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at, 'ai_draft' => $r->ai_draft, 'ai_draft_generated_at' => $r->ai_draft_generated_at]
+                    : ['body' => '', 'status' => null, 'sent_at' => null, 'ai_draft' => null, 'ai_draft_generated_at' => null];
             })(),
             // Public bank choice (LF-100065): what the client picked on the
             // "Simulações e Comparações" page, plus the link the report email
@@ -5288,6 +5290,57 @@ class ProcessManagementController extends Controller
         }
 
         return redirect()->back()->with('success', 'Relatório enviado ao cliente.');
+    }
+
+    /**
+     * LF-100091 — Mida writes the FINE report. Generate a suggested report from
+     * the GC-APPROVED simulation map (never the FINE PDF) and store it in the
+     * SEPARATE `ai_draft` column — NEVER over `body`. Sends nothing: the GC still
+     * reviews, edits and presses "Enviar" (saveClientReport) to reach the client.
+     *
+     * Same feature flag as FINE extraction (404 when off) and the same bank-
+     * manager access as the rest of Fase 3.
+     */
+    public function generateClientReportDraft(Request $request, $id)
+    {
+        if (! config('services.fine.enabled')) {
+            abort(404);
+        }
+
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        try {
+            $writer = app(\App\Services\Fine\FineReportWriter::class);
+            $result = $writer->writeFor($proposal);
+        } catch (\Throwable $e) {
+            Log::warning('FINE report writing failed', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage(),
+            ], 422);
+        }
+
+        // Write ONLY the separate ai_draft column — the human `body` is never
+        // touched here. firstOrNew keeps any existing draft/body intact.
+        $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
+        if (! $report->status) {
+            $report->status = 'draft';
+        }
+        $report->ai_draft = $result['draft'];
+        $report->ai_draft_generated_at = now();
+        $report->save();
+
+        return response()->json([
+            'success'      => true,
+            'ai_draft'     => $report->ai_draft,
+            'generated_at' => $report->ai_draft_generated_at?->toIso8601String(),
+        ]);
     }
 
     /**
