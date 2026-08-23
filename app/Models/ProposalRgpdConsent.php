@@ -125,30 +125,33 @@ class ProposalRgpdConsent extends Model
     }
 
     /**
-     * Whether this consent belongs to a titular who joined AFTER the process
-     * had already passed the RGPD phase — it was created once the documents
-     * request had gone out (LF-100084, adding a 2.º titular mid-process).
+     * Whether this consent belongs to a titular who joined a process that was
+     * already under way (LF-100084), rather than one registered with it.
      *
-     * Such consents are exempt from the 7-day auto-refusal. That deadline
+     * Two things hang off this: such a consent is exempt from the 7-day
+     * auto-refusal, and refusing it does not close the process. The deadline
      * exists to stop a brand-new process from sitting unsigned forever;
-     * applying it here would close a process already deep in the funnel —
-     * possibly with the 1st titular's documentation approved — just because
-     * the titular who was added took a week to click the link. The consent
-     * stays pending instead and the gestor(a) chases it from the detail page.
+     * applying it to a titular added halfway would kill a process already deep
+     * in the funnel — possibly with the 1st titular's documentation approved —
+     * because the newcomer took a week to click. His consent is parked instead
+     * and the gestor(a) chases him, or removes him.
      *
-     * Pass $proposal when it is already at hand; otherwise the relation is
-     * resolved with an explicit query (preventLazyLoading is on outside
-     * production).
+     * The question is about the TITULAR, so it is answered from
+     * account_holders.added_at. Comparing consent timestamps against the
+     * documents request — the first shape of this check — also matched the 1st
+     * titular whenever his consent was recreated after an email correction,
+     * quietly exempting an ordinary process from the deadline.
+     *
+     * relationLoaded/explicit query because preventLazyLoading is on outside
+     * production.
      */
-    public function isLateAddition(?Proposal $proposal = null): bool
+    public function isLateAddition(): bool
     {
-        $proposal ??= $this->relationLoaded('proposal') ? $this->proposal : $this->proposal()->first();
+        $holder = $this->relationLoaded('accountHolder')
+            ? $this->accountHolder
+            : $this->accountHolder()->first();
 
-        $requestedAt = $proposal?->docs_request_sent_at;
-
-        return $requestedAt !== null
-            && $this->created_at !== null
-            && $this->created_at->gt($requestedAt);
+        return $holder?->added_at !== null;
     }
 
     /**

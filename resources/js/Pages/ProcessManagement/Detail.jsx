@@ -1174,7 +1174,7 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 // shown only after the client has submitted (gated by the caller).
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [collapsed, setCollapsed] = useState(false);
     const [resendingDocs, setResendingDocs] = useState(false);
@@ -1275,10 +1275,38 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             {/* Titular acrescentado a meio do processo: as datas do RGPD e dos
                 documentos dele começam aqui, não no início do processo. */}
             {addedAt && (
-                <p className="mb-4 text-xs text-gray-500">
-                    Adicionado ao processo em <strong>{addedAt}</strong>
-                    {addedBy ? <> por <strong>{addedBy}</strong></> : null}.
-                </p>
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-gray-500">
+                        Adicionado ao processo em <strong>{addedAt}</strong>
+                        {addedBy ? <> por <strong>{addedBy}</strong></> : null}.
+                    </p>
+                    {onRemove && (
+                        <button
+                            type="button"
+                            onClick={onRemove}
+                            disabled={removing}
+                            className="text-xs font-semibold text-red-600 hover:text-red-700 underline disabled:opacity-50"
+                        >
+                            {removing ? 'A remover…' : 'Remover titular'}
+                        </button>
+                    )}
+                </div>
+            )}
+
+            {/* Recusa do titular acrescentado. Ao contrário da recusa de um
+                titular original, não encerra o processo — mas trava-o até a
+                gestora decidir, por isso a saída tem de estar aqui. */}
+            {addedAt && rgpdConsent?.status === 'rejected' && (
+                <div className="mb-6 rounded-lg bg-red-50 text-red-800 text-sm px-4 py-3">
+                    <p>
+                        <strong>Este titular recusou o RGPD</strong>
+                        {rgpdConsent.rejected_at_formatted ? <> em {rgpdConsent.rejected_at_formatted}</> : null}.
+                        {' '}O processo <strong>não</strong> foi encerrado, mas não avança enquanto ele constar como titular.
+                    </p>
+                    <p className="mt-1">
+                        Remove-o para o processo voltar ao ponto onde estava, ou corrige os dados dele e envia um novo pedido.
+                    </p>
+                </div>
             )}
             {/* Contact Information */}
             <div className="mb-6 space-y-4">
@@ -1531,7 +1559,8 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
                             <p>
                                 O processo recua de <strong>«{currentStage}»</strong> para
                                 <strong> «RGPD enviado»</strong> enquanto isso — mas a documentação já submetida
-                                pelo 1.º titular, e as validações já feitas, mantêm-se.
+                                pelo 1.º titular, e as validações já feitas, mantêm-se. Volta a andar sozinho
+                                assim que o novo titular assinar; se ele recusar ou nunca assinar, podes removê-lo.
                             </p>
                         )}
                     </div>
@@ -1571,8 +1600,10 @@ function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
                 description={
                     `O processo está em «${currentStage}» e vai recuar para «RGPD enviado» até `
                     + `${form.name || 'o novo titular'} assinar o RGPD e entregar os documentos dele. `
-                    + 'A documentação que o 1.º titular já submeteu — e as validações já feitas — mantêm-se, '
-                    + 'e o pedido de documentos é reenviado com as categorias dos dois assim que ele assinar.'
+                    + 'A documentação que o 1.º titular já submeteu — e as validações já feitas — mantêm-se. '
+                    + 'Até ele assinar, a página de documentos do cliente fica em espera e não aceita nada; '
+                    + 'assim que assinar, o pedido de documentos é reenviado com as categorias dos dois e o '
+                    + 'processo volta a andar sozinho. Se ele recusar ou nunca assinar, podes removê-lo para retomar.'
                 }
                 confirmText="Adicionar titular"
                 loading={saving}
@@ -4188,6 +4219,31 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         );
     }, [proposal?.id]);
 
+    // Removing a titular who was added mid-process — the way back when he
+    // refuses the RGPD or never signs. Only ever offered on a titular carrying
+    // added_at; the backend refuses it for the original ones.
+    const [holderRemoving, setHolderRemoving] = useState({});
+    const [holderToRemove, setHolderToRemove] = useState(null);
+    const handleRemoveHolder = useCallback((holderId) => {
+        if (!proposal?.id || !holderId) return;
+        setHolderToRemove(null);
+        setHolderRemoving(prev => ({ ...prev, [holderId]: true }));
+        router.delete(
+            route('process.remove-holder', { proposalId: proposal.id, holderId }),
+            {
+                preserveScroll: true,
+                preserveState: false,
+                onFinish: () => setHolderRemoving(prev => ({ ...prev, [holderId]: false })),
+                onSuccess: () => handleToast({ message: 'Titular removido do processo', type: 'success' }),
+                onError: (errors) => handleToast({
+                    message: 'Não foi possível remover o titular',
+                    description: Object.values(errors || {})[0],
+                    type: 'error',
+                }),
+            }
+        );
+    }, [proposal?.id]);
+
     // Which holder's RGPD consent proof modal is currently open (null = closed).
     const [rgpdProofConsent, setRgpdProofConsent] = useState(null);
 
@@ -4863,6 +4919,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 onShowRgpdProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder2Data.id))}
                                                 addedAt={holder2Data.added_at_formatted}
                                                 addedBy={holder2Data.added_by_name}
+                                                onRemove={effectivePermissions.canAddAccountHolder
+                                                    ? (() => setHolderToRemove(holder2Data))
+                                                    : null}
+                                                removing={!!holderRemoving[holder2Data.id]}
                                             />
                                         </div>
                                     )}
@@ -4873,6 +4933,19 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             firstHolderName={holder1Data.holderName || holder1Data.name}
                                         />
                                     )}
+                                    <DeleteConfirmationDialog
+                                        isOpen={!!holderToRemove}
+                                        onClose={() => setHolderToRemove(null)}
+                                        onConfirm={() => handleRemoveHolder(holderToRemove?.id)}
+                                        title={`Remover ${holderToRemove?.name || 'o titular'} do processo`}
+                                        description={
+                                            'Este titular foi acrescentado a meio do processo. Ao removê-lo, os documentos '
+                                            + 'e o consentimento RGPD dele são apagados — o RGPD e os documentos do 1.º titular '
+                                            + 'não são tocados, e o processo volta ao ponto onde estava. Esta ação não pode ser desfeita.'
+                                        }
+                                        confirmText="Remover titular"
+                                        loading={!!holderRemoving[holderToRemove?.id]}
+                                    />
                                 </div>
                             </section>
                         )}

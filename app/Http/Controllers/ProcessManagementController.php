@@ -299,11 +299,13 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Block stage advancement when the latest RGPD consent for the proposal
-     * exists but has not been signed yet. Stages that withdraw the proposal
-     * (Cancelado/Descontinuado) and the consent-related stages themselves are
-     * exempt. Proposals predating the RGPD consent flow (no consent row at
-     * all) are also allowed through, since they cannot have a consent record.
+     * Block stage advancement while any titular is without a signed, live RGPD
+     * consent. Stages that withdraw the proposal (Cancelado/Descontinuado) and
+     * the consent-related stages themselves are exempt.
+     *
+     * What counts as pending — and why proposals predating the consent flow
+     * pass straight through — lives in Proposal::pendingRgpdHolderNames(),
+     * which the public documents page shares so the two cannot disagree.
      */
     private function ensureRgpdConsentAllowsStage($proposal, string $newStage): void
     {
@@ -312,36 +314,12 @@ class ProcessManagementController extends Controller
             return;
         }
 
-        $consents = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)->get();
+        $pendingNames = $proposal->pendingRgpdHolderNames();
 
-        // Proposals predating the RGPD consent flow have no consent row at all
-        // and cannot have one — they were always allowed through.
-        if ($consents->isEmpty()) {
-            return;
-        }
-
-        // EVERY titular has to have accepted, not just the one whose consent
-        // happens to be the most recent. Looking only at the latest row let a
-        // two-titular process advance whenever the 1st titular signed after the
-        // 2nd was asked — and adding a 2.º titular mid-process (LF-100084)
-        // makes that the normal case rather than a corner one.
-        $pendingNames = $consents
-            ->groupBy('account_holder_id')
-            ->filter(function ($holderConsents) {
-                $active = $holderConsents->whereNull('superseded_at')->sortByDesc('id')->first();
-
-                // No live consent (the only one was superseded when the email
-                // was corrected) counts as pending: nothing was signed.
-                return $active === null || $active->signed_at === null;
-            })
-            ->map(fn ($holderConsents) => $holderConsents->sortByDesc('id')->first()?->client_name)
-            ->filter()
-            ->values();
-
-        if ($pendingNames->isNotEmpty()) {
+        if ($pendingNames !== []) {
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'Não é possível avançar com esta proposta enquanto o RGPD não for aceite por todos os titulares. Em falta: '
-                    . $pendingNames->implode(', ') . '.',
+                    . implode(', ', $pendingNames) . '.',
             ]);
         }
     }
@@ -3298,7 +3276,7 @@ class ProcessManagementController extends Controller
             ),
             'canEditAccountHolder' => $this->canEditProposal($proposal, 'account_holder'),
             'canAddAccountHolder' => $this->canAddAccountHolder($proposal)
-                && !in_array($proposal->stage, \App\Services\SecondHolderService::CLOSED_STAGES, true),
+                && !in_array($proposal->stage, \App\Services\SecondHolderService::BLOCKED_STAGES, true),
             'canAddProcessNote' => $this->canEditProposal($proposal, 'add_note'),
             'canUploadDocuments' => $this->canEditProposal($proposal, 'upload_document'),
             'canViewDocuments' => $canViewDocuments,
@@ -4033,6 +4011,42 @@ class ProcessManagementController extends Controller
         if ($result['rewound_from']) {
             $message .= ' O processo recuou de «' . $result['rewound_from'] . '» para «RGPD enviado»;'
                 . ' a documentação já validada do 1.º titular mantém-se.';
+        }
+
+        return redirect()->back()->with('success', $message);
+    }
+
+    /**
+     * Remove a titular who was added to a running process, and put the process
+     * back where it was. The way out when the added titular refuses the RGPD
+     * or never signs — see SecondHolderService::remove().
+     */
+    public function removeAccountHolder(Request $request, $proposalId, $holderId)
+    {
+        $this->checkAccess();
+
+        MockModeService::ensureNotMockMode();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+
+        if (!$this->canAddAccountHolder($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode remover um titular do processo.');
+        }
+
+        $proposal->loadProposalDetails();
+        $holder = $proposal->proposalDetails?->accountHolders()->where('id', $holderId)->first();
+
+        if (!$holder) {
+            return back()->withErrors(['titular' => 'Titular não encontrado.']);
+        }
+
+        $result = \App\Services\SecondHolderService::remove($proposal, $holder, Auth::user());
+
+        $message = 'Titular ' . $result['holder_name'] . ' removido do processo,'
+            . ' juntamente com os documentos e o consentimento RGPD dele.';
+
+        if ($result['restored_to']) {
+            $message .= ' O processo voltou a «' . $result['restored_to'] . '».';
         }
 
         return redirect()->back()->with('success', $message);

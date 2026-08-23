@@ -354,6 +354,10 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/holder', [\App\Http\Controllers\ProcessManagementController::class, 'addAccountHolder'])
             ->name('process.add-holder');
 
+        // Undo that addition — only for a titular carrying added_at
+        Route::delete('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'removeAccountHolder'])
+            ->name('process.remove-holder');
+
         // DEV-ONLY reminder-day simulator (404s in production; see controller)
         Route::post('/{proposalId}/dev/simulate-reminder-day', [\App\Http\Controllers\DevReminderDebugController::class, 'simulateReminderDay'])
             ->name('process.dev.simulate-reminder-day');

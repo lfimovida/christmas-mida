@@ -3,11 +3,13 @@
 namespace App\Services;
 
 use App\Models\AccountHolder;
+use App\Models\Document;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatusHistory;
 use App\Models\User;
+use App\Services\DocumentStorageService;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\ValidationException;
@@ -45,12 +47,40 @@ use Illuminate\Validation\ValidationException;
 class SecondHolderService
 {
     /**
-     * Stages where a titular can no longer be added: the process is closed, or
-     * (Escriturado) the credit is already signed at the notary and rewinding
-     * would be a lie. Matches "em qualquer etapa antes da escritura" from the
-     * feature request.
+     * Stages that refuse a new titular.
+     *
+     * The feature request said "em qualquer etapa antes da escritura", but the
+     * bank stages cannot survive a rewind: a scheduled bank send keeps firing
+     * on a process moved back to "RGPD enviado" while the card that would
+     * cancel it disappears from the detail page (it only renders from
+     * "Simulação banco" on), and that same disappearance also hides "Outros
+     * Documentos" — which the 19/08 decision says must be available through
+     * the whole process — and an already-filled Mapa de Simulações.
+     *
+     * Underneath that is a business reason: from "Simulação banco" on, the
+     * analysis the banks are working from describes ONE titular. A second one
+     * does not amend it, it invalidates it. So the cut-off is the end of the
+     * documentation phase; past it the process has to be redone rather than
+     * rewound, and the endpoint says so instead of silently mangling it.
      */
-    public const CLOSED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
+    public const BLOCKED_STAGES = [
+        'Simulação banco',
+        'Simulação de Bancos Enviada',
+        'Banco Selecionado',
+        'Crédito Aprovado',
+        'Escrituras Agendada',
+        'Escriturado',
+        'Cancelado',
+        'Descontinuado',
+        'Recusado RGPD',
+    ];
+
+    /**
+     * Of those, the ones that are closed rather than merely too far along.
+     * They earn a different message: "já está fechado" and "já foi para os
+     * bancos" call for different next moves from the gestor(a).
+     */
+    private const CLOSED_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
 
     /**
      * A credit process carries at most two titulares — the creation form, the
@@ -86,9 +116,11 @@ class SecondHolderService
             ]);
         }
 
-        if ($details->accountHolders()->count() >= self::MAX_HOLDERS) {
+        if (in_array($proposal->stage, self::BLOCKED_STAGES, true)) {
             throw ValidationException::withMessages([
-                'titular' => 'Este processo já tem dois titulares.',
+                'titular' => 'O processo já está na fase de bancos (' . $proposal->stage . '). A análise enviada aos bancos'
+                    . ' é de um só titular, por isso acrescentar outro agora invalidaria-a. Fala com a Super Gestora de'
+                    . ' Crédito para decidir se o processo é refeito.',
             ]);
         }
 
@@ -98,6 +130,37 @@ class SecondHolderService
         $needsRewind = !in_array($oldStage, ['Novo', 'RGPD enviado'], true);
 
         $holder = DB::transaction(function () use ($proposal, $details, $data, $actor, $oldStage, $needsRewind) {
+            // Re-check under a row lock: the count above is advisory, and two
+            // gestoras clicking at the same moment would otherwise both pass it
+            // and leave the process with three titulares — a state no other
+            // part of the app (1º/2º everywhere) can render.
+            $existing = $details->accountHolders()->lockForUpdate()->get();
+
+            if ($existing->count() >= self::MAX_HOLDERS) {
+                throw ValidationException::withMessages([
+                    'titular' => 'Este processo já tem dois titulares.',
+                ]);
+            }
+
+            // The same person twice is never intended and would double every
+            // per-holder document slot for him.
+            $duplicate = $existing->first(function ($other) use ($data) {
+                if (strcasecmp(trim((string) $other->email), trim((string) $data['email'])) === 0) {
+                    return true;
+                }
+
+                $nif = trim((string) ($data['nif'] ?? ''));
+
+                return $nif !== '' && trim((string) $other->nif) === $nif;
+            });
+
+            if ($duplicate) {
+                throw ValidationException::withMessages([
+                    'titular' => 'Estes dados já são do titular ' . $duplicate->name
+                        . ' neste processo. O 2.º titular tem de ser outra pessoa, com email e NIF próprios.',
+                ]);
+            }
+
             // AccountHolder guards mass assignment (no $fillable), so the FK and
             // the tracking columns are written explicitly.
             $holder = (new AccountHolder())->forceFill([
@@ -179,6 +242,105 @@ class SecondHolderService
             'email_sent'   => $emailSent,
             'rewound_from' => $needsRewind ? $oldStage : null,
         ];
+    }
+
+    /**
+     * Remove a titular who was added to a running process, and put the process
+     * back where it was.
+     *
+     * The way out of the two dead ends the addition can create: the added
+     * titular refuses the RGPD (his consent is parked, and the consent gate
+     * then holds the process forever), or he simply never signs. Only a
+     * titular carrying `added_at` can be removed — the titulares registered
+     * with the process are load-bearing and removing one would destroy it.
+     *
+     * His documents and consents go with him: he never consented, or withdrew
+     * consent, so keeping his data would be the thing the RGPD gate exists to
+     * prevent. Nothing belonging to the remaining titular(es) is touched.
+     *
+     * Returns ['holder_name' => string, 'restored_to' => ?string].
+     *
+     * @throws ValidationException when this titular may not be removed.
+     */
+    public static function remove(Proposal $proposal, AccountHolder $holder, User $actor): array
+    {
+        $proposal->loadProposalDetails();
+        $details = $proposal->proposalDetails;
+
+        if (!$details instanceof FundingProposal || (int) $holder->funding_proposal_id !== (int) $details->id) {
+            throw ValidationException::withMessages([
+                'titular' => 'Este titular não pertence a este processo.',
+            ]);
+        }
+
+        if (!$holder->wasAddedMidProcess()) {
+            throw ValidationException::withMessages([
+                'titular' => 'Só é possível remover um titular que tenha sido acrescentado a meio do processo.'
+                    . ' Os titulares com que o processo foi criado não podem ser removidos.',
+            ]);
+        }
+
+        $holderName = $holder->name;
+
+        // Where the process should land once he is gone: back at the step the
+        // remaining titular(es) had actually reached. Computed before the
+        // deletion so the consents of the titular leaving don't count.
+        $restoredTo = null;
+
+        DB::transaction(function () use ($proposal, $holder, $actor, $holderName, &$restoredTo) {
+            foreach (Document::where('account_holder_id', $holder->id)->get() as $document) {
+                DocumentStorageService::deleteDocument($document);
+            }
+
+            ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                ->where('account_holder_id', $holder->id)
+                ->delete();
+
+            $holder->delete();
+
+            $restoredTo = self::stageAfterRemoval($proposal);
+            if ($restoredTo !== null && $restoredTo !== $proposal->stage) {
+                $proposal->stage = $restoredTo;
+                $proposal->save();
+            } else {
+                $restoredTo = null;
+            }
+
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => $actor->id,
+                'description'        => 'Titular acrescentado removido: ' . $holderName
+                    . '. Os documentos e o consentimento RGPD dele foram apagados.'
+                    . ($restoredTo ? ' Processo reposto em «' . $restoredTo . '».' : ''),
+            ]);
+        });
+
+        return ['holder_name' => $holderName, 'restored_to' => $restoredTo];
+    }
+
+    /**
+     * Where a process belongs once the added titular is gone: the documentation
+     * step the remaining titular(es) had actually reached. Returns null when
+     * there is nothing to restore (RGPD still pending for someone, or the
+     * process never got as far as a documents request).
+     */
+    private static function stageAfterRemoval(Proposal $proposal): ?string
+    {
+        if ($proposal->pendingRgpdHolderNames() !== []) {
+            return null;
+        }
+
+        if (empty($proposal->docs_request_token)) {
+            return null;
+        }
+
+        // docs_approved_at was cleared when the titular was added, and it is
+        // deliberately NOT restored: the gestor(a) closes the validation cycle
+        // again herself, which is one click and leaves an audit entry.
+        return $proposal->docs_submitted_at !== null
+            ? 'Documentos em validação'
+            : 'Documentos requisitados';
     }
 
     /**

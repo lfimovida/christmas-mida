@@ -38,6 +38,11 @@ class SecondHolderTest extends TestCase
     {
         parent::setUp();
 
+        // The tests that assert on the public page render the Inertia root
+        // view, which pulls in the Vite manifest — absent unless assets were
+        // built. The props are what matters here, not the asset tags.
+        $this->withoutVite();
+
         foreach (['CEO', 'CreditManager', 'CreditTeamManager', 'Consultant'] as $role) {
             Role::findOrCreate($role, 'web');
         }
@@ -315,7 +320,238 @@ class SecondHolderTest extends TestCase
         );
     }
 
+    // -- The public documents page must respect the rewind -----------------
+
+    /**
+     * Fill the mandatory Cartão de Cidadão (frente + verso) for every titular,
+     * which is what the public submit gates on besides the consent.
+     */
+    private function fillCcForEveryHolder(Proposal $proposal): void
+    {
+        $fresh = Proposal::find($proposal->id);
+        $fresh->loadProposalDetails();
+        $req = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+            ->where('is_required', true)->orderBy('order')->first();
+
+        foreach ($fresh->proposalDetails->accountHolders()->get() as $holder) {
+            foreach (['front', 'back'] as $side) {
+                Document::create([
+                    'proposal_id'                  => $proposal->id,
+                    'account_holder_id'            => $holder->id,
+                    'funding_required_document_id' => $req->id,
+                    'name'                         => $side . '.pdf',
+                    'path'                         => 'documents/' . $side . '.pdf',
+                    'document_type'                => 'cc',
+                    'is_sensitive'                 => true,
+                    'document_side'                => $side,
+                ]);
+            }
+        }
+    }
+
+    public function test_the_client_cannot_submit_documents_while_the_added_titular_has_not_signed(): void
+    {
+        // The rewind keeps docs_request_token and docs_submitted_at on purpose,
+        // so whoever holds the public link could otherwise finish the whole
+        // documentation phase — and drag the process back to "Documentos em
+        // validação" — with a titular who consented to nothing.
+        $proposal = $this->makeProcess('Documentos em validação');
+        $token = $proposal->docs_request_token;
+        $this->addHolder($this->creditManager, $proposal);
+        $this->fillCcForEveryHolder($proposal);
+
+        $this->post(route('public.docs.submit', ['token' => $token]))
+            ->assertSessionHasErrors('submit');
+
+        $this->assertSame('RGPD enviado', Proposal::find($proposal->id)->stage);
+    }
+
+    public function test_the_client_cannot_upload_documents_while_the_added_titular_has_not_signed(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $token = $proposal->docs_request_token;
+        $this->addHolder($this->creditManager, $proposal);
+
+        $fresh = Proposal::find($proposal->id);
+        $fresh->loadProposalDetails();
+        $holder = $fresh->proposalDetails->accountHolders()->where('first_holder', false)->first();
+        $req = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+            ->where('is_required', true)->orderBy('order')->first();
+
+        $this->post(route('public.docs.upload', ['token' => $token]), [
+            'required_document_id' => $req->id,
+            'account_holder_id'    => $holder->id,
+            'file'                 => \Illuminate\Http\UploadedFile::fake()->create('recibo.pdf', 10, 'application/pdf'),
+        ])->assertSessionHasErrors('file');
+
+        $this->assertSame(
+            0,
+            Document::where('proposal_id', $proposal->id)->where('account_holder_id', $holder->id)->count(),
+            'a document was stored for a titular who has not consented'
+        );
+    }
+
+    public function test_the_public_page_says_it_is_waiting_and_offers_nothing(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $token = $proposal->docs_request_token;
+        $this->addHolder($this->creditManager, $proposal);
+
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page
+                ->where('awaitingRgpd', true)
+                ->where('canSubmit', false)
+                ->where('awaitingRgpdHolders', ['Maria Santos'])
+            );
+    }
+
+    public function test_an_ordinary_process_keeps_its_public_page_working(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+
+        $this->get(route('public.docs.show', ['token' => $proposal->docs_request_token]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('awaitingRgpd', false));
+    }
+
+    // -- The added titular refusing must not close the process -------------
+
+    private function consentForAddedHolder(Proposal $proposal): ProposalRgpdConsent
+    {
+        $fresh = Proposal::find($proposal->id);
+        $fresh->loadProposalDetails();
+        $holder = $fresh->proposalDetails->accountHolders()->where('first_holder', false)->first();
+
+        return ProposalRgpdConsent::where('account_holder_id', $holder->id)->firstOrFail();
+    }
+
+    public function test_the_added_titular_refusing_does_not_close_the_process(): void
+    {
+        $this->proposalStatus('funding-rgpd-rejected');
+        $proposal = $this->makeProcess('Documentos Aprovados');
+        $this->addHolder($this->creditManager, $proposal);
+
+        $consent = $this->consentForAddedHolder($proposal);
+        $this->post(route('public.rgpd.reject', ['token' => $consent->token]))->assertRedirect();
+
+        $updated = Proposal::find($proposal->id);
+        $this->assertSame('RGPD enviado', $updated->stage, 'one click closed a process with months of work behind it');
+        $this->assertNotNull($consent->fresh()->rejected_at, 'the refusal still has to be recorded');
+    }
+
+    public function test_the_original_titular_refusing_still_closes_the_process(): void
+    {
+        $this->proposalStatus('funding-rgpd-rejected');
+        $proposal = $this->makeProcess('RGPD enviado');
+        $consent = ProposalRgpdConsent::where('proposal_id', $proposal->id)->first();
+
+        $this->post(route('public.rgpd.reject', ['token' => $consent->token]))->assertRedirect();
+
+        $this->assertSame('Recusado RGPD', Proposal::find($proposal->id)->stage);
+    }
+
+    // -- Removing the added titular ----------------------------------------
+
+    private function removeAddedHolder(User $as, Proposal $proposal)
+    {
+        $fresh = Proposal::find($proposal->id);
+        $fresh->loadProposalDetails();
+        $holder = $fresh->proposalDetails->accountHolders()->where('first_holder', false)->first();
+
+        return $this->actingAs($as)->delete(route('process.remove-holder', [
+            'proposalId' => $proposal->id,
+            'holderId'   => $holder->id,
+        ]));
+    }
+
+    public function test_removing_the_added_titular_restores_the_process(): void
+    {
+        $proposal = $this->makeProcess('Documentos Aprovados');
+        $document = $this->approveOneDocumentFor($proposal);
+        $this->addHolder($this->creditManager, $proposal);
+
+        $this->removeAddedHolder($this->creditManager, $proposal)->assertRedirect();
+
+        $updated = Proposal::find($proposal->id);
+        $updated->loadProposalDetails();
+
+        $this->assertCount(1, $updated->proposalDetails->accountHolders()->get());
+        $this->assertSame('Documentos em validação', $updated->stage);
+        $this->assertSame('approved', $document->fresh()->review_status, 'the 1st titular lost a verdict');
+    }
+
+    public function test_removing_the_added_titular_deletes_his_data(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $this->addHolder($this->creditManager, $proposal);
+
+        $fresh = Proposal::find($proposal->id);
+        $fresh->loadProposalDetails();
+        $holder = $fresh->proposalDetails->accountHolders()->where('first_holder', false)->first();
+        Document::create([
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'name'              => 'dele.pdf',
+            'path'              => 'documents/dele.pdf',
+        ]);
+
+        $this->removeAddedHolder($this->creditManager, $proposal);
+
+        $this->assertSame(0, Document::where('account_holder_id', $holder->id)->count());
+        $this->assertSame(0, ProposalRgpdConsent::where('account_holder_id', $holder->id)->count());
+    }
+
+    public function test_a_titular_registered_with_the_process_can_never_be_removed(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $proposal->loadProposalDetails();
+        $firstHolder = $proposal->proposalDetails->accountHolders()->first();
+
+        $this->actingAs($this->creditManager)
+            ->delete(route('process.remove-holder', [
+                'proposalId' => $proposal->id,
+                'holderId'   => $firstHolder->id,
+            ]))
+            ->assertSessionHasErrors('titular');
+
+        $this->assertNotNull($firstHolder->fresh(), 'the process lost its only titular');
+    }
+
+    public function test_a_consultant_cannot_remove_a_titular(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $this->addHolder($this->creditManager, $proposal);
+
+        $this->removeAddedHolder($this->consultant, $proposal)->assertForbidden();
+    }
+
+    public function test_removal_reopens_the_public_page(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+        $token = $proposal->docs_request_token;
+        $this->addHolder($this->creditManager, $proposal);
+        $this->removeAddedHolder($this->creditManager, $proposal);
+
+        $this->get(route('public.docs.show', ['token' => $token]))
+            ->assertOk()
+            ->assertInertia(fn ($page) => $page->where('awaitingRgpd', false));
+    }
+
     // -- The RGPD gate -----------------------------------------------------
+
+    public function test_a_single_titular_signed_process_still_advances(): void
+    {
+        // The positive regression the first cut of this suite was missing:
+        // the per-titular gate must not disturb the ordinary case.
+        $proposal = $this->makeProcess('Documentos Aprovados');
+
+        $this->actingAs($this->creditManager)
+            ->patch(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+    }
 
     public function test_the_stage_cannot_advance_while_any_titular_has_not_signed(): void
     {
@@ -422,6 +658,36 @@ class SecondHolderTest extends TestCase
         $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
     }
 
+    public function test_recreating_the_first_titulars_consent_does_not_buy_him_the_exemption(): void
+    {
+        // The exemption is a property of the TITULAR, not of a consent
+        // timestamp. Keyed off "created after the documents request" instead,
+        // an ordinary process escaped the 7-day deadline for good as soon as
+        // the 1st titular's email was corrected and the request re-sent.
+        $this->proposalStatus('funding-rgpd-rejected');
+
+        $proposal = $this->makeProcess('RGPD enviado');
+        $proposal->docs_request_sent_at = now()->subDays(30);
+        $proposal->save();
+
+        $proposal->loadProposalDetails();
+        $holder = $proposal->proposalDetails->accountHolders()->first();
+
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->update(['superseded_at' => now()]);
+        (new ProposalRgpdConsent())->forceFill([
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'client_email'      => 'joao@teste.pt',
+            'client_name'       => 'João Silva',
+            'token'             => 'rgpd' . uniqid(),
+            'sent_at'           => now()->subDays(10),
+        ])->save();
+
+        Artisan::call('rgpd:check-expired');
+
+        $this->assertSame('Recusado RGPD', $proposal->fresh()->stage);
+    }
+
     // -- Permissions and limits -------------------------------------------
 
     public function test_a_consultant_cannot_add_a_titular(): void
@@ -444,6 +710,41 @@ class SecondHolderTest extends TestCase
 
         $proposal->loadProposalDetails();
         $this->assertCount(2, $proposal->proposalDetails->accountHolders()->get());
+    }
+
+    public function test_a_process_already_with_the_banks_refuses_a_new_titular(): void
+    {
+        // A rewind cannot survive the bank stages: a scheduled send would keep
+        // firing while the card that cancels it disappears from the detail
+        // page, and the analysis the banks hold describes one titular anyway.
+        foreach (['Simulação banco', 'Simulação de Bancos Enviada', 'Banco Selecionado', 'Crédito Aprovado', 'Escrituras Agendada'] as $stage) {
+            $proposal = $this->makeProcess('Documentos Aprovados');
+            $proposal->stage = $stage;
+            $proposal->save();
+
+            $this->addHolder($this->creditManager, $proposal, ['email' => uniqid() . '@teste.pt'])
+                ->assertSessionHasErrors('titular');
+
+            $this->assertSame($stage, $proposal->fresh()->stage);
+
+            $proposal->loadProposalDetails();
+            $this->assertCount(
+                1,
+                $proposal->proposalDetails->accountHolders()->get(),
+                "a titular was added at {$stage}"
+            );
+        }
+    }
+
+    public function test_a_duplicate_of_the_first_titular_is_refused(): void
+    {
+        $proposal = $this->makeProcess('Documentos em validação');
+
+        $this->addHolder($this->creditManager, $proposal, ['email' => 'joao@teste.pt'])
+            ->assertSessionHasErrors('titular');
+
+        $proposal->loadProposalDetails();
+        $this->assertCount(1, $proposal->proposalDetails->accountHolders()->get());
     }
 
     public function test_a_closed_process_refuses_a_new_titular(): void

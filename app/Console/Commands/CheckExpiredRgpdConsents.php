@@ -41,15 +41,15 @@ class CheckExpiredRgpdConsents extends Command
             // which the client explicitly does not want.
             ->whereHas('proposal', fn ($q) => $q->whereIn('stage', Proposal::RGPD_PENDING_STAGES))
             ->when($proposalId, fn ($q) => $q->where('proposal_id', $proposalId))
-            ->with('proposal')
+            ->with(['proposal', 'accountHolder'])
             ->get()
-            // A titular added to a process that had already passed the RGPD
-            // phase (LF-100084) is exempt: this deadline exists so a brand-new
-            // process doesn't sit unsigned forever, and firing it here would
-            // close a process already deep in the funnel — possibly with the
-            // 1st titular's documentation approved — because the titular who
-            // was just added took a week to click. His consent stays pending
-            // and the gestor(a) chases it from the detail page.
+            // A titular added to a process already under way (LF-100084) is
+            // exempt: this deadline exists so a brand-new process doesn't sit
+            // unsigned forever, and firing it here would close a process
+            // already deep in the funnel — possibly with the 1st titular's
+            // documentation approved — because the titular who was just added
+            // took a week to click. His consent stays pending and the
+            // gestor(a) chases him, or removes him.
             ->reject(fn (ProposalRgpdConsent $consent) => $consent->isLateAddition())
             ->values();
 
