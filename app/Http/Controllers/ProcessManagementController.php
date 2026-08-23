@@ -3274,6 +3274,9 @@ class ProcessManagementController extends Controller
             // bank-choice page via SimulationMapService so both render the
             // exact same data.
             'simulationScenarios' => \App\Services\SimulationMapService::scenariosFor($proposal),
+            // Optimistic-concurrency token for the auto-saving Mapa de Simulações:
+            // the max row id (strictly monotonic across delete+recreate saves).
+            'simulationMapVersion' => (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0),
         ];
 
         $sideMenuData = $this->getSideMenuData();
@@ -5566,12 +5569,18 @@ class ProcessManagementController extends Controller
 
         // New payload: scenarios[] ("multiopções"). Legacy payload: a flat banks[]
         // is wrapped into a single scenario for backward compatibility.
+        // NOTE: a bank name is still required|string — the frontend
+        // (buildSimMapPayload) drops half-added, unnamed bank columns before
+        // sending, so a blank "+ Adicionar banco" column can never block the
+        // rest of the map. `scenarios.*.banks` is `present|array` (not
+        // `required`) so a scenario that momentarily has zero named banks does
+        // not 422 the whole auto-save.
         if ($request->has('scenarios')) {
             $validated = $request->validate([
                 'scenarios' => 'required|array',
                 'scenarios.*.name' => 'nullable|string',
                 'scenarios.*.loan_amount' => 'nullable|string',
-                'scenarios.*.banks' => 'required|array',
+                'scenarios.*.banks' => 'present|array',
                 'scenarios.*.banks.*.name' => 'required|string',
                 'scenarios.*.banks.*.expenses' => 'required|array',
                 'scenarios.*.banks.*.rates' => 'required|array',
@@ -5587,46 +5596,76 @@ class ProcessManagementController extends Controller
             $scenarios = [['name' => null, 'loan_amount' => null, 'banks' => $validated['banks']]];
         }
 
-        // Replace the whole map for this proposal (all scenarios).
-        FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
-
-        foreach ($scenarios as $scenarioIndex => $scenario) {
-            foreach ($scenario['banks'] as $bankData) {
-                $expenses = $bankData['expenses'] ?? [];
-                $rates = $bankData['rates'] ?? [];
-                FundingSimulationMap::create([
-                    'proposal_id' => $proposal->id,
-                    'scenario_index' => $scenarioIndex,
-                    'scenario_name' => $scenario['name'] ?? null,
-                    // "Valor do empréstimo" agora é por banco.
-                    'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
-                    'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
-                    'bank_name' => $bankData['name'],
-                    // "Valor do crédito" is stored in the legacy "mensalidade" column.
-                    'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
-                    // "Mensalidade" (valor da prestação) — the monthly instalment.
-                    'prestacao' => $expenses['prestacao'] ?? null,
-                    'duracao' => $expenses['duracao'] ?? null,
-                    'seguro_vida' => $expenses['seguroVida'] ?? null,
-                    'multirriscos' => $expenses['multirriscos'] ?? null,
-                    'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
-                    'custos_operacao' => $expenses['custosOperacao'] ?? null,
-                    'despesas_totais' => $expenses['despesasTotais'] ?? null,
-                    'spread' => $rates['spread'] ?? null,
-                    'euribor' => $rates['euribor'] ?? null,
-                ]);
+        // ---- Optimistic concurrency (MED-6) ----
+        // The auto-save writes continuously, so two GCs on the same process would
+        // otherwise overwrite each other every second, both seeing green. The
+        // client sends the version token it loaded/last saved (`base_version` =
+        // the max row id of this proposal's map, which is strictly monotonic
+        // because every save delete+recreates the rows with fresh ids). If it no
+        // longer matches, someone else saved in between → 409, and the client
+        // surfaces a conflict instead of clobbering.
+        $expectedVersion = $request->has('base_version') ? (int) $request->input('base_version') : null;
+        if ($expectedVersion !== null) {
+            $currentVersion = (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+            if ($currentVersion !== $expectedVersion) {
+                return response()->json([
+                    'success' => false,
+                    'conflict' => true,
+                    'message' => 'O mapa foi alterado por outro utilizador. Recarregue a página para ver a versão mais recente antes de guardar.',
+                    'current_version' => $currentVersion,
+                ], 409);
             }
         }
+
+        // Replace the whole map for this proposal (all scenarios), atomically
+        // (MED-5): the DELETE and the re-INSERTs run in one transaction, so an
+        // auto-save that fails mid-way can never leave a half-destroyed map.
+        $newVersion = DB::transaction(function () use ($proposal, $scenarios) {
+            FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+            foreach ($scenarios as $scenarioIndex => $scenario) {
+                foreach (($scenario['banks'] ?? []) as $bankData) {
+                    $expenses = $bankData['expenses'] ?? [];
+                    $rates = $bankData['rates'] ?? [];
+                    FundingSimulationMap::create([
+                        'proposal_id' => $proposal->id,
+                        'scenario_index' => $scenarioIndex,
+                        'scenario_name' => $scenario['name'] ?? null,
+                        // "Valor do empréstimo" agora é por banco.
+                        'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
+                        'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
+                        'bank_name' => $bankData['name'],
+                        // "Valor do crédito" is stored in the legacy "mensalidade" column.
+                        'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
+                        // "Mensalidade" (valor da prestação) — the monthly instalment.
+                        'prestacao' => $expenses['prestacao'] ?? null,
+                        'duracao' => $expenses['duracao'] ?? null,
+                        'seguro_vida' => $expenses['seguroVida'] ?? null,
+                        'multirriscos' => $expenses['multirriscos'] ?? null,
+                        'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
+                        'custos_operacao' => $expenses['custosOperacao'] ?? null,
+                        'despesas_totais' => $expenses['despesasTotais'] ?? null,
+                        'spread' => $rates['spread'] ?? null,
+                        'euribor' => $rates['euribor'] ?? null,
+                    ]);
+                }
+            }
+
+            return (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+        });
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
             return redirect()->back();
         }
 
-        // Otherwise return JSON (for API calls)
+        // Otherwise return JSON (for API calls / the debounced auto-save). The
+        // fresh `version` lets the client keep its optimistic-concurrency token
+        // in sync without a full page reload.
         return response()->json([
             'success' => true,
             'message' => 'Simulation map updated successfully',
+            'version' => $newVersion,
         ]);
     }
 
