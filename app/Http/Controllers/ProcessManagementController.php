@@ -3051,7 +3051,7 @@ class ProcessManagementController extends Controller
             })(),
             // One entry per account holder. Frontend uses this to render the
             // per-holder status pill + resend button.
-            'rgpdConsentsByHolder' => (function () use ($proposal, $isCoordinator, $requiredChecklist, $sharedChecklist) {
+            'rgpdConsentsByHolder' => (function () use ($proposal, $isCoordinator, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
                 $details = $proposal->proposalDetails;
                 if (!$details) {
                     return [];
@@ -3066,7 +3066,7 @@ class ProcessManagementController extends Controller
                     ->get()
                     ->groupBy('account_holder_id');
 
-                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist) {
+                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
                     $consent = $holderConsents->firstWhere('superseded_at', null)
                         ?? $holderConsents->first();
@@ -3111,27 +3111,33 @@ class ProcessManagementController extends Controller
                         // exigidos do tipo de financiamento (âmbito conhecido à partida,
                         // mesmo antes da submissão) + os partilhados. Vista ao vivo —
                         // mostra os ficheiros reais assim que o cliente os submete.
-                        'documents' => collect($sharedChecklist)
-                            ->merge($requiredChecklist[$holder->id] ?? [])
-                            ->sortBy('order')
-                            ->map(function ($row) use ($isCoordinator) {
-                                // Purgados (retirada RGPD) deixam de ser tratados → fora da prova.
-                                $liveFiles = array_values(array_filter(
-                                    $row['files'] ?? [],
-                                    fn ($f) => empty($f['purged'])
-                                ));
-                                return [
-                                    'title'     => $row['title'],
-                                    'satisfied' => !empty($liveFiles),
-                                    // Nomes de ficheiro podem conter PII → ocultos para
-                                    // coordenadores, que só veem se foi entregue.
-                                    'files'     => $isCoordinator
-                                        ? []
-                                        : array_map(fn ($f) => $f['name'], $liveFiles),
-                                ];
-                            })
-                            ->values()
-                            ->all(),
+                        // LF-253: só para quem pode VER os documentos. Sem esta
+                        // guarda, o Consultor (que só recebe o andaime de
+                        // categorias com files vazio) veria a prova a marcar tudo
+                        // como "em falta", mesmo com o cliente a ter submetido.
+                        'documents' => $canViewDocuments
+                            ? collect($sharedChecklist)
+                                ->merge($requiredChecklist[$holder->id] ?? [])
+                                ->sortBy('order')
+                                ->map(function ($row) use ($isCoordinator) {
+                                    // Purgados (retirada RGPD) deixam de ser tratados → fora da prova.
+                                    $liveFiles = array_values(array_filter(
+                                        $row['files'] ?? [],
+                                        fn ($f) => empty($f['purged'])
+                                    ));
+                                    return [
+                                        'title'     => $row['title'],
+                                        'satisfied' => !empty($liveFiles),
+                                        // Nomes de ficheiro podem conter PII → ocultos para
+                                        // coordenadores, que só veem se foi entregue.
+                                        'files'     => $isCoordinator
+                                            ? []
+                                            : array_map(fn ($f) => $f['name'], $liveFiles),
+                                    ];
+                                })
+                                ->values()
+                                ->all()
+                            : [],
                         'docs_submitted' => $proposal->docs_submitted_at !== null,
                         'docs_submitted_at_formatted' => $proposal->docs_submitted_at?->format('d-m-Y H:i'),
                     ] : null;
@@ -3567,6 +3573,18 @@ class ProcessManagementController extends Controller
             'docsSubmitted' => $proposal->docs_submitted_at !== null,
             'docsApproved' => $proposal->docs_approved_at !== null,
             'showOtherDocuments' => $showOtherDocuments,
+            // LF-249 — documento(s) importante(s) anexado(s) na emissão. Têm
+            // secção própria no detalhe (independente da janela "Outros
+            // Documentos"), só visível a quem pode ver documentos — o Consultor
+            // não vê (LF-253). Servidos por documents.view/documents.download.
+            'importantDocuments' => $canViewDocuments
+                ? Document::where('proposal_id', $proposal->id)
+                    ->where('document_type', 'important')
+                    ->orderByDesc('created_at')
+                    ->get(['id', 'name', 'size'])
+                    ->map(fn ($d) => ['id' => $d->id, 'name' => $d->name, 'size' => $d->size])
+                    ->all()
+                : [],
             'showSimulationMap' => $showSimulationMap,
             // The "Comunicação com os Bancos" box only exists once the GC has
             // reached out to the banks on this process (sent, scheduled, or
@@ -4133,6 +4151,19 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to upload documents to this process');
         }
 
+        // O holder_id tem de pertencer a ESTE processo. A regra
+        // exists:account_holders,id só garante que o titular existe — não que é
+        // deste processo; sem esta verificação um id de outro processo era aceite
+        // e o ficheiro ficava associado a um titular alheio.
+        if (!empty($validated['holder_id'])) {
+            $proposal->loadProposalDetails();
+            $belongsToProposal = $proposal->proposalDetails?->accountHolders
+                ?->contains('id', (int) $validated['holder_id']) ?? false;
+            if (!$belongsToProposal) {
+                abort(404, 'Titular não pertence a este processo.');
+            }
+        }
+
         // Slot upload: the file is being assigned to one of the financing's
         // required documents. Allowed at any point of the documental window
         // (client decision 19/08: "sempre") — before the client submits the file
@@ -4472,7 +4503,7 @@ class ProcessManagementController extends Controller
             try {
                 // proposalDetails carrega-se via método próprio (não é uma relação
                 // eager-loadable normal — loadMissing('proposalDetails...') rebenta).
-                $proposal->loadMissing('creator', 'businessPartner');
+                $proposal->loadMissing('creator', 'assignee', 'businessPartner');
                 $proposal->loadProposalDetails();
                 $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
 
@@ -4500,9 +4531,14 @@ class ProcessManagementController extends Controller
                 // não há GC atribuída.
                 // NB: comportamento a confirmar com a L&F.
                 if (in_array('consultor', $targets, true)) {
+                    // O consultor responsável é o ATRIBUÍDO ao processo
+                    // (assigned_id / "Responsável"), recaindo no criador só quando
+                    // não há ninguém atribuído. Usar só o criador falhava nos
+                    // registos internos criados pela GC/DE e atribuídos a um
+                    // consultor (o alerta ia para o criador em vez do responsável).
                     $internal = $authorIsConsultant
                         ? ($proposal->creditManager()->first() ?? $proposal->creator)
-                        : $proposal->creator;
+                        : ($proposal->assignee ?? $proposal->creator);
                     if ($internal && filter_var($internal->email, FILTER_VALIDATE_EMAIL)) {
                         $recipients[] = ['email' => $internal->email, 'name' => $internal->name];
                     }
@@ -4550,12 +4586,14 @@ class ProcessManagementController extends Controller
         // para o dono do processo, que antes não chegava a ser gerada.
         {
             try {
-                $proposal->loadMissing('creator');
-                // Mesma correção do canal Email (Job B / LF-148): a GC é o atribuído
-                // (credit_manager_id), recaindo no criador só sem GC atribuída.
+                $proposal->loadMissing('creator', 'assignee');
+                // Mesmo destinatário do canal Email: o consultor responsável é o
+                // ATRIBUÍDO ao processo (assigned_id / "Responsável"), recaindo no
+                // criador só sem ninguém atribuído. (A GC continua a resolver-se
+                // por credit_manager_id quando é o consultor a escrever.)
                 $internal = $authorIsConsultant
                     ? ($proposal->creditManager()->first() ?? $proposal->creator)
-                    : $proposal->creator;
+                    : ($proposal->assignee ?? $proposal->creator);
                 if ($internal && (int) $internal->id !== (int) Auth::id()) {
                     $internal->notify(new \App\Notifications\ProcessNoteSiteAlertNotification([
                         'proposal_id' => $proposal->id,

@@ -364,26 +364,29 @@ class CCDocumentController extends Controller
         }
 
         try {
-            $uploaded = new \Illuminate\Http\UploadedFile(
-                Storage::disk('local')->path($data['temp_path']),
-                $data['original_name'] ?? 'documento-importante',
-                $data['mime_type'] ?? null,
-                null,
-                true
-            );
+            // Guardado CIFRADO no disco PRIVADO (como os restantes documentos do
+            // processo) — nunca no disco público, para não ficar acessível por URL
+            // sem autenticação. É servido via documents.view/documents.download
+            // (ramo do disco privado, que desencripta), com controlo de acesso.
+            $tempFullPath = Storage::disk('local')->path($data['temp_path']);
+            $contents = file_get_contents($tempFullPath);
+            $ext = strtolower(pathinfo($data['original_name'] ?? 'documento', PATHINFO_EXTENSION)) ?: 'dat';
+            $path = "proposals/{$proposal->id}/important/" . now()->format('YmdHis') . '_' . \Illuminate\Support\Str::random(8) . '.' . $ext;
 
-            $path = $uploaded->store('documents', 'public');
+            Storage::disk('private')->put($path, \Illuminate\Support\Facades\Crypt::encrypt($contents));
+            @chmod(Storage::disk('private')->path($path), 0600);
 
             Document::create([
                 'name' => $data['original_name'] ?? 'Documento Importante',
                 'path' => $path,
-                'size' => $data['size'] ?? null,
-                'url' => asset('storage/' . $path),
+                'size' => $data['size'] ?? strlen($contents),
+                'url' => null, // documento privado — sem URL pública
                 'proposal_id' => $proposal->id,
                 'created_by' => Auth::id(),
                 // Marca-o como o documento importante do processo — secção
                 // exclusiva pedida na emissão (LF-249).
                 'document_type' => 'important',
+                'encrypted' => true,
             ]);
 
             Storage::disk('local')->delete($data['temp_path']);
@@ -510,16 +513,21 @@ class CCDocumentController extends Controller
                 ]
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Deixa passar 403/404 genuínos (ex.: checkCreditDocumentsAccess) em
+            // vez de os mascarar como 500 (e evita ruído no GlitchTip). Mesmo
+            // padrão do DocumentsController::view.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document upload error: ' . $e->getMessage());
-            
+
             // Return Inertia-compatible response
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors([
                     'file' => 'Erro ao carregar documento: ' . $e->getMessage()
                 ]);
             }
-            
+
             return response()->json([
                 'success' => false,
                 'message' => 'Falha ao carregar documento de identidade: ' . $e->getMessage()

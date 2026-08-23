@@ -42,7 +42,15 @@ class CreditProcessFinishersPackageMTest extends TestCase
         // página/erro renderizada via Blade rebenta com "Vite manifest not found".
         $this->withoutVite();
 
-        foreach (['CEO', 'CreditManager', 'CreditTeamManager', 'Consultant'] as $roleName) {
+        // O detalhe do processo resolve a estrutura hierárquica (GC/supervisor),
+        // que consulta vários papéis — todos têm de existir para a página render.
+        $roles = [
+            'CEO', 'CreditManager', 'CreditTeamManager', 'Consultant', 'TeamDirector',
+            'JuniorDistrictDirector', 'Coordinator', 'NationalCoordinator',
+            'NorthCoordinator', 'SouthCoordinator', 'AdministrativeCoordinator',
+            'OperationsDirector', 'FinancialDirector', 'SuperAdmin', 'AcademyDirector',
+        ];
+        foreach ($roles as $roleName) {
             Role::findOrCreate($roleName, 'web');
         }
 
@@ -306,9 +314,10 @@ class CreditProcessFinishersPackageMTest extends TestCase
      * Na submissão, o documento importante da sessão é persistido como Document
      * do processo (document_type='important').
      */
-    public function test_important_document_is_persisted_on_submission(): void
+    public function test_important_document_is_persisted_privately_and_visible_on_detail(): void
     {
         \Illuminate\Support\Facades\Storage::fake('local');
+        \Illuminate\Support\Facades\Storage::fake('private');
         \Illuminate\Support\Facades\Storage::fake('public');
 
         $consultant = $this->makeUser('Consultant');
@@ -330,12 +339,158 @@ class CreditProcessFinishersPackageMTest extends TestCase
 
         \App\Http\Controllers\CCDocumentController::persistImportantDocumentFromSession($proposal, $session);
 
-        $this->assertDatabaseHas('documents', [
-            'proposal_id'   => $proposal->id,
-            'document_type' => 'important',
-            'name'          => 'Documento Importante.pdf',
-        ]);
+        $doc = \App\Models\Document::where('proposal_id', $proposal->id)
+            ->where('document_type', 'important')
+            ->first();
+        $this->assertNotNull($doc);
+        $this->assertSame('Documento Importante.pdf', $doc->name);
+        // Guardado CIFRADO no disco PRIVADO — nunca no público (não fica acessível
+        // por URL sem autenticação).
+        $this->assertTrue((bool) $doc->encrypted);
+        $this->assertNull($doc->url);
+        \Illuminate\Support\Facades\Storage::disk('private')->assertExists($doc->path);
+        \Illuminate\Support\Facades\Storage::disk('public')->assertMissing($doc->path);
         // O ficheiro temporário é limpo após persistir.
         \Illuminate\Support\Facades\Storage::disk('local')->assertMissing('temp/important-documents/x.pdf');
+    }
+
+    /**
+     * O documento importante é SUPERFICIADO no detalhe do processo para quem pode
+     * ver documentos (prop importantDocuments) — não fica invisível.
+     */
+    public function test_important_document_surfaces_on_detail_for_viewer(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $gc = $this->makeUser('CreditManager');
+        $proposal = $this->makeCreditProposal($consultant, ['number' => 'LFS.09.700']);
+        // O detalhe do processo lê proposalDetails->accountHolders — dá-lhe um
+        // FundingProposal mínimo para a página renderizar.
+        \App\Models\FundingProposal::create(['proposal_id' => $proposal->id, 'requested_capital' => 1000]);
+
+        \App\Models\Document::create([
+            'name'          => 'Escritura importante.pdf',
+            'path'          => "proposals/{$proposal->id}/important/x.pdf",
+            'proposal_id'   => $proposal->id,
+            'document_type' => 'important',
+            'encrypted'     => true,
+        ]);
+
+        $this->actingAs($gc)
+            ->get("/processos/detalhe/{$proposal->id}")
+            ->assertInertia(fn ($page) => $page
+                ->has('importantDocuments', 1)
+                ->where('importantDocuments.0.name', 'Escritura importante.pdf'));
+    }
+
+    // ------------------------------------------------ LF-332 (revisão adversária)
+
+    /**
+     * BLOQUEADOR: o alerta segue para o consultor RESPONSÁVEL (assigned_id),
+     * mesmo quando ele NÃO é o criador. Caso real: a GC cria o registo interno e
+     * atribui-o a um consultor → o criador é a própria GC (autora) → o guarda do
+     * auto-sino suprimia tudo e o consultor ficava sem sino. Resolver por
+     * assignee corrige-o.
+     */
+    public function test_note_notifies_assigned_consultant_even_when_gc_is_the_creator(): void
+    {
+        Notification::fake();
+        Mail::fake();
+        (new \Database\Seeders\EmailNotificationTypesSeeder())->run();
+
+        $gc = $this->makeUser('CreditManager');       // criador E autor
+        $assignee = $this->makeUser('Consultant');     // responsável atribuído
+        $proposal = $this->makeCreditProposal($gc, [
+            'assigned_id' => $assignee->id,
+            'number'      => 'LFS.03.015',
+        ]);
+
+        $this->actingAs($gc)->post("/processos/{$proposal->id}/notes", [
+            'note'              => 'Nota da GC no registo interno.',
+            'assigned_to'       => 'consultor',
+            'delivery_channels' => ['email', 'site'],
+        ])->assertSessionHasNoErrors();
+
+        // Sino + email vão para o RESPONSÁVEL (assignee), não para o criador/autor.
+        Notification::assertSentTo($assignee, ProcessNoteSiteAlertNotification::class);
+        Notification::assertNotSentTo($gc, ProcessNoteSiteAlertNotification::class);
+        Mail::assertSent(ProcessNoteAlertMail::class, fn (ProcessNoteAlertMail $m) => $m->hasTo($assignee->email));
+    }
+
+    /**
+     * BLOQUEADOR (2ª variante): criador ≠ autor ≠ responsável — TeamDirector cria,
+     * consultor é o responsável, GC escreve. O sino vai ao consultor (assignee),
+     * não ao criador (director).
+     */
+    public function test_note_targets_assignee_not_creator(): void
+    {
+        Notification::fake();
+
+        $creator = $this->makeUser('TeamDirector');
+        $assignee = $this->makeUser('Consultant');
+        $gc = $this->makeUser('CreditManager');
+        $proposal = $this->makeCreditProposal($creator, [
+            'assigned_id' => $assignee->id,
+            'number'      => 'LFS.02.004',
+        ]);
+
+        $this->actingAs($gc)->post("/processos/{$proposal->id}/notes", [
+            'note' => 'Nota.',
+        ])->assertSessionHasNoErrors();
+
+        Notification::assertSentTo($assignee, ProcessNoteSiteAlertNotification::class);
+        Notification::assertNotSentTo($creator, ProcessNoteSiteAlertNotification::class);
+    }
+
+    // ------------------------------------------------ LF-253 (revisão adversária)
+
+    /**
+     * BLOQUEADOR: o upload de identificação por um consultor externo devolve 403
+     * (acesso vedado), não um 500 mascarado — o catch deixa passar a HttpException.
+     */
+    public function test_consultant_identity_upload_returns_403_not_500(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('private');
+
+        $consultant = $this->makeUser('Consultant', ['is_interno' => false]);
+        $proposal = $this->makeCreditProposal($consultant);
+
+        $this->actingAs($consultant)->post("/processos/{$proposal->id}/cc-documents", [
+            'file'          => UploadedFile::fake()->create('id.pdf', 50, 'application/pdf'),
+            'titular_type'  => 'account_holder',
+            'titular_id'    => 1,
+            'document_type' => 'passport',
+        ])->assertStatus(403);
+    }
+
+    /**
+     * MÉDIO: o holder_id tem de pertencer a ESTE processo — um titular de outro
+     * processo é recusado (404), não aceite.
+     */
+    public function test_upload_rejects_holder_from_another_proposal(): void
+    {
+        \Illuminate\Support\Facades\Storage::fake('public');
+
+        $consultant = $this->makeUser('Consultant');
+        $proposal = $this->makeCreditProposal($consultant);
+
+        // Titular pertencente a OUTRO processo.
+        $otherProposal = $this->makeCreditProposal($consultant);
+        $otherFunding = \App\Models\FundingProposal::create([
+            'proposal_id'       => $otherProposal->id,
+            'requested_capital' => 1000,
+        ]);
+        $foreignHolder = \App\Models\AccountHolder::forceCreate([
+            'name'                => 'Alheio',
+            'birth_date'          => '1990-01-01',
+            'email'               => 'alheio@test.local',
+            'phone_number'        => '910000000',
+            'funding_proposal_id' => $otherFunding->id,
+            'first_holder'        => true,
+        ]);
+
+        $this->actingAs($consultant)->post("/processos/{$proposal->id}/documents", [
+            'file'      => UploadedFile::fake()->image('x.png'),
+            'holder_id' => $foreignHolder->id,
+        ])->assertStatus(404);
     }
 }

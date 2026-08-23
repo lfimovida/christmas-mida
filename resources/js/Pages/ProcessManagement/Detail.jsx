@@ -3357,7 +3357,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -3909,8 +3909,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 byId.set(r.required_document_id, { id: r.required_document_id, title: r.title, is_per_holder: r.is_per_holder !== false });
             }
         }
-        return [...byId.values()];
-    }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments]);
+        let opts = [...byId.values()];
+        // LF-253: quem só pode submeter (o Consultor, canViewDocuments=false) não
+        // carrega identificação por aqui — o slot do Cartão de Cidadão encaminha
+        // para cc-documents.upload, vedado à rede comercial (403 → 500). Fica fora
+        // da lista para não oferecer um upload que falharia.
+        if (!effectivePermissions.canViewDocuments) {
+            opts = opts.filter((c) => c.title !== 'Cartão de Cidadão');
+        }
+        return opts;
+    }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments, effectivePermissions.canViewDocuments]);
 
     const docHolderOptions = useMemo(() => {
         const opts = [];
@@ -4771,6 +4779,40 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             ProcessManagementController. Upload sempre disponível
                             (decisão do cliente 19/08), exceto em "Recusado RGPD",
                             onde canEditProposal recusa qualquer edição. */}
+                        {/* LF-249 — "Documento Importante" anexado na emissão. Secção
+                            própria, sempre visível a quem pode ver documentos
+                            (independente da janela "Outros Documentos"). */}
+                        {!isCoordinator && effectivePermissions.canViewDocuments && importantDocuments.length > 0 && (
+                            <section className="mb-6 sm:mb-8">
+                                <div className="rounded-xl border border-gray-200 bg-white p-5">
+                                    <h3 className="text-primary uppercase font-bold text-base mb-3">Documento Importante</h3>
+                                    <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">
+                                        {importantDocuments.map((d) => (
+                                            <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-gray-50">
+                                                <div className="flex-1 min-w-0">
+                                                    <p className="truncate text-sm text-gray-700" title={d.name}>{d.name}</p>
+                                                </div>
+                                                <a
+                                                    href={route('documents.view', d.id)}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                                                >
+                                                    Visualizar
+                                                </a>
+                                                <a
+                                                    href={route('documents.download', d.id)}
+                                                    className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
+                                                >
+                                                    Descarregar
+                                                </a>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </section>
+                        )}
+
                         {/* LF-253: também aparece a quem só pode SUBMETER (Consultor
                             no seu processo) — aí sem a lista de documentos já
                             carregados (canView=false), apenas o upload. */}
