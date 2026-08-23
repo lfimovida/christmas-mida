@@ -5309,32 +5309,54 @@ class ProcessManagementController extends Controller
 
         $this->checkBankManagerAccess();
 
+        $data = $request->validate([
+            // The scenario the client will be shown on the bank-choice page —
+            // the report is written for THAT scenario (the UI posts the active
+            // one). Null falls back to the first filled scenario in the writer.
+            'scenario_index' => ['nullable', 'integer', 'min:0'],
+        ]);
+
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
         try {
             $writer = app(\App\Services\Fine\FineReportWriter::class);
-            $result = $writer->writeFor($proposal);
+            $result = $writer->writeFor($proposal, $data['scenario_index'] ?? null);
+
+            // Write ONLY the separate ai_draft column — the human `body` is never
+            // touched here. firstOrNew keeps any existing draft/body intact. Kept
+            // inside the try/catch so an oversized draft is a 422, not a 500.
+            $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
+            if (! $report->status) {
+                $report->status = 'draft';
+            }
+            $report->ai_draft = $result['draft'];
+            $report->ai_draft_generated_at = now();
+            $report->ai_draft_model = $result['model'] ?? null;
+            $report->ai_draft_recommendation = $result['recommendation'] ?? null;
+            $report->updated_by = Auth::id();
+            $report->save();
+        } catch (\RuntimeException $e) {
+            // Domain errors carry a message meant for the GC (empty map, model
+            // recommended a different bank, etc.).
+            Log::info('FINE report writing rejected', [
+                'proposal_id' => $proposal->id,
+                'reason'      => $e->getMessage(),
+            ]);
+
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
         } catch (\Throwable $e) {
-            Log::warning('FINE report writing failed', [
+            // Anything else (DB, oversized column, provider) must NOT leak
+            // internals to the GC.
+            Log::error('FINE report writing failed', [
                 'proposal_id' => $proposal->id,
                 'error'       => $e->getMessage(),
             ]);
 
             return response()->json([
                 'success' => false,
-                'message' => $e->getMessage(),
+                'message' => 'Não foi possível gerar o rascunho da Mida. Tenta novamente.',
             ], 422);
         }
-
-        // Write ONLY the separate ai_draft column — the human `body` is never
-        // touched here. firstOrNew keeps any existing draft/body intact.
-        $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
-        if (! $report->status) {
-            $report->status = 'draft';
-        }
-        $report->ai_draft = $result['draft'];
-        $report->ai_draft_generated_at = now();
-        $report->save();
 
         return response()->json([
             'success'      => true,

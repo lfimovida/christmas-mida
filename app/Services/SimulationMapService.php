@@ -38,9 +38,23 @@ class SimulationMapService
                         'prestacao' => $m->prestacao,
                         'duracao' => $m->duracao,
                         'seguro_vida' => $m->seguro_vida,
+                        // Proveniência do seguro de vida (LF-100091 / linha 340):
+                        // 'simulador_lf' = veio do nosso simulador Real Vida;
+                        // qualquer outra coisa (ou null) = não confirmado. A
+                        // coluna só existe depois do #190; em main devolve null.
+                        // NOTE(#190): esta chave pertence upstream ao #190 —
+                        // aqui é adicionada para o FineReportWriter a poder ler.
+                        'seguro_vida_fonte' => $m->seguro_vida_fonte,
                         'multirriscos' => $m->multirriscos,
                         'outras_obrigacoes' => $m->outras_obrigacoes,
                         'custos_operacao' => $m->custos_operacao,
+                        // Total das despesas RECORRENTES mensais (prestação +
+                        // seguro de vida + multirriscos), gravado em "mensal"
+                        // (Detail.jsx = simTotalValue(...,"mensal")). É o número
+                        // recorrente correto; os custos únicos da escritura
+                        // (outras_obrigacoes/custos_operacao) NÃO entram aqui.
+                        // NOTE(#190): projeção desta chave pertence upstream ao #190.
+                        'despesas_totais' => $m->despesas_totais,
                         'spread' => $m->spread,
                         'euribor' => $m->euribor,
                     ])->values()->all(),

@@ -63,13 +63,32 @@ class FineReportWriterPromptTest extends TestCase
     {
         $prompt = $this->writer()->systemPrompt();
 
-        // Labelled as an automatic rule to be validated by the GC…
-        $this->assertStringContainsString('recomendação AUTOMÁTICA', $prompt);
-        $this->assertStringContainsString('validar pela Gestora', $prompt);
+        // The model is told NOT to pick the best bank — the rule appends it…
+        $this->assertStringContainsString('NÃO escolhas o melhor banco', $prompt);
         // …and explicitly told NOT to invent client-type criteria (LF-100104 blocked).
         $this->assertStringContainsString('NÃO inventes critérios por tipo de cliente', $prompt);
 
         // The public label constant advertises the rule-based nature too.
         $this->assertStringContainsString('regra de menor custo', FineReportWriter::RULE_LABEL);
+    }
+
+    /**
+     * Row-340, behavioural: the seguro-de-vida line is labelled "nosso — Real
+     * Vida" ONLY when the map's provenance confirms it. Any other provenance
+     * (including the null of a pre-#190 map) must NOT claim it is ours — that
+     * mislabel is the worst inversion of the acceptance criteria.
+     */
+    public function test_seguro_vida_is_only_labelled_ours_when_provenance_confirms(): void
+    {
+        $writer = $this->writer();
+
+        $ours = $writer->seguroVidaLabel(['seguro_vida_fonte' => 'simulador_lf']);
+        $this->assertStringContainsString('nosso — Real Vida', $ours);
+
+        foreach ([['seguro_vida_fonte' => null], ['seguro_vida_fonte' => 'manual'], []] as $bank) {
+            $label = $writer->seguroVidaLabel($bank);
+            $this->assertStringContainsString('proveniência não confirmada', $label);
+            $this->assertStringNotContainsString('nosso — Real Vida', $label);
+        }
     }
 }

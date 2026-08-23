@@ -18,5 +18,6 @@ class ProposalClientReport extends Model
         // LF-100091: Mida's suggested report, generated from the GC-approved
         // simulation map. A separate column beside `body` — never over it.
         'ai_draft_generated_at' => 'datetime',
+        'ai_draft_recommendation' => 'array',
     ];
 }

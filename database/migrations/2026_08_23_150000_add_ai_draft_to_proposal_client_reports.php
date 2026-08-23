@@ -28,13 +28,22 @@ return new class extends Migration
             if (! Schema::hasColumn('proposal_client_reports', 'ai_draft_generated_at')) {
                 $table->timestamp('ai_draft_generated_at')->nullable()->after('ai_draft');
             }
+            // Audit — this is a client-facing crédito-habitação artifact. Record
+            // which model produced the draft and the deterministic recommendation
+            // (bank + computed monthly total + rule) that PHP bound to it.
+            if (! Schema::hasColumn('proposal_client_reports', 'ai_draft_model')) {
+                $table->string('ai_draft_model')->nullable()->after('ai_draft_generated_at');
+            }
+            if (! Schema::hasColumn('proposal_client_reports', 'ai_draft_recommendation')) {
+                $table->json('ai_draft_recommendation')->nullable()->after('ai_draft_model');
+            }
         });
     }
 
     public function down(): void
     {
         Schema::table('proposal_client_reports', function (Blueprint $table) {
-            foreach (['ai_draft', 'ai_draft_generated_at'] as $column) {
+            foreach (['ai_draft', 'ai_draft_generated_at', 'ai_draft_model', 'ai_draft_recommendation'] as $column) {
                 if (Schema::hasColumn('proposal_client_reports', $column)) {
                     $table->dropColumn($column);
                 }

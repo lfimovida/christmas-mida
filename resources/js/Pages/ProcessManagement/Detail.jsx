@@ -3144,13 +3144,18 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         setAiBusy(true);
         setAiError("");
         try {
+            // O cenário ativo é o que o cliente vai ver na página de escolha do
+            // banco — o relatório é escrito para ESSE cenário (como o "Enviar").
+            const scenarioIndex = getActiveScenarioIndex ? (getActiveScenarioIndex() ?? 0) : 0;
             const res = await fetch(route('process.client-report.ai-draft', { id: proposalId }), {
                 method: 'POST',
                 headers: {
                     'Accept': 'application/json',
+                    'Content-Type': 'application/json',
                     'X-Requested-With': 'XMLHttpRequest',
                     'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
                 },
+                body: JSON.stringify({ scenario_index: scenarioIndex }),
             });
             const data = await res.json().catch(() => ({}));
             if (res.ok && data.success) {
