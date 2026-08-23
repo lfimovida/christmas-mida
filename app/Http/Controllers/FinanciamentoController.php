@@ -38,6 +38,9 @@ class FinanciamentoController extends Controller
             'requested_capital' => 'required|numeric|min:0',
             'financing_type' => ['required', 'string', \Illuminate\Validation\Rule::in([
                 'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal',
+                // Consumer credit (LF-267). Offered exclusively through Novo Banco;
+                // stored as a distinct financing type so the process routes to it.
+                'Crédito ao Consumo',
             ])],
             'client_name' => 'required|string|max:255',
             'client_email' => 'required|string|email|max:255',

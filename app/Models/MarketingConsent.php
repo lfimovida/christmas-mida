@@ -1,0 +1,319 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Factories\HasFactory;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+
+/**
+ * A marketing-communications opt-in (or explicit decline) captured on one of the
+ * public forms. Separate from ProposalRgpdConsent, which is the data-processing
+ * notice signed per funding proposal — this one is only about being emailed
+ * commercial offers.
+ *
+ * NOTE ON COMPOSITION (Package FF / PR #195):
+ * PR #195 (branch claude/pkg-k-consent) introduces this model with everything up
+ * to and including record()/latestFor(). Package FF (this file) is the READ and
+ * WITHDRAWAL half the #195 review flagged as missing, plus the double opt-in that
+ * has to gate the first marketing send. This file is the SUPERSET of both — when
+ * #195 lands, take this version. See the double-opt-in additions below record().
+ */
+class MarketingConsent extends Model
+{
+    use HasFactory;
+
+    /**
+     * The exact wording shown next to the checkbox. Stored with every record so
+     * an old consent can still be evidenced after the copy changes.
+     */
+    public const CONSENT_TEXT = 'Dou o meu consentimento para receber comunicações de marketing e ofertas comerciais através do email fornecido.';
+
+    public const SOURCE_CONTACT = 'contact_form';
+    public const SOURCE_RECRUITMENT = 'recruitment';
+    public const SOURCE_FINANCING = 'financing';
+    public const SOURCE_SIMULATOR = 'simulator';
+
+    protected $fillable = [
+        'email',
+        'name',
+        'source',
+        'consented',
+        'consented_at',
+        'consent_text',
+        'ip_address',
+        'user_agent',
+        'consentable_type',
+        'consentable_id',
+        'token',
+        'confirmed_at',
+        'withdrawn_at',
+    ];
+
+    protected $casts = [
+        'consented' => 'boolean',
+        'consented_at' => 'datetime',
+        'confirmed_at' => 'datetime',
+        'withdrawn_at' => 'datetime',
+    ];
+
+    /**
+     * Give every opt-in a token before it is written, and fire its double opt-in
+     * confirmation right after. This is deliberately on the model rather than in
+     * each controller: #195 records consent from five simulators plus the
+     * contact / recruitment / financing forms through MarketingConsent::record(),
+     * and every one of those paths must trigger the same confirmation. Doing it
+     * here means the controllers do not each have to remember to.
+     *
+     * Declines and already-confirmed rows are left alone.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (MarketingConsent $consent) {
+            if ($consent->consented
+                && $consent->confirmed_at === null
+                && $consent->withdrawn_at === null
+                && empty($consent->token)) {
+                $consent->token = self::freshToken();
+            }
+        });
+
+        static::created(function (MarketingConsent $consent) {
+            if ($consent->consented
+                && $consent->confirmed_at === null
+                && $consent->withdrawn_at === null
+                && !empty($consent->token)) {
+                $consent->sendConfirmationEmail();
+            }
+        });
+    }
+
+    public function consentable()
+    {
+        return $this->morphTo();
+    }
+
+    /**
+     * Record the answer given on a public form.
+     *
+     * Never let this break the submission it travelled with: a lead that
+     * arrives without its consent row is recoverable, a lead that never
+     * arrives is not. Failures are logged and swallowed.
+     */
+    public static function record(
+        string $source,
+        ?string $email,
+        bool $consented,
+        ?Model $consentable = null,
+        ?string $name = null
+    ): ?self {
+        $email = $email ? Str::lower(trim($email)) : null;
+
+        if ($email === null || $email === '') {
+            return null;
+        }
+
+        $request = request();
+
+        try {
+            return static::create([
+                'email' => $email,
+                'name' => $name,
+                'source' => $source,
+                'consented' => $consented,
+                'consented_at' => $consented ? now() : null,
+                'consent_text' => self::CONSENT_TEXT,
+                'ip_address' => $request?->ip(),
+                'user_agent' => Str::limit((string) $request?->userAgent(), 500, ''),
+                'consentable_type' => $consentable?->getMorphClass(),
+                'consentable_id' => $consentable?->getKey(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::error('Failed to record marketing consent: ' . $e->getMessage(), [
+                'source' => $source,
+                'consented' => $consented,
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * The most recent answer given for an email address, or null if never asked.
+     */
+    public static function latestFor(string $email): ?self
+    {
+        return static::where('email', Str::lower(trim($email)))
+            ->latest('id')
+            ->first();
+    }
+
+    // -----------------------------------------------------------------------
+    // Package FF — double opt-in, withdrawal, and the read side that decides
+    // whether an address may be marketed to. This is the gate the first send
+    // has to pass through.
+    // -----------------------------------------------------------------------
+
+    /**
+     * A row only counts as a live marketing permission when the address said
+     * yes, confirmed it from that same address (double opt-in), and has not
+     * since withdrawn. Anything short of all three is not consent we can send on.
+     */
+    public function isActive(): bool
+    {
+        return $this->consented
+            && $this->confirmed_at !== null
+            && $this->withdrawn_at === null;
+    }
+
+    public function isPending(): bool
+    {
+        return $this->consented
+            && $this->confirmed_at === null
+            && $this->withdrawn_at === null;
+    }
+
+    /**
+     * Live marketing permissions only. What a send job iterates.
+     */
+    public function scopeActive(Builder $query): Builder
+    {
+        return $query->where('consented', true)
+            ->whereNotNull('confirmed_at')
+            ->whereNull('withdrawn_at');
+    }
+
+    /**
+     * Whether this address may be sent marketing right now. True only when there
+     * is at least one active (confirmed, not withdrawn) opt-in for it. A later
+     * withdrawal on ANY row for the address is applied across the board by
+     * withdrawAll(), so a stale earlier opt-in cannot resurrect a send.
+     */
+    public static function hasActiveConsent(string $email): bool
+    {
+        $email = Str::lower(trim($email));
+
+        if ($email === '') {
+            return false;
+        }
+
+        return static::query()
+            ->where('email', $email)
+            ->active()
+            ->exists();
+    }
+
+    /**
+     * Confirm the double opt-in. Only a pending opt-in can be confirmed — a
+     * decline or an already-withdrawn row stays as it is. Returns true when the
+     * confirmation took effect.
+     */
+    public function confirm(): bool
+    {
+        if (!$this->consented || $this->withdrawn_at !== null) {
+            return false;
+        }
+
+        if ($this->confirmed_at !== null) {
+            // Idempotent: an already-confirmed link clicked twice is still a
+            // confirmed consent, not an error.
+            return true;
+        }
+
+        $this->confirmed_at = now();
+        $this->save();
+
+        return true;
+    }
+
+    /**
+     * Withdraw this specific consent row.
+     */
+    public function withdraw(): bool
+    {
+        if ($this->withdrawn_at !== null) {
+            return true;
+        }
+
+        $this->withdrawn_at = now();
+        $this->save();
+
+        return true;
+    }
+
+    /**
+     * Withdraw every consent for an address, whichever form it came in on. An
+     * unsubscribe is about the person, not one submission — a click has to stop
+     * all future sends, including opt-ins from other sources. Returns the number
+     * of rows affected.
+     */
+    public static function withdrawAll(string $email): int
+    {
+        $email = Str::lower(trim($email));
+
+        if ($email === '') {
+            return 0;
+        }
+
+        return static::query()
+            ->where('email', $email)
+            ->whereNull('withdrawn_at')
+            ->update(['withdrawn_at' => now()]);
+    }
+
+    /**
+     * A URL-safe secret unique across the table.
+     */
+    public static function freshToken(): string
+    {
+        do {
+            $token = Str::random(64);
+        } while (static::where('token', $token)->exists());
+
+        return $token;
+    }
+
+    public function confirmUrl(): string
+    {
+        return route('marketing.confirm', ['token' => $this->token]);
+    }
+
+    public function unsubscribeUrl(): string
+    {
+        return route('marketing.unsubscribe', ['token' => $this->token]);
+    }
+
+    /**
+     * Send the double opt-in confirmation to the address itself. Gated through
+     * the Email Settings machinery like every other outgoing mail (project rule
+     * LF-100094): EmailNotificationService::send only delivers when the
+     * 'marketing_consent_confirmation' type is enabled. Best-effort — a mail
+     * failure must never break the lead the consent travelled with.
+     */
+    public function sendConfirmationEmail(): void
+    {
+        if ($this->confirmed_at !== null || empty($this->token)) {
+            return;
+        }
+
+        try {
+            \App\Services\EmailNotificationService::send(
+                'marketing_consent_confirmation',
+                [
+                    'name' => $this->name,
+                    'email' => $this->email,
+                    'confirm_url' => $this->confirmUrl(),
+                    'unsubscribe_url' => $this->unsubscribeUrl(),
+                ],
+                null,
+                $this->email
+            );
+        } catch (\Throwable $e) {
+            Log::warning('Failed to send marketing consent confirmation: ' . $e->getMessage(), [
+                'consent_id' => $this->id,
+            ]);
+        }
+    }
+}

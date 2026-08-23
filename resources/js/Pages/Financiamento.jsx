@@ -205,7 +205,13 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
                                             <option value="Nova Aquisição">Nova Aquisição</option>
                                             <option value="Transferência">Transferência</option>
                                             <option value="Crédito Pessoal">Crédito Pessoal</option>
+                                            <option value="Crédito ao Consumo">Crédito ao Consumo (Novo Banco)</option>
                                         </select>
+                                        {data.financing_type === "Crédito ao Consumo" && (
+                                            <p className="mt-2 text-xs text-neutral-600 leading-relaxed">
+                                                O crédito ao consumo é disponibilizado exclusivamente através do <span className="font-semibold">Novo Banco</span>.
+                                            </p>
+                                        )}
                                         <InputError message={errors.financing_type} />
                                     </div>
 

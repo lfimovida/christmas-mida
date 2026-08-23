@@ -39,6 +39,14 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
 
+        // Public, unauthenticated form + simulator endpoints. These have no auth
+        // and (for the simulators) no CSRF, so they are the widest-open door on
+        // the site — a per-IP cap is the baseline defence the #195 review asked
+        // for (LF-100096). Generous enough for a real person filling forms.
+        RateLimiter::for('public-forms', function (Request $request) {
+            return Limit::perMinute(20)->by($request->ip());
+        });
+
         // Implicitly grant "Super Admin" role all permissions
         // This works in the app by using gate-related functions like auth()->user->can() and @can()
         Gate::before(function ($user, $ability) {

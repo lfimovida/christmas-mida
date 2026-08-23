@@ -4,6 +4,7 @@ import CustomerSupportCard from "../../ResponsibilityCards/CustomerSupport";
 import ReviewProposalsCard from "../../ResponsibilityCards/ReviewProposals";
 import ContractsCard from "../../ResponsibilityCards/Contracts";
 import EmailSettingsCard from "../../ResponsibilityCards/EmailSettings";
+import MarketingConsentsCard from "../../ResponsibilityCards/MarketingConsents";
 import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
 import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
 import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
@@ -43,6 +44,7 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
                 Two cards for one subject, one of them dead: the old name goes. */}
             <NationalRankingCard />
             {isCEO && <EmailSettingsCard />}
+            {canManageHomepageContent && <MarketingConsentsCard />}
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
             {isCEO && <PostTrainingFollowupCard />}

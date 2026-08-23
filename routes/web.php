@@ -35,7 +35,7 @@ Route::get('/sobre', function () {
     return Inertia::render('About');
 })->name('about');
 
-Route::post('/sobre', [ContactController::class, 'store'])->name('contact.store');
+Route::post('/sobre', [ContactController::class, 'store'])->middleware('throttle:public-forms')->name('contact.store');
 
 Route::get('/condicoes-gerais', function () {
     return Inertia::render('TermsOfUse');
@@ -74,13 +74,24 @@ Route::get('/documentos-publicos/{id}/descarregar', [\App\Http\Controllers\Docum
 
 Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('financiamento');
 
-Route::post('/financiamento', [FinanciamentoController::class, 'store'])->name('financiamento.store');
+Route::post('/financiamento', [FinanciamentoController::class, 'store'])->middleware('throttle:public-forms')->name('financiamento.store');
 
 Route::get('/recrutamento', function () {
     return Inertia::render('Recrutamento');
 })->name('recrutamento');
 
-Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->name('recrutamento.store');
+Route::post('/recrutamento', [RecrutamentoController::class, 'store'])->middleware('throttle:public-forms')->name('recrutamento.store');
+
+// Marketing consent — double opt-in confirmation + unsubscribe/withdrawal.
+// Public and token-based: the token proves the link reached the address. These
+// are the read/withdrawal side of marketing_consents (PR #195 records; this
+// honours). See MarketingConsentController.
+Route::get('/marketing/confirmar/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'confirm'])
+    ->middleware('throttle:public-forms')
+    ->name('marketing.confirm');
+Route::match(['get', 'post'], '/marketing/anular-subscricao/{token}', [\App\Http\Controllers\MarketingConsentController::class, 'unsubscribe'])
+    ->middleware('throttle:public-forms')
+    ->name('marketing.unsubscribe');
 
 // Simulate routes (public and authenticated)
 Route::group(['prefix' => 'simular'], function () {
@@ -113,11 +124,16 @@ Route::group(['prefix' => 'publico'], function () {
     Route::get('/simular/saude', [SimulateController::class, 'healthPublic'])->name('simulate.health.public');
     Route::get('/simular/saude-rvs', [SimulateController::class, 'healthPublicRVS'])->name('simulate.health.rvs.public');
     Route::get('/simular/acidentes-pessoais', [SimulateController::class, 'personalAccidentsPublic'])->name('simulate.personal-accidents.public');
-    Route::post('/simular/vida-pleno', [SimulateController::class, 'simulateVPPublic'])->name('simulate-vp-public');
-    Route::post('/simular/vida-habitacao', [SimulateController::class, 'simulateVHPublic'])->name('simulate-vh-public');
-    Route::post('/simular/saude', [SimulateController::class, 'simulateHealthPublic'])->name('simulate-health-public');
-    Route::post('/simular/saude-rvs', [SimulateController::class, 'simulateHealthPublicRVS'])->name('simulate-health-rvs-public');
-    Route::post('/simular/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
+    // Throttled: these five are CSRF-exempt and unauthenticated (the public
+    // simulators), so they are the site's widest-open door. A rate limit is the
+    // baseline defence flagged by the #195 review (LF-100096).
+    Route::middleware('throttle:public-forms')->group(function () {
+        Route::post('/simular/vida-pleno', [SimulateController::class, 'simulateVPPublic'])->name('simulate-vp-public');
+        Route::post('/simular/vida-habitacao', [SimulateController::class, 'simulateVHPublic'])->name('simulate-vh-public');
+        Route::post('/simular/saude', [SimulateController::class, 'simulateHealthPublic'])->name('simulate-health-public');
+        Route::post('/simular/saude-rvs', [SimulateController::class, 'simulateHealthPublicRVS'])->name('simulate-health-rvs-public');
+        Route::post('/simular/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
+    });
 
     // Public view to check simulations
     Route::match(['get', 'post'], '/simulacoes', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
@@ -604,6 +620,14 @@ Route::middleware('auth')->group(function () {
         Route::post('/bulk-update', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'bulkUpdate'])->name('admin.email-settings.bulk-update');
         Route::post('/{id}/testar', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTest'])->name('admin.email-settings.test');
         Route::post('/{id}/testar-customizado', [\App\Http\Controllers\Admin\EmailSettingsController::class, 'sendTestCustom'])->name('admin.email-settings.test-custom');
+    });
+
+    // Marketing consents admin (CEO / SuperAdmin / MarketingDirector) — view the
+    // state of every recorded consent and honour a withdrawal by hand. Same
+    // access gate as email settings.
+    Route::group(['prefix' => 'admin/consentimentos-marketing', 'middleware' => [\App\Http\Middleware\EmailSettingsAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'index'])->name('admin.marketing-consents.index');
+        Route::post('/{id}/retirar', [\App\Http\Controllers\Admin\MarketingConsentController::class, 'withdraw'])->name('admin.marketing-consents.withdraw');
     });
 
     // General settings routes (CEO only)
