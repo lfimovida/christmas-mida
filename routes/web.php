@@ -160,6 +160,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index');
         Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create');
         Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store');
+        // LF-262 — Diretor(a) de Academia records an acompanhamento during a call (XD screens 08/05/09)
+        Route::get('/registar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'recordCreate'])->name('record.create');
+        Route::post('/registar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'recordStore'])->name('record.store');
         Route::get('/submissao/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'showSubmission'])->name('submission.show');
         Route::get('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'show'])->name('show');
         Route::put('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'update'])->name('update');

@@ -12,7 +12,8 @@ export default function Dashboard({
     lastDirectorFormation, 
     activeFormations,
     upcomingSchedule,
-    recentTrainees 
+    recentTrainees,
+    recentAcompanhamentos = []
 }) {
     const formatDate = (date) => {
         if (!date) return '-';
@@ -387,6 +388,47 @@ export default function Dashboard({
                             )}
                         </div>
                     )}
+
+                    {/* Acompanhamentos recentes (LF-262) */}
+                    <div className="mt-6 bg-white rounded-lg shadow-sm p-6">
+                        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+                            <h3 className="text-lg font-semibold text-gray-800">Acompanhamentos Recentes</h3>
+                            <div className="flex gap-2">
+                                <Link href={route('post-training-followup.record.create')}>
+                                    <PrimaryButton className="text-sm">Registar Acompanhamento</PrimaryButton>
+                                </Link>
+                                <Link href={route('post-training-followup.index')}>
+                                    <SecondaryButton className="text-sm">Ver Todos</SecondaryButton>
+                                </Link>
+                            </div>
+                        </div>
+                        {recentAcompanhamentos && recentAcompanhamentos.length > 0 ? (
+                            <div className="divide-y divide-gray-100">
+                                {recentAcompanhamentos.map((a) => (
+                                    <Link
+                                        key={a.id}
+                                        href={route('post-training-followup.submission.show', a.id)}
+                                        className="flex items-center justify-between gap-3 py-3 hover:bg-gray-50 -mx-2 px-2 rounded transition"
+                                    >
+                                        <div className="min-w-0">
+                                            <p className="font-medium text-gray-800 truncate">{a.user_name || '—'}</p>
+                                            {a.filled_by && (
+                                                <p className="text-xs text-gray-500">Registado por {a.filled_by}</p>
+                                            )}
+                                        </div>
+                                        <div className="flex items-center gap-3 whitespace-nowrap">
+                                            <span className={`px-2 py-1 rounded-full text-xs font-semibold ${a.atendeu === false ? 'bg-red-100 text-red-800' : 'bg-green-100 text-green-800'}`}>
+                                                {a.atendeu === false ? 'Não atendeu' : 'Atendeu'}
+                                            </span>
+                                            <span className="text-xs text-gray-400">{formatDate(a.created_at)}</span>
+                                        </div>
+                                    </Link>
+                                ))}
+                            </div>
+                        ) : (
+                            <p className="text-gray-500">Nenhum acompanhamento registado ainda.</p>
+                        )}
+                    </div>
 
                 </div>
             </div>

@@ -88,6 +88,20 @@ class AcademyController extends Controller
             ->limit(5)
             ->get();
 
+        // LF-262 — recent Formulário de Acompanhamento records on the dashboard
+        $recentAcompanhamentos = \App\Models\PostTrainingFormSubmission::with(['user', 'filledBy'])
+            ->orderByDesc('created_at')
+            ->limit(5)
+            ->get()
+            ->map(fn ($s) => [
+                'id' => $s->id,
+                'atendeu' => $s->atendeu,
+                'status' => $s->status,
+                'user_name' => $s->user?->name,
+                'filled_by' => $s->filledBy?->name,
+                'created_at' => $s->created_at?->toISOString(),
+            ]);
+
         return Inertia::render('Academy/Dashboard', [
             'stats' => $stats,
             'recentCandidates' => $recentCandidates,
@@ -96,6 +110,7 @@ class AcademyController extends Controller
             'activeFormations' => $activeFormations,
             'upcomingSchedule' => $upcomingSchedule,
             'recentTrainees' => $recentTrainees,
+            'recentAcompanhamentos' => $recentAcompanhamentos,
         ]);
     }
 
