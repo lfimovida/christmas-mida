@@ -4867,10 +4867,16 @@ class ProcessManagementController extends Controller
             ->unique()
             ->all();
 
-        $subject = $subjectOverride
-            ?: ($zip
-                ? "Processo de crédito {$processNumber} — Documentação"
-                : "Processo de crédito {$processNumber}");
+        // The subject is a correlation key, not a label. BankEmailCorrelation
+        // owns the shape — "[LF-5001] Nome (NIF …) — Documentação do processo" —
+        // and puts the token back in front of anything the GC typed that lost
+        // it, because a reply with no token is a reply nothing can match to a
+        // process later (LF-1094/LF-1095/LF-100095).
+        $subject = \App\Services\BankEmailCorrelation::subject(
+            $proposal,
+            $zip ? 'Documentação do processo' : 'Processo de crédito',
+            $subjectOverride
+        );
 
         // Sender: the process's credit manager (user decision 18/08), so the
         // bank's reply lands in her inbox — that is how she learns a bank
@@ -4882,6 +4888,12 @@ class ProcessManagementController extends Controller
         $failed = [];
         foreach ($recipients as $r) {
             try {
+                // Minted here, before the send, so it is known whatever the
+                // transport does with it — this is the id a bank's reply quotes
+                // in In-Reply-To, and the column holding it cannot ever be
+                // filled in after the fact.
+                $messageId = \App\Services\BankEmailCorrelation::messageId($proposal);
+
                 $mail = new \App\Mail\ProcessDocumentsToBanksMail(
                     bankName: $r['bank_name'],
                     noteText: $note,
@@ -4892,6 +4904,8 @@ class ProcessManagementController extends Controller
                     asksForSimulations: (bool) $zip && !in_array($r['bank_name'], $alreadySentDocuments, true),
                     extraAttachments: $resolvedAttachments,
                     subjectOverride: $subject,
+                    outgoingMessageId: $messageId,
+                    keepSubjectNotice: true,
                 );
                 if ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
                     $mail->from($gc->email, $gc->name)->replyTo($gc->email, $gc->name);
@@ -4906,6 +4920,7 @@ class ProcessManagementController extends Controller
                         'recipient_email' => $r['email'],
                         'recipient_name'  => $r['bank_name'],
                         'subject'         => $subject,
+                        'message_id'      => $messageId,
                         'context'         => json_encode([
                             'bank_name' => $r['bank_name'],
                             // The history line has to say WHICH email went out,

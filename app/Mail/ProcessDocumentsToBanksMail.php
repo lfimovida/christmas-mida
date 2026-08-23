@@ -39,6 +39,11 @@ class ProcessDocumentsToBanksMail extends Mailable
         public bool $asksForSimulations = false,
         public array $extraAttachments = [],
         public ?string $subjectOverride = null,
+        // Set by the sender so the id is known before the transport invents
+        // one — it is what a bank's reply quotes in In-Reply-To, and the
+        // column that stores it cannot be backfilled (LF-100095).
+        public ?string $outgoingMessageId = null,
+        public bool $keepSubjectNotice = false,
     ) {}
 
     public function envelope(): Envelope
@@ -62,8 +67,34 @@ class ProcessDocumentsToBanksMail extends Mailable
                 'hasAttachment'      => (bool) ($this->zipPath && is_file($this->zipPath))
                     || !empty($this->attachmentFiles()),
                 'asksForSimulations' => $this->asksForSimulations,
+                // The notice the L&F wrote for LF-1095, asking the bank manager
+                // to reply without touching the subject. It goes at the top of
+                // the body rather than in the subject line itself: the subject
+                // has to stay short enough to survive, and the text is a
+                // paragraph. Confirmation of that placement is still owed by
+                // the Margarida — see the card.
+                'keepSubjectNotice'  => $this->keepSubjectNotice,
             ],
         );
+    }
+
+    /**
+     * Set on the message before it leaves, instead of letting the transport
+     * generate one we would then have to scrape back out.
+     */
+    public function build(): static
+    {
+        if ($this->outgoingMessageId) {
+            $this->withSymfonyMessage(function ($message) {
+                $headers = $message->getHeaders();
+                if ($headers->has('Message-ID')) {
+                    $headers->remove('Message-ID');
+                }
+                $headers->addIdHeader('Message-ID', $this->outgoingMessageId);
+            });
+        }
+
+        return $this;
     }
 
     public function attachments(): array

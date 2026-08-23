@@ -1278,7 +1278,10 @@ class BankCommunicationTest extends TestCase
 
         $log = DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->firstOrFail();
 
-        $this->assertSame('Spread — processo LFS teste', $log->subject);
+        // Her wording survives; the correlation head is put in front of it
+        // (Package L) rather than replacing it.
+        $this->assertStringContainsString('Spread — processo LFS teste', $log->subject);
+        $this->assertStringContainsString('[LF-' . $proposal->number . ']', $log->subject);
         $this->assertStringContainsString(
             'faltam-nos as condições de spread',
             json_decode((string) $log->context, true)['body_preview'] ?? ''
@@ -1630,6 +1633,256 @@ class BankCommunicationTest extends TestCase
         Mail::assertNothingSent();
 
         \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    // -- Correlação do assunto e Message-ID (Package L) ----------------------
+
+    /** Give the process's first holder a NIF, so the subject can carry one. */
+    private function withNif(Proposal $proposal, string $nif = '123456789'): Proposal
+    {
+        $proposal->loadProposalDetails();
+        $proposal->proposalDetails->accountHolders()->first()->forceFill(['nif' => $nif])->save();
+
+        return $proposal->fresh();
+    }
+
+    public function test_the_subject_carries_a_delimited_token_plus_name_and_nif(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->withNif($proposal);
+        $document = $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Segue a documentação.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ]);
+
+        $subject = (string) DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->value('subject');
+
+        $this->assertStringContainsString('[LF-' . $proposal->number . ']', $subject);
+        $this->assertStringContainsString('João Silva', $subject);
+        $this->assertStringContainsString('NIF 123456789', $subject);
+
+        // And the parser half of the contract reads it back.
+        $this->assertSame(
+            $proposal->number,
+            \App\Services\BankEmailCorrelation::processReferenceFromSubject($subject)
+        );
+    }
+
+    public function test_the_daily_reminder_subject_carries_the_same_token(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->withNif($proposal);
+        $proposal->forceFill($this->armedReminders())->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        $subject = (string) DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('context', 'like', '%daily_reminder%')
+            ->value('subject');
+
+        $this->assertStringContainsString('[LF-' . $proposal->number . ']', $subject);
+        $this->assertStringContainsString('NIF 123456789', $subject);
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    /**
+     * The GC may write her own subject; she may not cost the process its way
+     * home. A subject that kept the token is hers untouched, one that lost it
+     * gets the structured head put back in front.
+     */
+    public function test_a_custom_subject_keeps_or_regains_the_token(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->withNif($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Uma questão rápida.',
+                'subject'      => 'Dúvida sobre o spread',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [],
+            ]);
+
+        $subject = (string) DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->value('subject');
+
+        $this->assertStringContainsString('[LF-' . $proposal->number . ']', $subject);
+        $this->assertStringContainsString('Dúvida sobre o spread', $subject);
+
+        // A subject she wrote that already carries the token is left alone.
+        $hers = '[LF-' . $proposal->number . '] Reenvio da documentação';
+        $this->assertSame(
+            $hers,
+            \App\Services\BankEmailCorrelation::subject($proposal->fresh(), 'ignorado', $hers)
+        );
+    }
+
+    public function test_the_token_survives_reply_and_forward_prefixes(): void
+    {
+        $proposal = $this->makeProcess();
+        $reference = \App\Services\BankEmailCorrelation::processReference($proposal);
+
+        foreach ([
+            "Re: [LF-{$reference}] João Silva (NIF 123456789) — Documentação do processo",
+            "RE: FW: [EXTERNAL] [LF-{$reference}] Documentação",
+            "Fwd: Re: [ LF-{$reference} ] resposta do banco",
+        ] as $subject) {
+            $this->assertSame(
+                $reference,
+                \App\Services\BankEmailCorrelation::processReferenceFromSubject($subject),
+                "Não reconheceu o token em: {$subject}"
+            );
+        }
+
+        // A bare number is exactly what the delimiters exist to rule out.
+        $this->assertNull(
+            \App\Services\BankEmailCorrelation::processReferenceFromSubject("Proposta {$reference} de 5001 euros")
+        );
+    }
+
+    public function test_both_holders_reach_the_subject(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->withNif($proposal);
+        $proposal->loadProposalDetails();
+        (new \App\Models\AccountHolder())->forceFill([
+            'funding_proposal_id' => $proposal->proposalDetails->id,
+            'name'                => 'Maria Santos',
+            'email'               => 'maria@teste.pt',
+            'phone_number'        => '912345679',
+            'nif'                 => '987654321',
+            'first_holder'        => false,
+        ])->save();
+
+        $subject = \App\Services\BankEmailCorrelation::subject($proposal->fresh(), 'Documentação do processo');
+
+        $this->assertStringContainsString('João Silva (NIF 123456789)', $subject);
+        $this->assertStringContainsString('Maria Santos (NIF 987654321)', $subject);
+    }
+
+    /**
+     * The un-backfillable half of Package L: a Message-ID only exists at the
+     * moment of sending, so every send from now on has to record one or that
+     * conversation can never be matched to its replies.
+     */
+    public function test_every_bank_send_records_its_outgoing_message_id(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Segue a documentação.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ]);
+
+        $messageId = DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->value('message_id');
+
+        $this->assertNotNull($messageId);
+        // It travels on the message too, not just in our own column.
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, fn ($mail) => $mail->outgoingMessageId === $messageId);
+        // And it says which process it belongs to, in case the row is ever lost.
+        $this->assertSame(
+            $proposal->id,
+            \App\Services\BankEmailCorrelation::proposalIdFromMessageId($messageId)
+        );
+    }
+
+    public function test_a_daily_reminder_records_its_own_message_id(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill($this->armedReminders())->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        $messageId = DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('context', 'like', '%daily_reminder%')
+            ->value('message_id');
+
+        $this->assertNotNull($messageId);
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_two_sends_never_share_a_message_id(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Segue a documentação.',
+                'recipients'   => [
+                    ['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt'],
+                    ['bank_name' => 'CGD', 'email' => 'gestor@cgd-teste.pt'],
+                ],
+                'document_ids' => [$document->id],
+            ]);
+
+        $ids = DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->pluck('message_id')->all();
+
+        $this->assertCount(2, $ids);
+        $this->assertCount(2, array_unique($ids));
+    }
+
+    /**
+     * LF-1095's notice, in the L&F's own words. The sentence promising an
+     * automatic bounce is held back until the auto-reply it describes exists —
+     * telling a bank manager their email will be returned when nothing returns
+     * it is worse than saying nothing.
+     */
+    public function test_the_keep_the_subject_notice_travels_with_the_email(): void
+    {
+        config(['services.bank_email.auto_reply_enabled' => false]);
+
+        $html = (new ProcessDocumentsToBanksMail(
+            bankName: 'BPI',
+            noteText: 'Segue a documentação.',
+            processNumber: '5001',
+            keepSubjectNotice: true,
+        ))->render();
+
+        $this->assertStringContainsString('responda diretamente a este email', $html);
+        $this->assertStringContainsString('sem alterar o assunto', $html);
+        $this->assertStringNotContainsString('devolvidos automaticamente', $html);
+
+        config(['services.bank_email.auto_reply_enabled' => true]);
+
+        $withReject = (new ProcessDocumentsToBanksMail(
+            bankName: 'BPI',
+            noteText: 'Segue a documentação.',
+            processNumber: '5001',
+            keepSubjectNotice: true,
+        ))->render();
+
+        $this->assertStringContainsString('devolvidos automaticamente', $withReject);
     }
 
     // -- What the deploy migration does to live data -------------------------

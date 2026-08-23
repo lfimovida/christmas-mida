@@ -1,0 +1,192 @@
+<?php
+
+namespace App\Services;
+
+use App\Models\Proposal;
+use Illuminate\Support\Str;
+
+/**
+ * How an email to a bank says which process it belongs to — and how, one day,
+ * the reply finds its way back.
+ *
+ * This class is the whole contract in one place, on purpose: the subject is
+ * written here and will be READ somewhere else entirely (the inbound poller
+ * that lands after the `bancos@` mailbox exists). Splitting the two halves
+ * across the codebase is how a format quietly drifts and stops matching.
+ *
+ * Three things travel out with every automatic email to a bank:
+ *
+ *  1. A DELIMITED process token, `[LF-5001]`. The delimiters are the point.
+ *     Process numbers are bare integers now, so a loose `5001` in a subject is
+ *     indistinguishable from a value, a date or an amount and cannot be used to
+ *     match anything later. Square brackets make it searchable without
+ *     ambiguity, and they survive the `Re:` / `Fwd:` prefixes and the
+ *     `[EXTERNAL]` banners that mail systems staple on (the pattern looks for
+ *     the token anywhere in the line, never at the start).
+ *  2. The holders' full name and NIF (LF-1094 / LF-100079) — the second way
+ *     home when a bank manager rewrites the subject and loses the token, and
+ *     the key that lets a received FINE be matched to a client.
+ *  3. A Message-ID we generate ourselves rather than let the transport invent,
+ *     stored on the send's log row. A reply quotes it in `In-Reply-To`, which
+ *     is the most reliable of the three because no human can retype it.
+ *
+ * OPEN QUESTION, for the L&F and not for us: whether the subject should carry
+ * the full NIF or only its last digits. A subject travels in clear text through
+ * systems we do not control. LF-1094/LF-1095 as written ask for the full
+ * number, which is what this does; narrowing it is a one-line change here.
+ */
+class BankEmailCorrelation
+{
+    /**
+     * The token, and the pattern that reads it back.
+     *
+     * Documented together so the inbound side has one authority to point at.
+     * Case-insensitive on the prefix because mail clients and humans will not
+     * be careful about it.
+     */
+    public const TOKEN_PATTERN = '/\[\s*LF-\s*([A-Za-z0-9._\-\/]+?)\s*\]/i';
+
+    /** The bracketed process token, e.g. "[LF-5001]". */
+    public static function token(Proposal $proposal): string
+    {
+        return '[LF-' . self::processReference($proposal) . ']';
+    }
+
+    /**
+     * What the token carries: the number the team quotes to a bank, falling
+     * back to the primary key on a process that somehow has none.
+     */
+    public static function processReference(Proposal $proposal): string
+    {
+        $number = trim((string) $proposal->number);
+
+        return $number !== '' ? $number : (string) $proposal->id;
+    }
+
+    /**
+     * Pull the process reference out of a subject line — the inbound half of
+     * the contract. Lives here, and is tested here, so the format can never be
+     * changed on the outbound side alone.
+     */
+    public static function processReferenceFromSubject(?string $subject): ?string
+    {
+        if (!$subject || !preg_match(self::TOKEN_PATTERN, $subject, $matches)) {
+            return null;
+        }
+
+        return trim($matches[1]) ?: null;
+    }
+
+    /**
+     * "João Silva (NIF 123456789) e Maria Santos (NIF 987654321)".
+     *
+     * All holders, first holder first. A holder with no NIF on file still
+     * contributes their name — a partial key beats none, and the token is
+     * carrying the load anyway.
+     */
+    public static function holdersLabel(Proposal $proposal): ?string
+    {
+        $proposal->loadProposalDetails();
+        $holders = $proposal->proposalDetails?->accountHolders;
+
+        if (!$holders || $holders->isEmpty()) {
+            return null;
+        }
+
+        $labels = $holders
+            ->sortByDesc(fn ($h) => (bool) $h->first_holder)
+            ->map(function ($holder) {
+                $name = trim((string) $holder->name);
+                if ($name === '') {
+                    return null;
+                }
+                $nif = trim((string) $holder->nif);
+
+                return $nif !== '' ? "{$name} (NIF {$nif})" : $name;
+            })
+            ->filter()
+            ->values();
+
+        if ($labels->isEmpty()) {
+            return null;
+        }
+
+        // "A e B", "A, B e C" — Portuguese list, not a comma-joined dump.
+        if ($labels->count() === 1) {
+            return $labels->first();
+        }
+
+        $last = $labels->pop();
+
+        return $labels->implode(', ') . ' e ' . $last;
+    }
+
+    /**
+     * The subject of an email going out to a bank.
+     *
+     * $tail is what this particular email is about ("Documentação do processo",
+     * "Pedido de simulação"). $override is the subject the Gestora de Crédito
+     * typed for a custom email — honoured, but never at the cost of the token:
+     * a subject she wrote that already carries one is left exactly as she wrote
+     * it, and one that does not gets the structured prefix put back in front.
+     * Losing the token is not a cosmetic problem, it is the reply becoming
+     * unmatchable.
+     */
+    public static function subject(Proposal $proposal, string $tail, ?string $override = null): string
+    {
+        $override = trim((string) $override);
+
+        if ($override !== '' && self::processReferenceFromSubject($override) !== null) {
+            return Str::limit($override, 240, '');
+        }
+
+        $parts = array_filter([
+            self::token($proposal),
+            self::holdersLabel($proposal),
+            $override !== '' ? $override : trim($tail),
+        ]);
+
+        // The token and the holders are joined by a space, the descriptive tail
+        // by an em dash, so the machine-readable head reads as one unit.
+        $head = array_shift($parts);
+        $rest = implode(' — ', $parts);
+
+        return Str::limit(trim($rest === '' ? $head : "{$head} {$rest}"), 240, '');
+    }
+
+    /**
+     * A Message-ID of our own making, set on the outgoing message instead of
+     * left to the transport.
+     *
+     * Generating it means it is known before the send rather than scraped
+     * afterwards — it survives a queued or faked transport, and it cannot go
+     * missing on the one path that mattered. The proposal id is embedded so a
+     * reply is still traceable if the log row is ever lost.
+     */
+    public static function messageId(Proposal $proposal): string
+    {
+        return sprintf('lf.%d.%s@%s', $proposal->id, Str::lower(Str::random(24)), self::messageIdDomain());
+    }
+
+    /** The proposal id encoded in one of our Message-IDs, if it is one of ours. */
+    public static function proposalIdFromMessageId(?string $messageId): ?int
+    {
+        if (!$messageId || !preg_match('/^<?lf\.(\d+)\./i', trim($messageId), $matches)) {
+            return null;
+        }
+
+        return (int) $matches[1];
+    }
+
+    private static function messageIdDomain(): string
+    {
+        $from = (string) config('mail.from.address');
+        $domain = Str::after($from, '@');
+
+        if ($domain === '' || $domain === $from) {
+            $domain = parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'lfimovida.pt';
+        }
+
+        return $domain;
+    }
+}

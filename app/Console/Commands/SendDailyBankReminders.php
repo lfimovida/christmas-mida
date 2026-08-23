@@ -3,6 +3,7 @@
 namespace App\Console\Commands;
 
 use App\Http\Controllers\ProcessManagementController;
+use App\Services\BankEmailCorrelation;
 use App\Mail\BankRemindersEscalationMail;
 use App\Mail\ProcessDocumentsToBanksMail;
 use App\Models\BankContact;
@@ -162,6 +163,10 @@ class SendDailyBankReminders extends Command
         $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
         $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
 
+        // Same correlation contract as any other email to a bank: the token,
+        // the holders' name and NIF, and a Message-ID of our own (LF-100095).
+        $subject = BankEmailCorrelation::subject($proposal, 'Lembrete — pedido de simulação');
+
         $sent = 0;
         foreach ($outstanding as $log) {
             // Prefer the bank's current registered email; fall back to the
@@ -173,6 +178,8 @@ class SendDailyBankReminders extends Command
             }
 
             try {
+                $messageId = BankEmailCorrelation::messageId($proposal);
+
                 $mail = new ProcessDocumentsToBanksMail(
                     bankName: $log->recipient_name,
                     noteText: self::REMINDER_TEXT,
@@ -181,6 +188,9 @@ class SendDailyBankReminders extends Command
                     zipPath: null,
                     zipName: null,
                     isReminder: true,
+                    subjectOverride: $subject,
+                    outgoingMessageId: $messageId,
+                    keepSubjectNotice: true,
                 );
                 if ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
                     $mail->from($gc->email, $gc->name)->replyTo($gc->email, $gc->name);
@@ -194,7 +204,8 @@ class SendDailyBankReminders extends Command
                         'email_type_key'  => 'documents_sent_to_bank',
                         'recipient_email' => $email,
                         'recipient_name'  => $log->recipient_name,
-                        'subject'         => "Lembrete: Processo de crédito {$processNumber} — pedido de simulação",
+                        'subject'         => $subject,
+                        'message_id'      => $messageId,
                         'context'         => json_encode([
                             'bank_name' => $log->recipient_name,
                             'daily_reminder' => true,
