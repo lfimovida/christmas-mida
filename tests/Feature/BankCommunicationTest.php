@@ -17,6 +17,7 @@ use App\Models\User;
 use Database\Seeders\FundingRequiredDocumentsSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Storage;
 use Spatie\Permission\Models\Role;
@@ -1724,11 +1725,70 @@ class BankCommunicationTest extends TestCase
         $this->assertStringContainsString('[LF-' . $proposal->number . ']', $subject);
         $this->assertStringContainsString('Dúvida sobre o spread', $subject);
 
-        // A subject she wrote that already carries the token is left alone.
+        // A subject she wrote that already carries the right token keeps her
+        // words and is not given a second one.
         $hers = '[LF-' . $proposal->number . '] Reenvio da documentação';
+        $rebuilt = \App\Services\BankEmailCorrelation::subject($proposal->fresh(), 'ignorado', $hers);
+
+        $this->assertStringContainsString('Reenvio da documentação', $rebuilt);
+        $this->assertSame(1, substr_count($rebuilt, '[LF-'));
+        $this->assertStringContainsString('NIF 123456789', $rebuilt);
+    }
+
+    /**
+     * The bug this guards against is the quiet one. The old check asked "does
+     * this subject have a token?" instead of "does it have MINE?", so a subject
+     * pasted from the previous email — which is exactly how a GC writes the
+     * next one — carried another process's token through untouched, and the
+     * bank's reply would have correlated confidently to the wrong file.
+     */
+    public function test_a_subject_carrying_another_processs_token_is_corrected(): void
+    {
+        $mine = $this->makeProcess();
+        $this->withNif($mine);
+        $other = $this->makeProcess();
+
+        $pasted = '[LF-' . $other->number . '] Reenvio da documentação';
+        $subject = \App\Services\BankEmailCorrelation::subject($mine->fresh(), 'Documentação', $pasted);
+
+        $this->assertStringContainsString('[LF-' . $mine->number . ']', $subject);
+        $this->assertStringNotContainsString($other->number, $subject);
         $this->assertSame(
-            $hers,
-            \App\Services\BankEmailCorrelation::subject($proposal->fresh(), 'ignorado', $hers)
+            $mine->number,
+            \App\Services\BankEmailCorrelation::processReferenceFromSubject($subject)
+        );
+        // Her words are still there — only the correlation head was corrected.
+        $this->assertStringContainsString('Reenvio da documentação', $subject);
+    }
+
+    public function test_a_custom_subject_still_carries_the_holders(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->withNif($proposal);
+
+        $subject = \App\Services\BankEmailCorrelation::subject(
+            $proposal->fresh(),
+            'Documentação',
+            'Falta o comprovativo de morada'
+        );
+
+        $this->assertStringContainsString('João Silva (NIF 123456789)', $subject);
+        $this->assertStringContainsString('Falta o comprovativo de morada', $subject);
+    }
+
+    public function test_a_process_without_a_number_gets_a_distinguishable_token(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill(['number' => null])->saveQuietly();
+
+        $reference = \App\Services\BankEmailCorrelation::processReference($proposal->fresh());
+
+        // "[LF-8]" would be ambiguous with the process NUMBERED 8; "[LF-P8]"
+        // says which of the two it means.
+        $this->assertSame('P' . $proposal->id, $reference);
+        $this->assertSame(
+            $reference,
+            \App\Services\BankEmailCorrelation::processReferenceFromSubject("Re: [LF-{$reference}] assunto")
         );
     }
 
@@ -1883,6 +1943,107 @@ class BankCommunicationTest extends TestCase
         ))->render();
 
         $this->assertStringContainsString('devolvidos automaticamente', $withReject);
+    }
+
+    /**
+     * A forged In-Reply-To must not resolve. The helper is for logs, not for
+     * authentication — the poller matches the indexed column — but a helper
+     * whose docblock says "if it is one of ours" has to mean it.
+     */
+    public function test_a_message_id_from_another_domain_is_not_ours(): void
+    {
+        $proposal = $this->makeProcess();
+        $ours = \App\Services\BankEmailCorrelation::messageId($proposal);
+
+        $this->assertSame($proposal->id, \App\Services\BankEmailCorrelation::proposalIdFromMessageId($ours));
+        $this->assertSame($proposal->id, \App\Services\BankEmailCorrelation::proposalIdFromMessageId("<{$ours}>"));
+
+        foreach ([
+            '<lf.999.abcdef@evil.com>',
+            'lf.999.abcdef@lfimovida.pt.evil.com',
+            '<lf.999.abcdef@>',
+            'nao-e-nosso@example.org',
+        ] as $forged) {
+            $this->assertNull(
+                \App\Services\BankEmailCorrelation::proposalIdFromMessageId($forged),
+                "Aceitou um Message-ID que não é nosso: {$forged}"
+            );
+        }
+    }
+
+    /**
+     * The history row is what the cadence reads to know who was contacted and
+     * what the GC sees. Losing it must never be silent — LF production applies
+     * migrations by hand, after the code is already live, so "the table does
+     * not match the code yet" is a real state.
+     */
+    public function test_a_failed_history_write_is_reported_not_swallowed(): void
+    {
+        $proposal = $this->makeProcess();
+
+        Log::shouldReceive('warning')
+            ->atLeast()->once()
+            ->withArgs(fn ($message) => str_contains((string) $message, 'NÃO registado no histórico'));
+        Log::shouldReceive('info')->zeroOrMoreTimes();
+        Log::shouldReceive('debug')->zeroOrMoreTimes();
+        Log::shouldReceive('error')->zeroOrMoreTimes();
+
+        // A recipient_email longer than the column can hold: the send is fine,
+        // the row is not.
+        \App\Http\Controllers\ProcessManagementController::logBankEmail($proposal, [
+            'recipient_email' => str_repeat('a', 300) . '@teste.pt',
+            'recipient_name'  => 'BPI',
+            'subject'         => 'Assunto',
+            'context'         => [],
+        ], 'lf.1.abc@teste.pt');
+
+        $this->assertDatabaseCount('proposal_email_logs', 0);
+    }
+
+    /**
+     * A scheduled custom email used to lose the GC's subject twice over: the
+     * validator stripped it and the table had nowhere to keep it, so the email
+     * left hours later under the generic one.
+     */
+    public function test_a_scheduled_custom_email_keeps_the_subject_the_gc_typed(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->withNif($proposal);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.schedule-bank-send', ['id' => $proposal->id]), [
+                'note'         => 'Segue conforme combinado.',
+                'subject'      => 'Condições revistas',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [],
+                'scheduled_at' => now()->addDay()->format('Y-m-d H:i:s'),
+            ])->assertSessionHas('success');
+
+        $send = ScheduledBankSend::where('proposal_id', $proposal->id)->firstOrFail();
+        $this->assertSame('Condições revistas', $send->subject);
+
+        $send->forceFill(['scheduled_at' => now()->subMinute()])->save();
+        Mail::fake();
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        $logged = (string) DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)->value('subject');
+
+        $this->assertStringContainsString('Condições revistas', $logged);
+        $this->assertStringContainsString('[LF-' . $proposal->number . ']', $logged);
+    }
+
+    public function test_process_numbers_are_unique(): void
+    {
+        $first = $this->makeProcess();
+
+        // The token resolves to exactly one process, so the database has to
+        // guarantee that and not merely hope for it.
+        $this->expectException(\Illuminate\Database\QueryException::class);
+
+        $second = $this->makeProcess();
+        $second->forceFill(['number' => $first->number])->saveQuietly();
     }
 
     // -- What the deploy migration does to live data -------------------------

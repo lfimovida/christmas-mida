@@ -198,28 +198,21 @@ class SendDailyBankReminders extends Command
                 Mail::to($email)->send($mail);
                 $sent++;
 
-                try {
-                    DB::table('proposal_email_logs')->insert([
-                        'proposal_id'     => $proposal->id,
-                        'email_type_key'  => 'documents_sent_to_bank',
-                        'recipient_email' => $email,
-                        'recipient_name'  => $log->recipient_name,
-                        'subject'         => $subject,
-                        'message_id'      => $messageId,
-                        'context'         => json_encode([
-                            'bank_name' => $log->recipient_name,
-                            'daily_reminder' => true,
-                            // So the history line says what this reminder said,
-                            // not merely that one went out (LF-1085).
-                            'body_preview' => ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),
-                        ]),
-                        'sent_at'         => now(),
-                        'created_at'      => now(),
-                        'updated_at'      => now(),
-                    ]);
-                } catch (\Throwable $e) {
-                    // Never let the log table shape block the send.
-                }
+                // Shared writer: never blocks a send that already happened,
+                // never swallows the failure either — this table is what the
+                // cadence reads to know who was contacted.
+                ProcessManagementController::logBankEmail($proposal, [
+                    'recipient_email' => $email,
+                    'recipient_name'  => $log->recipient_name,
+                    'subject'         => $subject,
+                    'context'         => [
+                        'bank_name' => $log->recipient_name,
+                        'daily_reminder' => true,
+                        // So the history line says what this reminder said,
+                        // not merely that one went out (LF-1085).
+                        'body_preview' => ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),
+                    ],
+                ], $messageId);
             } catch (\Throwable $e) {
                 Log::error('Falha ao enviar lembrete diário ao banco', [
                     'proposal_id' => $proposal->id,

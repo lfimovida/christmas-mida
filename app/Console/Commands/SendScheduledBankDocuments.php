@@ -41,7 +41,8 @@ class SendScheduledBankDocuments extends Command
                     $send->note,
                     $send->recipients ?? [],
                     $send->document_ids ?? [],
-                    $send->attachments ?? []
+                    $send->attachments ?? [],
+                    $send->subject
                 );
 
                 // dispatchBankDocuments consumes the parked files on every

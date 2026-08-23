@@ -4913,34 +4913,24 @@ class ProcessManagementController extends Controller
                 \Illuminate\Support\Facades\Mail::to($r['email'])->send($mail);
                 $sent[] = $r['bank_name'];
 
-                try {
-                    \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insert([
-                        'proposal_id'     => $proposal->id,
-                        'email_type_key'  => 'documents_sent_to_bank',
-                        'recipient_email' => $r['email'],
-                        'recipient_name'  => $r['bank_name'],
-                        'subject'         => $subject,
-                        'message_id'      => $messageId,
-                        'context'         => json_encode([
-                            'bank_name' => $r['bank_name'],
-                            // The history line has to say WHICH email went out,
-                            // not just that one did (LF-1085) — with several
-                            // reminders and custom emails per bank the rows were
-                            // indistinguishable from each other.
-                            'body_preview' => self::emailBodyPreview($note),
-                            'has_documents' => (bool) $zip,
-                            'attachment_names' => array_values(array_map(
-                                fn ($a) => $a['name'],
-                                $resolvedAttachments
-                            )),
-                        ]),
-                        'sent_at'         => now(),
-                        'created_at'      => now(),
-                        'updated_at'      => now(),
-                    ]);
-                } catch (\Throwable $e) {
-                    // The log table shape may differ across environments — never let it block the send.
-                }
+                self::logBankEmail($proposal, [
+                    'recipient_email' => $r['email'],
+                    'recipient_name'  => $r['bank_name'],
+                    'subject'         => $subject,
+                    'context'         => [
+                        'bank_name' => $r['bank_name'],
+                        // The history line has to say WHICH email went out,
+                        // not just that one did (LF-1085) — with several
+                        // reminders and custom emails per bank the rows were
+                        // indistinguishable from each other.
+                        'body_preview' => self::emailBodyPreview($note),
+                        'has_documents' => (bool) $zip,
+                        'attachment_names' => array_values(array_map(
+                            fn ($a) => $a['name'],
+                            $resolvedAttachments
+                        )),
+                    ],
+                ], $messageId);
             } catch (\Throwable $e) {
                 $failed[] = $r['bank_name'];
                 Log::error('Falha ao enviar documentos ao banco', [
@@ -5024,6 +5014,69 @@ class ProcessManagementController extends Controller
         }
 
         return [$sent, $failed, false, false];
+    }
+
+    /**
+     * Write one bank email into the process's history.
+     *
+     * Two things this deliberately does NOT do. It does not let a logging
+     * failure break a send that already happened — the email is gone, refusing
+     * afterwards helps nobody. And it does not stay quiet about one: the
+     * previous version swallowed every exception into an empty catch, so a
+     * `proposal_email_logs` that did not match the code (LF production applies
+     * migrations by hand, after the code is already live) meant emails going
+     * out with no trace at all — the history blank, every bank greeted as a
+     * first contact forever, and the reminder cadence, which reads this table
+     * to know who was contacted, silently idle. All of it invisible.
+     *
+     * message_id goes in a second, separately guarded write for the same
+     * reason: it is the newest column, so it is the one most likely to be
+     * missing on a half-migrated environment, and losing the correlation id is
+     * much cheaper than losing the whole row.
+     *
+     * @param  array{recipient_email: string, recipient_name: ?string, subject: ?string, context: array}  $row
+     */
+    public static function logBankEmail(Proposal $proposal, array $row, ?string $messageId = null): void
+    {
+        $id = null;
+
+        try {
+            $id = \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insertGetId([
+                'proposal_id'     => $proposal->id,
+                'email_type_key'  => 'documents_sent_to_bank',
+                'recipient_email' => $row['recipient_email'],
+                'recipient_name'  => $row['recipient_name'] ?? null,
+                'subject'         => $row['subject'] ?? null,
+                'context'         => json_encode($row['context'] ?? []),
+                'sent_at'         => now(),
+                'created_at'      => now(),
+                'updated_at'      => now(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Email ao banco enviado mas NÃO registado no histórico', [
+                'proposal_id' => $proposal->id,
+                'bank'        => $row['recipient_name'] ?? null,
+                'error'       => $e->getMessage(),
+            ]);
+
+            return;
+        }
+
+        if (!$messageId || !$id) {
+            return;
+        }
+
+        try {
+            \Illuminate\Support\Facades\DB::table('proposal_email_logs')
+                ->where('id', $id)
+                ->update(['message_id' => $messageId]);
+        } catch (\Throwable $e) {
+            Log::warning('Message-ID do email ao banco não pôde ser guardado — a resposta deste banco não será associável', [
+                'proposal_id' => $proposal->id,
+                'log_id'      => $id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
     }
 
     /**
@@ -5136,6 +5189,9 @@ class ProcessManagementController extends Controller
             'document_ids.*' => 'integer',
             'attachments' => 'nullable|array|max:10',
             'attachments.*' => ['file', 'max:15360', 'mimes:' . self::BANK_ATTACHMENT_EXTENSIONS],
+            // Was missing, so a subject the GC typed on a SCHEDULED custom
+            // email was stripped by validate() and never reached the send.
+            'subject' => 'nullable|string|max:255',
             'scheduled_at' => 'required|date|after:now',
         ], [
             'scheduled_at.after' => 'A data/hora do agendamento tem de ser no futuro.',
@@ -5162,6 +5218,10 @@ class ProcessManagementController extends Controller
         \App\Models\ScheduledBankSend::create([
             'proposal_id' => $proposal->id,
             'note' => $data['note'],
+            // The GC's subject has to survive the wait. It used to be dropped
+            // by validate() and forgotten, so a scheduled custom email went out
+            // hours later under the generic subject she had replaced.
+            'subject' => $data['subject'] ?? null,
             'recipients' => $data['recipients'],
             'document_ids' => $data['document_ids'] ?? [],
             // Parked on the private disk now so they are still there when the

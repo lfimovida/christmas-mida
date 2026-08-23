@@ -53,14 +53,18 @@ class BankEmailCorrelation
     }
 
     /**
-     * What the token carries: the number the team quotes to a bank, falling
-     * back to the primary key on a process that somehow has none.
+     * What the token carries: the number the team quotes to a bank.
+     *
+     * A process with no number falls back to its primary key, prefixed with a
+     * `P`. The prefix is not decoration — without it `[LF-8]` would mean either
+     * "the process numbered 8" or "the process with id 8", which are different
+     * processes, and the reader would have no way to tell which.
      */
     public static function processReference(Proposal $proposal): string
     {
         $number = trim((string) $proposal->number);
 
-        return $number !== '' ? $number : (string) $proposal->id;
+        return $number !== '' ? $number : 'P' . $proposal->id;
     }
 
     /**
@@ -126,29 +130,37 @@ class BankEmailCorrelation
      *
      * $tail is what this particular email is about ("Documentação do processo",
      * "Pedido de simulação"). $override is the subject the Gestora de Crédito
-     * typed for a custom email — honoured, but never at the cost of the token:
-     * a subject she wrote that already carries one is left exactly as she wrote
-     * it, and one that does not gets the structured prefix put back in front.
-     * Losing the token is not a cosmetic problem, it is the reply becoming
-     * unmatchable.
+     * typed for a custom email: her words always survive, as the tail, but the
+     * correlation head is always this process's.
+     *
+     * The head is rebuilt rather than trusted, and any token already inside her
+     * text is stripped first, because the two failure modes are both real and
+     * both silent. A subject she wrote without a token produces a reply nothing
+     * can match. A subject carrying ANOTHER process's token — pasted from the
+     * previous email she wrote, which is exactly how it happens — produces a
+     * reply that matches confidently to the WRONG process, which is worse: no
+     * one notices, and a bank's simulation lands on someone else's file. Same
+     * reasoning puts the holders' name and NIF back on a custom subject, since
+     * they are the second way home when the token is lost in the thread.
+     *
+     * A GC who genuinely wants to point at another process can name it in
+     * words; the bracketed form is reserved for the machine.
      */
     public static function subject(Proposal $proposal, string $tail, ?string $override = null): string
     {
         $override = trim((string) $override);
-
-        if ($override !== '' && self::processReferenceFromSubject($override) !== null) {
-            return Str::limit($override, 240, '');
+        if ($override !== '') {
+            $override = trim((string) preg_replace(self::TOKEN_PATTERN, '', $override));
         }
 
         $parts = array_filter([
-            self::token($proposal),
             self::holdersLabel($proposal),
             $override !== '' ? $override : trim($tail),
         ]);
 
         // The token and the holders are joined by a space, the descriptive tail
         // by an em dash, so the machine-readable head reads as one unit.
-        $head = array_shift($parts);
+        $head = self::token($proposal);
         $rest = implode(' — ', $parts);
 
         return Str::limit(trim($rest === '' ? $head : "{$head} {$rest}"), 240, '');
@@ -168,14 +180,28 @@ class BankEmailCorrelation
         return sprintf('lf.%d.%s@%s', $proposal->id, Str::lower(Str::random(24)), self::messageIdDomain());
     }
 
-    /** The proposal id encoded in one of our Message-IDs, if it is one of ours. */
+    /**
+     * The proposal id encoded in one of our Message-IDs — ours meaning the
+     * domain matches too, not merely the shape.
+     *
+     * IMPORTANT for whoever builds the inbound poller: this is a convenience
+     * for logs and debugging, NOT an authentication step. `In-Reply-To` is a
+     * header anyone can write, so an id that merely looks like ours proves
+     * nothing about who sent the mail. The poller must match against the
+     * indexed `proposal_email_logs.message_id` column — a row we wrote, with a
+     * 24-character random local part nobody can guess — and treat a miss as a
+     * miss. Parsing the id instead would let a forged header attach an
+     * attachment to any process by number.
+     */
     public static function proposalIdFromMessageId(?string $messageId): ?int
     {
-        if (!$messageId || !preg_match('/^<?lf\.(\d+)\./i', trim($messageId), $matches)) {
+        if (!$messageId) {
             return null;
         }
 
-        return (int) $matches[1];
+        $pattern = '/^<?lf\.(\d+)\.[a-z0-9]+@' . preg_quote(self::messageIdDomain(), '/') . '>?$/i';
+
+        return preg_match($pattern, trim($messageId), $matches) ? (int) $matches[1] : null;
     }
 
     private static function messageIdDomain(): string

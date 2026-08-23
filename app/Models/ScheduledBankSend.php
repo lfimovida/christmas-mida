@@ -9,6 +9,7 @@ class ScheduledBankSend extends Model
     protected $fillable = [
         'proposal_id',
         'note',
+        'subject',
         'recipients',
         'document_ids',
         'attachments',
