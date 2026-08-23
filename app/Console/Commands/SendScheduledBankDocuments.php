@@ -36,12 +36,18 @@ class SendScheduledBankDocuments extends Command
             }
 
             try {
-                [$sent, $failed, $noDocs] = $controller->dispatchBankDocuments(
+                [$sent, $failed, $noDocs, $blocked] = $controller->dispatchBankDocuments(
                     $proposal,
                     $send->note,
                     $send->recipients ?? [],
-                    $send->document_ids ?: null
+                    $send->document_ids ?? [],
+                    $send->attachments ?? []
                 );
+
+                if ($blocked) {
+                    $send->update(['status' => 'failed', 'error' => 'Emails aos bancos desativados em Definições de Email.']);
+                    continue;
+                }
 
                 if ($noDocs) {
                     $send->update(['status' => 'failed', 'error' => 'Sem documentos para enviar.']);

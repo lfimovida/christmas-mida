@@ -3,16 +3,18 @@
 // "Comunicação com os Bancos" — a etapa em que a Gestora de Crédito comunica
 // com os bancos (pedido de simulações) antes de enviar as FINEs ao cliente.
 // Tem duas abas:
-//   • "Lembrete Automático": reforça o pedido; mostra o próximo lembrete
-//     agendado (se existir) e permite dispará-lo já ou reagendar.
-//   • "Personalizar Email": escreve um email à medida e envia já ou agenda.
+//   • "Lembretes": o interruptor da cadência diária (DESLIGADO por omissão em
+//     cada processo) e o disparo manual de um lembrete.
+//   • "Personalizar Email": escreve um email à medida — com assunto, anexos do
+//     processo e ficheiros novos — e envia já ou agenda.
 // A grelha de bancos vem auto-preenchida (bank_contacts: gestor/email/contacto),
-// sempre editável. O botão "Todos os bancos responderam" fecha o canal — a box
-// passa a mostrar apenas o histórico de emails com os bancos.
-import React, { useMemo, useState } from 'react';
+// sempre editável. "Todos os bancos responderam" desliga a automação e mais
+// nada: escrever a um banco continua possível a qualquer momento (LF-357).
+import React, { useMemo, useRef, useState } from 'react';
 import { router } from '@inertiajs/react';
-import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaExclamationTriangle } from 'react-icons/fa';
+import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaExclamationTriangle, FaPaperclip, FaTimes } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
+import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
 
 // Nomes curtos para exibição (o valor real enviado é o bank_name do contacto).
 const SHORT = {
@@ -34,6 +36,9 @@ const DEFAULT_REMINDER =
     'Reforçamos o pedido de simulação enviado anteriormente para este processo. ' +
     'Agradecemos que nos enviem a vossa proposta logo que possível.';
 
+const MAX_ATTACHMENTS = 10;
+const MAX_ATTACHMENT_BYTES = 15 * 1024 * 1024;
+
 export default function BanksCommunicationCard({
     proposalId,
     bankContacts = [],
@@ -41,8 +46,14 @@ export default function BanksCommunicationCard({
     bankEmailLogs = [],
     bankResponses = {},
     banksDailyReminderTime = null,
+    // Per-process opt-in: automatic mail towards a bank only exists once the GC
+    // arms it here (André, 23/08 — LF-355/LF-357).
+    banksAutoRemindersEnabled = false,
+    banksFirstSentAt = null,
     banksRespondedAt = null,
     banksRespondedByName = null,
+    // Files already on the process, offered as attachments (LF-356).
+    processDocuments = [],
     canManage = false,
 }) {
     const [collapsed, setCollapsed] = useState(false);
@@ -62,6 +73,16 @@ export default function BanksCommunicationCard({
     );
     const responses = bankResponses || {};
     const hasContactedBanks = contactedBankNames.size > 0;
+
+    // How many contacted banks are still to answer. Shown verbatim so "todos"
+    // can never again be read as "the six banks on screen": the GC marked
+    // Bankinter and CGD — the only two this process had emailed — and the page
+    // announced that every bank had replied (LF-358).
+    const contactedCount = contactedBankNames.size;
+    const respondedContactedCount = useMemo(
+        () => [...contactedBankNames].filter((name) => responses[name]).length,
+        [contactedBankNames, responses]
+    );
 
     // How many daily reminders each bank already received — visible next to
     // the reply toggle so the GC sees the accumulated nudges at a glance.
@@ -95,11 +116,20 @@ export default function BanksCommunicationCard({
 
     const [banks, setBanks] = useState(initialBanks);
     const [note, setNote] = useState('');
+    const [subject, setSubject] = useState('');
     const [date, setDate] = useState('');
     const [time, setTime] = useState('');
     // Daily reminder hour editor (LF-118).
     const [dailyTime, setDailyTime] = useState(banksDailyReminderTime || '09:00');
     const [editDaily, setEditDaily] = useState(false);
+
+    // Anexos do email personalizado (LF-356): documentos já no processo e
+    // ficheiros novos carregados aqui.
+    const [attachedDocIds, setAttachedDocIds] = useState([]);
+    const [uploads, setUploads] = useState([]);
+    const fileInputRef = useRef(null);
+
+    const remindersOn = !!banksAutoRemindersEnabled && !!banksDailyReminderTime;
 
     const setBank = (idx, patch) => setBanks((prev) => prev.map((b, i) => (i === idx ? { ...b, ...patch } : b)));
 
@@ -113,6 +143,34 @@ export default function BanksCommunicationCard({
         }));
 
     const scheduledAt = () => (date && time ? `${date} ${time}:00` : null);
+
+    const toggleDoc = (id) => setAttachedDocIds((prev) => (
+        prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id]
+    ));
+
+    const addUploads = (fileList) => {
+        const incoming = Array.from(fileList || []);
+        const tooBig = incoming.filter((f) => f.size > MAX_ATTACHMENT_BYTES);
+        if (tooBig.length) {
+            handleToast({
+                message: 'Anexo demasiado grande.',
+                description: `${tooBig.map((f) => f.name).join(', ')} — o limite é 15 MB por ficheiro.`,
+                type: 'error',
+            });
+        }
+        const accepted = incoming.filter((f) => f.size <= MAX_ATTACHMENT_BYTES);
+        setUploads((prev) => {
+            const next = [...prev, ...accepted];
+            if (next.length > MAX_ATTACHMENTS) {
+                handleToast({ message: `No máximo ${MAX_ATTACHMENTS} anexos por email.`, type: 'error' });
+                return next.slice(0, MAX_ATTACHMENTS);
+            }
+            return next;
+        });
+        if (fileInputRef.current) fileInputRef.current.value = '';
+    };
+
+    const removeUpload = (idx) => setUploads((prev) => prev.filter((_, i) => i !== idx));
 
     // Os três campos da grelha (gestor, email, contacto) alimentam o cadastro
     // GLOBAL do banco — o mesmo que um envio persiste e que o mapa de simulação
@@ -132,11 +190,23 @@ export default function BanksCommunicationCard({
         });
     };
 
-    const post = (routeName, payload, successMsg) => {
+    // Attachments ride along as real File objects; Inertia spots them and
+    // switches the request to multipart on its own.
+    const post = (routeName, payload, successMsg, { resetCompose = false } = {}) => {
         setBusy(true);
         router.post(route(routeName, { id: proposalId }), payload, {
             preserveScroll: true,
-            onSuccess: () => { handleToast({ message: successMsg, type: 'success' }); },
+            onSuccess: () => {
+                handleToast({ message: successMsg, type: 'success' });
+                if (resetCompose) {
+                    setNote('');
+                    setSubject('');
+                    setAttachedDocIds([]);
+                    setUploads([]);
+                    setDate('');
+                    setTime('');
+                }
+            },
             onError: (e) => handleToast({ message: 'Não foi possível concluir', description: Object.values(e)[0], type: 'error' }),
             onFinish: () => setBusy(false),
         });
@@ -174,29 +244,42 @@ export default function BanksCommunicationCard({
         post('process.send-documents-to-banks', { note: DEFAULT_REMINDER, recipients: recipients(), document_ids: [] }, 'Lembrete enviado aos bancos.');
     };
 
-    // Daily reminder (LF-118): fixed cadence, only the hour is editable.
+    // Daily reminder (LF-118 + LF-355): the hour IS the switch — setting one
+    // arms the cadence on this process, clearing it disarms it.
     const saveDailyTime = () => {
         if (!dailyTime) return handleToast({ message: 'Escolhe a hora do lembrete diário.', type: 'error' });
         setEditDaily(false);
-        post('process.banks-daily-reminder', { time: dailyTime }, `Lembrete diário atualizado para as ${dailyTime}.`);
+        post('process.banks-daily-reminder', { time: dailyTime }, `Lembretes automáticos ligados — todos os dias às ${dailyTime}, a partir de amanhã.`);
     };
     const disableDaily = () => {
         setEditDaily(false);
-        post('process.banks-daily-reminder', { time: null }, 'Lembrete diário desativado.');
+        post('process.banks-daily-reminder', { time: null }, 'Lembretes automáticos desligados.');
     };
 
-    // Per-bank "already replied" (LF-118). Marking the last contacted bank
-    // closes the channel server-side.
+    // Per-bank "already replied" (LF-118). It marks that bank and only that
+    // bank — closing the cadence is always the explicit button (LF-358).
     const toggleBankResponded = (bankName, responded) => {
         post('process.bank-responded', { bank_name: bankName, responded },
             responded ? 'Banco marcado como respondido.' : 'Resposta do banco desmarcada.');
+    };
+
+    const composePayload = (extra = {}) => {
+        const payload = {
+            note,
+            recipients: recipients(),
+            document_ids: attachedDocIds,
+            ...extra,
+        };
+        if (subject.trim()) payload.subject = subject.trim();
+        if (uploads.length) payload.attachments = uploads;
+        return payload;
     };
 
     // Aba "Personalizar Email": enviar já.
     const handleSendCustomNow = () => {
         if (!note.trim()) return handleToast({ message: 'Escreve o email para o banco.', type: 'error' });
         if (!validateBanks()) return;
-        post('process.send-documents-to-banks', { note, recipients: recipients(), document_ids: [] }, 'Email enviado aos bancos.');
+        post('process.send-documents-to-banks', composePayload(), 'Email enviado aos bancos.', { resetCompose: true });
     };
 
     // Aba "Personalizar Email": agendar.
@@ -204,7 +287,7 @@ export default function BanksCommunicationCard({
         if (!note.trim()) return handleToast({ message: 'Escreve o email para o banco.', type: 'error' });
         if (!validateBanks()) return;
         if (!scheduledAt()) return handleToast({ message: 'Escolhe a data e a hora do envio.', type: 'error' });
-        post('process.schedule-bank-send', { note, recipients: recipients(), document_ids: [], scheduled_at: scheduledAt() }, 'Envio agendado.');
+        post('process.schedule-bank-send', composePayload({ scheduled_at: scheduledAt() }), 'Envio agendado.', { resetCompose: true });
     };
 
     // 'responded' | 'reopen' | null — which channel confirmation dialog is open.
@@ -217,7 +300,7 @@ export default function BanksCommunicationCard({
         post(
             'process.mark-banks-responded',
             { responded },
-            responded ? 'Marcado: todos os bancos responderam.' : 'Canal reaberto.'
+            responded ? 'Lembretes automáticos desligados.' : 'Processo de novo à espera dos bancos.'
         );
     };
 
@@ -234,15 +317,35 @@ export default function BanksCommunicationCard({
             {(!bankEmailLogs || bankEmailLogs.length === 0) ? (
                 <p className="text-sm text-gray-500">Ainda não foram enviados emails aos bancos neste processo.</p>
             ) : (
-                <div className="space-y-2 max-h-[320px] overflow-y-auto">
+                <div className="space-y-2 max-h-[380px] overflow-y-auto">
                     {bankEmailLogs.map((log, i) => (
-                        <div key={i} className="flex items-center gap-3 bg-gray-50 rounded-lg px-3 py-2">
+                        <div key={i} className="flex items-start gap-3 bg-gray-50 rounded-lg px-3 py-2">
                             <div className="bg-accent text-black text-xs font-black w-9 h-9 rounded-full flex items-center justify-center shrink-0">
                                 {(SHORT[log.bank_name] || log.bank_name || '?').slice(0, 3).toUpperCase()}
                             </div>
                             <div className="flex-1 min-w-0">
-                                <p className="text-sm font-semibold text-gray-800 truncate">{SHORT[log.bank_name] || log.bank_name}</p>
-                                <p className="text-xs text-gray-500 truncate">{log.recipient_email}</p>
+                                <div className="flex flex-wrap items-center gap-2">
+                                    <p className="text-sm font-semibold text-gray-800 truncate">{SHORT[log.bank_name] || log.bank_name}</p>
+                                    {log.is_reminder && (
+                                        <span className="text-[11px] font-bold text-gray-500 bg-gray-200 rounded-full px-2 py-0.5">lembrete</span>
+                                    )}
+                                </div>
+                                {/* O que o email dizia, não só que saiu (LF-1085):
+                                    com vários lembretes e emails personalizados por
+                                    banco as linhas eram indistinguíveis umas das
+                                    outras. Registos anteriores a esta alteração não
+                                    têm resumo — mostram só o assunto. */}
+                                {log.subject && (
+                                    <p className="text-xs font-medium text-gray-700 truncate" title={log.subject}>{log.subject}</p>
+                                )}
+                                {log.body_preview && (
+                                    <p className="text-xs text-gray-500 line-clamp-2" title={log.body_preview}>{log.body_preview}</p>
+                                )}
+                                <p className="text-[11px] text-gray-400 truncate">
+                                    {log.recipient_email}
+                                    {log.has_documents ? ' · documentos em anexo' : ''}
+                                    {log.attachment_names?.length ? ` · ${log.attachment_names.join(', ')}` : ''}
+                                </p>
                             </div>
                             <span className="text-xs text-gray-500 whitespace-nowrap">{log.sent_at_formatted}</span>
                         </div>
@@ -296,8 +399,7 @@ export default function BanksCommunicationCard({
                     {/* Per-bank reply tracking (LF-118) — the column has a fixed
                         width on every row so the grid stays aligned; the button
                         only exists for banks this process actually emailed. A
-                        responded bank leaves the daily reminders; the last one
-                        closes the channel. */}
+                        responded bank leaves the daily reminders. */}
                     {hasContactedBanks && (
                         <div className="sm:w-[138px] shrink-0 flex flex-col items-start sm:items-end gap-0.5">
                             {contactedBankNames.has(b.bank_name) && (
@@ -316,7 +418,7 @@ export default function BanksCommunicationCard({
                                         type="button"
                                         onClick={() => toggleBankResponded(b.bank_name, true)}
                                         disabled={!canManage || busy}
-                                        title="Marca que este banco já respondeu — deixa de receber os lembretes."
+                                        title={`Marca que ${b.label} já respondeu — só este banco, e deixa de receber os lembretes.`}
                                         className="text-xs font-bold text-gray-600 border border-gray-300 rounded-full px-3 py-1.5 hover:bg-gray-50 disabled:opacity-60 whitespace-nowrap"
                                     >
                                         Marcar resposta
@@ -335,6 +437,65 @@ export default function BanksCommunicationCard({
         </div>
     );
 
+    // Bloco de anexos do email personalizado (LF-356).
+    const attachmentsBlock = (
+        <div className="mb-4">
+            <p className="text-sm text-gray-600 mb-2 font-semibold">Anexos</p>
+
+            {processDocuments.length > 0 && (
+                <div className="border border-gray-200 rounded-xl p-3 mb-3 max-h-[160px] overflow-y-auto">
+                    <p className="text-xs text-gray-500 mb-2">Documentos deste processo</p>
+                    <div className="space-y-1">
+                        {processDocuments.map((doc) => (
+                            <label key={doc.id} className="flex items-center gap-2 cursor-pointer text-sm text-gray-700">
+                                <input
+                                    type="checkbox"
+                                    checked={attachedDocIds.includes(doc.id)}
+                                    onChange={() => toggleDoc(doc.id)}
+                                    className="w-4 h-4 rounded accent-[#EAB849] shrink-0"
+                                />
+                                <span className="truncate" title={`${doc.category} — ${doc.name}`}>{doc.name}</span>
+                                {doc.category && <span className="text-xs text-gray-400 truncate hidden sm:inline">· {doc.category}</span>}
+                            </label>
+                        ))}
+                    </div>
+                </div>
+            )}
+
+            <div className="flex flex-wrap items-center gap-3">
+                <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    disabled={!canManage || busy}
+                    className="inline-flex items-center gap-2 border-2 border-accent text-accent px-4 py-2 rounded-full text-sm font-bold hover:bg-accent/10 disabled:opacity-60"
+                >
+                    <FaPaperclip /> Anexar ficheiro
+                </button>
+                <input
+                    ref={fileInputRef}
+                    type="file"
+                    multiple
+                    className="hidden"
+                    onChange={(e) => addUploads(e.target.files)}
+                />
+                <span className="text-xs text-gray-400">Até {MAX_ATTACHMENTS} ficheiros, 15 MB cada.</span>
+            </div>
+
+            {uploads.length > 0 && (
+                <div className="flex flex-wrap gap-2 mt-3">
+                    {uploads.map((file, i) => (
+                        <span key={`${file.name}-${i}`} className="inline-flex items-center gap-2 bg-gray-100 rounded-full pl-3 pr-2 py-1 text-xs text-gray-700 max-w-full">
+                            <span className="truncate" title={file.name}>{file.name}</span>
+                            <button type="button" onClick={() => removeUpload(i)} className="text-gray-500 hover:text-red-600 shrink-0" title="Remover anexo">
+                                <FaTimes />
+                            </button>
+                        </span>
+                    ))}
+                </div>
+            )}
+        </div>
+    );
+
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Header */}
@@ -349,173 +510,189 @@ export default function BanksCommunicationCard({
 
             {!collapsed && (
                 <>
-                    {responded ? (
+                    {/* Canal "fechado" = automação desligada. A caixa continua
+                        inteira: escrever a um banco tem de ser sempre possível
+                        (L&F, 19/08 — LF-357). */}
+                    {responded && (
+                        <div className="flex flex-wrap items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-4 py-3 mb-5">
+                            <span className="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" />
+                            <p className="text-sm text-green-800">
+                                Marcado como respondido por todos os bancos{banksRespondedAt ? <> em <strong>{banksRespondedAt}</strong></> : null}
+                                {banksRespondedByName ? <> (por {banksRespondedByName})</> : null}. Os lembretes automáticos estão
+                                desligados — escrever aos bancos continua disponível aqui.
+                            </p>
+                            {canManage && (
+                                <button type="button" onClick={() => setConfirmAction('reopen')} disabled={busy} className="ml-auto text-xs font-semibold text-green-700 hover:underline shrink-0">
+                                    Voltar a aguardar respostas
+                                </button>
+                            )}
+                        </div>
+                    )}
+
+                    {/* Abas */}
+                    <div className="flex flex-wrap gap-2 mb-4">
+                        <button type="button" onClick={() => setTab('lembrete')}
+                            className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${tab === 'lembrete' ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                            Lembretes
+                        </button>
+                        <button type="button" onClick={() => setTab('personalizar')}
+                            className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${tab === 'personalizar' ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                            Personalizar Email
+                        </button>
+                    </div>
+
+                    {tab === 'lembrete' ? (
                         <>
-                            {/* Canal fechado: só histórico */}
-                            <div className="flex items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-4 py-3 mb-5">
-                                <span className="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" />
-                                <p className="text-sm text-green-800">
-                                    Todos os bancos responderam{banksRespondedAt ? <> em <strong>{banksRespondedAt}</strong></> : null}
-                                    {banksRespondedByName ? <> (por {banksRespondedByName})</> : null}. O próximo passo é o envio das simulações ao cliente.
+                            {/* Lembrete automático DIÁRIO (LF-118/LF-355): sai
+                                todos os dias à hora definida, a partir do dia
+                                seguinte ao primeiro envio, só aos bancos sem
+                                resposta — e só se a GC o tiver ligado. */}
+                            {remindersOn && !responded ? (
+                                <div className="flex flex-wrap items-center gap-2 bg-accent/90 text-black rounded-xl px-4 py-3 mb-4">
+                                    <FaExclamationTriangle className="shrink-0" />
+                                    <p className="text-sm">
+                                        O lembrete automático sai <strong>todos os dias às {banksDailyReminderTime}</strong>,
+                                        a partir do dia seguinte ao primeiro envio{banksFirstSentAt ? <> ({banksFirstSentAt})</> : null},
+                                        apenas para os bancos que ainda não responderam.
+                                    </p>
+                                    {canManage && (
+                                        <button type="button" onClick={() => setEditDaily((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">
+                                            Alterar horário
+                                        </button>
+                                    )}
+                                </div>
+                            ) : (
+                                <div className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 mb-4">
+                                    <p className="text-sm text-gray-700 font-semibold mb-1">Lembretes automáticos desligados</p>
+                                    <p className="text-sm text-gray-600">
+                                        Nenhum email sai sozinho para um banco. Se quiseres a insistência diária neste
+                                        processo, escolhe a hora e liga-a — o primeiro lembrete sai no dia seguinte ao
+                                        envio da documentação e repete-se todos os dias úteis, só para os bancos que
+                                        ainda não responderem.
+                                    </p>
+                                </div>
+                            )}
+
+                            {(editDaily || !remindersOn) && canManage && !responded && (
+                                <div className="flex flex-wrap items-center gap-3 mb-4">
+                                    <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
+                                        <FaRegClock className="text-accent" />
+                                        <input type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
+                                    </label>
+                                    <button type="button" onClick={saveDailyTime} disabled={busy}
+                                        className="bg-primary text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
+                                        {remindersOn ? 'Guardar horário' : 'Ligar lembretes automáticos'}
+                                    </button>
+                                    {remindersOn && (
+                                        <button type="button" onClick={disableDaily} disabled={busy}
+                                            className="text-sm font-bold text-red-600 underline disabled:opacity-60">
+                                            Desligar lembretes automáticos
+                                        </button>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Envio pontual agendado na aba "Personalizar Email". */}
+                            {nextScheduled && (
+                                <div className="flex flex-wrap items-center gap-2 bg-gray-100 text-gray-700 rounded-xl px-4 py-3 mb-4">
+                                    <FaRegCalendarAlt className="shrink-0 text-accent" />
+                                    <p className="text-sm">
+                                        Há um envio personalizado agendado para o dia{' '}
+                                        <strong>{String(nextScheduled.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
+                                        às <strong>{String(nextScheduled.scheduled_at).slice(11, 16)}</strong>.
+                                    </p>
+                                </div>
+                            )}
+
+                            {hasContactedBanks && (
+                                <p className="text-sm text-gray-600 mb-3">
+                                    <strong>{respondedContactedCount} de {contactedCount}</strong> banco{contactedCount === 1 ? '' : 's'} contactado{contactedCount === 1 ? '' : 's'} neste
+                                    processo {respondedContactedCount === 1 ? 'já respondeu' : 'já responderam'}. Marcar um banco marca só esse.
                                 </p>
-                                {canManage && (
-                                    <button type="button" onClick={() => setConfirmAction('reopen')} disabled={busy} className="ml-auto text-xs font-semibold text-green-700 hover:underline shrink-0">
-                                        Reabrir canal
+                            )}
+
+                            <p className="text-sm text-gray-600 mb-3">Edita a seleção de Bancos que receberá este lembrete:</p>
+                            {bankGrid}
+
+                            <div className="flex flex-wrap items-center justify-end gap-3">
+                                {canManage && !responded && (
+                                    <button type="button" onClick={() => setConfirmAction('responded')} disabled={busy}
+                                        className="bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
+                                        Todos os bancos responderam
                                     </button>
                                 )}
+                                <button type="button" onClick={handleSendReminderNow} disabled={busy || !canManage}
+                                    className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                    {busy ? <FaSpinner className="animate-spin" /> : null} Dispara o email agora
+                                </button>
                             </div>
-                            {historyBlock}
                         </>
                     ) : (
                         <>
-                            {/* Abas */}
-                            <div className="flex flex-wrap gap-2 mb-4">
-                                <button type="button" onClick={() => setTab('lembrete')}
-                                    className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${tab === 'lembrete' ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
-                                    Disparar Lembrete Automático
-                                </button>
-                                <button type="button" onClick={() => setTab('personalizar')}
-                                    className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${tab === 'personalizar' ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
-                                    Personalizar Email
+                            <p className="text-sm text-gray-600 mb-2 font-semibold">Envia um email personalizado ao Banco</p>
+                            <input
+                                type="text"
+                                value={subject}
+                                onChange={(e) => setSubject(e.target.value)}
+                                placeholder="Assunto (opcional — sem ele vai o assunto do processo)"
+                                className="w-full bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 px-4 py-3 border-0 focus:outline-none focus:ring-2 focus:ring-accent mb-3"
+                            />
+                            <textarea
+                                value={note}
+                                onChange={(e) => setNote(e.target.value)}
+                                rows={4}
+                                placeholder="Insere aqui as tuas observações…"
+                                className="w-full bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 p-4 border-0 focus:outline-none focus:ring-2 focus:ring-accent mb-4 resize-none"
+                            />
+
+                            {attachmentsBlock}
+
+                            <p className="text-sm text-gray-600 mb-2 font-semibold">Agenda a data e hora em que o email será enviado</p>
+                            <div className="flex flex-wrap items-center gap-3 mb-4">
+                                <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
+                                    <FaRegCalendarAlt className="text-accent" />
+                                    <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
+                                </label>
+                                <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
+                                    <FaRegClock className="text-accent" />
+                                    <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
+                                </label>
+                                <button type="button" onClick={handleSendCustomNow} disabled={busy || !canManage}
+                                    className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60">
+                                    Enviar Agora
                                 </button>
                             </div>
 
-                            {tab === 'lembrete' ? (
-                                <>
-                                    {/* Lembrete automático DIÁRIO (LF-118): sai todos os
-                                        dias à hora definida, só aos bancos sem resposta. */}
-                                    {banksDailyReminderTime ? (
-                                        <div className="flex flex-wrap items-center gap-2 bg-accent/90 text-black rounded-xl px-4 py-3 mb-4">
-                                            <FaExclamationTriangle className="shrink-0" />
-                                            <p className="text-sm">
-                                                O lembrete automático sai <strong>todos os dias às {banksDailyReminderTime}</strong>,
-                                                apenas para os bancos que ainda não responderam.
-                                            </p>
-                                            {canManage && (
-                                                <button type="button" onClick={() => setEditDaily((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">
-                                                    Alterar horário
-                                                </button>
-                                            )}
-                                        </div>
-                                    ) : (
-                                        <p className="text-sm text-gray-500 mb-4">
-                                            O lembrete automático diário está desativado. Define uma hora para o ativar,
-                                            ou dispara já um lembrete manual.
-                                        </p>
-                                    )}
+                            <p className="text-sm text-gray-600 mb-3 font-semibold">Escolhe os Bancos que receberão este email</p>
+                            {bankGrid}
 
-                                    {(editDaily || !banksDailyReminderTime) && canManage && (
-                                        <div className="flex flex-wrap items-center gap-3 mb-4">
-                                            <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
-                                                <FaRegClock className="text-accent" />
-                                                <input type="time" value={dailyTime} onChange={(e) => setDailyTime(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
-                                            </label>
-                                            <button type="button" onClick={saveDailyTime} disabled={busy}
-                                                className="bg-primary text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
-                                                {banksDailyReminderTime ? 'Guardar horário' : 'Ativar lembrete diário'}
-                                            </button>
-                                            {banksDailyReminderTime && (
-                                                <button type="button" onClick={disableDaily} disabled={busy}
-                                                    className="text-sm font-bold text-red-600 underline disabled:opacity-60">
-                                                    Desativar lembrete diário
-                                                </button>
-                                            )}
-                                        </div>
-                                    )}
-
-                                    {/* Envio pontual agendado na aba "Personalizar Email". */}
-                                    {nextScheduled && (
-                                        <div className="flex flex-wrap items-center gap-2 bg-gray-100 text-gray-700 rounded-xl px-4 py-3 mb-4">
-                                            <FaRegCalendarAlt className="shrink-0 text-accent" />
-                                            <p className="text-sm">
-                                                Há um envio personalizado agendado para o dia{' '}
-                                                <strong>{String(nextScheduled.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
-                                                às <strong>{String(nextScheduled.scheduled_at).slice(11, 16)}</strong>.
-                                            </p>
-                                        </div>
-                                    )}
-
-                                    <p className="text-sm text-gray-600 mb-3">Edita a seleção de Bancos que receberá este lembrete:</p>
-                                    {bankGrid}
-
-                                    <div className="flex flex-wrap items-center justify-end gap-3">
-                                        {canManage && (
-                                            <button type="button" onClick={() => setConfirmAction('responded')} disabled={busy}
-                                                className="bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
-                                                Todos os bancos responderam
-                                            </button>
-                                        )}
-                                        <button type="button" onClick={handleSendReminderNow} disabled={busy || !canManage}
-                                            className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
-                                            {busy ? <FaSpinner className="animate-spin" /> : null} Dispara o email agora
-                                        </button>
-                                    </div>
-                                </>
-                            ) : (
-                                <>
-                                    <p className="text-sm text-gray-600 mb-2 font-semibold">Envia um email personalizado ao Banco</p>
-                                    <textarea
-                                        value={note}
-                                        onChange={(e) => setNote(e.target.value)}
-                                        rows={4}
-                                        placeholder="Insere aqui as tuas observações…"
-                                        className="w-full bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 p-4 border-0 focus:outline-none focus:ring-2 focus:ring-accent mb-4 resize-none"
-                                    />
-
-                                    <p className="text-sm text-gray-600 mb-2 font-semibold">Agenda a data e hora em que o email será enviado</p>
-                                    <div className="flex flex-wrap items-center gap-3 mb-4">
-                                        <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
-                                            <FaRegCalendarAlt className="text-accent" />
-                                            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
-                                        </label>
-                                        <label className="inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700">
-                                            <FaRegClock className="text-accent" />
-                                            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className="bg-transparent border-0 p-0 text-sm focus:ring-0 focus:outline-none" />
-                                        </label>
-                                        <button type="button" onClick={handleSendCustomNow} disabled={busy || !canManage}
-                                            className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60">
-                                            Enviar Agora
-                                        </button>
-                                    </div>
-
-                                    <p className="text-sm text-gray-600 mb-3 font-semibold">Escolhe os Bancos que receberão este email</p>
-                                    {bankGrid}
-
-                                    <div className="flex flex-wrap items-center justify-end gap-3">
-                                        {canManage && (
-                                            <button type="button" onClick={() => setConfirmAction('responded')} disabled={busy}
-                                                className="bg-primary text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-primary/90 disabled:opacity-60">
-                                                Todos os bancos responderam
-                                            </button>
-                                        )}
-                                        <button type="button" onClick={handleScheduleCustom} disabled={busy || !canManage}
-                                            className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
-                                            {busy ? <FaSpinner className="animate-spin" /> : null} Agendar
-                                        </button>
-                                    </div>
-                                </>
-                            )}
-
-                            {/* Histórico sempre visível por baixo */}
-                            <div className="border-t border-gray-100 mt-6 pt-5">
-                                {historyBlock}
+                            <div className="flex flex-wrap items-center justify-end gap-3">
+                                <button type="button" onClick={handleScheduleCustom} disabled={busy || !canManage}
+                                    className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                    {busy ? <FaSpinner className="animate-spin" /> : null} Agendar
+                                </button>
                             </div>
                         </>
                     )}
+
+                    {/* Histórico sempre visível por baixo */}
+                    <div className="border-t border-gray-100 mt-6 pt-5">
+                        {historyBlock}
+                    </div>
                 </>
             )}
 
-            {/* Confirmação de fechar/reabrir o canal — no padrão dos dialogs da página. */}
+            {/* Confirmação de desligar/reativar a automação — no padrão dos dialogs da página. */}
             {confirmAction && (
                 <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setConfirmAction(null)}>
                     <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
                         <h3 className="text-lg font-black text-primary mb-3">
-                            {confirmAction === 'responded' ? 'Todos os bancos responderam?' : 'Reabrir o canal de comunicação?'}
+                            {confirmAction === 'responded' ? 'Todos os bancos responderam?' : 'Voltar a aguardar respostas?'}
                         </h3>
                         <p className="text-sm text-gray-600 mb-4">
                             {confirmAction === 'responded'
-                                ? 'O canal de comunicação com os bancos fecha e esta secção passa a mostrar apenas o histórico de emails. Os lembretes agendados por sair são cancelados.'
-                                : 'A secção volta a permitir enviar lembretes e emails aos bancos deste processo.'}
+                                ? 'Os lembretes automáticos são desligados e os agendamentos por sair são cancelados. Continuas a poder escrever aos bancos por aqui, com anexos, a qualquer momento.'
+                                : 'O processo volta a contar como estando à espera dos bancos. Podes reativar os lembretes automáticos na aba "Lembretes"; o histórico mantém-se.'}
                         </p>
                         <div className="flex justify-end gap-2">
                             <button
@@ -531,7 +708,7 @@ export default function BanksCommunicationCard({
                                 disabled={busy}
                                 className="px-6 py-2 rounded-lg bg-primary text-white font-bold hover:bg-primary/90 disabled:opacity-60"
                             >
-                                {confirmAction === 'responded' ? 'Fechar canal' : 'Reabrir canal'}
+                                {confirmAction === 'responded' ? 'Desligar lembretes' : 'Reabrir'}
                             </button>
                         </div>
                     </div>

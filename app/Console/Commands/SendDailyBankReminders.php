@@ -15,20 +15,32 @@ use Illuminate\Support\Facades\Mail;
 
 /**
  * Daily reminder to the banks that were sent a process's documents and have
- * not replied yet (LF-118): one email per outstanding bank, every WORKING day
- * at the hour stored on the proposal, until the bank is marked as responded or
- * the channel closes. Decisions (user, 18/08):
+ * not replied yet (LF-118/LF-355): one email per outstanding bank, every
+ * WORKING day at the hour stored on the proposal, until the bank is marked as
+ * responded or the cadence is switched off.
  *
- *  - fixed daily cadence, weekdays only — banks don't read on weekends;
+ *  - NOTHING goes out unless the GC armed the automation on that process
+ *    (banks_auto_reminders_enabled). This is the gate the André set on 23/08 to
+ *    hold together two irreconcilable briefs: the Margarida specified a daily
+ *    chase, the Liliana refused any automated mail towards a bank ("gestores
+ *    humanos não reagem bem a lembretes repetidos"). The cadence is built as
+ *    specified and stays dark until a human asks for it, process by process.
+ *  - the first reminder cannot go out before the DAY AFTER the documents were
+ *    sent (banks_first_sent_at). Without that anchor the command fired within
+ *    the minute — a bank got the documentation and a "reforçamos o pedido
+ *    enviado anteriormente" one minute apart, and the history showed two rows
+ *    for one action of the GC (LF-1084).
+ *  - weekdays only — banks don't read on weekends;
  *  - NO attachment — the bank already has the documents;
  *  - sender/reply-to is the process's credit manager, so the bank's reply
  *    lands in her inbox and she can mark it (falls back to the global sender
  *    when the process has no GC assigned);
  *  - only while the process sits in the bank-negotiation stages — a process
  *    that moved elsewhere (regression or selection) stops reminding;
- *  - anti-spam escalation: on the 5th day with no reply marked the GC gets a
- *    "check your inbox" email; on the 10th the daily reminder switches itself
- *    off and tells her (re-enable in the box if the silence is real).
+ *  - every 5th day without a single reply marked, the GC gets a "check your
+ *    inbox" email. The cadence itself no longer stops on its own: the L&F
+ *    asked for "todos os dias até que ela retire da seleção", and with the
+ *    opt-in above there is no longer a runaway to protect against.
  *
  * Runs every minute via the scheduler; banks_daily_reminder_last_sent_on is
  * the one-per-day dedupe.
@@ -47,8 +59,8 @@ class SendDailyBankReminders extends Command
     /** Stages where chasing the banks for simulations still makes sense. */
     public const ELIGIBLE_STAGES = ['Simulação banco', 'Simulação de Bancos Enviada'];
 
+    /** Every Nth silent day the GC is asked to check her inbox. */
     public const ALERT_DAY = 5;
-    public const STOP_DAY  = 10;
 
     public function handle(): int
     {
@@ -58,12 +70,23 @@ class SendDailyBankReminders extends Command
             return self::SUCCESS;
         }
 
+        // Admin → Definições de Email holds the master switch, like every other
+        // email the application sends.
+        if (!\App\Services\EmailNotificationService::isEnabled('bank_daily_reminder')) {
+            return self::SUCCESS;
+        }
+
         $today = now()->toDateString();
         $nowHm = now()->format('H:i');
 
-        $due = Proposal::whereNotNull('banks_daily_reminder_time')
+        $due = Proposal::where('banks_auto_reminders_enabled', true)
+            ->whereNotNull('banks_daily_reminder_time')
             ->whereNull('banks_responded_at')
             ->whereIn('stage', self::ELIGIBLE_STAGES)
+            // "a partir do segundo dia": the documents have to have gone out on
+            // an earlier calendar day than today.
+            ->whereNotNull('banks_first_sent_at')
+            ->whereDate('banks_first_sent_at', '<', $today)
             ->where(function ($q) use ($today) {
                 $q->whereNull('banks_daily_reminder_last_sent_on')
                     ->orWhere('banks_daily_reminder_last_sent_on', '<', $today);
@@ -154,7 +177,13 @@ class SendDailyBankReminders extends Command
                         'recipient_email' => $email,
                         'recipient_name'  => $log->recipient_name,
                         'subject'         => "Lembrete: Processo de crédito {$processNumber} — pedido de simulação",
-                        'context'         => json_encode(['bank_name' => $log->recipient_name, 'daily_reminder' => true]),
+                        'context'         => json_encode([
+                            'bank_name' => $log->recipient_name,
+                            'daily_reminder' => true,
+                            // So the history line says what this reminder said,
+                            // not merely that one went out (LF-1085).
+                            'body_preview' => \App\Http\Controllers\ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),
+                        ]),
                         'sent_at'         => now(),
                         'created_at'      => now(),
                         'updated_at'      => now(),
@@ -179,10 +208,16 @@ class SendDailyBankReminders extends Command
     }
 
     /**
-     * Anti-spam escalation to the GC: on day 5 a "check your inbox" email; on
-     * day 10 the daily reminder switches itself off and says so. Days are the
-     * distinct calendar days a daily reminder actually went out (including
-     * today's), so the thresholds survive restarts with no extra state.
+     * Nudge to the GC every ALERT_DAY silent days: "check your inbox and mark
+     * whoever answered", so a bank that already replied stops being chased.
+     * Days are the distinct calendar days a daily reminder actually went out
+     * (including today's), so the threshold survives restarts with no extra
+     * state.
+     *
+     * The cadence itself is never switched off here any more. It used to stop
+     * on the 10th day, which contradicts the cadence the L&F asked for on 19/08
+     * ("todos os dias até que ela retire da seleção") — and with the automation
+     * now opt-in per process there is no unattended cadence to rein in.
      */
     private function escalate(Proposal $proposal, string $processNumber, array $outstandingBanks, $gc): void
     {
@@ -192,22 +227,17 @@ class SendDailyBankReminders extends Command
             ->selectRaw('COUNT(DISTINCT DATE(sent_at)) as d')
             ->value('d');
 
-        $mode = null;
-        if ($days >= self::STOP_DAY) {
-            $proposal->banks_daily_reminder_time = null;
-            $proposal->save();
-            $mode = 'stopped';
-        } elseif ($days === self::ALERT_DAY) {
-            $mode = 'check';
+        if ($days < self::ALERT_DAY || $days % self::ALERT_DAY !== 0) {
+            return;
         }
 
-        if (!$mode || !$gc || !filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
+        if (!$gc || !filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
             return;
         }
 
         try {
             Mail::to($gc->email)->send(new BankRemindersEscalationMail(
-                mode: $mode,
+                mode: 'check',
                 processNumber: $processNumber,
                 processId: $proposal->id,
                 outstandingBanks: $outstandingBanks,

@@ -38,6 +38,10 @@ class BankCommunicationTest extends TestCase
     {
         parent::setUp();
 
+        // The whole role list, not just the three this file acts as: rendering
+        // the process detail page asks Spatie about roles it never assigns
+        // (TeamDirector among them), and an unknown role name throws.
+        $this->seed(\Database\Seeders\RolesSeeder::class);
         foreach (['CEO', 'CreditManager', 'Consultant'] as $role) {
             Role::findOrCreate($role, 'web');
         }
@@ -146,14 +150,15 @@ class BankCommunicationTest extends TestCase
     public function test_sending_emails_each_bank_and_logs_the_send(): void
     {
         $proposal = $this->makeProcess();
-        $this->makeDocument($proposal);
+        $document = $this->makeDocument($proposal);
 
         Mail::fake();
 
         $this->actingAs($this->creditManager)
             ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
-                'note'       => 'Segue a documentação do processo.',
-                'recipients' => $this->recipients(),
+                'note'         => 'Segue a documentação do processo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
             ])
             ->assertRedirect()
             ->assertSessionHas('success');
@@ -197,13 +202,37 @@ class BankCommunicationTest extends TestCase
 
         $this->actingAs($this->creditManager)
             ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
-                'note'       => 'Nota',
-                'recipients' => $this->recipients(),
+                'note'         => 'Nota',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [999999], // asked for a document that is not there
             ])
             ->assertRedirect()
             ->assertSessionHasErrors('recipients');
 
         Mail::assertNothingSent();
+    }
+
+    /**
+     * LF-356/LF-357: writing to a bank must never depend on having documents to
+     * attach — that is the whole point of the custom email staying available at
+     * any moment.
+     */
+    public function test_a_message_with_no_documents_is_a_valid_send(): void
+    {
+        $proposal = $this->makeProcess();
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Bom dia, alguma novidade sobre a simulação?',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, fn ($mail) => $mail->zipPath === null);
     }
 
     // -- Scheduling --------------------------------------------------------
@@ -291,7 +320,7 @@ class BankCommunicationTest extends TestCase
             'proposal_id'  => $proposal->id,
             'note'         => 'Sem documentos',
             'recipients'   => $this->recipients(),
-            'document_ids' => [],
+            'document_ids' => [999999],
             'scheduled_at' => now()->subMinute(),
             'status'       => 'pending',
             'created_by'   => $this->creditManager->id,
@@ -456,6 +485,21 @@ class BankCommunicationTest extends TestCase
 
     // -- Daily reminder + per-bank replies (LF-118) --------------------------
 
+    /**
+     * A process with the reminder cadence armed and the first send already a
+     * few days old — the state every daily-reminder test needs before it can
+     * expect a single email out of the command.
+     */
+    private function armedReminders(string $stage = 'Simulação banco'): array
+    {
+        return [
+            'stage'                        => $stage,
+            'banks_daily_reminder_time'    => '09:00',
+            'banks_auto_reminders_enabled' => true,
+            'banks_first_sent_at'          => \Illuminate\Support\Carbon::parse('next monday')->subDays(3),
+        ];
+    }
+
     /** Insert a documents_sent_to_bank log row — "this bank was contacted". */
     private function logBankSend(Proposal $proposal, string $bank, string $email): void
     {
@@ -471,7 +515,12 @@ class BankCommunicationTest extends TestCase
         ]);
     }
 
-    public function test_the_first_send_switches_on_the_daily_reminder(): void
+    /**
+     * LF-355 (André, 23/08): nothing automatic ever leaves for a bank off the
+     * back of a send. The first send arms nothing — it only records WHEN it
+     * happened, which is what the day-after cadence counts from.
+     */
+    public function test_the_first_send_does_not_switch_the_daily_reminder_on(): void
     {
         $proposal = $this->makeProcess();
         $this->makeDocument($proposal);
@@ -484,13 +533,102 @@ class BankCommunicationTest extends TestCase
                 'recipients' => $this->recipients(),
             ]);
 
-        $this->assertSame('09:00', $proposal->fresh()->banks_daily_reminder_time);
+        $fresh = $proposal->fresh();
+        $this->assertNull($fresh->banks_daily_reminder_time);
+        $this->assertFalse((bool) $fresh->banks_auto_reminders_enabled);
+        $this->assertNotNull($fresh->banks_first_sent_at);
+    }
+
+    /**
+     * LF-1084: one scheduled email produced two rows in the history. The second
+     * was not a duplicated log — it was a second EMAIL. The first send switched
+     * the daily reminder on with a default hour and left
+     * banks_daily_reminder_last_sent_on empty, so the every-minute command found
+     * the process due and fired "reforçamos o pedido enviado anteriormente" at
+     * the same bank about a minute after the documentation. The reminder now
+     * waits for the day after the send, and for the GC to have asked for it.
+     */
+    public function test_a_send_does_not_produce_a_second_email_the_same_day(): void
+    {
+        $proposal = $this->makeProcess();
+        $this->makeDocument($proposal);
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(14, 0));
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'       => 'Documentação em anexo.',
+                'recipients' => $this->recipients(),
+            ]);
+
+        // Even with the cadence armed by hand right after the send, the same
+        // day stays quiet.
+        $this->actingAs($this->creditManager)
+            ->post(route('process.banks-daily-reminder', ['id' => $proposal->id]), ['time' => '09:00']);
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+        $this->assertSame(1, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->count());
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_the_first_reminder_only_goes_out_the_day_after_the_send(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                        => 'Simulação banco',
+            'banks_daily_reminder_time'    => '09:00',
+            'banks_auto_reminders_enabled' => true,
+            'banks_first_sent_at'          => \Illuminate\Support\Carbon::parse('next monday')->setTime(14, 0),
+        ])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+
+        // Same day, past the reminder hour: still nothing.
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(15, 0));
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        Mail::assertNothingSent();
+
+        // Next morning: the cadence starts.
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->addDay()->setTime(9, 30));
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_the_daily_reminder_stays_silent_until_the_gc_switches_it_on(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                        => 'Simulação banco',
+            'banks_daily_reminder_time'    => '09:00',
+            'banks_auto_reminders_enabled' => false,
+            'banks_first_sent_at'          => \Illuminate\Support\Carbon::parse('next monday')->subDays(3),
+        ])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
+        Mail::fake();
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        Mail::assertNothingSent();
+
+        \Illuminate\Support\Carbon::setTestNow();
     }
 
     public function test_the_daily_reminder_goes_only_to_banks_without_a_reply_and_has_no_attachment(): void
     {
         $proposal = $this->makeProcess();
-        $proposal->forceFill(['stage' => 'Simulação banco', 'banks_daily_reminder_time' => '09:00'])->save();
+        $proposal->forceFill($this->armedReminders())->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
         $this->logBankSend($proposal, 'CGD', 'gestor@cgd-teste.pt');
         \App\Models\ProposalBankResponse::create([
@@ -518,7 +656,7 @@ class BankCommunicationTest extends TestCase
     public function test_the_daily_reminder_sends_at_most_once_per_day(): void
     {
         $proposal = $this->makeProcess();
-        $proposal->forceFill(['stage' => 'Simulação banco', 'banks_daily_reminder_time' => '09:00'])->save();
+        $proposal->forceFill($this->armedReminders())->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
 
         \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
@@ -535,7 +673,7 @@ class BankCommunicationTest extends TestCase
     public function test_the_daily_reminder_waits_for_the_chosen_hour(): void
     {
         $proposal = $this->makeProcess();
-        $proposal->forceFill(['stage' => 'Simulação banco', 'banks_daily_reminder_time' => '09:00'])->save();
+        $proposal->forceFill($this->armedReminders())->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
 
         \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(8, 0));
@@ -552,11 +690,9 @@ class BankCommunicationTest extends TestCase
     public function test_the_daily_reminder_stops_when_the_channel_is_closed(): void
     {
         $proposal = $this->makeProcess();
-        $proposal->forceFill([
-            'stage'                      => 'Simulação banco',
-            'banks_daily_reminder_time'  => '09:00',
-            'banks_responded_at'         => now(),
-            'banks_responded_by'         => $this->creditManager->id,
+        $proposal->forceFill($this->armedReminders() + [
+            'banks_responded_at' => now(),
+            'banks_responded_by' => $this->creditManager->id,
         ])->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
 
@@ -570,11 +706,19 @@ class BankCommunicationTest extends TestCase
         \Illuminate\Support\Carbon::setTestNow();
     }
 
-    public function test_marking_the_last_contacted_bank_as_responded_closes_the_channel(): void
+    /**
+     * LF-358 — the bug the Margarida hit. She ticked Bankinter and CGD, the
+     * only two banks this process had ever emailed, and the page came back
+     * saying every bank had responded: marking the last CONTACTED bank silently
+     * closed the whole channel, while the grid in front of her listed six.
+     * Marking a bank now marks that bank and nothing else.
+     */
+    public function test_marking_some_banks_as_responded_never_marks_the_others(): void
     {
         $proposal = $this->makeProcess();
-        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
-        $this->logBankSend($proposal, 'CGD', 'gestor@cgd-teste.pt');
+        foreach (['BPI', 'CGD', 'Bankinter'] as $bank) {
+            $this->logBankSend($proposal, $bank, 'gestor@' . strtolower($bank) . '-teste.pt');
+        }
 
         $pending = ScheduledBankSend::create([
             'proposal_id'  => $proposal->id,
@@ -586,23 +730,56 @@ class BankCommunicationTest extends TestCase
             'created_by'   => $this->creditManager->id,
         ]);
 
-        // First bank: channel stays open.
-        $this->actingAs($this->creditManager)
-            ->post(route('process.bank-responded', ['id' => $proposal->id]), [
-                'bank_name' => 'BPI',
-                'responded' => true,
-            ]);
+        foreach (['Bankinter', 'CGD'] as $bank) {
+            $this->actingAs($this->creditManager)
+                ->post(route('process.bank-responded', ['id' => $proposal->id]), [
+                    'bank_name' => $bank,
+                    'responded' => true,
+                ])
+                ->assertRedirect();
+        }
+
+        // Exactly the two she ticked, and nothing else moved.
+        $this->assertSame(
+            ['Bankinter', 'CGD'],
+            \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+                ->orderBy('bank_name')->pluck('bank_name')->all()
+        );
         $this->assertNull($proposal->fresh()->banks_responded_at);
+        $this->assertSame('pending', $pending->fresh()->status);
+    }
 
-        // Last bank: channel closes and pending schedules are cancelled.
-        $this->actingAs($this->creditManager)
-            ->post(route('process.bank-responded', ['id' => $proposal->id]), [
-                'bank_name' => 'CGD',
-                'responded' => true,
-            ]);
+    /**
+     * Even when the banks marked happen to be every bank the process contacted,
+     * the state is not flipped behind the GC's back — closing is her button.
+     */
+    public function test_marking_every_contacted_bank_still_does_not_close_the_channel(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill($this->armedReminders())->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+        $this->logBankSend($proposal, 'CGD', 'gestor@cgd-teste.pt');
 
-        $this->assertNotNull($proposal->fresh()->banks_responded_at);
-        $this->assertSame('cancelled', $pending->fresh()->status);
+        foreach (['BPI', 'CGD'] as $bank) {
+            $this->actingAs($this->creditManager)
+                ->post(route('process.bank-responded', ['id' => $proposal->id]), [
+                    'bank_name' => $bank,
+                    'responded' => true,
+                ])
+                ->assertSessionHas('success');
+        }
+
+        // The cadence stays armed — the GC never asked for it to stop — but it
+        // has nobody left to chase.
+        $fresh = $proposal->fresh();
+        $this->assertNull($fresh->banks_responded_at);
+        $this->assertTrue((bool) $fresh->banks_auto_reminders_enabled);
+
+        \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+        Mail::assertNothingSent();
+        \Illuminate\Support\Carbon::setTestNow();
     }
 
     public function test_a_bank_reply_can_be_unmarked(): void
@@ -693,7 +870,7 @@ class BankCommunicationTest extends TestCase
     public function test_the_daily_reminder_skips_weekends(): void
     {
         $proposal = $this->makeProcess();
-        $proposal->forceFill(['stage' => 'Simulação banco', 'banks_daily_reminder_time' => '09:00'])->save();
+        $proposal->forceFill($this->armedReminders())->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
 
         \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next saturday')->setTime(9, 30));
@@ -710,7 +887,7 @@ class BankCommunicationTest extends TestCase
     public function test_the_daily_reminder_only_runs_in_the_bank_stages(): void
     {
         $proposal = $this->makeProcess();
-        $proposal->forceFill(['stage' => 'Banco Selecionado', 'banks_daily_reminder_time' => '09:00'])->save();
+        $proposal->forceFill($this->armedReminders('Banco Selecionado'))->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
 
         \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('next monday')->setTime(9, 30));
@@ -726,10 +903,8 @@ class BankCommunicationTest extends TestCase
     public function test_on_the_fifth_day_without_replies_the_gc_gets_a_check_alert(): void
     {
         $proposal = $this->makeProcess();
-        $proposal->forceFill([
-            'stage'                     => 'Simulação banco',
-            'banks_daily_reminder_time' => '09:00',
-            'credit_manager_id'         => $this->creditManager->id,
+        $proposal->forceFill($this->armedReminders() + [
+            'credit_manager_id' => $this->creditManager->id,
         ])->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
         foreach (range(1, 4) as $daysAgo) {
@@ -749,13 +924,16 @@ class BankCommunicationTest extends TestCase
         \Illuminate\Support\Carbon::setTestNow();
     }
 
-    public function test_on_the_tenth_day_the_daily_reminder_switches_itself_off(): void
+    /**
+     * LF-355: "todos os dias até que ela retire da seleção". The cadence used
+     * to switch itself off on the 10th silent day; it now keeps going and only
+     * nudges the GC again.
+     */
+    public function test_the_daily_reminder_no_longer_switches_itself_off(): void
     {
         $proposal = $this->makeProcess();
-        $proposal->forceFill([
-            'stage'                     => 'Simulação banco',
-            'banks_daily_reminder_time' => '09:00',
-            'credit_manager_id'         => $this->creditManager->id,
+        $proposal->forceFill($this->armedReminders() + [
+            'credit_manager_id' => $this->creditManager->id,
         ])->save();
         $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
         foreach (range(1, 9) as $daysAgo) {
@@ -767,10 +945,15 @@ class BankCommunicationTest extends TestCase
 
         $this->artisan('banks:send-daily-reminders')->assertSuccessful();
 
-        Mail::assertSent(\App\Mail\BankRemindersEscalationMail::class, function ($mail) {
-            return $mail->mode === 'stopped' && $mail->hasTo($this->creditManager->email);
-        });
-        $this->assertNull($proposal->fresh()->banks_daily_reminder_time);
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, fn ($mail) => $mail->isReminder);
+        Mail::assertNotSent(
+            \App\Mail\BankRemindersEscalationMail::class,
+            fn ($mail) => $mail->mode === 'stopped'
+        );
+
+        $fresh = $proposal->fresh();
+        $this->assertSame('09:00', $fresh->banks_daily_reminder_time);
+        $this->assertTrue((bool) $fresh->banks_auto_reminders_enabled);
 
         \Illuminate\Support\Carbon::setTestNow();
     }
@@ -784,5 +967,275 @@ class BankCommunicationTest extends TestCase
         $this->actingAs($consultant)
             ->post(route('process.mark-banks-responded', ['id' => $proposal->id]), ['responded' => true])
             ->assertForbidden();
+    }
+
+    // -- Repeated partial sends (LF-353) -------------------------------------
+
+    /**
+     * The button in the documents panel used to disappear the moment the
+     * communication box appeared, which turned "Enviar para os bancos" into a
+     * one-shot. Documentation reaches the GC piecemeal — four papers to the BPI
+     * today, two to the CGD tomorrow — so it has to survive the first send and
+     * only leave once the simulations are in.
+     */
+    public function test_the_send_button_survives_the_first_send_and_leaves_after_the_simulations(): void
+    {
+        $proposal = $this->makeProcess();
+
+        // The assertion is about a prop, not about the page's assets — and the
+        // built manifest is not in the repo (it is produced in the image).
+        $this->withoutVite();
+
+        $offered = function (Proposal $p): bool {
+            $response = $this->actingAs($this->creditManager)
+                ->get("/processos/detalhe/{$p->id}");
+            $response->assertOk();
+
+            return (bool) $response->viewData('page')['props']['canSendDocumentsToBanks'];
+        };
+
+        $this->assertTrue($offered($proposal), 'Documentos Aprovados');
+
+        $proposal->forceFill(['stage' => 'Simulação banco'])->save();
+        $this->assertTrue($offered($proposal->fresh()), 'Simulação banco — envios parciais seguintes');
+
+        $proposal->forceFill(['stage' => 'Simulação de Bancos Enviada'])->save();
+        $this->assertFalse($offered($proposal->fresh()), 'simulações recebidas');
+    }
+
+    public function test_a_second_partial_send_reaches_only_the_bank_chosen_this_time(): void
+    {
+        $proposal = $this->makeProcess();
+        $first = $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Primeira leva de documentos.',
+                'recipients'   => $this->recipients(), // BPI
+                'document_ids' => [$first->id],
+            ])->assertSessionHas('success');
+
+        $second = $this->makeDocument($proposal);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Chegou mais documentação.',
+                'recipients'   => [[
+                    'bank_name' => 'CGD',
+                    'email'     => 'gestor@cgd-teste.pt',
+                ]],
+                'document_ids' => [$second->id],
+            ])->assertSessionHas('success');
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 2);
+        $this->assertSame(
+            ['BPI', 'CGD'],
+            DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)
+                ->orderBy('recipient_name')->pluck('recipient_name')->all()
+        );
+    }
+
+    // -- The first email asks for the simulations (LF-354) --------------------
+
+    public function test_the_first_documents_email_asks_the_bank_for_the_simulations(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Segue a documentação.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ]);
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, fn ($mail) => $mail->asksForSimulations);
+
+        // A later top-up send does not repeat the request — it was already made.
+        $another = $this->makeDocument($proposal);
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Mais um documento.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$another->id],
+            ]);
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, fn ($mail) => !$mail->asksForSimulations);
+    }
+
+    public function test_the_simulations_request_is_rendered_in_the_first_email(): void
+    {
+        $html = (new ProcessDocumentsToBanksMail(
+            bankName: 'BPI',
+            noteText: 'Segue a documentação.',
+            processNumber: 'LFS.01.001',
+            zipPath: null,
+            asksForSimulations: true,
+        ))->render();
+
+        $this->assertStringContainsString('enviar-nos a vossa simulação de financiamento', $html);
+    }
+
+    // -- Attachments on the custom email (LF-356) ----------------------------
+
+    public function test_the_gc_can_attach_an_ad_hoc_file_to_a_bank_email(): void
+    {
+        $proposal = $this->makeProcess();
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Segue o comprovativo que o banco pediu.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [],
+                'attachments'  => [
+                    \Illuminate\Http\UploadedFile::fake()->create('comprovativo.pdf', 20, 'application/pdf'),
+                ],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, function ($mail) {
+            return count($mail->extraAttachments) === 1
+                && $mail->extraAttachments[0]['name'] === 'comprovativo.pdf';
+        });
+
+        $log = DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->first();
+        $this->assertStringContainsString('comprovativo.pdf', (string) $log->context);
+    }
+
+    public function test_a_scheduled_email_keeps_its_attachments_until_it_fires(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.schedule-bank-send', ['id' => $proposal->id]), [
+                'note'         => 'Envio agendado com anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [],
+                'attachments'  => [
+                    \Illuminate\Http\UploadedFile::fake()->create('minuta.pdf', 10, 'application/pdf'),
+                ],
+                'scheduled_at' => now()->addDay()->format('Y-m-d H:i:s'),
+            ])->assertSessionHas('success');
+
+        $send = ScheduledBankSend::where('proposal_id', $proposal->id)->firstOrFail();
+        $this->assertCount(1, $send->attachments);
+        $this->assertTrue(Storage::disk('private')->exists($send->attachments[0]['path']));
+
+        $send->forceFill(['scheduled_at' => now()->subMinute()])->save();
+        Mail::fake();
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, function ($mail) {
+            return count($mail->extraAttachments) === 1
+                && $mail->extraAttachments[0]['name'] === 'minuta.pdf';
+        });
+    }
+
+    // -- Closing the channel only stops the automation (LF-357) --------------
+
+    public function test_a_custom_email_still_goes_out_with_the_channel_closed(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill($this->armedReminders() + [
+            'banks_responded_at' => now(),
+            'banks_responded_by' => $this->creditManager->id,
+        ])->save();
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Uma última questão sobre a proposta.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+    }
+
+    public function test_closing_the_channel_disarms_the_automatic_reminders(): void
+    {
+        $proposal = $this->makeProcess();
+        $proposal->forceFill($this->armedReminders())->save();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.mark-banks-responded', ['id' => $proposal->id]), ['responded' => true]);
+
+        $this->assertFalse((bool) $proposal->fresh()->banks_auto_reminders_enabled);
+    }
+
+    // -- The history says WHICH email went out (LF-1085) ---------------------
+
+    public function test_the_history_records_the_subject_and_the_start_of_the_body(): void
+    {
+        $proposal = $this->makeProcess();
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => "Bom dia,\n\nfaltam-nos as condições de spread para fecharmos a comparação.",
+                'subject'      => 'Spread — processo LFS teste',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [],
+            ]);
+
+        $log = DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->firstOrFail();
+
+        $this->assertSame('Spread — processo LFS teste', $log->subject);
+        $this->assertStringContainsString(
+            'faltam-nos as condições de spread',
+            json_decode((string) $log->context, true)['body_preview'] ?? ''
+        );
+    }
+
+    public function test_the_body_preview_is_collapsed_and_truncated(): void
+    {
+        $preview = \App\Http\Controllers\ProcessManagementController::emailBodyPreview(
+            "Linha um\n\n   Linha    dois " . str_repeat('x', 300)
+        );
+
+        $this->assertStringStartsWith('Linha um Linha dois', $preview);
+        $this->assertLessThanOrEqual(163, strlen($preview)); // 160 + o "..."
+    }
+
+    // -- Admin → Definições de Email gates the bank mail ---------------------
+
+    public function test_bank_emails_respect_the_admin_email_switch(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $type = \App\Models\EmailNotificationType::firstOrCreate(
+            ['key' => 'documents_sent_to_bank'],
+            ['name' => 'Documentação enviada ao Banco', 'category' => 'financing', 'is_active' => true]
+        );
+        \App\Models\EmailNotificationSetting::updateOrCreate(
+            ['email_notification_type_id' => $type->id],
+            ['is_enabled' => false, 'recipient_type' => 'user_related']
+        );
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Nota',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        Mail::assertNothingSent();
     }
 }

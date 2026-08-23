@@ -35,6 +35,28 @@
         </td>
     </tr>
 
+    {{-- ============ O PEDIDO (L&F 19/08) ============
+         O primeiro email com a documentação tem de dizer ao gestor bancário o
+         que se espera dele. Sem esta frase seguia a documentação e mais nada, e
+         a simulação ficava à espera de um pedido que ninguém tinha feito. Não
+         aparece nos lembretes nem nos envios seguintes — o pedido já foi
+         feito, e repeti-lo em cada anexo novo lia-se como insistência. --}}
+    @if (!empty($asksForSimulations))
+    <tr>
+        <td style="padding: 18px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
+            <p style="margin: 0 0 12px;">
+                Enviamos em anexo a documentação deste processo de crédito
+                <strong>para que possam analisá-la e enviar-nos a vossa simulação de financiamento</strong>.
+            </p>
+            <p style="margin: 0;">
+                Agradecemos que, em resposta a este email, nos façam chegar a
+                <strong>FINE / simulação</strong> com as condições que conseguem apresentar. Ficamos ao
+                dispor para qualquer esclarecimento ou documento adicional que precisem.
+            </p>
+        </td>
+    </tr>
+    @endif
+
     {{-- ============ NOTA DA GESTORA ============ --}}
     <tr>
         <td style="padding: 4px 32px 0;">

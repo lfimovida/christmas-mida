@@ -2769,11 +2769,20 @@ function EmailLogCard({ logs = [] }) {
                 <>
                     <div className="space-y-2">
                         {visibleLogs.map((log) => (
-                            <div key={log.id} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 bg-gray-50 rounded-lg px-3 py-2">
+                            <div key={log.id} className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3 bg-gray-50 rounded-lg px-3 py-2">
                                 <span className="text-xs text-gray-500 whitespace-nowrap sm:w-28">{log.sent_at_formatted}</span>
                                 <div className="flex-1 min-w-0">
                                     <p className="text-sm font-semibold text-gray-800 truncate">{log.type_name}</p>
-                                    <p className="text-xs text-gray-500 truncate">
+                                    {/* Qual foi o email, não só de que tipo era
+                                        (LF-1085) — é este registo que a Mida lê
+                                        para saber o que já foi comunicado. */}
+                                    {log.subject && (
+                                        <p className="text-xs font-medium text-gray-700 truncate" title={log.subject}>{log.subject}</p>
+                                    )}
+                                    {log.body_preview && (
+                                        <p className="text-xs text-gray-500 line-clamp-2" title={log.body_preview}>{log.body_preview}</p>
+                                    )}
+                                    <p className="text-[11px] text-gray-400 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
                                 </div>
@@ -3357,7 +3366,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -3881,6 +3890,39 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         }
         return groups.filter((g) => g.categories.length > 0);
     }, [hasSecondHolder, holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments, holder1RequiredDocuments, identityTypeByHolder]);
+
+    // When each bank last heard from this process. bankEmailLogs arrives newest
+    // first, so the first row per bank is the latest one.
+    const lastBankSendByName = useMemo(() => {
+        const out = {};
+        for (const log of (bankEmailLogs || [])) {
+            if (log.bank_name && !out[log.bank_name]) out[log.bank_name] = log.sent_at_formatted;
+        }
+        return out;
+    }, [bankEmailLogs]);
+
+    // Flat list of the files already on the process, for the bank compose box
+    // to attach without a fresh upload (LF-356). Same files the documents panel
+    // shows, minus the purged ones; the label carries the category so two
+    // "documento.pdf" from different checklists stay distinguishable.
+    const bankAttachableDocuments = useMemo(() => {
+        const seen = new Set();
+        const out = [];
+        for (const group of docGroups) {
+            for (const category of group.categories || []) {
+                for (const file of category.files || []) {
+                    if (!file?.id || file.purged || seen.has(file.id)) continue;
+                    seen.add(file.id);
+                    out.push({
+                        id: file.id,
+                        name: file.name || category.title,
+                        category: [group.label, category.title].filter(Boolean).join(' · '),
+                    });
+                }
+            }
+        }
+        return out;
+    }, [docGroups]);
 
     // Lista fundida (todas as categorias) — usada pela lista "Documentos carregados".
     const submittedCategories = useMemo(
@@ -4758,7 +4800,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     rejectionHistory={docsRequest.rejection_history || []}
                                     validation={docsValidation}
                                     onSendToBanks={openBankModal}
-                                    canSendToBanks={!!effectivePermissions.canSendToBanks && proposal?.stage === 'Documentos Aprovados' && !showBanksCommunication}
+                                    // Repeated, partial sends: the button survives the
+                                    // first send and the appearance of the box, and
+                                    // only leaves when the simulations are in
+                                    // (canSendDocumentsToBanks, LF-353).
+                                    canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
                                     hasBankSendDraft={!!bankSendDraft}
                                 />
                             </section>
@@ -4797,6 +4843,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             bankContacts={bankContacts}
                             selectedDocumentIds={bankModalDocIds}
                             draft={bankSendDraft}
+                            previousSends={lastBankSendByName}
                         />
 
                         {/* RGPD consent proof modal — opens from the green
@@ -4834,8 +4881,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {/* Comunicação com os Bancos — lembretes e emails aos bancos
                             (pedido de simulações). Só existe depois de a GC ter
                             interagido com os bancos através de "Enviar para os
-                            bancos" (envio, agendamento ou rascunho) — até lá o
-                            ponto de entrada é esse botão no painel de documentos.
+                            bancos" (envio ou agendamento) — até lá o ponto de
+                            entrada é esse botão no painel de documentos, que
+                            agora continua lá para os envios seguintes (LF-353).
                             Posição: por baixo das notas, decisão do cliente 18/08. */}
                         {effectivePermissions.canViewDocuments && showBanksCommunication && (
                             <section className="mb-6 sm:mb-8">
@@ -4846,6 +4894,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     bankEmailLogs={bankEmailLogs}
                                     bankResponses={bankResponses}
                                     banksDailyReminderTime={banksDailyReminderTime}
+                                    banksAutoRemindersEnabled={banksAutoRemindersEnabled}
+                                    banksFirstSentAt={banksFirstSentAt}
+                                    processDocuments={bankAttachableDocuments}
                                     banksRespondedAt={banksRespondedAt}
                                     banksRespondedByName={banksRespondedByName}
                                     canManage={effectivePermissions.canSendToBanks}

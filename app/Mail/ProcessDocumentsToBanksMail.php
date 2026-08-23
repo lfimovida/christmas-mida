@@ -13,6 +13,16 @@ use Illuminate\Queue\SerializesModels;
  * Email sent by the Gestora de Crédito to a bank with the process documents
  * attached (ZIP) and her personalised note. Sent synchronously — the ZIP is a
  * temp file that is cleaned up right after the send.
+ *
+ * $asksForSimulations marks the email that carries the documentation for the
+ * first time: it is the one that has to state what the bank is expected to do
+ * with them (L&F, 19/08 — "é importante que o primeiro email com a
+ * documentação refira que é para eles enviarem as simulações"). Reminders and
+ * later top-up sends leave the request out; by then it has been asked.
+ *
+ * $extraAttachments carries the files the GC picked in the compose box: the
+ * process documents she chose travel in the ZIP, ad-hoc uploads travel here.
+ * Each entry is ['path' => absolute path, 'name' => filename, 'mime' => type].
  */
 class ProcessDocumentsToBanksMail extends Mailable
 {
@@ -26,14 +36,17 @@ class ProcessDocumentsToBanksMail extends Mailable
         public ?string $zipPath = null,
         public ?string $zipName = null,
         public bool $isReminder = false,
+        public bool $asksForSimulations = false,
+        public array $extraAttachments = [],
+        public ?string $subjectOverride = null,
     ) {}
 
     public function envelope(): Envelope
     {
         return new Envelope(
-            subject: $this->isReminder
+            subject: $this->subjectOverride ?: ($this->isReminder
                 ? "Lembrete: Processo de crédito {$this->processNumber} — pedido de simulação"
-                : "Processo de crédito {$this->processNumber} — Documentação",
+                : "Processo de crédito {$this->processNumber} — Documentação"),
         );
     }
 
@@ -42,24 +55,45 @@ class ProcessDocumentsToBanksMail extends Mailable
         return new Content(
             view: 'emails.process-documents-to-banks',
             with: [
-                'bankName'       => $this->bankName,
-                'noteText'       => $this->noteText,
-                'processNumber'  => $this->processNumber,
-                'clientName'     => $this->clientName,
-                'hasAttachment'  => (bool) ($this->zipPath && is_file($this->zipPath)),
+                'bankName'           => $this->bankName,
+                'noteText'           => $this->noteText,
+                'processNumber'      => $this->processNumber,
+                'clientName'         => $this->clientName,
+                'hasAttachment'      => (bool) ($this->zipPath && is_file($this->zipPath))
+                    || !empty($this->attachmentFiles()),
+                'asksForSimulations' => $this->asksForSimulations,
             ],
         );
     }
 
     public function attachments(): array
     {
+        $attachments = [];
+
         if ($this->zipPath && is_file($this->zipPath)) {
-            return [
-                Attachment::fromPath($this->zipPath)
-                    ->as($this->zipName ?: 'documentos.zip')
-                    ->withMime('application/zip'),
-            ];
+            $attachments[] = Attachment::fromPath($this->zipPath)
+                ->as($this->zipName ?: 'documentos.zip')
+                ->withMime('application/zip');
         }
-        return [];
+
+        foreach ($this->attachmentFiles() as $file) {
+            $attachment = Attachment::fromPath($file['path'])
+                ->as($file['name'] ?: basename($file['path']));
+            if (!empty($file['mime'])) {
+                $attachment->withMime($file['mime']);
+            }
+            $attachments[] = $attachment;
+        }
+
+        return $attachments;
+    }
+
+    /** @return array<int, array{path: string, name: ?string, mime: ?string}> */
+    private function attachmentFiles(): array
+    {
+        return array_values(array_filter(
+            $this->extraAttachments,
+            fn ($f) => !empty($f['path']) && is_file($f['path'])
+        ));
     }
 }
