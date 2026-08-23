@@ -31,6 +31,7 @@
         <script>
             window.__lfTracking = {
                 googleAdsId: @json(config('tracking.google_ads_id')),
+                googleAdsConversionLabel: @json(config('tracking.google_ads_conversion_label')),
                 metaPixelId: @json(config('tracking.meta_pixel_id')),
             };
         </script>

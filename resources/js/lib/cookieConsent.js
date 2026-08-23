@@ -6,8 +6,14 @@
  * marketing — is only used after explicit consent given through a banner. This
  * module is the store behind that promise; `tracking.js` is what acts on it.
  *
- * The choice lives in a first-party cookie rather than localStorage so it is
- * readable server-side too, and so it expires on its own.
+ * The choice lives in a first-party cookie rather than localStorage so it
+ * expires on its own after CONSENT_MAX_AGE_DAYS instead of lingering forever.
+ *
+ * Note it is NOT readable server-side: Laravel's EncryptCookies middleware has
+ * no exception for it, so PHP sees null. Everything that acts on consent runs
+ * in the browser. If something ever needs to branch on consent server-side, add
+ * 'lf_cookie_consent' to the EncryptCookies except list first — reading it in
+ * PHP without that will silently look like "never decided".
  */
 
 export const CONSENT_COOKIE = 'lf_cookie_consent';

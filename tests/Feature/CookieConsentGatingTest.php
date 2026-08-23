@@ -63,6 +63,43 @@ class CookieConsentGatingTest extends TestCase
         $this->assertGreaterThan($gate, strpos($tracking, 'loadMetaPixel(metaPixelId)'));
     }
 
+    public function test_accept_and_reject_carry_identical_visual_weight(): void
+    {
+        $banner = file_get_contents(
+            resource_path('js/Components/CookieConsent/CookieConsentBanner.jsx'),
+        );
+
+        // Both decisions must render with the same class constant. A filled
+        // "accept" beside a ghost "reject" makes refusing the harder path,
+        // which is the dark pattern that invalidates the consent.
+        $this->assertSame(
+            2,
+            substr_count($banner, 'className={DECISION_BUTTON}'),
+            'Accept and reject must share DECISION_BUTTON — restyle both or neither.',
+        );
+
+        // No per-button ordering trick reinstating a visual hierarchy.
+        $this->assertStringNotContainsString('sm:order-3', $banner);
+    }
+
+    public function test_no_conversion_label_is_hardcoded_in_the_front_end(): void
+    {
+        // An environment that blanks GOOGLE_ADS_ID must not still carry the
+        // production conversion action around in the bundle.
+        foreach (['js/Pages/Financiamento.jsx', 'js/Pages/Simulate/Index.jsx'] as $source) {
+            $this->assertStringNotContainsString(
+                'AW-',
+                file_get_contents(resource_path($source)),
+                "{$source} must take the conversion target from config, not a literal.",
+            );
+        }
+
+        $this->assertSame(
+            'WvvWCIiG_-gbEN6QmMpC',
+            config('tracking.google_ads_conversion_label'),
+        );
+    }
+
     public function test_the_consent_store_denies_every_optional_category_until_asked(): void
     {
         $store = file_get_contents(resource_path('js/lib/cookieConsent.js'));

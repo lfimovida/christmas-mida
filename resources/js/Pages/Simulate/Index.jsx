@@ -15,6 +15,7 @@ import { GiHealthNormal } from "react-icons/gi";
 import { FaPersonFalling } from "react-icons/fa6";
 import { FaEuroSign } from "react-icons/fa";
 import { useEffect } from "react";
+import { googleAdsSendTo } from "@/lib/tracking";
 
 export default function Simulate({ title, type, ...props }) {
     const { auth } = usePage().props;
@@ -303,9 +304,10 @@ export default function Simulate({ title, type, ...props }) {
                         window.location = url;
                     }
                 };
-                if (typeof window.gtag === 'function') {
+                const sendTo = googleAdsSendTo();
+                if (typeof window.gtag === 'function' && sendTo) {
                     window.gtag('event', 'conversion', {
-                        'send_to': 'AW-17872324702/WvvWCIiG_-gbEN6QmMpC',
+                        'send_to': sendTo,
                         'event_callback': callback
                     });
                 }

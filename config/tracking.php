@@ -23,4 +23,12 @@ return [
 
     'meta_pixel_id' => env('META_PIXEL_ID', '2216717332158595'),
 
+    /*
+    | The conversion action reported when a lead form or public simulator is
+    | submitted. Kept alongside the container ID so an environment that blanks
+    | GOOGLE_ADS_ID is not still carrying a production conversion label around;
+    | blanking either one disables conversion reporting entirely.
+    */
+    'google_ads_conversion_label' => env('GOOGLE_ADS_CONVERSION_LABEL', 'WvvWCIiG_-gbEN6QmMpC'),
+
 ];

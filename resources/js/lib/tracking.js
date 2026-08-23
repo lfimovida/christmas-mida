@@ -24,6 +24,22 @@ function config() {
     return (typeof window !== 'undefined' && window.__lfTracking) || {};
 }
 
+/**
+ * The `send_to` for a lead-submission conversion, or null when this environment
+ * has no Google Ads configured. Callers must treat null as "don't report" —
+ * a dev or staging build must never fire a conversion against the production
+ * conversion action.
+ */
+export function googleAdsSendTo() {
+    const { googleAdsId, googleAdsConversionLabel } = config();
+
+    if (!googleAdsId || !googleAdsConversionLabel) {
+        return null;
+    }
+
+    return `${googleAdsId}/${googleAdsConversionLabel}`;
+}
+
 function loadGoogleAds(id) {
     if (googleLoaded || !id) {
         return;

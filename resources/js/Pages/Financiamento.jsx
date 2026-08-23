@@ -6,6 +6,7 @@ import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
+import { googleAdsSendTo } from "@/lib/tracking";
 import { FaUser, FaSpinner } from "react-icons/fa";
 import { useEffect, useState } from "react";
 
@@ -33,9 +34,10 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
                     window.location = url;
                 }
             };
-            if (typeof window.gtag === 'function') {
+            const sendTo = googleAdsSendTo();
+            if (typeof window.gtag === 'function' && sendTo) {
                 window.gtag('event', 'conversion', {
-                    'send_to': 'AW-17872324702/WvvWCIiG_-gbEN6QmMpC',
+                    'send_to': sendTo,
                     'event_callback': callback
                 });
             }

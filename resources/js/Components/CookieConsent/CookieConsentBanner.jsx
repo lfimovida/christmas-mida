@@ -8,6 +8,20 @@ import {
 } from '@/lib/cookieConsent';
 
 /**
+ * "Aceitar todos" and "Rejeitar não essenciais" share one class string on
+ * purpose, and it must stay that way. Refusing may not be made harder than
+ * accepting, and "harder" includes being the quieter button — a filled accept
+ * next to a ghost reject is the classic dark pattern regulators look for. If
+ * you restyle one of these, restyle both.
+ */
+const DECISION_BUTTON =
+    'bg-accent rounded-lg px-5 py-2.5 text-sm font-semibold text-neutral-900 transition-opacity hover:opacity-90';
+
+/** Tertiary action ("Personalizar" / "Guardar preferências") — deliberately quieter than both decisions. */
+const TERTIARY_BUTTON =
+    'rounded-lg border border-white/25 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10';
+
+/**
  * The non-essential categories, in the order and wording of the published
  * Política de Cookies (/cookies), sections 3.2 to 3.4.
  */
@@ -181,7 +195,7 @@ export default function CookieConsentBanner() {
                         <button
                             type="button"
                             onClick={() => decide(preferences)}
-                            className="order-3 rounded-lg border border-white/25 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10 sm:order-1"
+                            className={TERTIARY_BUTTON}
                         >
                             Guardar preferências
                         </button>
@@ -189,7 +203,7 @@ export default function CookieConsentBanner() {
                         <button
                             type="button"
                             onClick={() => setShowDetails(true)}
-                            className="order-3 rounded-lg border border-white/25 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10 sm:order-1"
+                            className={TERTIARY_BUTTON}
                         >
                             Personalizar
                         </button>
@@ -197,14 +211,14 @@ export default function CookieConsentBanner() {
                     <button
                         type="button"
                         onClick={() => decide(DENY_ALL)}
-                        className="order-2 rounded-lg border border-white/25 px-5 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-white/10"
+                        className={DECISION_BUTTON}
                     >
                         Rejeitar não essenciais
                     </button>
                     <button
                         type="button"
                         onClick={() => decide(ACCEPT_ALL)}
-                        className="bg-accent order-1 rounded-lg px-5 py-2.5 text-sm font-semibold text-neutral-900 transition-opacity hover:opacity-90 sm:order-3"
+                        className={DECISION_BUTTON}
                     >
                         Aceitar todos
                     </button>

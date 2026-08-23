@@ -159,6 +159,52 @@ class MarketingConsentTest extends TestCase
         $this->assertFalse(MarketingConsent::latestFor('ana.silva@example.com')->consented);
     }
 
+    /**
+     * The front end is where "never pre-checked" can silently break, and there
+     * is no JS test runner here — so guard the two properties that make it true
+     * by reading the source. Cheap, but it catches the change that matters: a
+     * default flipped to true would turn every submission into a fabricated
+     * opt-in, and nothing else in the suite would notice.
+     */
+    public function test_the_checkbox_component_cannot_default_to_checked(): void
+    {
+        $component = file_get_contents(resource_path('js/Components/MarketingConsentCheckbox.jsx'));
+
+        // Controlled by the parent, and an absent/undefined prop resolves to
+        // false rather than to a truthy default.
+        $this->assertStringContainsString('checked={checked === true}', $component);
+
+        // defaultChecked would make it tick itself regardless of parent state.
+        $this->assertStringNotContainsString('defaultChecked', $component);
+    }
+
+    public static function publicFormSources(): array
+    {
+        return [
+            'contacto' => ['js/Pages/About.jsx'],
+            'recrutamento' => ['js/Pages/Recrutamento.jsx'],
+            'financiamento' => ['js/Pages/Financiamento.jsx'],
+            'simulador vida pleno' => ['js/Components/Simulator/SimulatorVP.jsx'],
+            'simulador vida habitação' => ['js/Components/Simulator/SimulatorVH.jsx'],
+            'simulador saúde' => ['js/Components/Simulator/SimulatorHealth.jsx'],
+            'simulador saúde RVS' => ['js/Components/Simulator/SimulatorHealthRVS.jsx'],
+            'simulador acidentes pessoais' => ['js/Components/Simulator/SimulatorPersonalAccidents.jsx'],
+        ];
+    }
+
+    #[\PHPUnit\Framework\Attributes\DataProvider('publicFormSources')]
+    public function test_every_public_form_starts_the_consent_unchecked(string $source): void
+    {
+        $form = file_get_contents(resource_path($source));
+
+        $this->assertStringContainsString(
+            'marketing_consent: false',
+            $form,
+            "{$source} must initialise marketing_consent to false — a pre-ticked box is not consent.",
+        );
+        $this->assertStringNotContainsString('marketing_consent: true', $form);
+    }
+
     public function test_email_is_normalised_so_one_person_is_one_identity(): void
     {
         $this->post(route('contact.store'), $this->contactPayload([
