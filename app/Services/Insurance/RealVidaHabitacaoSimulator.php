@@ -29,6 +29,13 @@ class RealVidaHabitacaoSimulator
     public const SOURCE = 'simulador_lf';
 
     /**
+     * The insurer's ceiling for PrazoAnos ("Prazo (anos) máximo do empréstimo :
+     * 57"). Quoted here so the unit-conversion guard below can be read without
+     * the SOAP fault next to it.
+     */
+    public const MAX_TERM_YEARS = 57;
+
+    /**
      * Quote the MONTHLY life premium for a credit process.
      *
      * @param  array{birth_date_1:string, birth_date_2?:?string, capital:float|int|string, term_years:int, spread?:float|int|string|null, euribor?:float|int|string|null, start_date?:?string}  $input
@@ -50,9 +57,24 @@ class RealVidaHabitacaoSimulator
         if ($termYears <= 0) {
             throw new RuntimeException('Falta a duração do empréstimo (anos) para simular o seguro de vida.');
         }
+        if ($termYears > self::MAX_TERM_YEARS) {
+            // Sempre em ANOS aqui: quem chama converte (ver
+            // ProcessManagementController::quoteLifeInsurance). Um prazo acima do
+            // tecto do segurador é um erro de unidade ou de dados, e vale mais
+            // dizê-lo do que devolver o SOAP fault do segurador.
+            throw new RuntimeException(sprintf(
+                'A duração do empréstimo (%d anos) excede o máximo do simulador (%d anos). Confirme a linha "Duração" do mapa.',
+                $termYears,
+                self::MAX_TERM_YEARS
+            ));
+        }
 
         $formData = [
-            'dataInicio' => $input['start_date'] ?? now()->format('Y-m-d'),
+            // O segurador exige uma data de início ESTRITAMENTE futura ("Data
+            // Início do Contrato tem de ser maior que data actual"): com "hoje"
+            // TODAS as simulações eram recusadas, em todos os processos
+            // (validação #190). Amanhã é o primeiro valor que aceita.
+            'dataInicio' => self::futureStartDate($input['start_date'] ?? null),
             'dataNascimento1' => $input['birth_date_1'],
             'dataNascimento2' => $input['birth_date_2'] ?? null,
             'numPessoas' => ! empty($input['birth_date_2']) ? 2 : 1,
@@ -88,6 +110,28 @@ class RealVidaHabitacaoSimulator
             'annual' => $annual,
             'raw' => $result,
         ];
+    }
+
+    /**
+     * A start date the insurer accepts: strictly after today. Anything missing,
+     * unparseable or already past becomes tomorrow — a rejected simulation is
+     * worse than a start date one day out, which does not move the premium.
+     */
+    public static function futureStartDate(?string $startDate): string
+    {
+        $tomorrow = now()->addDay()->startOfDay();
+
+        if (empty($startDate)) {
+            return $tomorrow->format('Y-m-d');
+        }
+
+        try {
+            $date = \Illuminate\Support\Carbon::parse($startDate)->startOfDay();
+        } catch (\Throwable $e) {
+            return $tomorrow->format('Y-m-d');
+        }
+
+        return $date->lessThan($tomorrow) ? $tomorrow->format('Y-m-d') : $date->format('Y-m-d');
     }
 
     /**

@@ -350,9 +350,45 @@ class FineFieldMapperTest extends TestCase
             'parenthesised value' => ['Euribor a 6 meses (2,536%)', 'Euribor a 6 meses'],
             'inline value' => ['Euribor a 6 meses de 2,536%', 'Euribor a 6 meses'],
             'equals value' => ['Euribor a 12 meses = 2.401 %', 'Euribor a 12 meses'],
-            'period survives' => ['Euribor 3M', 'Euribor 3M'],
+            // O período sobrevive, normalizado para a forma por extenso.
+            'period survives' => ['Euribor 3M', 'Euribor a 3 meses'],
             'already clean' => ['Euribor a 6 meses', 'Euribor a 6 meses'],
+            // #190 review H-3 — as grafias SEM "%" que antes republicavam a
+            // Euribor do dia dentro da "Estrutura da taxa".
+            'dash, no percent sign' => ['Euribor a 6 meses - 2,536', 'Euribor a 6 meses'],
+            'colon, no percent sign' => ['Euribor a 6 meses: 2.536', 'Euribor a 6 meses'],
+            'short period, no percent sign' => ['Euribor 6M 2,536', 'Euribor a 6 meses'],
+            'english period' => ['Euribor 6 month 2,536', 'Euribor a 6 meses'],
+            // Índice não-Euribor: a limpeza genérica ainda tem de largar o valor.
+            'other index, bare value' => ['Lisbor 3 meses 2,41', 'Lisbor 3 meses'],
+            'no period at all' => ['Euribor', 'Euribor'],
         ];
+    }
+
+    /**
+     * #190 review H-3, end-to-end: seja qual for a grafia com que a FINE (ou o
+     * modelo) escreva o indexante, o valor do dia nunca chega à célula
+     * "Estrutura da taxa" que o cliente lê.
+     *
+     * @dataProvider indexNames
+     */
+    public function test_the_index_value_never_reaches_the_rate_structure(string $indexante): void
+    {
+        $result = $this->mapper->normalize([
+            'cenarios' => [[
+                'taxa_fixa_meses' => ['value' => '24'],
+                'prazo_meses' => ['value' => '360'],
+                'taxa_fixa_taxa' => ['value' => '2,8'],
+                'spread' => ['value' => '0,8'],
+                'indexante' => ['value' => $indexante],
+            ]],
+        ]);
+
+        $structure = $result['scenarios'][0]['mapped']['estruturaTaxa']['value'];
+
+        foreach (['2,536', '2.536', '2,41', '2.401'] as $quotedValue) {
+            $this->assertStringNotContainsString($quotedValue, $structure);
+        }
     }
 
     /** A fully fixed loan has no variable leg to describe. */

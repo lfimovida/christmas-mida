@@ -202,6 +202,67 @@ class SimulationMapScenariosTest extends TestCase
         $this->assertArrayNotHasKey('BPI', $fines);
     }
 
+    /**
+     * MED-1 (#190 review): quando o banco reemite a FINE corrigida, o cliente
+     * tem de ver a NOVA, não a que foi substituída.
+     */
+    public function test_the_newest_fine_per_bank_wins(): void
+    {
+        $proposal = $this->makeProcess();
+        FundingSimulationMap::create([
+            'proposal_id' => $proposal->id,
+            'scenario_index' => 0,
+            'bank_name' => 'CGD',
+            'prestacao' => '350,00€',
+        ]);
+
+        $old = BankFine::create([
+            'proposal_id' => $proposal->id,
+            'bank_name' => 'Caixa Geral de Depósitos',
+            'path' => 'fines/cgd-v1.pdf',
+            'original_name' => 'fine-cgd-v1.pdf',
+        ]);
+        // Grafia diferente do MESMO banco: o canónico é que decide, não a string.
+        $new = BankFine::create([
+            'proposal_id' => $proposal->id,
+            'bank_name' => 'CGD',
+            'path' => 'fines/cgd-v2.pdf',
+            'original_name' => 'fine-cgd-v2.pdf',
+        ]);
+
+        $this->assertGreaterThan($old->id, $new->id);
+
+        $scenario = SimulationMapService::scenariosFor($proposal)[0];
+        $fines = SimulationMapService::finesForScenario($proposal, $scenario);
+
+        $this->assertSame($new->id, $fines['CGD'] ?? null);
+    }
+
+    /**
+     * MED-5 (#190 review): um PATCH sem bank_contact_id não pode apagar um
+     * bank_name em texto livre — isso devolvia a FINE ao balde "não aparece ao
+     * cliente" sem ninguém o pedir.
+     */
+    public function test_assigning_no_bank_does_not_wipe_a_free_text_bank_name(): void
+    {
+        $proposal = $this->makeProcess();
+        $fine = BankFine::create([
+            'proposal_id' => $proposal->id,
+            'bank_name' => 'BANCO SEM CONTACTO',
+            'path' => 'fines/livre.pdf',
+            'original_name' => 'livre.pdf',
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->patch(
+                route('process.fines.assign-bank', ['id' => $proposal->id, 'fineId' => $fine->id]),
+                ['bank_contact_id' => null]
+            )
+            ->assertRedirect();
+
+        $this->assertSame('BANCO SEM CONTACTO', $fine->fresh()->bank_name);
+    }
+
     /** A FINE with no bank can be associated afterwards instead of re-uploaded. */
     public function test_a_fine_without_a_bank_can_be_assigned_later(): void
     {

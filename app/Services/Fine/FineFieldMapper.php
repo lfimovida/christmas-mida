@@ -286,14 +286,37 @@ class FineFieldMapper
      * The index NAME without any rate the document quotes alongside it:
      * "Euribor a 6 meses (2,536%)" -> "Euribor a 6 meses". The period ("6
      * meses", "3M") is part of the name and survives; percentages do not.
+     *
+     * #190 review H-3: subtracting the value only worked when it carried a "%",
+     * so "Euribor 6M 2,536" and "Euribor a 6 meses - 2,536" republished today's
+     * Euribor into a field the client reads as the structure of a 30-year loan
+     * — the very thing D2 forbids, one step removed. The primary pass now
+     * EXTRACTS the name (index + period) instead of trying to subtract the
+     * value; the old stripping stays as the fallback for other indices, plus a
+     * final pass that drops any bare number left trailing the name.
      */
     public static function indexNameOnly(string $indexante): string
     {
         // Parenthesised asides usually hold the quoted value; drop them whole.
         $s = preg_replace('/\([^)]*\)/u', ' ', $indexante);
+
+        // Euribor — the index of essentially every Portuguese FINE. Rebuild the
+        // name from the period so that whatever the document glued on is
+        // discarded rather than pattern-matched away: "Euribor 6M",
+        // "EURIBOR a 6 meses: 2,536", "Euribor 6 month" -> "Euribor a 6 meses".
+        if (preg_match('/euribor\D{0,12}?(\d{1,2})\s*(m\b|mes|meses|month|months)/iu', $s, $m)) {
+            return 'Euribor a ' . (int) $m[1] . ' meses';
+        }
+
         // Any remaining explicit percentage ("de 2,536%", "= 2.536 %").
         $s = preg_replace('/\b(de|em|a)?\s*-?\d+[.,]?\d*\s*%/iu', ' ', $s);
-        $s = preg_replace('/[\s,;:+=-]+$/u', '', trim(preg_replace('/\s+/u', ' ', $s)));
+        $s = trim(preg_replace('/\s+/u', ' ', $s));
+
+        // Belt and braces: a bare decimal trailing the name is a quoted value,
+        // never part of an index name ("Lisbor 3 meses 2,41" -> the "2,41"
+        // goes; the period "3 meses" is protected by its unit).
+        $s = preg_replace('/[\s,;:+=-]*\b-?\d+[.,]\d+\s*$/u', '', $s);
+        $s = preg_replace('/[\s,;:+=-]+$/u', '', trim($s));
 
         return trim($s);
     }
@@ -618,5 +641,33 @@ class FineFieldMapper
         }
 
         return number_format($years, 1, ',', '');
+    }
+
+    /**
+     * The map's "Duração" line in YEARS, whatever unit the cell happens to hold.
+     *
+     * The line is documented as years (SIM_EXPENSE_ROWS marks it `duration` →
+     * years, and formatYears() above converts the FINE's `prazo_meses` into
+     * years before writing it). But maps filled in by hand before the FINE
+     * extraction existed carry MONTHS there — 480 for a 40-year loan — and the
+     * Real Vida simulator was handed that number as years and rejected every
+     * request with "Prazo (anos) máximo do empréstimo : 57" (validação #190).
+     *
+     * No mortgage runs for more years than the insurer's own ceiling, so a
+     * value above it can only be a term in months: divide. Below it, the value
+     * is taken at face value, in years.
+     */
+    public static function durationToYears($value, int $maxYears = 57): ?int
+    {
+        $n = self::parseNumber($value);
+        if ($n === null || $n <= 0) {
+            return null;
+        }
+
+        if ($n > $maxYears) {
+            $n = $n / 12;
+        }
+
+        return (int) round($n);
     }
 }

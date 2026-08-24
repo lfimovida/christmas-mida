@@ -9,7 +9,6 @@ use App\Services\SimulationMapService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 
 /**
@@ -159,21 +158,10 @@ class BankChoiceController extends Controller
             ->where('proposal_id', $proposal->id)
             ->firstOrFail();
 
-        if (!$fine->path || !Storage::disk('public')->exists($fine->path)) {
-            abort(404);
-        }
-
-        $contents = Storage::disk('public')->get($fine->path);
-
-        return response()->stream(function () use ($contents) {
-            echo $contents;
-        }, 200, [
-            'Content-Type'           => 'application/pdf',
-            'Content-Length'         => strlen($contents),
-            'Content-Disposition'    => 'inline; filename="' . addslashes($fine->original_name ?: ('FINE-' . $fine->id . '.pdf')) . '"',
-            'X-Content-Type-Options' => 'nosniff',
-            'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
-        ]);
+        // FINEs live on the private disk (LF-100074) — the token check above is
+        // what authorizes this read. Streaming (not a redirect to /storage) is
+        // what keeps the bytes behind that check.
+        return ProcessManagementController::streamFine($fine);
     }
 
     /** The scenario the GC sent (bank_choice_scenario_index, falling back to the first). */
