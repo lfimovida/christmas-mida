@@ -3486,26 +3486,19 @@ class ProcessManagementController extends Controller
             // Dados do Gestor Responsável por banco. As colunas/ordem vêm da
             // lista de bancos.
             //
-            // A PRECEDÊNCIA mudou com o LF-1091: a matriz que editava os valores
-            // POR PROCESSO saiu da caixa do Mapa de Simulações, e a única grelha
-            // que a GC edita hoje é a da "Comunicação com os Bancos", que grava
-            // no cadastro GLOBAL (bank_contacts). Com a ordem antiga, um override
-            // por processo — gravado por alguém há semanas, agora sem editor —
-            // ficava por cima do que a GC acabou de escrever, sem o mostrar em
-            // lado nenhum. Agora manda o cadastro global; o override antigo só
-            // preenche o que estiver em branco, para não perder o que existe.
+            // PRECEDÊNCIA (decisão do produto, 24/08): manda o override DESTE
+            // processo; o cadastro global (bank_contacts) é só o fallback — a
+            // regra vive em BankManagerPrecedence. O #190 tinha-a invertido
+            // porque a matriz por processo deixou de ter editor; a matriz voltou
+            // (BanksProcessCard) e cada célula sobreposta é marcada como
+            // "definido neste processo", com um botão para repor o global.
             'processBankManagers' => (function () use ($proposal) {
                 $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
                     ->get()->keyBy('bank_name');
                 return \App\Models\BankContact::orderBy('bank_name')
                     ->get(['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
-                    ->map(fn ($bc) => [
-                        'id' => $bc->id,
-                        'bank_name' => $bc->bank_name,
-                        'gestor_nome' => ($bc->gestor_nome ?: null) ?? ($pm[$bc->bank_name]->gestor_nome ?? '') ?: '',
-                        'email' => ($bc->email ?: null) ?? ($pm[$bc->bank_name]->email ?? '') ?: '',
-                        'gestor_contacto' => ($bc->gestor_contacto ?: null) ?? ($pm[$bc->bank_name]->gestor_contacto ?? '') ?: '',
-                    ])->values();
+                    ->map(fn ($bc) => \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null))
+                    ->values();
             })(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
                 ->orderBy('created_at')
@@ -4527,6 +4520,7 @@ class ProcessManagementController extends Controller
      * Guardar os "Dados do Gestor Responsável" de um banco NESTE processo
      * (secção por baixo do mapa de simulações). É por processo — não toca no
      * cadastro global do banco (bank_contacts). Um campo por chamada (onBlur).
+     * Gravar vazio limpa o override e devolve a célula ao cadastro global.
      */
     public function updateBankManager(Request $request, $id)
     {
@@ -4546,7 +4540,7 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
-        $fields = array_intersect_key($data, array_flip(['gestor_nome', 'email', 'gestor_contacto']));
+        $fields = array_intersect_key($data, array_flip(\App\Support\BankManagerPrecedence::FIELDS));
 
         \App\Models\ProposalBankManager::updateOrCreate(
             ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],

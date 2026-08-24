@@ -3669,6 +3669,83 @@ const bankNorm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ
 const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUpperCase();
 const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
 
+// Marca uma célula cujo valor foi definido NESTE processo (override) em vez de
+// vir do cadastro global do banco. Com permissão de edição é um botão que repõe
+// o valor global; sem ela, é só a etiqueta.
+function GestorOverrideMark({ onReset = null }) {
+    const label = "definido neste processo";
+    if (!onReset) {
+        return <div className="mt-1 text-[10px] text-accent/70 text-center truncate" title={label}>{label}</div>;
+    }
+    return (
+        <button
+            type="button"
+            onClick={onReset}
+            title="Repor o valor do cadastro global do banco"
+            className="mt-1 w-full text-[10px] text-accent/70 hover:text-accent text-center truncate"
+        >
+            {label} ✕
+        </button>
+    );
+}
+
+function GestorPill({ value, placeholder, overridden = false }) {
+    return (
+        <div>
+            <div className={`rounded-lg px-3 py-2 text-center text-sm truncate ${value ? "bg-gray-100 text-gray-800" : "bg-gray-100 text-accent/70"}`} title={value || ""}>
+                {value || placeholder}
+            </div>
+            {overridden && <GestorOverrideMark />}
+        </div>
+    );
+}
+
+// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava um
+// override POR PROCESSO (proposal_bank_managers) ao sair do campo (blur) — não
+// toca no cadastro global do banco. O override MANDA sobre o cadastro global
+// (ver mergeBankManager() no ProcessManagementController); apagar o campo limpa
+// o override e a célula volta ao valor global. Só editável pela gestão de
+// crédito; caso contrário mostra o valor em leitura.
+function GestorCell({ proposalId, bank, field, placeholder, type = "text", canManage }) {
+    const [val, setVal] = useState(bank[field] || "");
+    const [saving, setSaving] = useState(false);
+    const overridden = !!bank.overrides?.[field];
+    useEffect(() => { setVal(bank[field] || ""); }, [bank[field]]);
+
+    if (!canManage) return <GestorPill value={bank[field]} placeholder={placeholder} overridden={overridden} />;
+
+    const persist = (next) => {
+        if ((bank[field] || "") === (next || "")) return; // sem alteração
+        setSaving(true);
+        // Vazio vai como null: '' não passa a regra `email` e deixaria a célula
+        // presa ao override antigo.
+        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: next || null }, {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: next ? 'Gestor atualizado.' : 'Reposto o valor global.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    const reset = () => { setVal(""); persist(""); };
+
+    return (
+        <div>
+            <input
+                type={type}
+                value={val}
+                onChange={(e) => setVal(e.target.value)}
+                onBlur={() => persist(val.trim())}
+                placeholder={placeholder}
+                disabled={saving}
+                className={`w-full rounded-lg px-3 py-2 text-center text-sm text-gray-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60 ${overridden ? "bg-accent/10 ring-1 ring-accent/30" : "bg-gray-100"}`}
+            />
+            {overridden && <GestorOverrideMark onReset={reset} />}
+        </div>
+    );
+}
+
 function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null }) {
     const [showReport, setShowReport] = useState(false);
     const [body, setBody] = useState(clientReport?.body || "");
@@ -3787,14 +3864,44 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             </div>
 
             <div className={collapsed ? 'hidden' : ''}>
-            {/* LF-1091 / anotação #28: a lista de bancos mutuantes (matriz do
-                Gestor Responsável) saiu daqui — essa gestão vive agora na secção
-                "Comunicação com os Bancos", que tem a mesma grelha e é o dono do
-                canal. Aqui ficam as FINES e o relatório ao cliente. A escolha do
-                banco de cada FINE continua disponível no diálogo de upload. */}
+            {/* Dados do Gestor Responsável — matriz por banco (colunas = Mapa de
+                Simulações). Estes valores são DESTE processo e mandam sobre o
+                cadastro global do banco (que a caixa "Comunicação com os Bancos"
+                edita). O #190 tinha tirado a matriz daqui, o que deixou os
+                overrides sem forma de os ver ou limpar — voltou por decisão do
+                produto, agora com a marca "definido neste processo". */}
+            <div className="overflow-x-auto">
+                <table className="w-full border-collapse">
+                    <thead>
+                        <tr>
+                            <th className="text-left align-bottom font-bold text-gray-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
+                            {ordered.map((b) => (
+                                <th key={b.id} className="text-center font-bold text-gray-900 pb-3 px-2 min-w-[110px]">{bankShort(b.bank_name)}</th>
+                            ))}
+                        </tr>
+                    </thead>
+                    <tbody>
+                        <tr>
+                            <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Nome</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="gestor_nome" placeholder="Nome Apelido" canManage={canManage} /></td>))}
+                        </tr>
+                        <tr>
+                            <td className="text-sm text-gray-700 py-2 pr-4">Email</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="email" type="email" placeholder="Email" canManage={canManage} /></td>))}
+                        </tr>
+                        <tr>
+                            <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Contacto Telefónico</td>
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="gestor_contacto" placeholder="Contacto" canManage={canManage} /></td>))}
+                        </tr>
+                    </tbody>
+                </table>
+                <p className="mt-2 text-xs text-gray-500">
+                    Preenchido a partir do cadastro global do banco. O que escreveres aqui vale só neste processo.
+                </p>
+            </div>
 
             {/* FINES submetidas */}
-            <div>
+            <div className="mt-8 border-t border-gray-100 pt-6">
                 <div className="flex items-center gap-3 mb-4">
                     <h3 className="font-black text-lg text-gray-900">FINES submetidas</h3>
                     <span className="inline-flex items-center justify-center min-w-[24px] h-6 px-1.5 rounded-full bg-accent text-white text-xs font-bold">{fines.length}</span>
