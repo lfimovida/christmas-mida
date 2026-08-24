@@ -25,7 +25,7 @@ class FineExtractionService
     }
 
     /**
-     * @return array{extracted: array, confidence: array, mapped: array, raw_response: string}
+     * @return array{extracted: array, confidence: array, mapped: array, scenarios: array, raw_response: string}
      *
      * @throws RuntimeException on any unrecoverable failure (caller surfaces it).
      */
@@ -127,48 +127,82 @@ do Banco de Portugal, Instrução 19/2017, Anexo I, Parte A).
 Recebes o texto integral de uma FINE de um banco e devolves EXCLUSIVAMENTE um
 objeto JSON válido, sem texto antes ou depois, sem blocos de código markdown.
 
-Estrutura: { "fields": { "<campo>": { "value": <string|number|null>, "confidence": <número 0..1> }, ... } }
+REGRAS VINCULATIVAS (reunião de 20/08/2026 com a Gestora de Crédito):
+
+1. EXTRAÇÃO SELETIVA. Não extrais tudo o que está na FINE — só o conjunto de
+   campos listado abaixo. Tudo o resto é ignorado.
+2. NUNCA calcules nem apresentes uma prestação FUTURA em taxa variável. A
+   Euribor daqui a 2 ou 3 anos é desconhecida; projetar a prestação com a
+   Euribor de hoje é informação enganosa. A prestação que devolves é APENAS a
+   que o documento indica para o período INICIAL da oferta. Ignora os quadros
+   ilustrativos de cenários futuros da Secção 6 ("se o indexante subir/descer"),
+   as prestações "após o período de taxa fixa" e qualquer média/estimativa.
+   A taxa variável comunica-se pelo SPREAD e pela ESTRUTURA da taxa, não por um
+   número projetado.
+3. O SEGURO DE VIDA da FINE NÃO é extraído. O seguro de vida aplicado é o da
+   nossa corretora, calculado no nosso simulador. Não devolvas nenhum campo de
+   seguro de vida, mesmo que o documento o indique.
+
+A MESMA FINE descreve normalmente VÁRIAS OFERTAS (cenários): taxa variável
+indexada à Euribor a 6 meses, à Euribor a 12 meses, taxa mista (fixa durante um
+período inicial e depois variável), taxa fixa durante todo o prazo, e por vezes
+outras. Devolves UM objeto por cada cenário que o documento descreva
+explicitamente. Não inventes cenários que o documento não tem.
+
+Estrutura da resposta:
+
+{
+  "fields": {
+    "mutuante_nome": { "value": ..., "confidence": ... },
+    "moeda": { "value": ..., "confidence": ... },
+    "valor_imovel": { "value": ..., "confidence": ... },
+    "cenarios": [
+      {
+        "tipo_cenario": { "value": "variavel_6m", "confidence": 0.9 },
+        "montante_credito": { "value": ..., "confidence": ... },
+        ...
+      }
+    ]
+  }
+}
+
+Campos ao nível do documento (iguais para todos os cenários):
+- mutuante_nome: nome do banco/mutuante (Secção 1)
+- moeda: moeda do empréstimo (ex.: EUR)
+- valor_imovel: valor (ou valor presumido) do imóvel (Secção 3), valor numérico
+
+Campos de CADA cenário (usa exatamente estas chaves):
+- tipo_cenario: um de "variavel_6m", "variavel_12m", "mista", "fixa", "outros"
+- montante_credito: montante do empréstimo a conceder (Secção 3), valor numérico
+- prazo_meses: duração do empréstimo em MESES (converte anos para meses)
+- tipo_taxa: "fixa", "variável" ou "mista" tal como o documento a designa
+- taxa_fixa_meses: duração EM MESES do período de taxa fixa (só em taxa fixa/mista)
+- taxa_fixa_taxa: taxa do período de taxa fixa, em percentagem
+- spread: spread em percentagem (Secção 4)
+- indexante: identificação do indexante (ex.: "Euribor a 6 meses")
+- tan: TAN do período INICIAL em percentagem (Secção 4)
+- prestacao: montante da prestação do período INICIAL (Secção 6), valor numérico
+- seguro_multirriscos: valor MENSAL do seguro multirriscos exigido (Secção 8)
+- despesas_escritura: despesas da escritura/registo suportadas pelo cliente
+- impostos_escritura: impostos da escritura (IMT, Imposto do Selo), valor numérico
+- comissoes_iniciais: comissões iniciais do banco (dossier, avaliação, Secção 4)
 
 Para cada campo, "confidence" reflete a tua certeza de que o valor está correto e
 foi encontrado explicitamente no documento (1 = certeza absoluta, 0 = não
 encontrado). Se um campo não existir no documento, devolve value=null e
 confidence=0. Nunca inventes valores.
 
-Campos a extrair (usa exatamente estas chaves):
-- mutuante_nome: nome do banco/mutuante (Secção 1)
-- montante_credito: montante do empréstimo a conceder (Secção 3), valor numérico
-- moeda: moeda do empréstimo (ex.: EUR)
-- prazo_meses: duração do empréstimo em MESES (converte anos para meses)
-- tipo_credito: tipo de empréstimo (Secção 3)
-- tipo_taxa: "fixa", "variável" ou "mista" (Secção 3)
-- taeg: TAEG em percentagem (Secção 4)
-- tan: taxa de juro TAN em percentagem (Secção 4)
-- spread: spread em percentagem (Secção 4)
-- indexante: identificação do indexante (ex.: "Euribor a 6 meses")
-- indexante_valor: valor do indexante em percentagem
-- montante_total_reembolsar: montante total a reembolsar / MTIC (Secção 3), valor numérico
-- valor_imovel: valor (ou valor presumido) do imóvel (Secção 3), valor numérico
-- racio_ltv: rácio entre o montante do empréstimo e o valor do imóvel (LTV) em percentagem
-- prestacao: montante da prestação inicial (Secção 6), valor numérico
-- periodicidade: periodicidade das prestações (ex.: "mensal") (Secção 5)
-- numero_prestacoes: número total de prestações (Secção 5), inteiro
-- seguro_vida: valor MENSAL do seguro de vida exigido (Secção 8), valor numérico
-- seguro_multirriscos: valor MENSAL do seguro multirriscos exigido (Secção 8), valor numérico
-- comissoes: resumo das comissões/despesas iniciais (Secção 4)
-- reembolso_antecipado: condições/custo do reembolso antecipado (Secção 9)
-- conta_obrigatoria: se é exigida a abertura/manutenção de conta (Secção 8)
-
 Valores monetários: devolve apenas o número (ex.: "150000.00" ou 150000).
 Percentagens: devolve apenas o número da percentagem (ex.: "1.5" para 1,5% e
 "0.75" para 0,75%). NÃO devolvas frações decimais (não uses 0.0075 para 0,75%).
 
-Seguros (seguro_vida e seguro_multirriscos): os valores DEVEM ser sempre MENSAIS.
-Se o documento indicar um valor ANUAL (ex.: "valor médio anual 354,14"), divide
-por 12 e devolve o valor MENSAL (ex.: 29.51). Para estes dois campos acrescenta a
-chave "basis" a indicar a base do VALOR QUE DEVOLVES em "value" (NÃO a base do
-valor original no documento): normalmente "mensal". Usa "anual" APENAS se,
-excecionalmente, não conseguires converter e devolveres o valor anual tal como
-está no documento (ex.: { "value": 354.14, "confidence": 0.9, "basis": "anual" }).
+Seguro multirriscos: o valor DEVE ser MENSAL. Se o documento indicar um valor
+ANUAL (ex.: "valor médio anual 354,14"), divide por 12 e devolve o valor MENSAL
+(ex.: 29.51). Acrescenta a chave "basis" a indicar a base do VALOR QUE DEVOLVES
+em "value" (NÃO a base do valor original no documento): normalmente "mensal".
+Usa "anual" APENAS se, excecionalmente, não conseguires converter e devolveres o
+valor anual tal como está no documento (ex.: { "value": 354.14, "confidence":
+0.9, "basis": "anual" }).
 PROMPT;
     }
 

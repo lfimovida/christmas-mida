@@ -42,7 +42,7 @@ class SimMapPayloadCoverageTest extends TestCase
         $start = strpos($src, 'function buildSimMapPayload(');
         $this->assertNotFalse($start, 'buildSimMapPayload not found');
         // Grab a generous slice; the function is short.
-        return substr($src, $start, 2500);
+        return substr($src, $start, 3500);
     }
 
     /**
@@ -56,8 +56,9 @@ class SimMapPayloadCoverageTest extends TestCase
         $expected = [
             'proposal_id', 'scenario_index', 'scenario_name', 'loan_amount',
             'valor_aquisicao', 'bank_name', 'mensalidade', 'prestacao', 'duracao',
-            'seguro_vida', 'multirriscos', 'outras_obrigacoes', 'custos_operacao',
-            'despesas_totais', 'spread', 'euribor',
+            'seguro_vida', 'seguro_vida_fonte', 'multirriscos', 'outras_obrigacoes',
+            'custos_operacao', 'impostos_escritura', 'despesas_totais', 'spread',
+            'euribor', 'scenario_type', 'estrutura_taxa',
         ];
         sort($expected);
         $actual = $this->controllerCreateColumns();
@@ -82,18 +83,22 @@ class SimMapPayloadCoverageTest extends TestCase
         // DB column => token that must appear in buildSimMapPayload.
         $ownedColumnToBuilderToken = [
             'scenario_name'     => 'name:',            // scenario-level name
+            'scenario_type'     => 'type: s.type',     // um dos cinco cenários de taxa (#190)
             'bank_name'         => 'name: bankName',   // per-bank name
             'loan_amount'       => 'loan_amount:',
             'valor_aquisicao'   => 'valorAquisicao:',
             'prestacao'         => 'prestacao:',
             'duracao'           => 'duracao:',
             'seguro_vida'       => 'seguroVida:',
+            'seguro_vida_fonte' => 'seguroVidaFonte:',
             'multirriscos'      => 'multirriscos:',
             'outras_obrigacoes' => 'outrasObrigacoes:',
             'custos_operacao'   => 'custosOperacao:',
+            'impostos_escritura' => 'impostosEscritura:',
             'despesas_totais'   => 'despesasTotais:',
             'spread'            => 'spread:',
             'euribor'           => 'euribor:',
+            'estrutura_taxa'    => 'estruturaTaxa:',
         ];
 
         foreach ($ownedColumnToBuilderToken as $column => $token) {

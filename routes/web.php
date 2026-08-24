@@ -430,6 +430,12 @@ Route::middleware('auth')->group(function () {
             ->name('process.fines.view');
         Route::delete('/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteFine'])
             ->name('process.fines.delete');
+        // Associar/corrigir o banco de uma FINE já submetida (LF-1092): sem
+        // banco, a FINE nunca aparece na página de escolha do cliente. O id do
+        // processo faz parte da rota para a FINE ficar sempre no seu processo
+        // (process.fines.delete tem a mesma lacuna — corrigida no PR #191).
+        Route::patch('/{id}/fines/{fineId}/banco', [\App\Http\Controllers\ProcessManagementController::class, 'assignFineBank'])
+            ->name('process.fines.assign-bank');
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
             ->name('process.client-report.save');
 
@@ -454,6 +460,11 @@ Route::middleware('auth')->group(function () {
         // previews; this is the confirm step that publishes the FINE as a BankFine.
         Route::post('/{id}/analyze-fine/submit', [\App\Http\Controllers\ProcessManagementController::class, 'submitAnalysedFine'])
             ->name('process.fines.submit-analysed');
+
+        // Seguro de vida do mapa: SEMPRE simulado por nós (Real Vida), nunca o
+        // valor da FINE do banco (Excel linha 340).
+        Route::post('/{id}/simular-seguro-vida', [\App\Http\Controllers\ProcessManagementController::class, 'quoteLifeInsurance'])
+            ->name('process.simulate-life-insurance');
 
         Route::patch('/{id}/pending-side', [\App\Http\Controllers\ProcessManagementController::class, 'updatePendingSide'])
             ->name('process.update-pending-side');

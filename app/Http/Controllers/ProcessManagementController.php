@@ -3482,12 +3482,17 @@ class ProcessManagementController extends Controller
             'banksRespondedByName' => $proposal->banks_responded_by
                 ? \App\Models\User::find($proposal->banks_responded_by)?->name
                 : null,
-            // Dados do Gestor Responsável POR PROCESSO (secção por baixo do mapa
-            // de simulações). As colunas/ordem vêm da lista de bancos. Cada campo
-            // mostra o valor deste processo quando existe; caso contrário cai no
-            // cadastro global (o que a GC preencheu na box "Comunicação com os
-            // Bancos") — pedido do cliente 14/08: pré-preenchido, sempre editável.
-            // Editar aqui continua a gravar APENAS o registo do processo.
+            // Dados do Gestor Responsável por banco. As colunas/ordem vêm da
+            // lista de bancos.
+            //
+            // A PRECEDÊNCIA mudou com o LF-1091: a matriz que editava os valores
+            // POR PROCESSO saiu da caixa do Mapa de Simulações, e a única grelha
+            // que a GC edita hoje é a da "Comunicação com os Bancos", que grava
+            // no cadastro GLOBAL (bank_contacts). Com a ordem antiga, um override
+            // por processo — gravado por alguém há semanas, agora sem editor —
+            // ficava por cima do que a GC acabou de escrever, sem o mostrar em
+            // lado nenhum. Agora manda o cadastro global; o override antigo só
+            // preenche o que estiver em branco, para não perder o que existe.
             'processBankManagers' => (function () use ($proposal) {
                 $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
                     ->get()->keyBy('bank_name');
@@ -3496,9 +3501,9 @@ class ProcessManagementController extends Controller
                     ->map(fn ($bc) => [
                         'id' => $bc->id,
                         'bank_name' => $bc->bank_name,
-                        'gestor_nome' => ($pm[$bc->bank_name]->gestor_nome ?? null) ?: ($bc->gestor_nome ?? ''),
-                        'email' => ($pm[$bc->bank_name]->email ?? null) ?: ($bc->email ?? ''),
-                        'gestor_contacto' => ($pm[$bc->bank_name]->gestor_contacto ?? null) ?: ($bc->gestor_contacto ?? ''),
+                        'gestor_nome' => ($bc->gestor_nome ?: null) ?? ($pm[$bc->bank_name]->gestor_nome ?? '') ?: '',
+                        'email' => ($bc->email ?: null) ?? ($pm[$bc->bank_name]->email ?? '') ?: '',
+                        'gestor_contacto' => ($bc->gestor_contacto ?: null) ?? ($pm[$bc->bank_name]->gestor_contacto ?? '') ?: '',
                     ])->values();
             })(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
@@ -5070,6 +5075,9 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+            // Coluna do Mapa de Simulações ("CGD", "BPI"…) quando a FINE é
+            // submetida a partir do mapa e não da lista de bancos.
+            'bank_name' => ['nullable', 'string', 'max:255'],
             'file' => ['required', 'file', 'mimes:pdf', 'max:20480'],
         ], [
             'file.mimes' => 'A FINE tem de ser um ficheiro PDF.',
@@ -5079,6 +5087,14 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
         $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
+
+        // Sem contacto escolhido mas com um nome de banco, procura o cadastro
+        // correspondente: uma FINE sem banco nunca chega à página do cliente
+        // (LF-1092 — foi o que a Margarida teve de associar à mão).
+        if (! $bank && ! empty($data['bank_name'])) {
+            $bank = \App\Models\BankContact::all(['id', 'bank_name'])
+                ->first(fn ($bc) => \App\Support\BankNameMatcher::matches($bc->bank_name, $data['bank_name']));
+        }
 
         $file = $request->file('file');
         // PRIVATE disk (LF-100074): a FINE carries the client's name, loan amount
@@ -5090,7 +5106,7 @@ class ProcessManagementController extends Controller
         \App\Models\BankFine::create([
             'proposal_id' => $proposal->id,
             'bank_contact_id' => $bank?->id,
-            'bank_name' => $bank?->bank_name,
+            'bank_name' => $bank?->bank_name ?: ($data['bank_name'] ?? null),
             'path' => $path,
             'original_name' => $file->getClientOriginalName(),
             'size' => $file->getSize(),
@@ -5098,6 +5114,49 @@ class ProcessManagementController extends Controller
         ]);
 
         return redirect()->back()->with('success', 'FINE submetida.');
+    }
+
+    /**
+     * Associar (ou corrigir) o banco de uma FINE já submetida — LF-1092. Uma
+     * FINE sem banco não aparece na página de escolha do cliente; em vez de
+     * obrigar a remover e voltar a carregar, a GC associa-a aqui.
+     */
+    public function assignFineBank(Request $request, $id, $fineId)
+    {
+        $this->checkBankManagerAccess();
+
+        $data = $request->validate([
+            'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // Scoped to the process in the URL: a fine id from another process is a
+        // 404, not a silent cross-process edit.
+        $fine = \App\Models\BankFine::where('id', $fineId)
+            ->where('proposal_id', $proposal->id)
+            ->firstOrFail();
+        $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
+
+        // MED-5 (#190 review): só se escreve quando um contacto resolveu. Uma
+        // FINE pode ter sido submetida com um bank_name em texto livre (uma
+        // coluna do mapa sem BankContact); apagá-lo por causa de um PATCH sem
+        // bank_contact_id devolvia a FINE ao balde "não aparece ao cliente".
+        // Limpar a associação é uma intenção diferente e precisa de rota própria.
+        if ($bank) {
+            $fine->bank_contact_id = $bank->id;
+            $fine->bank_name = $bank->bank_name;
+            $fine->save();
+
+            return redirect()->back()->with('success', "FINE associada ao banco {$bank->bank_name}.");
+        }
+
+        return redirect()->back()->with(
+            'success',
+            $fine->bank_name
+                ? "FINE mantida no banco {$fine->bank_name}."
+                : 'FINE sem banco associado.'
+        );
     }
 
     /**
@@ -5271,6 +5330,24 @@ class ProcessManagementController extends Controller
             'scenario_index' => ['nullable', 'integer', 'min:0'],
         ]);
 
+        // O cenário que segue para o cliente tem de ter valores. Com os cinco
+        // cenários de taxa (LF-343) basta um clique no seletor "+ Cenário de
+        // taxa" para a aba ativa ser uma aba vazia, e o link de escolha do
+        // banco abriria numa comparação sem números.
+        $scenarioIndex = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
+        $scenarios = \App\Services\SimulationMapService::scenariosFor($proposal);
+        if (! empty($scenarios)) {
+            $chosen = collect($scenarios)->firstWhere('index', $scenarioIndex) ?? $scenarios[0];
+            // scenarioHasAnyValue, não scenarioIsFilled: aqui bloqueia-se o
+            // envio, e um mapa antigo preenchido só na coluna legada continua a
+            // ser uma comparação a sério.
+            if (! \App\Services\SimulationMapService::scenarioHasAnyValue($chosen)) {
+                return redirect()->back()->withErrors([
+                    'body' => 'O cenário selecionado do mapa de simulações está vazio — preenche-o (ou muda para outro cenário) antes de enviar o relatório ao cliente.',
+                ]);
+            }
+        }
+
         // Public bank-choice link (LF-100065): the report email carries the
         // tokenized URL where the client compares the banks and confirms one.
         // Token generated once (a re-send reuses the same link, like the docs
@@ -5282,7 +5359,7 @@ class ProcessManagementController extends Controller
             $proposal->bank_choice_token = $token;
         }
         $proposal->bank_choice_sent_at = now();
-        $proposal->bank_choice_scenario_index = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
+        $proposal->bank_choice_scenario_index = $scenarioIndex;
         $proposal->save();
         $choiceUrl = route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]);
 
@@ -5746,6 +5823,9 @@ class ProcessManagementController extends Controller
             $validated = $request->validate([
                 'scenarios' => 'required|array',
                 'scenarios.*.name' => 'nullable|string',
+                // LF-343: one of the five named rate scenarios. NULL keeps a
+                // free "multiopções" scenario (LF-303) or a map filled before.
+                'scenarios.*.type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
                 'scenarios.*.loan_amount' => 'nullable|string',
                 'scenarios.*.banks' => 'present|array',
                 'scenarios.*.banks.*.name' => 'required|string',
@@ -5798,6 +5878,7 @@ class ProcessManagementController extends Controller
                         'proposal_id' => $proposal->id,
                         'scenario_index' => $scenarioIndex,
                         'scenario_name' => $scenario['name'] ?? null,
+                        'scenario_type' => $scenario['type'] ?? null,
                         // "Valor do empréstimo" agora é por banco.
                         'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
                         'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
@@ -5808,12 +5889,20 @@ class ProcessManagementController extends Controller
                         'prestacao' => $expenses['prestacao'] ?? null,
                         'duracao' => $expenses['duracao'] ?? null,
                         'seguro_vida' => $expenses['seguroVida'] ?? null,
+                        // Proveniência do seguro de vida (linha 340): "simulador_lf"
+                        // quando veio do nosso simulador Real Vida. Nunca da FINE.
+                        'seguro_vida_fonte' => $expenses['seguroVidaFonte'] ?? null,
                         'multirriscos' => $expenses['multirriscos'] ?? null,
                         'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
                         'custos_operacao' => $expenses['custosOperacao'] ?? null,
+                        // IMT + Imposto do Selo — linha própria, nunca somados ao DPA.
+                        'impostos_escritura' => $expenses['impostosEscritura'] ?? null,
                         'despesas_totais' => $expenses['despesasTotais'] ?? null,
                         'spread' => $rates['spread'] ?? null,
                         'euribor' => $rates['euribor'] ?? null,
+                        // Estrutura da taxa em texto — o que se comunica em vez de
+                        // uma prestação futura projetada (decisão D2 de 20/08).
+                        'estrutura_taxa' => $rates['estruturaTaxa'] ?? null,
                     ]);
                 }
             }
@@ -5909,6 +5998,8 @@ class ProcessManagementController extends Controller
                 'extracted' => $result['extracted'],
                 'confidence' => $result['confidence'],
                 'mapped' => $result['mapped'],
+                // Um bloco por cenário descrito na FINE (LF-343).
+                'scenarios' => $result['scenarios'] ?? [],
                 'raw_response' => $result['raw_response'],
             ]);
 
@@ -5917,6 +6008,7 @@ class ProcessManagementController extends Controller
                 // The frontend hands this back to submitAnalysedFine on confirm.
                 'extraction_id' => $extraction->id,
                 'mapped' => $result['mapped'],
+                'scenarios' => $result['scenarios'] ?? [],
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
@@ -5946,6 +6038,107 @@ class ProcessManagementController extends Controller
                 'message' => $e->getMessage() ?: 'Não foi possível analisar a FINE.',
             ], 422);
         }
+    }
+
+    /**
+     * Seguro de vida do Mapa de Simulações — SEMPRE o nosso (Excel linha 340 /
+     * LF-100079: "O campo do seguro de vida da FINE não será tido em conta,
+     * sendo que o seguro de vida aplicado é o nosso").
+     *
+     * Corre a simulação Vida Habitação da Real Vida com a data de nascimento
+     * dos titulares do processo, o montante e o prazo da coluna do banco, e
+     * devolve o prémio MENSAL já formatado para a célula do mapa. Sem os dados
+     * necessários (ou com o simulador indisponível) devolve 422 com a razão — a
+     * célula fica em branco para a GC preencher à mão, nunca com o valor do banco.
+     */
+    public function quoteLifeInsurance(Request $request, $id)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (! $this->canEditProposal($proposal, 'simulation_map')) {
+            abort(403, 'You do not have permission to edit simulation maps');
+        }
+
+        $validated = $request->validate([
+            'loan_amount' => 'required|string',
+            // A linha "Duração" do mapa. É suposto estar em ANOS (é o que a
+            // extração da FINE lá escreve), mas os mapas preenchidos à mão antes
+            // disso têm MESES — daí a normalização abaixo em vez de um cast.
+            'duracao' => 'required|string',
+            'spread' => 'nullable|string',
+            'euribor' => 'nullable|string',
+        ]);
+
+        $capital = \App\Services\Fine\FineFieldMapper::parseNumber($validated['loan_amount']);
+        // Meses ou anos, o simulador recebe sempre ANOS (validação #190: 480
+        // meses iam como 480 anos e o segurador recusava tudo).
+        $termYears = \App\Services\Fine\FineFieldMapper::durationToYears(
+            $validated['duracao'],
+            \App\Services\Insurance\RealVidaHabitacaoSimulator::MAX_TERM_YEARS
+        );
+        $spread = \App\Services\Fine\FineFieldMapper::parsePercent($validated['spread'] ?? null);
+        $euribor = \App\Services\Fine\FineFieldMapper::parsePercent($validated['euribor'] ?? null);
+
+        $proposal->loadProposalDetails();
+        $holders = $proposal->proposalDetails?->accountHolders;
+        $first = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+        $second = $holders?->first(fn ($h) => $h->id !== ($first->id ?? null));
+
+        $birth = fn ($holder) => ($holder && ! empty($holder->birth_date)) ? (string) $holder->birth_date : null;
+
+        if (! $birth($first)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'O processo não tem a data de nascimento do titular — o seguro de vida tem de ser preenchido à mão.',
+            ], 422);
+        }
+
+        try {
+            $quote = app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->quoteMonthly([
+                'birth_date_1' => $birth($first),
+                'birth_date_2' => $birth($second),
+                'capital' => $capital,
+                'term_years' => (int) ($termYears ?? 0),
+                'spread' => $spread,
+                'euribor' => $euribor,
+            ]);
+        } catch (\RuntimeException $e) {
+            // MED-2 (#190 review): as nossas mensagens de validação — dados em
+            // falta, prazo fora do intervalo, ou a recusa de negócio que o
+            // segurador explicou — são escritas para a GC ler e podem sair.
+            Log::warning('Simulação de seguro de vida recusada', [
+                'proposal_id' => $proposal->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage() ?: 'Não foi possível simular o seguro de vida.',
+            ], 422);
+        } catch (\Throwable $e) {
+            // Falha de transporte: a mensagem traz o CORPO da resposta do
+            // segurador (páginas de erro, SOAP faults, hostnames internos). Fica
+            // no log; ao browser vai um texto fixo.
+            Log::warning('Simulação de seguro de vida falhou (transporte)', [
+                'proposal_id' => $proposal->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'O simulador da Real Vida não respondeu. Preencha o valor do nosso seguro à mão.',
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'value' => \App\Services\Fine\FineFieldMapper::formatMoneyPt($quote['monthly']),
+            'monthly' => $quote['monthly'],
+            'source' => \App\Services\Insurance\RealVidaHabitacaoSimulator::SOURCE,
+            'holders' => $birth($second) ? 2 : 1,
+        ]);
     }
 
     /**
