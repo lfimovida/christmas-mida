@@ -1687,12 +1687,131 @@ const FINE_MAP_FIELDS = {
     euribor: { label: "TAN", bucket: "rates" },
 };
 
+// Build the save payload for the Mapa de Simulações from the in-memory scenarios.
+// Pure + deterministic (fixed key order) so its JSON doubles as a dirty-check key.
+//
+// IMPORTANT — this is the SINGLE SOURCE OF TRUTH for what an auto-save writes.
+// Because updateSimulationMap() does delete-then-recreate, EVERY column the
+// controller writes MUST be produced here; any column missing here would be
+// nulled once a second by the auto-save (see PR #186 HIGH-4). A test
+// (SimMapPayloadCoverageTest) asserts this builder covers every column the
+// controller writes, so a future field addition that misses this builder fails.
+// #190/#207: fold type/scenario_type, expenses.seguroVidaFonte,
+// expenses.impostosEscritura and rates.estruturaTaxa into THIS function (and the
+// controller) when you rebase on #186 — do not add a second payload path.
+function buildSimMapPayload(scenarios) {
+    return scenarios.map(s => ({
+        name: s.name || null,
+        // Drop half-added, unnamed bank columns (BLOCKER-2): a "+ Adicionar
+        // banco" column with no name yet must never block the rest of the map
+        // (the endpoint requires banks.*.name). The column stays in the UI; it
+        // simply isn't sent until it has a name. `origIndex` keeps every
+        // per-bank value array aligned to the ORIGINAL column position.
+        banks: s.banks
+            .map((bankName, origIndex) => ({ bankName, origIndex }))
+            .filter(({ bankName }) => (bankName || "").trim() !== "")
+            .map(({ bankName, origIndex }) => ({
+                name: bankName,
+                // Valor do empréstimo por banco (guardado na coluna loan_amount).
+                loan_amount: s.expenses.valorEmprestimo[origIndex] || "",
+                expenses: {
+                    valorAquisicao: s.expenses.valorAquisicao[origIndex] || "",
+                    valorEmprestimo: s.expenses.valorEmprestimo[origIndex] || "",
+                    prestacao: s.expenses.prestacao[origIndex] || "",
+                    duracao: s.expenses.duracao[origIndex] || "",
+                    seguroVida: s.expenses.seguroVida[origIndex] || "",
+                    multirriscos: s.expenses.multirriscos[origIndex] || "",
+                    outrasObrigacoes: s.expenses.outrasObrigacoes[origIndex] || "",
+                    custosOperacao: s.expenses.custosOperacao[origIndex] || "",
+                    despesasTotais: simFmtMoney(simTotalValue(s, origIndex, "mensal")),
+                },
+                rates: {
+                    spread: s.rates.spread[origIndex] || "",
+                    euribor: s.rates.euribor[origIndex] || "",
+                },
+            })),
+    }));
+}
+
+// Stable string of the payload — two states with the same key are equal, so a
+// save is skipped when nothing actually changed (avoids spamming the server and
+// prevents any save-loop).
+function simMapPayloadKey(scenarios) {
+    return JSON.stringify(buildSimMapPayload(scenarios));
+}
+
+// Relógio da última gravação — "14:32:07" no próprio dia, "21/08/2026 às 14:32"
+// quando a gravação vem de um dia anterior (o carimbo agora sobrevive a um
+// refresh, por isso pode ser bem mais antigo do que a sessão atual).
+function simMapClock(date) {
+    const today = new Date();
+    const sameDay = date.getDate() === today.getDate()
+        && date.getMonth() === today.getMonth()
+        && date.getFullYear() === today.getFullYear();
+    if (sameDay) {
+        return date.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+    return `${date.toLocaleDateString('pt-PT')} às ${date.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+// Inline auto-save status indicator (no modal, no button): sem "Guardar" a GC
+// precisa de ver, sem ambiguidade, que o mapa ficou gravado e a que horas.
+function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave }) {
+    if (status === 'saving') {
+        return (
+            <span className="inline-flex items-center gap-1.5 text-xs text-gray-500">
+                <FaSpinner className="animate-spin" /> A guardar…
+            </span>
+        );
+    }
+    if (status === 'conflict') {
+        // Optimistic-concurrency conflict (MED-6): another editor saved a newer
+        // version. We do NOT overwrite on our own — the auto-save pauses and the
+        // GC decides: reload and see theirs, or keep what she has and force it.
+        // Both exits must exist; a conflict with only "Recarregar" is a dead end
+        // that silently throws away everything typed since.
+        return (
+            <span className="inline-flex items-center gap-2 text-xs text-amber-600 font-medium">
+                Alterado por outro utilizador
+                <button type="button" onClick={onReload} className="underline hover:no-underline">Recarregar</button>
+                <button type="button" onClick={onForceSave} className="underline hover:no-underline">Guardar assim mesmo</button>
+            </span>
+        );
+    }
+    if (status === 'error') {
+        return (
+            <span className="inline-flex items-center gap-2 text-xs text-red-600 font-medium">
+                Erro ao guardar
+                <button type="button" onClick={onRetry} className="underline hover:no-underline">Tentar novamente</button>
+            </span>
+        );
+    }
+    if (lastSavedAt) {
+        return (
+            <span className="inline-flex items-center gap-1.5 text-xs text-green-600 font-medium">
+                Última gravação automática efetuada a {simMapClock(lastSavedAt)}
+            </span>
+        );
+    }
+    // Nunca gravado (mapa novo): sem botão e sem carimbo, o espaço ficaria vazio
+    // e nada diria à GC que o mapa se grava sozinho.
+    return (
+        <span className="inline-flex items-center gap-1.5 text-xs text-gray-500">
+            As alterações são guardadas automaticamente.
+        </span>
+    );
+}
+
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
-    const [isSaving, setIsSaving] = useState(false);
+    const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error' | 'conflict'
+    // Hora da última gravação. Semeada com o carimbo que vem do servidor para o
+    // indicador não desaparecer a cada refresh — sem botão "Guardar", um espaço
+    // vazio lê-se como "isto nunca foi gravado".
+    const [lastSavedAt, setLastSavedAt] = useState(() => (initialMapSavedAt ? new Date(initialMapSavedAt) : null));
     const [collapsed, setCollapsed] = useState(false);
     const [view, setView] = useState("primeiroMes");
     const [activeIdx, setActiveIdx] = useState(0);
@@ -1704,11 +1823,35 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
     const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
 
+    // Auto-save plumbing: refs so the debounce/flush logic always sees the latest
+    // state without re-subscribing effects on every keystroke.
+    const scenariosRef = useRef(scenarios);
+    scenariosRef.current = scenarios;
+    const savedKeyRef = useRef(null); // payload key of the last successful save (baseline)
+    const savingRef = useRef(false);  // a save request is currently in flight (serialize)
+    const doSaveRef = useRef(null);   // always points at the latest doSave closure
+    const saveFailuresRef = useRef(0); // consecutive save failures (drives backoff; reset on success)
+    const mapVersionRef = useRef(initialMapVersion); // optimistic-concurrency token (max row id)
+    // A 409 pauses the auto-save until the GC picks an exit (reload / force).
+    // Without this gate every later keystroke re-fires a save that can only 409
+    // again, and the card looks broken while quietly dropping the work.
+    const conflictRef = useRef(false);
+    const conflictVersionRef = useRef(null); // server's current token, from the 409 body
+
     // Reload from backend when props change (after save / navigation).
     useEffect(() => {
-        setScenarios(buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
+        const rebuilt = buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition);
+        setScenarios(rebuilt);
         setActiveIdx(0);
-    }, [initialScenarios, defaultLoanCapital, defaultAcquisition]);
+        // Freshly-loaded backend state IS the saved baseline — not dirty.
+        savedKeyRef.current = simMapPayloadKey(rebuilt);
+        mapVersionRef.current = initialMapVersion; // resync concurrency token to the reloaded map
+        saveFailuresRef.current = 0;
+        conflictRef.current = false;
+        conflictVersionRef.current = null;
+        setLastSavedAt(initialMapSavedAt ? new Date(initialMapSavedAt) : null);
+        setSaveStatus('idle');
+    }, [initialScenarios, defaultLoanCapital, defaultAcquisition, initialMapVersion, initialMapSavedAt]);
 
     const activeScenario = scenarios[activeIdx] || scenarios[0];
     const banks = activeScenario.banks;
@@ -1862,67 +2005,147 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         setFineReview(null);
         handleToast({
             message: 'Valores aplicados ao mapa',
-            description: 'Reveja os campos assinalados e clique em “Guardar” para confirmar.',
+            description: 'Reveja os campos assinalados — as alterações são guardadas automaticamente.',
             type: 'success',
         });
     };
 
-    const handleSave = async () => {
-        if (!proposalId) return;
-
-        setIsSaving(true);
+    // ---- Auto-save (debounced) ----
+    // The Mapa de Simulações persists itself ~1s after the last edit — no more
+    // relying on the GC clicking a button before navigating away. We use axios
+    // (JSON) rather than an Inertia visit on purpose: a background save must NOT
+    // reload props / reset the active scenario while the GC is still typing.
+    const doSave = async () => {
+        if (!proposalId || !canEdit) return;
+        if (conflictRef.current) return; // paused on a conflict until the GC chooses
+        const scen = scenariosRef.current;
+        const key = simMapPayloadKey(scen);
+        if (key === savedKeyRef.current) {
+            // Nothing changed since the last save — no-op (this is the save-loop guard).
+            setSaveStatus(prev => (prev === 'saving' ? 'saved' : prev));
+            return;
+        }
+        if (savingRef.current) return; // serialize: only one request in flight at a time
+        savingRef.current = true;
+        setSaveStatus('saving');
+        let ok = false; // did THIS request persist successfully?
         try {
-            const scenariosData = scenarios.map(s => ({
-                name: s.name || null,
-                banks: s.banks.map((bankName, index) => ({
-                    name: bankName,
-                    // Valor do empréstimo por banco (guardado na coluna loan_amount).
-                    loan_amount: s.expenses.valorEmprestimo[index] || "",
-                    expenses: {
-                        valorAquisicao: s.expenses.valorAquisicao[index] || "",
-                        valorEmprestimo: s.expenses.valorEmprestimo[index] || "",
-                        prestacao: s.expenses.prestacao[index] || "",
-                        duracao: s.expenses.duracao[index] || "",
-                        seguroVida: s.expenses.seguroVida[index] || "",
-                        multirriscos: s.expenses.multirriscos[index] || "",
-                        outrasObrigacoes: s.expenses.outrasObrigacoes[index] || "",
-                        custosOperacao: s.expenses.custosOperacao[index] || "",
-                        despesasTotais: simFmtMoney(simTotalValue(s, index, "mensal")),
-                    },
-                    rates: {
-                        spread: s.rates.spread[index] || "",
-                        euribor: s.rates.euribor[index] || "",
-                    },
-                })),
-            }));
-
-            await router.patch(route('process.update-simulation-map', { id: proposalId }), {
-                scenarios: scenariosData
-            }, {
-                preserveScroll: true,
-                onSuccess: () => {
-                    handleToast({ message: 'Mapa de simulação guardado', type: 'success' });
-                },
-                onError: (errors) => {
-                    handleToast({
-                        message: 'Não foi possível guardar o mapa de simulação',
-                        description: Object.values(errors)[0] || 'Tente novamente.',
-                        type: 'error',
-                    });
-                },
-                onFinish: () => {
-                    setIsSaving(false);
-                }
-            });
+            const { data } = await axios.patch(
+                route('process.update-simulation-map', { id: proposalId }),
+                { scenarios: buildSimMapPayload(scen), base_version: mapVersionRef.current }
+            );
+            savedKeyRef.current = key; // this exact snapshot is now persisted
+            if (data && typeof data.version !== 'undefined') {
+                mapVersionRef.current = data.version; // keep the concurrency token in sync
+            }
+            saveFailuresRef.current = 0; // healthy again — clear the backoff
+            setLastSavedAt(new Date());
+            setSaveStatus('saved');
+            ok = true;
         } catch (error) {
-            handleToast({
-                message: 'Não foi possível guardar o mapa de simulação',
-                description: 'Ocorreu um erro inesperado. Tente novamente.',
-                type: 'error',
-            });
-            setIsSaving(false);
+            // BLOCKER-1: on failure we STOP — no re-fire. A failing save must
+            // never become a hot retry loop; the next edit (debounce) or the
+            // "Tentar novamente" link drives the retry, spaced by a backoff.
+            saveFailuresRef.current += 1;
+            if (error?.response?.status === 409) {
+                // MED-6: the stored map is newer than our token. Do not overwrite
+                // on our own — pause the auto-save and let the GC choose. Keep
+                // the server's token: without it the card can never leave this
+                // state, because the token only ever advanced on a SUCCESSFUL
+                // save. Any write the server applied but whose response we never
+                // saw (a dropped connection, an unload beacon) would otherwise
+                // freeze it for good and 409 every later edit.
+                const serverVersion = error?.response?.data?.current_version;
+                conflictVersionRef.current = typeof serverVersion !== 'undefined' ? Number(serverVersion) : null;
+                conflictRef.current = true;
+                setSaveStatus('conflict');
+            } else {
+                setSaveStatus('error');
+            }
+        } finally {
+            savingRef.current = false;
+            // Re-fire ONLY after a successful save, and only if newer edits
+            // landed while this request was in flight. On failure we deliberately
+            // do not re-enter here (that was the unbounded 566 req/s loop).
+            if (
+                ok && canEdit && proposalId &&
+                simMapPayloadKey(scenariosRef.current) !== savedKeyRef.current &&
+                doSaveRef.current
+            ) {
+                doSaveRef.current();
+            }
         }
     };
+    doSaveRef.current = doSave;
+
+    // Debounce: fire a save after the last change, and only while the map is
+    // both dirty and editable. Typing keeps resetting the timer, so the server
+    // sees one save after the pause, not one per keystroke. After consecutive
+    // failures we back off exponentially (2s, 4s, 8s… capped at 15s) so a
+    // persistently-failing endpoint is not hammered once per keystroke-pause.
+    useEffect(() => {
+        if (!canEdit || !proposalId) return;
+        if (conflictRef.current) return; // paused: a save could only 409 again
+        if (simMapPayloadKey(scenarios) === savedKeyRef.current) return; // not dirty
+        const fails = saveFailuresRef.current;
+        const delay = fails > 0 ? Math.min(1000 * 2 ** fails, 15000) : 1000;
+        const t = setTimeout(() => { doSaveRef.current?.(); }, delay);
+        return () => clearTimeout(t);
+    }, [scenarios, canEdit, proposalId]);
+
+    // Flush any pending debounced change when the card unmounts (Inertia
+    // navigation away) — that's the whole point: no silent data loss.
+    useEffect(() => {
+        return () => { doSaveRef.current?.(); };
+    }, []);
+
+    // HIGH-3 — document unload guard. Flush-on-unmount only covers in-app
+    // Inertia navigation, NOT a browser reload / tab-close / back-button, so an
+    // edit made in the last ~1s before unload would be lost silently. We (a)
+    // best-effort flush the pending change via sendBeacon on pagehide, and (b)
+    // warn on beforeunload while the map is still dirty.
+    useEffect(() => {
+        if (!canEdit || !proposalId) return;
+
+        const isDirty = () => simMapPayloadKey(scenariosRef.current) !== savedKeyRef.current;
+
+        const beacon = () => {
+            if (!isDirty() || conflictRef.current) return;
+            try {
+                // POST alias — sendBeacon is POST-only and cannot set headers, so
+                // the CSRF token travels in the JSON body (Laravel reads _token
+                // from the request input).
+                const url = route('process.update-simulation-map.beacon', { id: proposalId });
+                const payload = JSON.stringify({
+                    scenarios: buildSimMapPayload(scenariosRef.current),
+                    base_version: mapVersionRef.current,
+                    _token: window?.document?.querySelector?.('meta[name="csrf-token"]')?.content,
+                });
+                navigator.sendBeacon?.(url, new Blob([payload], { type: 'application/json' }));
+            } catch (_) { /* best-effort only */ }
+        };
+
+        // beforeunload ONLY warns; it must not write. The prompt it raises can be
+        // cancelled, and a beacon fired here would already have been applied by
+        // the server while the page lives on with a stale token — every later
+        // auto-save would then 409 against a "conflict" the GC caused herself.
+        // pagehide only fires when the page really is going away, so the flush
+        // belongs there (and it is the more reliable of the two anyway).
+        const onBeforeUnload = (e) => {
+            if (!isDirty()) return;
+            e.preventDefault();
+            e.returnValue = ''; // triggers the browser's "unsaved changes" prompt
+            return '';
+        };
+        const onPageHide = () => beacon();
+
+        window.addEventListener('beforeunload', onBeforeUnload);
+        window.addEventListener('pagehide', onPageHide);
+        return () => {
+            window.removeEventListener('beforeunload', onBeforeUnload);
+            window.removeEventListener('pagehide', onPageHide);
+        };
+    }, [canEdit, proposalId]);
 
     // No PDF a ordem é diferente do ecrã: Mensal primeiro, depois 1º Mês, Anual e Período.
     const SIM_PDF_VIEW_ORDER = ["mensal", "primeiroMes", "anual", "final"];
@@ -2207,21 +2430,29 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         + Adicionar banco
                     </button>
                 )}
+                {/* Sem botão "Guardar": o mapa grava-se sozinho. Só fica o estado
+                    da gravação automática (pedido da Margarida, 21/08). */}
                 {canEdit && proposalId && (
-                    <button
-                        onClick={handleSave}
-                        disabled={isSaving}
-                        className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                    >
-                        {isSaving ? (
-                            <>
-                                <FaSpinner className="animate-spin" />
-                                A guardar...
-                            </>
-                        ) : (
-                            "Guardar"
-                        )}
-                    </button>
+                    <div className="flex items-center">
+                        <SimMapSaveStatus
+                            status={saveStatus}
+                            lastSavedAt={lastSavedAt}
+                            onRetry={() => doSaveRef.current?.()}
+                            onReload={() => router.reload({ only: ['proposal'] })}
+                            onForceSave={() => {
+                                // Keep what is on screen and write over the stored
+                                // map: adopt the server's token, lift the pause and
+                                // save. Only ever reached by an explicit click.
+                                if (conflictVersionRef.current !== null) {
+                                    mapVersionRef.current = conflictVersionRef.current;
+                                }
+                                conflictVersionRef.current = null;
+                                conflictRef.current = false;
+                                saveFailuresRef.current = 0;
+                                doSaveRef.current?.();
+                            }}
+                        />
+                    </div>
                 )}
                 <button
                     onClick={handleDownloadPdf}
@@ -2264,7 +2495,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-4">
                             Valores extraídos automaticamente. Reveja, assinale os que quer aplicar
                             (os campos com baixa confiança estão marcados para revisão) e clique em
-                            “Aplicar ao mapa”. Nada é guardado até confirmar com o botão “Guardar”.
+                            “Aplicar ao mapa”. As alterações são guardadas automaticamente.
                         </p>
 
                         <div className="space-y-2 mb-5">
@@ -4865,6 +5096,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     processId={processId}
                                     proposalId={proposal?.id}
                                     initialScenarios={proposal?.simulationScenarios || []}
+                                    initialMapVersion={proposal?.simulationMapVersion || 0}
+                                    initialMapSavedAt={proposal?.simulationMapSavedAt || null}
                                     canEdit={effectivePermissions.canEditSimulationMap}
                                     defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                     financingType={fundingProposal.financing_type || ""}
