@@ -101,6 +101,40 @@ class SimMapConflictRecoveryTest extends TestCase
     }
 
     /**
+     * The token is the map's MAX(id) — strictly monotonic — so a props re-run
+     * must never lower it. Re-seeding it blindly put the client behind the
+     * server (measured on lf.outsmartis.dev: prop 977 vs server 983) and the
+     * next save, the flush on the way out included, died with a 409 and lost
+     * the edit.
+     */
+    public function test_a_props_reload_never_moves_the_token_backwards(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString(
+            'mapVersionRef.current = Math.max(mapVersionRef.current ?? 0, initialMapVersion)', $src,
+            'the props effect must not re-seed the concurrency token below what the client already knows — '
+            . 'the token only ever grows, and a stale prop would strand the next save on a 409.');
+        $this->assertStringNotContainsString('mapVersionRef.current = initialMapVersion;', $src,
+            'the unconditional re-seed is the bug: it lowers a monotonic token.');
+    }
+
+    /**
+     * The flush fired while the card unmounts has no UI left to show a conflict
+     * on, so a 409 there is silent by construction. It must take the version the
+     * server hands back and write once, rather than drop the edit.
+     */
+    public function test_the_unmount_flush_retries_once_with_the_servers_version(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString('doSaveRef.current?.({ finalFlush: true })', $src,
+            'the unmount flush must identify itself, so a 409 there can be recovered instead of swallowed.');
+        $this->assertStringContainsString('retryFinalFlush = true', $src,
+            'a 409 on the unmount flush must adopt the server version and retry once.');
+    }
+
+    /**
      * Without a "Guardar" button, the spot where it used to be must never be
      * blank: either the last-save stamp (seeded from the server, so it survives
      * a refresh) or the plain promise that saving is automatic.

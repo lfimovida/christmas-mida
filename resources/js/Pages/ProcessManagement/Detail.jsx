@@ -1845,7 +1845,14 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         setActiveIdx(0);
         // Freshly-loaded backend state IS the saved baseline — not dirty.
         savedKeyRef.current = simMapPayloadKey(rebuilt);
-        mapVersionRef.current = initialMapVersion; // resync concurrency token to the reloaded map
+        // Resync the concurrency token — but NEVER backwards. The token is the
+        // map's MAX(id), so it only ever grows; a props re-run that arrives
+        // after the card has saved carries the version the page was RENDERED
+        // with, which is older than what we already know. Re-seeding blindly
+        // put the token behind the server and the next save — including the
+        // flush on the way out — died with a 409, losing the edit. Measured on
+        // lf.outsmartis.dev: prop 977 vs server 983.
+        mapVersionRef.current = Math.max(mapVersionRef.current ?? 0, initialMapVersion);
         saveFailuresRef.current = 0;
         conflictRef.current = false;
         conflictVersionRef.current = null;
@@ -2015,9 +2022,13 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     // relying on the GC clicking a button before navigating away. We use axios
     // (JSON) rather than an Inertia visit on purpose: a background save must NOT
     // reload props / reset the active scenario while the GC is still typing.
-    const doSave = async () => {
+    // `finalFlush` marks the save fired while the card is unmounting. There is
+    // no UI left to show a conflict on, so a 409 there would be silent by
+    // construction — it takes the version the server hands back and writes once.
+    const doSave = async ({ finalFlush = false } = {}) => {
         if (!proposalId || !canEdit) return;
         if (conflictRef.current) return; // paused on a conflict until the GC chooses
+        let retryFinalFlush = false;
         const scen = scenariosRef.current;
         const key = simMapPayloadKey(scen);
         if (key === savedKeyRef.current) {
@@ -2056,9 +2067,19 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                 // saw (a dropped connection, an unload beacon) would otherwise
                 // freeze it for good and 409 every later edit.
                 const serverVersion = error?.response?.data?.current_version;
-                conflictVersionRef.current = typeof serverVersion !== 'undefined' ? Number(serverVersion) : null;
-                conflictRef.current = true;
-                setSaveStatus('conflict');
+                const parsed = typeof serverVersion !== 'undefined' ? Number(serverVersion) : null;
+                if (finalFlush && parsed !== null) {
+                    // Leaving the page: nobody is left to answer a conflict, and
+                    // dropping the edit in silence is the worse outcome. Adopt
+                    // the server's version and try once more (not as a final
+                    // flush, so a second 409 stops at the conflict state).
+                    mapVersionRef.current = parsed;
+                    retryFinalFlush = true;
+                } else {
+                    conflictVersionRef.current = parsed;
+                    conflictRef.current = true;
+                    setSaveStatus('conflict');
+                }
             } else {
                 setSaveStatus('error');
             }
@@ -2066,8 +2087,11 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
             savingRef.current = false;
             // Re-fire ONLY after a successful save, and only if newer edits
             // landed while this request was in flight. On failure we deliberately
-            // do not re-enter here (that was the unbounded 566 req/s loop).
-            if (
+            // do not re-enter here (that was the unbounded 566 req/s loop) — the
+            // single exception is the unmount flush's one retry above.
+            if (retryFinalFlush) {
+                doSaveRef.current?.();
+            } else if (
                 ok && canEdit && proposalId &&
                 simMapPayloadKey(scenariosRef.current) !== savedKeyRef.current &&
                 doSaveRef.current
@@ -2096,7 +2120,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     // Flush any pending debounced change when the card unmounts (Inertia
     // navigation away) — that's the whole point: no silent data loss.
     useEffect(() => {
-        return () => { doSaveRef.current?.(); };
+        return () => { doSaveRef.current?.({ finalFlush: true }); };
     }, []);
 
     // HIGH-3 — document unload guard. Flush-on-unmount only covers in-app
