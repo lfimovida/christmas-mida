@@ -1803,7 +1803,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [] }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -1938,11 +1938,23 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
 
         setFineLoadingBank(bankIndex);
         try {
+            const bankName = banks[bankIndex] || '';
             const fd = new FormData();
             fd.append('fine', file);
             fd.append('scenario_index', String(activeIdx));
-            fd.append('bank_name', banks[bankIndex] || '');
+            fd.append('bank_name', bankName);
+            // Link to a known BankContact by an EXACT normalized-name match, not the
+            // lossy short-code (#187 review MED-4): bankShort() collapses everything
+            // outside its 9-entry map, so two different columns could resolve to the
+            // same code and submit against the wrong bank. The map columns are free
+            // text (no <select> to reuse), so exact bankNorm equality is the safe
+            // equivalent — no match simply sends no id (a free-text bank).
+            const contact = bankContacts.find((c) => bankNorm(c.bank_name) === bankNorm(bankName));
+            const contactId = contact?.id ? String(contact.id) : '';
+            if (contactId) fd.append('bank_contact_id', contactId);
 
+            // ANALYSE ONLY — this does NOT submit the FINE (no BankFine is created,
+            // #187 review HIGH-1). Submission happens on confirm, in applyFineReview.
             const { data } = await axios.post(
                 route('process.analyze-fine', { id: proposalId }),
                 fd,
@@ -1970,16 +1982,19 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                 };
             });
 
-            if (fields.length === 0) {
-                handleToast({
-                    message: 'FINE analisada',
-                    description: 'Não foram encontrados campos preenchíveis nesta FINE.',
-                    type: 'info',
-                });
-            } else {
-                setFineReview({ bankIndex, fields });
-            }
+            // Always open the confirm dialog (even with zero prefillable fields):
+            // that dialog is the ONLY place the FINE gets submitted, so the GC must
+            // reach it to publish. Carry what submitAnalysedFine needs.
+            setFineReview({
+                bankIndex,
+                fields,
+                extractionId: data?.extraction_id ?? null,
+                bankName,
+                bankContactId: contactId || null,
+            });
         } catch (err) {
+            // Nothing was submitted (no BankFine on failure), so there is no list to
+            // refresh — just surface the extraction error.
             handleToast({
                 message: 'Não foi possível analisar a FINE',
                 description: err?.response?.data?.message || 'Tente novamente.',
@@ -1998,9 +2013,13 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         } : prev);
     };
 
-    const applyFineReview = () => {
-        if (!fineReview) return;
-        const { bankIndex, fields } = fineReview;
+    const [fineSubmitting, setFineSubmitting] = useState(false);
+    const applyFineReview = async () => {
+        if (!fineReview || fineSubmitting) return;
+        const { bankIndex, fields, extractionId, bankName, bankContactId } = fineReview;
+
+        // 1) Copy the checked values into the map (client-side; the map's own
+        //    auto-save persists them — there is no "Guardar" button since #186).
         setActive(s => {
             for (const f of fields) {
                 if (!f.checked) continue;
@@ -2009,12 +2028,40 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                 }
             }
         });
-        setFineReview(null);
-        handleToast({
-            message: 'Valores aplicados ao mapa',
-            description: 'Reveja os campos assinalados — as alterações são guardadas automaticamente.',
-            type: 'success',
-        });
+
+        // 2) SUBMIT the FINE — this is the explicit, confirmed publish (#187 review
+        //    HIGH-1). Without a completed extraction to promote there is nothing to
+        //    submit, so just close.
+        if (!extractionId) {
+            setFineReview(null);
+            handleToast({ message: 'Valores aplicados ao mapa', description: 'As alterações são guardadas automaticamente.', type: 'success' });
+            return;
+        }
+
+        setFineSubmitting(true);
+        try {
+            await axios.post(route('process.fines.submit-analysed', { id: proposalId }), {
+                extraction_id: extractionId,
+                bank_contact_id: bankContactId,
+                bank_name: bankName,
+            });
+            // Now (and only now) is there a BankFine — refresh "FINEs submetidas".
+            router.reload({ only: ['bankFines'] });
+            setFineReview(null);
+            handleToast({
+                message: 'FINE submetida',
+                description: 'Adicionada a “FINEs submetidas”. Os valores assinalados foram copiados para o mapa e são guardados automaticamente.',
+                type: 'success',
+            });
+        } catch (err) {
+            handleToast({
+                message: 'Não foi possível submeter a FINE',
+                description: err?.response?.data?.message || 'Tente novamente.',
+                type: 'error',
+            });
+        } finally {
+            setFineSubmitting(false);
+        }
     };
 
     // ---- Auto-save (debounced) ----
@@ -2517,9 +2564,17 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                             <button onClick={() => setFineReview(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-4">
-                            Valores extraídos automaticamente. Reveja, assinale os que quer aplicar
-                            (os campos com baixa confiança estão marcados para revisão) e clique em
-                            “Aplicar ao mapa”. As alterações são guardadas automaticamente.
+                            {fineReview.fields.length > 0 ? (
+                                <>Valores extraídos automaticamente. Reveja, assinale os que quer aplicar
+                                (os campos com baixa confiança estão marcados para revisão) e clique em
+                                “Aplicar e submeter FINE”. </>
+                            ) : (
+                                <>Não foram encontrados campos preenchíveis nesta FINE. </>
+                            )}
+                            Ao confirmar, a FINE é <strong>submetida em “FINEs submetidas”</strong> e fica
+                            disponível ao cliente; os valores assinalados são copiados para o mapa e guardados
+                            automaticamente. Se já existir uma FINE submetida para este banco, é
+                            substituída por esta.
                         </p>
 
                         <div className="space-y-2 mb-5">
@@ -2563,16 +2618,17 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                         <div className="flex justify-end gap-3">
                             <button
                                 onClick={() => setFineReview(null)}
-                                className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors"
+                                disabled={fineSubmitting}
+                                className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors disabled:opacity-50"
                             >
                                 Cancelar
                             </button>
                             <button
                                 onClick={applyFineReview}
-                                disabled={!fineReview.fields.some(f => f.checked)}
-                                className="bg-accent text-black px-5 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                disabled={fineSubmitting}
+                                className="bg-accent text-black px-5 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
                             >
-                                Aplicar ao mapa
+                                {fineSubmitting ? (<><FaSpinner className="animate-spin" /> A submeter…</>) : 'Aplicar e submeter FINE'}
                             </button>
                         </div>
                     </div>
@@ -5128,6 +5184,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
                                     onRegisterPdf={(fn, idx) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; }}
                                     fineExtractionEnabled={fineExtractionEnabled}
+                                    bankContacts={bankContacts}
                                 />
                                 {effectivePermissions.canSendToBanks && (
                                     <BanksProcessCard
