@@ -2085,6 +2085,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                 groups,
                 extractionId: data?.extraction_id ?? null,
                 bankContactId: contactId || null,
+                // Aviso NÃO bloqueante: a FINE identifica um banco (Secção 1 —
+                // Mutuante) diferente do da coluna analisada. A comparação é feita
+                // no servidor (BankNameMatcher), canónica, para que "Banco
+                // Santander Totta, S.A." e a coluna "SANTANDER" não gerem aviso.
+                bankMismatch: !!data?.bank_mismatch,
+                fineBankName: data?.fine_bank_name || '',
             });
         } catch (err) {
             // Nothing was submitted (no BankFine on failure), so there is no list to
@@ -2866,6 +2872,15 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                             </h4>
                             <button onClick={() => setFineReview(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
+                        {/* Banco da FINE ≠ banco da coluna. Só um aviso: a troca é por
+                            vezes intencional, por isso o "Aplicar" continua livre. */}
+                        {fineReview.bankMismatch && (
+                            <p className="text-[11px] sm:text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 mb-2">
+                                Esta FINE parece ser do <strong>«{fineReview.fineBankName}»</strong>, mas está a
+                                ser analisada na coluna <strong>«{fineReview.bankName || banks[fineReview.bankIndex]}»</strong>.
+                                Confirme que é a coluna certa.
+                            </p>
+                        )}
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-2">
                             {fineReview.groups.length > 0 ? (
                                 <>Valores extraídos automaticamente, um bloco por cenário descrito na FINE.

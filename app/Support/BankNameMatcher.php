@@ -151,6 +151,32 @@ class BankNameMatcher
         return $ca !== '' && $ca === self::canonical($b);
     }
 
+    /**
+     * Whether two bank names are confidently DIFFERENT banks.
+     *
+     * NOT the negation of matches(). matches() answers "definitely the same
+     * bank?" and is false whenever either side is missing — negating it would
+     * turn every blank or unreadable name into a conflict. This is the guarded
+     * form, for callers that raise a warning on disagreement (the FINE
+     * bank-mismatch banner): it stays silent unless BOTH sides name a real bank
+     * and those banks differ.
+     *
+     * PSEUDO_BANK is excluded on either side: the "ATUAL" column of a
+     * Transferência is the client's current loan, not a bank column, so
+     * comparing it against any bank would flag forever.
+     */
+    public static function conflicts(?string $a, ?string $b): bool
+    {
+        $ca = self::canonical($a);
+        $cb = self::canonical($b);
+
+        if ($ca === '' || $cb === '' || $ca === self::PSEUDO_BANK || $cb === self::PSEUDO_BANK) {
+            return false;
+        }
+
+        return $ca !== $cb;
+    }
+
     /** Short display code for a registered bank name ("Banco BPI" -> "BPI"). */
     public static function short(?string $name): string
     {

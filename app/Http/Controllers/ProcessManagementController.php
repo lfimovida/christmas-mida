@@ -21,6 +21,7 @@ use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
+use App\Support\BankNameMatcher;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -6012,7 +6013,7 @@ class ProcessManagementController extends Controller
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
-            ]);
+            ] + $this->fineBankMismatch($result['extracted'] ?? [], $validated['bank_name'] ?? null));
         } catch (\Throwable $e) {
             Log::error('FINE extraction failed', [
                 'proposal_id' => $proposal->id,
@@ -6038,6 +6039,44 @@ class ProcessManagementController extends Controller
                 'message' => $e->getMessage() ?: 'Não foi possível analisar a FINE.',
             ], 422);
         }
+    }
+
+    /**
+     * O banco que a própria FINE identifica (Secção 1 — Mutuante) contra a coluna
+     * do Mapa de Simulações a partir da qual a análise foi lançada.
+     *
+     * O mutuante_nome já era extraído e deitado fora: uma FINE do BPI analisada
+     * na coluna da CGD passava sem um único sinal, e a oferta vinculativa acabava
+     * debaixo do nome errado no mapa, no PDF e na página do cliente. Isto devolve
+     * só o aviso — a decisão continua da GC (há trocas intencionais), por isso o
+     * "Aplicar" nunca é bloqueado.
+     *
+     * A comparação é CANÓNICA (BankNameMatcher, o mesmo comparador da página de
+     * escolha de banco do cliente): "Banco Santander Totta, S.A." e a coluna
+     * "SANTANDER" são o mesmo banco e não devem gerar aviso.
+     *
+     * Cala-se sempre que não tem a certeza — mutuante_nome ilegível, coluna sem
+     * nome, ou a pseudo-coluna "ATUAL" (o empréstimo atual do cliente numa
+     * Transferência, que não é uma coluna de banco). Um aviso que aparece a toda
+     * a hora ensina a GC a ignorá-lo no dia em que está certo.
+     *
+     * @param  array  $extracted  o bloco 'extracted' da extração
+     * @return array{fine_bank_name: ?string, bank_mismatch: bool}
+     */
+    private function fineBankMismatch(array $extracted, ?string $columnBankName): array
+    {
+        // O mapper devolve ['mutuante_nome' => ['value' => ..., 'raw' => ...]];
+        // extrações anteriores (e stubs) trazem o valor em bruto.
+        $fineBank = $extracted['mutuante_nome'] ?? null;
+        if (is_array($fineBank)) {
+            $fineBank = $fineBank['value'] ?? null;
+        }
+        $fineBank = is_scalar($fineBank) ? trim((string) $fineBank) : '';
+
+        return [
+            'fine_bank_name' => $fineBank !== '' ? $fineBank : null,
+            'bank_mismatch' => BankNameMatcher::conflicts($fineBank, $columnBankName),
+        ];
     }
 
     /**
