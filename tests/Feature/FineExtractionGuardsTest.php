@@ -9,7 +9,7 @@ use RuntimeException;
 use Tests\TestCase;
 
 /**
- * Regression guards (MED-4) for the two HIGH root-cause bugs folded into the
+ * Regression guards (MED-4) for the HIGH root-cause bugs folded into the
  * pdftotext-fallback PR (#184):
  *
  *  (a) A present-but-empty `FINE_PDFTOTEXT_BIN` env — how docker-compose passes
@@ -25,6 +25,13 @@ use Tests\TestCase;
  *      explicitly — otherwise it bills a gpt-4o call and marks the extraction
  *      completed with every field blank. We assert the guard fires (RuntimeException)
  *      and the provider is NEVER called.
+ *
+ *  (c) A present-but-empty `FINE_LOW_CONFIDENCE_THRESHOLD` is the same trap on the
+ *      same config block, but it fails silently instead of loudly: `(float) ""` is
+ *      0.0, no confidence is ever below it, and the "Rever" flag the GC relies on
+ *      dies without a single error. It cannot be rescued downstream either — the
+ *      controller ships the 0.0 as a real number and Detail.jsx's `?? 0.7` only
+ *      catches null/undefined — so it too must be asserted at the config level.
  */
 class FineExtractionGuardsTest extends TestCase
 {
@@ -55,49 +62,67 @@ class FineExtractionGuardsTest extends TestCase
         };
     }
 
-    public function test_empty_pdftotext_bin_env_resolves_to_pdftotext_at_config_level(): void
+    /**
+     * Re-evaluate config/services.php with $var present but empty across every
+     * adapter env() reads from — reproducing docker-compose's `VAR: ${VAR}`
+     * expanding to "" when the var is unset — and return the resolved `fine`
+     * block. Asserting here hits the RESOLUTION point, not the cached config.
+     */
+    private function fineConfigWithEmptyEnv(string $var): array
     {
-        // Reproduce docker-compose's `FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}`
-        // expanding to "" when the var is unset: present but empty across every
-        // adapter env() reads from.
         $orig = [
-            'env' => $_ENV['FINE_PDFTOTEXT_BIN'] ?? null,
-            'server' => $_SERVER['FINE_PDFTOTEXT_BIN'] ?? null,
-            'getenv' => getenv('FINE_PDFTOTEXT_BIN'),
+            'env' => $_ENV[$var] ?? null,
+            'server' => $_SERVER[$var] ?? null,
+            'getenv' => getenv($var),
         ];
 
         try {
-            $_ENV['FINE_PDFTOTEXT_BIN'] = '';
-            $_SERVER['FINE_PDFTOTEXT_BIN'] = '';
-            putenv('FINE_PDFTOTEXT_BIN=');
+            $_ENV[$var] = '';
+            $_SERVER[$var] = '';
+            putenv("$var=");
 
-            // Re-evaluate the config file so the env() expression runs against the
-            // empty value — asserting the RESOLUTION point, not the cached config.
-            $config = require config_path('services.php');
-
-            $this->assertSame(
-                'pdftotext',
-                $config['fine']['pdftotext_bin'],
-                'An empty FINE_PDFTOTEXT_BIN must fall back to the pdftotext binary on PATH, not "".'
-            );
+            return (require config_path('services.php'))['fine'];
         } finally {
             // Restore every adapter to its original state.
             if ($orig['env'] === null) {
-                unset($_ENV['FINE_PDFTOTEXT_BIN']);
+                unset($_ENV[$var]);
             } else {
-                $_ENV['FINE_PDFTOTEXT_BIN'] = $orig['env'];
+                $_ENV[$var] = $orig['env'];
             }
             if ($orig['server'] === null) {
-                unset($_SERVER['FINE_PDFTOTEXT_BIN']);
+                unset($_SERVER[$var]);
             } else {
-                $_SERVER['FINE_PDFTOTEXT_BIN'] = $orig['server'];
+                $_SERVER[$var] = $orig['server'];
             }
             if ($orig['getenv'] === false) {
-                putenv('FINE_PDFTOTEXT_BIN');
+                putenv($var);
             } else {
-                putenv('FINE_PDFTOTEXT_BIN=' . $orig['getenv']);
+                putenv("$var=" . $orig['getenv']);
             }
         }
+    }
+
+    public function test_empty_pdftotext_bin_env_resolves_to_pdftotext_at_config_level(): void
+    {
+        $this->assertSame(
+            'pdftotext',
+            $this->fineConfigWithEmptyEnv('FINE_PDFTOTEXT_BIN')['pdftotext_bin'],
+            'An empty FINE_PDFTOTEXT_BIN must fall back to the pdftotext binary on PATH, not "".'
+        );
+    }
+
+    public function test_empty_low_confidence_threshold_env_resolves_to_the_default_at_config_level(): void
+    {
+        $threshold = $this->fineConfigWithEmptyEnv('FINE_LOW_CONFIDENCE_THRESHOLD')['low_confidence_threshold'];
+
+        $this->assertSame(
+            0.7,
+            $threshold,
+            'An empty FINE_LOW_CONFIDENCE_THRESHOLD must fall back to 0.7, not 0.0.'
+        );
+        // The failure mode is silent, so pin it explicitly: at 0.0 no confidence is
+        // ever below the threshold, and the GC's "Rever" flag never fires again.
+        $this->assertGreaterThan(0.0, $threshold, 'A 0.0 threshold silently disables the low-confidence flag.');
     }
 
     public function test_form_feed_only_pdf_hits_sem_ocr_guard_without_calling_the_provider(): void
