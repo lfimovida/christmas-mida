@@ -623,12 +623,7 @@ class ProcessManagementController extends Controller
                 ->whereNotNull('funding_required_document_id')
                 ->get();
             foreach ($staleDocs as $doc) {
-                if ($doc->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($doc->path)) {
-                    \Illuminate\Support\Facades\Storage::disk('public')->delete($doc->path);
-                }
-                if ($doc->path && \Illuminate\Support\Facades\Storage::disk('private')->exists($doc->path)) {
-                    \Illuminate\Support\Facades\Storage::disk('private')->delete($doc->path);
-                }
+                DocumentStorageService::deleteFile($doc->path);
                 $doc->delete();
             }
         }
@@ -1063,7 +1058,10 @@ class ProcessManagementController extends Controller
     {
         $name = $document->presentationFilename();
 
-        if ($document->path && Storage::disk('private')->exists($document->path)) {
+        // Encrypted documents have to be decrypted in memory; everything else is
+        // streamed straight off whichever disk holds it (private since
+        // LF-100089, public for rows not yet moved).
+        if ($document->encrypted) {
             try {
                 $contents = DocumentStorageService::getDecryptedContents($document);
                 $this->logDocumentsDownloaded($proposal, 1);
@@ -1076,13 +1074,18 @@ class ProcessManagementController extends Controller
                     'document_id' => $document->id,
                     'error'       => $e->getMessage(),
                 ]);
+                // Never fall through to the raw-file path below: the bytes on
+                // disk are ciphertext, and serving them under the document's own
+                // name hands over a corrupt file that looks legitimate.
+                abort(404, 'O documento selecionado não está disponível para download.');
             }
         }
 
-        if ($document->path && Storage::disk('public')->exists($document->path)) {
+        $disk = DocumentStorageService::diskFor($document->path);
+        if ($disk) {
             $this->logDocumentsDownloaded($proposal, 1);
 
-            return Storage::disk('public')->download($document->path, $name);
+            return Storage::disk($disk)->download($document->path, $name);
         }
 
         \Log::warning('Download documento: ficheiro não encontrado', [
@@ -1106,7 +1109,6 @@ class ProcessManagementController extends Controller
             abort(500, 'Não foi possível criar o ZIP.');
         }
 
-        $tempFiles = [];
         $zip = new \ZipArchive();
         if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
             @unlink($zipTempPath);
@@ -1126,7 +1128,7 @@ class ProcessManagementController extends Controller
                 $name = $this->uniqueEntryName($document->presentationFilename(), $addedByFolder[$folder]);
                 $entry = $folder . '/' . $name;
 
-                if ($document->path && Storage::disk('private')->exists($document->path)) {
+                if ($document->encrypted) {
                     try {
                         $zip->addFromString($entry, DocumentStorageService::getDecryptedContents($document));
                         $addedByFolder[$folder][] = $name;
@@ -1137,36 +1139,19 @@ class ProcessManagementController extends Controller
                             'document_id' => $document->id,
                             'error'       => $e->getMessage(),
                         ]);
+                        // Skip it. Falling through would add the ciphertext to
+                        // the archive under the document's own name.
+                        continue;
                     }
                 }
 
                 // Unencrypted files go in by path, so they never sit in memory.
-                if ($document->path && Storage::disk('public')->exists($document->path)) {
-                    $zip->addFile(Storage::disk('public')->path($document->path), $entry);
+                $absolutePath = DocumentStorageService::absolutePath($document);
+                if ($absolutePath) {
+                    $zip->addFile($absolutePath, $entry);
                     $addedByFolder[$folder][] = $name;
                     $added++;
                     continue;
-                }
-
-                if ($document->url) {
-                    try {
-                        $content = @file_get_contents($document->url);
-                        if ($content !== false) {
-                            $tempFile = tempnam(sys_get_temp_dir(), 'lf_doc_');
-                            if ($tempFile && file_put_contents($tempFile, $content) !== false) {
-                                unset($content);
-                                $zip->addFile($tempFile, $entry);
-                                $tempFiles[] = $tempFile;
-                                $addedByFolder[$folder][] = $name;
-                                $added++;
-                                continue;
-                            }
-                            unset($content);
-                            if ($tempFile) { @unlink($tempFile); }
-                        }
-                    } catch (\Throwable $e) {
-                        // Falls through to the skip below.
-                    }
                 }
 
                 \Log::warning('Download ZIP: ficheiro não encontrado', [
@@ -1181,12 +1166,10 @@ class ProcessManagementController extends Controller
             if ($added === 0) {
                 $zip->close();
                 if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
-                foreach ($tempFiles as $tf) { @unlink($tf); }
                 abort(404, 'Os documentos selecionados não estão disponíveis para download.');
             }
 
             $zip->close();
-            foreach ($tempFiles as $tf) { @unlink($tf); }
 
             $this->logDocumentsDownloaded($proposal, $added);
 
@@ -1196,7 +1179,6 @@ class ProcessManagementController extends Controller
                 'Content-Type' => 'application/zip',
             ])->deleteFileAfterSend(true);
         } catch (\Throwable $e) {
-            foreach ($tempFiles as $tf) { @unlink($tf); }
             if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
             if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException) {
                 throw $e;
@@ -2640,7 +2622,7 @@ class ProcessManagementController extends Controller
                             return [
                                 'id' => $doc->id,
                                 'name' => $doc->name,
-                                'url' => $doc->url,
+                                'url' => $doc->viewUrl(),
                                 'size' => $doc->size,
                                 'purged' => $doc->purged_at !== null,
                             ];
@@ -3259,7 +3241,7 @@ class ProcessManagementController extends Controller
                 return [
                     'id' => $doc->id,
                     'name' => $doc->name,
-                    'url' => $doc->url,
+                    'url' => $doc->viewUrl(),
                     'size' => $doc->size,
                 ];
             })->toArray(),
@@ -4185,14 +4167,20 @@ class ProcessManagementController extends Controller
             }
         }
 
-        $path = $file->store('documents', 'public');
-        $url = asset('storage/' . $path);
+        // PRIVATE disk (LF-100089): these are the client's own documents —
+        // identity papers, payslips, bank statements attached to a credit
+        // process. On the public disk each one was readable at
+        // /storage/documents/{hash}.{ext} by anyone at all, and that URL was
+        // both handed to the frontend and stored in the row. Reads go through
+        // documents.view / documents.download, which authorize first.
+        $path = DocumentStorageService::storePersonalFile($file, 'documents');
 
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
             'size' => $fileSize,
-            'url' => $url,
+            // Not web-served any more; payloads emit the authenticated route.
+            'url' => null,
             'proposal_id' => $proposal->id,
             'account_holder_id' => $validated['holder_id'] ?? null,
             'created_by' => Auth::id(),
@@ -4211,7 +4199,7 @@ class ProcessManagementController extends Controller
             'document' => [
                 'id' => $document->id,
                 'name' => $document->name,
-                'url' => $document->url,
+                'url' => $document->viewUrl(),
             ],
         ];
 
@@ -4299,14 +4287,10 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to delete documents');
         }
 
-        // Delete file from storage. Ad-hoc docs live on the public disk;
-        // slot/identity docs are encrypted on the private disk.
-        if ($document->path && Storage::disk('public')->exists($document->path)) {
-            Storage::disk('public')->delete($document->path);
-        }
-        if ($document->path && Storage::disk('private')->exists($document->path)) {
-            Storage::disk('private')->delete($document->path);
-        }
+        // Delete the file from storage. Everything lives on the private disk
+        // since LF-100089; rows predating documents:move-to-private may still
+        // have their only copy on the public one.
+        DocumentStorageService::deleteFile($document->path);
 
         $document->delete();
 
@@ -5526,7 +5510,6 @@ class ProcessManagementController extends Controller
         }
 
         $addedNames = [];
-        $tempFiles = [];
         foreach ($documents as $document) {
             $name = $document->presentationFilename();
             if (in_array($name, $addedNames)) {
@@ -5539,38 +5522,32 @@ class ProcessManagementController extends Controller
                 } while (in_array($name, $addedNames));
             }
 
-            if ($document->path && Storage::disk('private')->exists($document->path)) {
+            if ($document->encrypted) {
                 try {
                     $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
                     $addedNames[] = $name;
-                    continue;
                 } catch (\Throwable $e) {
-                    // fall through
+                    // Skip it. Falling through to the raw file would send the
+                    // bank the ciphertext under the document's own name.
+                    \Log::warning('ZIP para bancos: falha ao desencriptar', [
+                        'document_id' => $document->id,
+                        'error'       => $e->getMessage(),
+                    ]);
                 }
+                continue;
             }
 
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                $zip->addFile(Storage::disk('public')->path($document->path), $name);
+            $absolutePath = DocumentStorageService::absolutePath($document);
+            if ($absolutePath) {
+                $zip->addFile($absolutePath, $name);
                 $addedNames[] = $name;
                 continue;
             }
 
-            if ($document->url) {
-                try {
-                    $content = @file_get_contents($document->url);
-                    if ($content !== false) {
-                        $tf = tempnam(sys_get_temp_dir(), 'lf_doc_');
-                        if ($tf && file_put_contents($tf, $content) !== false) {
-                            $zip->addFile($tf, $name);
-                            $tempFiles[] = $tf;
-                            $addedNames[] = $name;
-                            continue;
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    // skip
-                }
-            }
+            \Log::warning('ZIP para bancos: ficheiro não encontrado', [
+                'document_id' => $document->id,
+                'path'        => $document->path,
+            ]);
         }
 
         if (empty($addedNames)) {
@@ -5578,16 +5555,10 @@ class ProcessManagementController extends Controller
             if (file_exists($zipTempPath)) {
                 @unlink($zipTempPath);
             }
-            foreach ($tempFiles as $tf) {
-                @unlink($tf);
-            }
             return null;
         }
 
         $zip->close();
-        foreach ($tempFiles as $tf) {
-            @unlink($tf);
-        }
 
         return ['path' => $zipTempPath, 'name' => 'documentos-processo-' . $proposal->id . '.zip'];
     }

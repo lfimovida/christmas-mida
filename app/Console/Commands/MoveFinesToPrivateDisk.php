@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Http\Controllers\ProcessManagementController;
 use App\Models\BankFine;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -28,7 +29,66 @@ class MoveFinesToPrivateDisk extends Command
 
     protected $description = 'Move submitted FINE PDFs from the public disk to the private disk (LF-100074)';
 
+    /**
+     * MariaDB advisory lock name (#191 review, BLOCKER-2). `app` and `scheduler`
+     * build from the same image and both run `artisan migrate --force` from the
+     * entrypoint against the same DB and the same storage volume, so this
+     * command runs TWICE, concurrently. The loop is row-driven, so it cannot
+     * destroy data the way an unguarded orphan sweep can — but one runner can
+     * delete the public original between the other's exists() and its get(),
+     * which throws out of an uncaught `Storage::get()` and aborts the deploy.
+     *
+     * Waited-for, not skipped: 2026_08_22_120000 asserts afterwards that NO FINE
+     * is still public and throws if any is. A runner that skipped would run that
+     * assertion while the other runner was still halfway through, and fail the
+     * deploy over work that was in progress. Waiting lets the second runner do
+     * its (idempotent, now no-op) pass and then assert on a settled state.
+     */
+    private const LOCK = 'lf:fines-move-to-private';
+    private const LOCK_WAIT_SECONDS = 600;
+
     public function handle(): int
+    {
+        $locked = $this->acquireLock();
+        if (! $locked) {
+            $this->warn('Could not take the fines-move lock within '
+                . self::LOCK_WAIT_SECONDS . 's — proceeding anyway (no worse than before the lock existed).');
+        }
+
+        try {
+            return $this->relocateAll();
+        } finally {
+            if ($locked) {
+                $this->releaseLock();
+            }
+        }
+    }
+
+    /**
+     * Wait for the exclusive lock. A driver without GET_LOCK (sqlite in tests)
+     * has no concurrency to guard against, so treat it as acquired.
+     */
+    private function acquireLock(): bool
+    {
+        try {
+            $row = DB::selectOne('SELECT GET_LOCK(?, ?) AS ok', [self::LOCK, self::LOCK_WAIT_SECONDS]);
+        } catch (\Throwable $e) {
+            return true;
+        }
+
+        return (bool) ($row && (int) $row->ok === 1);
+    }
+
+    private function releaseLock(): void
+    {
+        try {
+            DB::select('SELECT RELEASE_LOCK(?)', [self::LOCK]);
+        } catch (\Throwable $e) {
+            // Session-scoped: it dies with the connection either way.
+        }
+    }
+
+    private function relocateAll(): int
     {
         $disk = ProcessManagementController::FINE_DISK;
         $dryRun = (bool) $this->option('dry-run');
