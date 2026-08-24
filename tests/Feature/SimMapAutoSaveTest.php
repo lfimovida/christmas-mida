@@ -28,6 +28,9 @@ class SimMapAutoSaveTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        // The detail page walks the whole hierarchy, so seed every role rather
+        // than the handful the save endpoint needs.
+        $this->seed(\Database\Seeders\RolesSeeder::class);
         foreach (['CEO', 'CreditManager', 'CreditTeamManager', 'Consultant'] as $r) {
             Role::findOrCreate($r, 'web');
         }
@@ -239,5 +242,41 @@ class SimMapAutoSaveTest extends TestCase
             ->assertOk();
 
         $this->assertSame(1, FundingSimulationMap::where('proposal_id', $p->id)->count());
+    }
+
+    /**
+     * The detail page must ship WHEN the map was last written, not just its
+     * version. Without a "Guardar" button the stamp is the GC's only cue, and a
+     * client-only stamp disappears on every refresh — which reads as "nothing
+     * was ever saved here" (PR #186 validation).
+     */
+    public function test_the_detail_page_exposes_when_the_map_was_last_saved(): void
+    {
+        $p = $this->makeProcess();
+
+        $props = $this->actingAs($this->cm)
+            ->get(route('process.detail', ['processId' => $p->id]))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $this->assertNull($props['proposal']['simulationMapSavedAt'],
+            'a map that was never saved must report no stamp at all.');
+
+        $this->actingAs($this->cm)
+            ->patchJson($this->url($p), $this->payload(['CGD']))
+            ->assertOk();
+
+        $props = $this->actingAs($this->cm)
+            ->get(route('process.detail', ['processId' => $p->id]))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $this->assertNotNull($props['proposal']['simulationMapSavedAt'],
+            'once the map has been saved the page must carry the last-write time.');
+        $this->assertSame(
+            FundingSimulationMap::where('proposal_id', $p->id)->max('updated_at'),
+            \Carbon\Carbon::parse($props['proposal']['simulationMapSavedAt'])->toDateTimeString(),
+            'the stamp must be the map\'s real last-write time.'
+        );
     }
 }

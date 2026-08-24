@@ -2828,6 +2828,13 @@ class ProcessManagementController extends Controller
                 ];
             });
 
+        // Mapa de Simulações: the concurrency token and the last-write time in a
+        // single aggregate, so the auto-saving card can both guard against a
+        // concurrent save and show when the map was last written.
+        $simulationMapState = FundingSimulationMap::where('proposal_id', $proposal->id)
+            ->selectRaw('MAX(id) as version, MAX(updated_at) as saved_at')
+            ->first();
+
         // Transform proposal data for frontend
         $proposalData = [
             'id' => $proposal->id,
@@ -3276,7 +3283,14 @@ class ProcessManagementController extends Controller
             'simulationScenarios' => \App\Services\SimulationMapService::scenariosFor($proposal),
             // Optimistic-concurrency token for the auto-saving Mapa de Simulações:
             // the max row id (strictly monotonic across delete+recreate saves).
-            'simulationMapVersion' => (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0),
+            'simulationMapVersion' => (int) ($simulationMapState?->version ?? 0),
+            // When the map was last written. The auto-save stamp must survive a
+            // reload: without a "Guardar" button, a blank spot where the button
+            // used to be is the GC's only cue, and it must not read as "nothing
+            // has ever been saved here".
+            'simulationMapSavedAt' => $simulationMapState?->saved_at
+                ? Carbon::parse($simulationMapState->saved_at)->toIso8601String()
+                : null,
         ];
 
         $sideMenuData = $this->getSideMenuData();

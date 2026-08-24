@@ -1694,7 +1694,7 @@ const FINE_MAP_FIELDS = {
 // Because updateSimulationMap() does delete-then-recreate, EVERY column the
 // controller writes MUST be produced here; any column missing here would be
 // nulled once a second by the auto-save (see PR #186 HIGH-4). A test
-// (Rev186SimMapPayloadCoverageTest) asserts this builder covers every column the
+// (SimMapPayloadCoverageTest) asserts this builder covers every column the
 // controller writes, so a future field addition that misses this builder fails.
 // #190/#207: fold type/scenario_type, expenses.seguroVidaFonte,
 // expenses.impostosEscritura and rates.estruturaTaxa into THIS function (and the
@@ -1740,14 +1740,23 @@ function simMapPayloadKey(scenarios) {
     return JSON.stringify(buildSimMapPayload(scenarios));
 }
 
-// Relógio da última gravação — "14:32:07".
+// Relógio da última gravação — "14:32:07" no próprio dia, "21/08/2026 às 14:32"
+// quando a gravação vem de um dia anterior (o carimbo agora sobrevive a um
+// refresh, por isso pode ser bem mais antigo do que a sessão atual).
 function simMapClock(date) {
-    return date.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    const today = new Date();
+    const sameDay = date.getDate() === today.getDate()
+        && date.getMonth() === today.getMonth()
+        && date.getFullYear() === today.getFullYear();
+    if (sameDay) {
+        return date.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+    return `${date.toLocaleDateString('pt-PT')} às ${date.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}`;
 }
 
 // Inline auto-save status indicator (no modal, no button): sem "Guardar" a GC
 // precisa de ver, sem ambiguidade, que o mapa ficou gravado e a que horas.
-function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload }) {
+function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave }) {
     if (status === 'saving') {
         return (
             <span className="inline-flex items-center gap-1.5 text-xs text-gray-500">
@@ -1757,11 +1766,15 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload }) {
     }
     if (status === 'conflict') {
         // Optimistic-concurrency conflict (MED-6): another editor saved a newer
-        // version. We do NOT overwrite; the GC must reload to see it first.
+        // version. We do NOT overwrite on our own — the auto-save pauses and the
+        // GC decides: reload and see theirs, or keep what she has and force it.
+        // Both exits must exist; a conflict with only "Recarregar" is a dead end
+        // that silently throws away everything typed since.
         return (
             <span className="inline-flex items-center gap-2 text-xs text-amber-600 font-medium">
                 Alterado por outro utilizador
                 <button type="button" onClick={onReload} className="underline hover:no-underline">Recarregar</button>
+                <button type="button" onClick={onForceSave} className="underline hover:no-underline">Guardar assim mesmo</button>
             </span>
         );
     }
@@ -1780,16 +1793,25 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload }) {
             </span>
         );
     }
-    return null;
+    // Nunca gravado (mapa novo): sem botão e sem carimbo, o espaço ficaria vazio
+    // e nada diria à GC que o mapa se grava sozinho.
+    return (
+        <span className="inline-flex items-center gap-1.5 text-xs text-gray-500">
+            As alterações são guardadas automaticamente.
+        </span>
+    );
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], initialMapVersion = 0, canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
-    const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error'
-    const [lastSavedAt, setLastSavedAt] = useState(null); // hora da última gravação automática bem sucedida
+    const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error' | 'conflict'
+    // Hora da última gravação. Semeada com o carimbo que vem do servidor para o
+    // indicador não desaparecer a cada refresh — sem botão "Guardar", um espaço
+    // vazio lê-se como "isto nunca foi gravado".
+    const [lastSavedAt, setLastSavedAt] = useState(() => (initialMapSavedAt ? new Date(initialMapSavedAt) : null));
     const [collapsed, setCollapsed] = useState(false);
     const [view, setView] = useState("primeiroMes");
     const [activeIdx, setActiveIdx] = useState(0);
@@ -1810,6 +1832,11 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     const doSaveRef = useRef(null);   // always points at the latest doSave closure
     const saveFailuresRef = useRef(0); // consecutive save failures (drives backoff; reset on success)
     const mapVersionRef = useRef(initialMapVersion); // optimistic-concurrency token (max row id)
+    // A 409 pauses the auto-save until the GC picks an exit (reload / force).
+    // Without this gate every later keystroke re-fires a save that can only 409
+    // again, and the card looks broken while quietly dropping the work.
+    const conflictRef = useRef(false);
+    const conflictVersionRef = useRef(null); // server's current token, from the 409 body
 
     // Reload from backend when props change (after save / navigation).
     useEffect(() => {
@@ -1820,8 +1847,11 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         savedKeyRef.current = simMapPayloadKey(rebuilt);
         mapVersionRef.current = initialMapVersion; // resync concurrency token to the reloaded map
         saveFailuresRef.current = 0;
+        conflictRef.current = false;
+        conflictVersionRef.current = null;
+        setLastSavedAt(initialMapSavedAt ? new Date(initialMapSavedAt) : null);
         setSaveStatus('idle');
-    }, [initialScenarios, defaultLoanCapital, defaultAcquisition, initialMapVersion]);
+    }, [initialScenarios, defaultLoanCapital, defaultAcquisition, initialMapVersion, initialMapSavedAt]);
 
     const activeScenario = scenarios[activeIdx] || scenarios[0];
     const banks = activeScenario.banks;
@@ -1987,6 +2017,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     // reload props / reset the active scenario while the GC is still typing.
     const doSave = async () => {
         if (!proposalId || !canEdit) return;
+        if (conflictRef.current) return; // paused on a conflict until the GC chooses
         const scen = scenariosRef.current;
         const key = simMapPayloadKey(scen);
         if (key === savedKeyRef.current) {
@@ -2017,8 +2048,16 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
             // "Tentar novamente" link drives the retry, spaced by a backoff.
             saveFailuresRef.current += 1;
             if (error?.response?.status === 409) {
-                // MED-6: someone else saved a newer version. Do not overwrite —
-                // surface the conflict and let the GC reload the fresh map.
+                // MED-6: the stored map is newer than our token. Do not overwrite
+                // on our own — pause the auto-save and let the GC choose. Keep
+                // the server's token: without it the card can never leave this
+                // state, because the token only ever advanced on a SUCCESSFUL
+                // save. Any write the server applied but whose response we never
+                // saw (a dropped connection, an unload beacon) would otherwise
+                // freeze it for good and 409 every later edit.
+                const serverVersion = error?.response?.data?.current_version;
+                conflictVersionRef.current = typeof serverVersion !== 'undefined' ? Number(serverVersion) : null;
+                conflictRef.current = true;
                 setSaveStatus('conflict');
             } else {
                 setSaveStatus('error');
@@ -2046,6 +2085,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     // persistently-failing endpoint is not hammered once per keystroke-pause.
     useEffect(() => {
         if (!canEdit || !proposalId) return;
+        if (conflictRef.current) return; // paused: a save could only 409 again
         if (simMapPayloadKey(scenarios) === savedKeyRef.current) return; // not dirty
         const fails = saveFailuresRef.current;
         const delay = fails > 0 ? Math.min(1000 * 2 ** fails, 15000) : 1000;
@@ -2070,7 +2110,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         const isDirty = () => simMapPayloadKey(scenariosRef.current) !== savedKeyRef.current;
 
         const beacon = () => {
-            if (!isDirty()) return;
+            if (!isDirty() || conflictRef.current) return;
             try {
                 // POST alias — sendBeacon is POST-only and cannot set headers, so
                 // the CSRF token travels in the JSON body (Laravel reads _token
@@ -2085,9 +2125,14 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
             } catch (_) { /* best-effort only */ }
         };
 
+        // beforeunload ONLY warns; it must not write. The prompt it raises can be
+        // cancelled, and a beacon fired here would already have been applied by
+        // the server while the page lives on with a stale token — every later
+        // auto-save would then 409 against a "conflict" the GC caused herself.
+        // pagehide only fires when the page really is going away, so the flush
+        // belongs there (and it is the more reliable of the two anyway).
         const onBeforeUnload = (e) => {
             if (!isDirty()) return;
-            beacon(); // fire the save before we potentially lose the tab
             e.preventDefault();
             e.returnValue = ''; // triggers the browser's "unsaved changes" prompt
             return '';
@@ -2394,6 +2439,18 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                             lastSavedAt={lastSavedAt}
                             onRetry={() => doSaveRef.current?.()}
                             onReload={() => router.reload({ only: ['proposal'] })}
+                            onForceSave={() => {
+                                // Keep what is on screen and write over the stored
+                                // map: adopt the server's token, lift the pause and
+                                // save. Only ever reached by an explicit click.
+                                if (conflictVersionRef.current !== null) {
+                                    mapVersionRef.current = conflictVersionRef.current;
+                                }
+                                conflictVersionRef.current = null;
+                                conflictRef.current = false;
+                                saveFailuresRef.current = 0;
+                                doSaveRef.current?.();
+                            }}
                         />
                     </div>
                 )}
@@ -5040,6 +5097,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     proposalId={proposal?.id}
                                     initialScenarios={proposal?.simulationScenarios || []}
                                     initialMapVersion={proposal?.simulationMapVersion || 0}
+                                    initialMapSavedAt={proposal?.simulationMapSavedAt || null}
                                     canEdit={effectivePermissions.canEditSimulationMap}
                                     defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                     financingType={fundingProposal.financing_type || ""}
