@@ -423,6 +423,11 @@ Route::middleware('auth')->group(function () {
         // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
         Route::post('/{id}/fines', [\App\Http\Controllers\ProcessManagementController::class, 'uploadFine'])
             ->name('process.fines.upload');
+        // Authenticated FINE stream (LF-100074). FINEs are on the private disk,
+        // so this route — not a /storage URL — is how an internal user opens one.
+        Route::get('/{id}/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'viewFine'])
+            ->whereNumber('fineId')
+            ->name('process.fines.view');
         Route::delete('/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteFine'])
             ->name('process.fines.delete');
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
@@ -434,10 +439,21 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map');
 
+        // POST alias for the on-unload beacon (HIGH-3): navigator.sendBeacon can
+        // only issue POST and cannot set headers, so the last-second flush of the
+        // Mapa de Simulações hits the same controller through this route with the
+        // CSRF token carried in the JSON body.
+        Route::post('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
+            ->name('process.update-simulation-map.beacon');
+
         // FINE auto-analysis (Phase 1) — upload a FINE PDF for a bank row and get
         // back a prefill suggestion. Feature-flag gated (404 when disabled).
         Route::post('/{id}/analyze-fine', [\App\Http\Controllers\ProcessManagementController::class, 'analyzeFine'])
             ->name('process.analyze-fine');
+        // Explicit SUBMIT of an analysed FINE (#187 review, HIGH-1). Analysing only
+        // previews; this is the confirm step that publishes the FINE as a BankFine.
+        Route::post('/{id}/analyze-fine/submit', [\App\Http\Controllers\ProcessManagementController::class, 'submitAnalysedFine'])
+            ->name('process.fines.submit-analysed');
 
         Route::patch('/{id}/pending-side', [\App\Http\Controllers\ProcessManagementController::class, 'updatePendingSide'])
             ->name('process.update-pending-side');

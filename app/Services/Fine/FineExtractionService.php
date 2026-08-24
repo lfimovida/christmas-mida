@@ -36,7 +36,11 @@ class FineExtractionService
         }
 
         $text = $this->pdfToText($absolutePath);
-        if (trim($text) === '') {
+        // pdftotext emits a FORM FEED (\x0C) per page, so a no-text-layer/scanned
+        // PDF yields only \x0C characters. PHP's default trim charlist omits \x0C,
+        // so it must be added explicitly or this "sem OCR" guard never fires and we
+        // bill a gpt-4o call that returns every field blank.
+        if (trim($text, " \t\n\r\0\x0B\x0C") === '') {
             throw new RuntimeException('Não foi possível extrair texto do PDF da FINE (documento vazio ou digitalizado sem OCR).');
         }
 
@@ -67,7 +71,7 @@ class FineExtractionService
     /** Run pdftotext -layout on the PDF and return the plain text. */
     private function pdfToText(string $absolutePath): string
     {
-        $bin = (string) config('services.fine.pdftotext_bin', 'pdftotext');
+        $bin = (string) config('services.fine.pdftotext_bin', 'pdftotext') ?: 'pdftotext';
 
         $process = new Process([$bin, '-layout', '-enc', 'UTF-8', $absolutePath, '-']);
         $process->setTimeout(60);
@@ -76,7 +80,7 @@ class FineExtractionService
             $process->mustRun();
         } catch (ProcessFailedException $e) {
             Log::error('FINE pdftotext failed', ['error' => $e->getMessage()]);
-            throw new RuntimeException('Falha ao converter o PDF da FINE em texto.');
+            throw new RuntimeException('Falha ao converter o PDF da FINE em texto. Verifique que o Poppler está instalado no servidor (apt install poppler-utils).');
         }
 
         return $process->getOutput();
