@@ -345,6 +345,53 @@ class SimulationMapFineAccessTest extends TestCase
      * must not lock out someone who legitimately manages every process. A CEO
      * who also carries the GC role keeps global access.
      */
+    /**
+     * The map/FINE guard (canEditProposal) must reach the SAME verdict as the
+     * bank-endpoint guard (assertBankManagerProcessScope) for the same user.
+     * It did not: canEditProposal keyed off getRoleNames()->first(), which
+     * resolves to CreditTeamManager once a user holds it alongside anything
+     * else — so granting the GC role to a CEO REMOVED his access to the map.
+     */
+    public function test_a_ceo_who_also_holds_the_gc_role_keeps_global_access_to_the_simulation_map(): void
+    {
+        $ceoGc = User::factory()->create();
+        $ceoGc->assignRole('CEO');
+        $ceoGc->assignRole('CreditTeamManager');
+
+        // Somebody else's process entirely.
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $this->makeUser('CreditTeamManager'));
+
+        $this->actingAs($ceoGc)
+            ->patch(route('process.update-simulation-map', $proposal->id), $this->simMapPayload())
+            ->assertStatus(200);
+    }
+
+    public function test_a_credit_manager_who_also_holds_the_gc_role_keeps_global_access_to_the_simulation_map(): void
+    {
+        $cmGc = User::factory()->create();
+        $cmGc->assignRole('CreditManager');
+        $cmGc->assignRole('CreditTeamManager');
+
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $this->makeUser('CreditTeamManager'));
+
+        $this->actingAs($cmGc)
+            ->patch(route('process.update-simulation-map', $proposal->id), $this->simMapPayload())
+            ->assertStatus(200);
+    }
+
+    public function test_a_gc_who_also_holds_another_role_still_reaches_her_own_simulation_map(): void
+    {
+        $gc = User::factory()->create();
+        $gc->assignRole('Consultant');
+        $gc->assignRole('CreditTeamManager');
+
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $gc); // hers
+
+        $this->actingAs($gc)
+            ->patch(route('process.update-simulation-map', $proposal->id), $this->simMapPayload())
+            ->assertStatus(200);
+    }
+
     public function test_a_ceo_who_also_holds_the_gc_role_keeps_global_access(): void
     {
         $ceoGc = User::factory()->create();

@@ -230,11 +230,20 @@ class ProcessManagementController extends Controller
         // per-process assignment check used for her other edits (see the
         // CreditTeamManager branch below and canViewProposalDocuments). Never
         // globally and never on another team's process.
+        //
+        // hasAnyRole()/hasRole(), not $user_role: a user may hold more than one
+        // role, and getRoleNames()->first() collapses that to whichever one the
+        // relation happens to return first — measured to be CreditTeamManager in
+        // every combination. Keying off it meant that GRANTING the GC role to a
+        // CEO *removed* his access to the map, because he stopped being read as
+        // a CEO. Same reasoning, and same CreditManager/CEO exemption, as
+        // assertBankManagerProcessScope — the two guards must agree about the
+        // same user.
         if ($action === 'simulation_map') {
-            if (in_array($user_role, ['CreditManager', 'CEO'])) {
+            if ($user->hasAnyRole(['CreditManager', 'CEO'])) {
                 return true;
             }
-            if ($user_role === 'CreditTeamManager') {
+            if ($user->hasRole('CreditTeamManager')) {
                 return $proposal && $this->proposalAssignedToGc($proposal, $user);
             }
             return false;
