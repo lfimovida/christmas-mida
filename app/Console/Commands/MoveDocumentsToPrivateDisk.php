@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\Voucher;
 use App\Services\DocumentStorageService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Storage;
 
 /**
@@ -22,9 +23,11 @@ use Illuminate\Support\Facades\Storage;
  * The application now stores and streams them from the private disk; this
  * command relocates what is already there and clears the stale absolute URLs.
  *
- * Idempotent: rows already private are skipped, so it is safe to re-run — and
- * safe to run before deploying the code, since every read path falls back to the
- * public disk for as long as a file is still there.
+ * Idempotent: rows already private are skipped, so it is safe to re-run. It is
+ * also safe to run ahead of the code deploy — every read path falls back to the
+ * public disk for as long as a file is still there — but run it AFTER the schema
+ * migrations of this batch: vouchers.url is NOT NULL until 115900, and clearing
+ * a stale URL against the old schema throws.
  */
 class MoveDocumentsToPrivateDisk extends Command
 {
@@ -53,6 +56,18 @@ class MoveDocumentsToPrivateDisk extends Command
      */
     private const QUARANTINE = '_orphans';
 
+    /**
+     * MariaDB advisory lock name. `app` and `scheduler` build from the same image
+     * and both run `artisan migrate --force` from the entrypoint against the same
+     * DB and the same storage volume, so this command runs TWICE, concurrently.
+     * That was harmless while every migration was schema DDL or an idempotent
+     * seeder; this one moves and deletes files, so the second runner would see
+     * the first runner's not-yet-relocated files as orphans and quarantine them
+     * out from under it. A DB-level lock is the only shared primitive both
+     * containers are guaranteed to have (CACHE_STORE may well be per-container).
+     */
+    private const LOCK = 'lf:documents-move-to-private';
+
     private int $moved = 0;
     private int $skipped = 0;
     private int $missing = 0;
@@ -62,6 +77,20 @@ class MoveDocumentsToPrivateDisk extends Command
 
     public function handle(): int
     {
+        if (!$this->acquireLock()) {
+            $this->warn('Another instance is already relocating documents — skipping this run.');
+            return self::SUCCESS;
+        }
+
+        try {
+            return $this->relocateAll();
+        } finally {
+            $this->releaseLock();
+        }
+    }
+
+    private function relocateAll(): int
+    {
         $dryRun = (bool) $this->option('dry-run');
 
         // Artisan reuses the command instance, so a second call in the same
@@ -69,20 +98,19 @@ class MoveDocumentsToPrivateDisk extends Command
         $this->moved = $this->skipped = $this->missing = 0;
         $this->urlsCleared = $this->failed = $this->quarantined = 0;
 
-        foreach (Document::whereNotNull('path')->cursor() as $document) {
+        foreach ($this->rowsWithFiles(Document::query()) as $document) {
             $this->relocate('Document #' . $document->id, $document, $dryRun);
         }
 
-        foreach (Voucher::whereNotNull('path')->cursor() as $voucher) {
+        foreach ($this->rowsWithFiles(Voucher::query()) as $voucher) {
             $this->relocate('Voucher #' . $voucher->id, $voucher, $dryRun);
         }
 
-        if (!$dryRun) {
-            $this->pruneEmptyPublicDirs();
-        }
+        $this->pruneEmptyPublicDirs($dryRun);
 
         $this->info(sprintf(
-            'Files moved: %d | already private: %d | missing: %d | stale URLs cleared: %d'
+            ($dryRun ? '[dry-run] ' : '')
+                . 'Files moved: %d | already private: %d | missing: %d | stale URLs cleared: %d'
                 . ' | quarantined orphans: %d | failed: %d',
             $this->moved,
             $this->skipped,
@@ -101,6 +129,46 @@ class MoveDocumentsToPrivateDisk extends Command
         // don't fail the deploy over it. A failed MOVE is different: the file is
         // still exposed, so the exit code has to say so.
         return $this->failed > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * Rows that actually name a file. `whereNotNull('path')` alone admits the
+     * empty string, and `Storage::exists('')` resolves to the disk ROOT — which
+     * reports as existing, so the row is counted as already-private and a
+     * `delete('')` is attempted against the public disk root.
+     */
+    private function rowsWithFiles($query)
+    {
+        return $query->whereNotNull('path')->where('path', '!=', '')->cursor();
+    }
+
+    /**
+     * Try to become the only instance relocating documents. Returns false when
+     * somebody else already holds the lock (see self::LOCK for why that happens
+     * on every single deploy).
+     *
+     * A non-MariaDB connection (sqlite in tests) has no GET_LOCK; there is no
+     * concurrency to guard against there, so treat it as acquired.
+     */
+    private function acquireLock(): bool
+    {
+        try {
+            $row = DB::selectOne('SELECT GET_LOCK(?, 0) AS ok', [self::LOCK]);
+        } catch (\Throwable $e) {
+            return true;
+        }
+
+        return $row && (int) $row->ok === 1;
+    }
+
+    private function releaseLock(): void
+    {
+        try {
+            DB::select('SELECT RELEASE_LOCK(?)', [self::LOCK]);
+        } catch (\Throwable $e) {
+            // Nothing to release (or no GET_LOCK on this driver). The lock is
+            // session-scoped, so it dies with the connection either way.
+        }
     }
 
     /**
@@ -145,7 +213,22 @@ class MoveDocumentsToPrivateDisk extends Command
                 return;
             }
 
-            Storage::disk($private)->writeStream($path, $source);
+            // The private disk has 'throw' => true, so writeStream RAISES on an
+            // unwritable destination rather than returning false. Uncaught, one
+            // bad row would abort the whole command and leave every row after it
+            // on the public disk — the exact outcome this command exists to
+            // prevent. Treat it as this row's failure and carry on.
+            try {
+                Storage::disk($private)->writeStream($path, $source);
+            } catch (\Throwable $e) {
+                $this->error("{$label}: could not write to the private disk ({$e->getMessage()}) — public file left in place");
+                $this->failed++;
+                if (is_resource($source)) {
+                    fclose($source);
+                }
+                return;
+            }
+
             if (is_resource($source)) {
                 fclose($source);
             }
@@ -192,8 +275,22 @@ class MoveDocumentsToPrivateDisk extends Command
             return;
         }
 
-        $row->forceFill(['url' => null])->save();
-        $this->urlsCleared++;
+        try {
+            // Don't touch updated_at: the library shows it as the document's
+            // "modified" date, and a migration is not an edit.
+            $row->timestamps = false;
+            $row->forceFill(['url' => null])->save();
+            $this->urlsCleared++;
+        } catch (\Throwable $e) {
+            // vouchers.url is NOT NULL until 2026_08_23_115900 runs. The deploy
+            // orders those correctly, but this command is also meant to be
+            // runnable by hand — and by this point the public original is
+            // already gone, so an uncaught exception here would abandon every
+            // remaining row on the public disk.
+            $this->warn("could not clear the stale url ({$e->getMessage()})");
+        } finally {
+            $row->timestamps = true;
+        }
     }
 
     /**
@@ -207,8 +304,19 @@ class MoveDocumentsToPrivateDisk extends Command
      * private quarantine rather than deleted, because an orphan may still be
      * somebody's only copy of the file.
      */
-    private function pruneEmptyPublicDirs(): void
+    private function pruneEmptyPublicDirs(bool $dryRun): void
     {
+        // A failed relocate deliberately leaves the public original in place and
+        // tells the operator to re-run. The sweep below cannot tell that file
+        // apart from a genuine orphan by looking at the disk, so don't let it
+        // try: quarantining it would move the bytes out from under a row that
+        // still points at the public path, and the document would 404 forever.
+        // quarantine() re-checks the DB as well; this is the cheap outer guard.
+        if ($this->failed > 0) {
+            $this->warn('Skipping the orphan sweep: some files could not be moved and are still on the public disk.');
+            return;
+        }
+
         $public = Storage::disk('public');
 
         foreach (self::OWNED_PREFIXES as $prefix) {
@@ -222,19 +330,19 @@ class MoveDocumentsToPrivateDisk extends Command
             // are public on purpose and must survive.
             if ($root === 'houses') {
                 foreach ($public->directories('houses') as $houseDir) {
-                    $this->pruneDirectory($houseDir . '/documents');
+                    $this->pruneDirectory($houseDir . '/documents', $dryRun);
                 }
                 continue;
             }
 
             foreach ($public->directories($root) as $child) {
-                $this->pruneDirectory($child);
+                $this->pruneDirectory($child, $dryRun);
             }
-            $this->pruneDirectory($root);
+            $this->pruneDirectory($root, $dryRun);
         }
     }
 
-    private function pruneDirectory(string $directory): void
+    private function pruneDirectory(string $directory, bool $dryRun): void
     {
         $public = Storage::disk('public');
 
@@ -243,7 +351,17 @@ class MoveDocumentsToPrivateDisk extends Command
         }
 
         foreach ($public->files($directory) as $orphan) {
-            $this->quarantine($orphan);
+            $this->quarantine($orphan, $dryRun);
+        }
+
+        // A nested layout (documents/a/b/c.pdf) would otherwise leave c.pdf
+        // web-served and the tree undeletable.
+        foreach ($public->directories($directory) as $child) {
+            $this->pruneDirectory($child, $dryRun);
+        }
+
+        if ($dryRun) {
+            return;
         }
 
         // Re-read: the directory is only removable once the orphans are out.
@@ -256,8 +374,19 @@ class MoveDocumentsToPrivateDisk extends Command
      * Move one unreferenced public file into the private quarantine, keeping its
      * original relative path so it can be identified (and restored) later.
      */
-    private function quarantine(string $path): void
+    private function quarantine(string $path, bool $dryRun): void
     {
+        // Ask the DB, not the counters. A file a row still points at is not an
+        // orphan — whether the relocate pass skipped it, failed to move it, or
+        // it was written after the pass started. Getting this wrong strands the
+        // bytes in _orphans/ under a row that still names the public path, which
+        // 404s the document permanently and cannot be repaired by re-running.
+        if (Document::where('path', $path)->exists() || Voucher::where('path', $path)->exists()) {
+            $this->error("public/{$path}: still referenced by a row and still on the public disk — NOT quarantined; re-run the command.");
+            $this->failed++;
+            return;
+        }
+
         $private = Storage::disk(DocumentStorageService::DISK);
         $destination = self::QUARANTINE . '/' . $path;
 
@@ -267,6 +396,19 @@ class MoveDocumentsToPrivateDisk extends Command
             $destination = self::QUARANTINE . '/' . $path . '.' . now()->format('YmdHis');
         }
 
+        if ($dryRun) {
+            // The sweep is the only part of this command that touches files no
+            // row names, so it is the part --dry-run most needs to show.
+            $this->warn(sprintf(
+                '[dry-run] orphan public/%s (no DB row) -> %s:%s',
+                $path,
+                DocumentStorageService::DISK,
+                $destination
+            ));
+            $this->quarantined++;
+            return;
+        }
+
         $source = Storage::disk('public')->readStream($path);
         if ($source === false || $source === null) {
             $this->error("orphan public/{$path}: could not be read — STILL web-served");
@@ -274,7 +416,19 @@ class MoveDocumentsToPrivateDisk extends Command
             return;
         }
 
-        $private->writeStream($destination, $source);
+        // Same as relocate(): a raise here would abandon the rest of the sweep
+        // with the remaining orphans still web-served.
+        try {
+            $private->writeStream($destination, $source);
+        } catch (\Throwable $e) {
+            $this->error("orphan public/{$path}: quarantine copy failed ({$e->getMessage()}) — STILL web-served");
+            $this->failed++;
+            if (is_resource($source)) {
+                fclose($source);
+            }
+            return;
+        }
+
         if (is_resource($source)) {
             fclose($source);
         }
@@ -318,15 +472,31 @@ class MoveDocumentsToPrivateDisk extends Command
             return;
         }
 
-        $root = $disk->path('');
+        $root = rtrim($disk->path(''), '/');
         $owner = @fileowner($root);
         $group = @filegroup($root);
 
-        if ($owner !== false && $owner !== 0) {
-            @chown($full, $owner);
-        }
-        if ($group !== false && $group !== 0) {
-            @chgrp($full, $group);
+        // Chown the file AND every directory this command created above it,
+        // walking up to (but not including) the disk root. A private disk is
+        // visibility=private, so documents/ and its children land 0700 root-owned
+        // when this runs as root under the entrypoint; without chowning them
+        // www-data cannot traverse in and every migrated document 404s after a
+        // migration that reported success. (Same fix as #187's
+        // MoveFinesToPrivateDisk::harden(), whose review flagged it here.)
+        $target = $full;
+        while (true) {
+            if ($owner !== false && $owner !== 0) {
+                @chown($target, $owner);
+            }
+            if ($group !== false && $group !== 0) {
+                @chgrp($target, $group);
+            }
+
+            $parent = dirname($target);
+            if ($parent === $target || strlen($parent) <= strlen($root)) {
+                break;
+            }
+            $target = $parent;
         }
     }
 }

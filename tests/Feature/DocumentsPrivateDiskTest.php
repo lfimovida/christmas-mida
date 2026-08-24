@@ -51,6 +51,7 @@ class DocumentsPrivateDiskTest extends TestCase
         foreach ([
             'CEO', 'SuperAdmin', 'OperationsDirector', 'AdministrativeCoordinator',
             'CreditManager', 'CreditTeamManager', 'Consultant', 'AcademyDirector',
+            'RealEstateManager', 'RealEstateAgent', 'MarketingDirector',
         ] as $role) {
             Role::findOrCreate($role, 'web');
         }
@@ -442,6 +443,91 @@ class DocumentsPrivateDiskTest extends TestCase
     }
 
 
+    // ---- the roles that own the documents (#191 review, HIGH-2) ----------
+
+    /**
+     * Removing the public disk makes documents.view the ONLY way in, so it has
+     * to admit the people the owning pages are built for. Houses/Edit.jsx and
+     * Candidates/Show.jsx already linked at these routes; until now the roles
+     * behind them got a 403 there and reached the files via /storage/ instead.
+     *
+     * @dataProvider owningRoleProvider
+     */
+    public function test_a_document_is_readable_by_the_role_that_owns_it(string $role, string $kind): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $document = $this->makeOwnedDocument($kind);
+
+        $this->actingAs($this->makeUser($role))
+            ->get(route('documents.view', $document->id))
+            ->assertStatus(200);
+    }
+
+    public static function owningRoleProvider(): array
+    {
+        return [
+            'imóveis manager'  => ['RealEstateManager', 'house'],
+            'imóveis agent'    => ['RealEstateAgent', 'house'],
+            'marketing'        => ['MarketingDirector', 'house'],
+            'academy director' => ['AcademyDirector', 'candidate'],
+        ];
+    }
+
+    /** The same grant must not leak sideways: a house doc is not a candidate doc. */
+    public function test_an_owning_role_does_not_reach_the_other_families_documents(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        $houseDoc     = $this->makeOwnedDocument('house');
+        $candidateDoc = $this->makeOwnedDocument('candidate');
+
+        $this->actingAs($this->makeUser('AcademyDirector'))
+            ->get(route('documents.view', $houseDoc->id))
+            ->assertStatus(403);
+
+        $this->actingAs($this->makeUser('RealEstateAgent'))
+            ->get(route('documents.view', $candidateDoc->id))
+            ->assertStatus(403);
+
+        // And an unrelated role still gets nothing from either.
+        $consultant = $this->makeUser('Consultant');
+        $this->actingAs($consultant)->get(route('documents.view', $houseDoc->id))->assertStatus(403);
+        $this->actingAs($consultant)->get(route('documents.view', $candidateDoc->id))->assertStatus(403);
+    }
+
+    private function makeOwnedDocument(string $kind): Document
+    {
+        if ($kind === 'house') {
+            $house = $this->makeHouse();
+            $path  = 'houses/' . $house->id . '/documents/caderneta.pdf';
+            $attrs = ['house_id' => $house->id];
+        } else {
+            $candidate = new AcademyCandidate();
+            $candidate->forceFill([
+                'nome_completo' => 'Ana Teste',
+                'email'         => 'ana@teste.pt',
+                'contacto'      => '912345678',
+            ])->save();
+            $path  = 'academy/candidates/' . $candidate->id . '/cc.pdf';
+            $attrs = ['candidate_id' => $candidate->id];
+        }
+
+        Storage::disk('private')->put($path, '%PDF-1.4 doc');
+
+        $document = new Document();
+        $document->forceFill(array_merge($attrs, [
+            'name'      => basename($path),
+            'path'      => $path,
+            'url'       => null,
+            'is_public' => false,
+        ]))->save();
+
+        return $document;
+    }
+
     // ---- orphans left behind by earlier bugs (HIGH-2) --------------------
 
     /**
@@ -498,6 +584,114 @@ class DocumentsPrivateDiskTest extends TestCase
         // The first quarantined copy is not overwritten.
         $this->assertSame('%PDF-1.4 first', Storage::disk('private')->get('_orphans/documents/orphan.pdf'));
         $this->assertCount(2, Storage::disk('private')->files('_orphans/documents'));
+    }
+
+    /**
+     * BLOCKER-1 (#191 review). A file a row STILL points at is not an orphan.
+     * relocate() deliberately leaves the public original in place when the move
+     * fails and tells the operator to re-run — but the sweep used to quarantine
+     * every remaining file without asking the DB, so it moved that same file into
+     * _orphans/ and deleted the public copy. The row then named a path on neither
+     * disk: the document 404s forever, and the re-run the operator was told to do
+     * reports it as `missing` rather than fixing it.
+     */
+    public function test_the_sweep_never_quarantines_a_file_a_row_still_points_at(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        // The BLOCKER-2 interleaving, made deterministic: the concurrent second
+        // `artisan migrate` (app + scheduler both run one) reaches the sweep
+        // while the first runner still has rows to relocate, so it sees a live
+        // document as a file with no row behind it. Here the row is written
+        // after the Document cursor has already passed — same end state, no
+        // second process needed.
+        Voucher::retrieved(function () {
+            if (Document::where('path', 'documents/live.pdf')->exists()) {
+                return;
+            }
+            Document::create(['name' => 'live.pdf', 'path' => 'documents/live.pdf', 'url' => null]);
+            Storage::disk('public')->put('documents/live.pdf', '%PDF-1.4 live');
+        });
+
+        $voucher = Voucher::create([
+            'name'    => 'vale.pdf',
+            'path'    => 'vouchers/vale.pdf',
+            'size'    => 512,
+            'url'     => null,
+            'user_id' => $this->makeUser('Consultant')->id,
+        ]);
+        Storage::disk('public')->put($voucher->path, '%PDF-1.4 vale');
+
+        Artisan::call('documents:move-to-private');
+        $output = Artisan::output();
+
+        // The file the late row names must NOT have been carried off to
+        // _orphans/ — that would strand the bytes under a row still pointing at
+        // the public path, 404ing the document forever.
+        Storage::disk('private')->assertMissing('_orphans/documents/live.pdf');
+        $this->assertTrue(
+            Storage::disk('public')->exists('documents/live.pdf')
+                || Storage::disk('private')->exists('documents/live.pdf'),
+            "documents/live.pdf is on neither disk — the row is now permanently broken:\n{$output}"
+        );
+
+        // Reported as an incomplete move (non-zero exit), so the deploy log says
+        // so and the operator re-runs...
+        $this->assertStringContainsString('still referenced by a row', $output);
+
+        // ...and the re-run finishes the job: the row was skipped, not broken.
+        $this->assertSame(0, Artisan::call('documents:move-to-private'));
+        Storage::disk('private')->assertExists('documents/live.pdf');
+        Storage::disk('public')->assertMissing('documents/live.pdf');
+    }
+
+    /**
+     * The outer half of the same guard: once anything has failed to move, the
+     * sweep is skipped wholesale rather than trusted to tell a failed move from
+     * a genuine orphan.
+     */
+    public function test_the_sweep_is_skipped_entirely_when_a_move_failed(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        // A file at documents/nested makes the private write of
+        // documents/nested/a.pdf impossible, so relocate() bails out and
+        // deliberately keeps the public original.
+        Document::create(['name' => 'a.pdf', 'path' => 'documents/nested/a.pdf', 'url' => null]);
+        Storage::disk('public')->put('documents/nested/a.pdf', '%PDF-1.4 a');
+        Storage::disk('private')->put('documents/nested', 'not a directory');
+
+        // A real orphan sitting alongside it.
+        Storage::disk('public')->put('documents/orphan.pdf', '%PDF-1.4 orphan');
+
+        Artisan::call('documents:move-to-private');
+        $output = Artisan::output();
+
+        // The failed move kept its public original, as designed...
+        Storage::disk('public')->assertExists('documents/nested/a.pdf');
+        // ...and with a failure outstanding the command does not sweep at all —
+        // the operator fixes the cause and re-runs.
+        Storage::disk('public')->assertExists('documents/orphan.pdf');
+        $this->assertStringContainsString('Skipping the orphan sweep', $output);
+    }
+
+    /** MEDIUM-2 (#191 review): --dry-run must preview the destructive half too. */
+    public function test_dry_run_previews_the_orphan_sweep_without_touching_it(): void
+    {
+        Storage::fake('private');
+        Storage::fake('public');
+
+        Storage::disk('public')->put('documents/orphan.pdf', '%PDF-1.4 orphan');
+
+        Artisan::call('documents:move-to-private', ['--dry-run' => true]);
+        $output = Artisan::output();
+
+        Storage::disk('public')->assertExists('documents/orphan.pdf');
+        Storage::disk('private')->assertMissing('_orphans/documents/orphan.pdf');
+        $this->assertStringContainsString('orphan public/documents/orphan.pdf', $output);
+        $this->assertStringContainsString('quarantined orphans: 1', $output);
     }
 
     /** Public house images are NOT documents and must survive the sweep. */

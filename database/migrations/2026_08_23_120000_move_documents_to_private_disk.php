@@ -20,8 +20,22 @@ return new class extends Migration
     public function up(): void
     {
         try {
-            Artisan::call('documents:move-to-private');
-            Log::info('LF-100089 documents:move-to-private', ['output' => Artisan::output()]);
+            $exit = Artisan::call('documents:move-to-private');
+            $output = Artisan::output();
+
+            // The command returns FAILURE precisely when files are STILL on the
+            // public disk. Swallowing that at info level would mean a green
+            // deploy, a log line nobody reads, and client documents left
+            // web-served indefinitely — while the migration records as applied
+            // and never re-runs. Log::error reaches GlitchTip; Log::info does not.
+            if ($exit !== 0) {
+                Log::error('LF-100089 documents:move-to-private FAILED — files may still be on the public disk', [
+                    'exit_code' => $exit,
+                    'output' => $output,
+                ]);
+            } else {
+                Log::info('LF-100089 documents:move-to-private', ['output' => $output]);
+            }
         } catch (\Throwable $e) {
             // A file-move failure must not abort the schema migration and leave
             // the deploy half-applied — report it and let the command be re-run.

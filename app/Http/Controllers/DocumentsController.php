@@ -88,6 +88,24 @@ class DocumentsController extends Controller
 
         if ($document->assignedUsers->contains('id', $user->id)) return true;
 
+        // A house's own documents (caderneta, certidões) belong to whoever
+        // manages imóveis — the same roles HousingManagementAccess lets into
+        // /admin/imoveis, where Houses/Edit.jsx already links at this route.
+        // Until now they reached those files through /storage/; with the public
+        // disk gone this branch is the only way in.
+        if ($document->house_id && $user->hasAnyRole([
+            'RealEstateManager', 'RealEstateAgent', 'MarketingDirector',
+            'CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'OperationsDirector',
+        ])) return true;
+
+        // A candidate's file (CC, certidão de registo criminal, comprovativo de
+        // IBAN) belongs to whoever manages the academy — the same roles
+        // routes/academy.php gates candidate management to, and Candidates/Show.jsx
+        // links at this route.
+        if ($document->candidate_id && $user->hasAnyRole([
+            'AcademyDirector', 'CEO', 'SuperAdmin',
+        ])) return true;
+
         // Documents attached to a Proposal (insurance or funding) — anyone who
         // can see the proposal can see its docs.
         $proposal = $document->proposal_id ? \App\Models\Proposal::find($document->proposal_id) : null;
@@ -105,7 +123,14 @@ class DocumentsController extends Controller
     }
 
     /**
-     * Mirrors ProcessManagementController::canViewProposalDocuments (LF-253).
+     * Companion to ProcessManagementController::canViewProposalDocuments (LF-253),
+     * and deliberately STRICTER than it: that one ends in a bare
+     * `return (bool) $user->is_interno`, so any internal user sees any process's
+     * documents. This one additionally demands creator/assigned/team-member. The
+     * consequence to know about: an internal user who can open a process page but
+     * has no relationship to it sees the document list render and gets 403 on
+     * every link. That is the more correct behaviour of the two — closing the gap
+     * means moving canViewProposalDocuments here, not loosening this.
      *
      * The two have to agree, because this endpoint is now the single chokepoint
      * for every process document. The process page hides the documentation from
@@ -126,13 +151,19 @@ class DocumentsController extends Controller
             return true;
         }
 
+        // Ahead of the is_interno gate on purpose (#191 review, MEDIUM-1).
+        // `is_interno` was added with ->default(false) and never backfilled, so
+        // an OD/FD whose box was never ticked would lose every process document
+        // on deploy — including the commission-receipt flow. These two roles are
+        // internal by definition; don't make their access depend on a column
+        // nobody has maintained. (An is_interno audit is still worth running.)
+        if ($user->hasAnyRole(['OperationsDirector', 'FinancialDirector'])) {
+            return true;
+        }
+
         // LF-253: client documentation is internal-only.
         if (!$user->is_interno) {
             return false;
-        }
-
-        if ($user->hasAnyRole(['OperationsDirector', 'FinancialDirector'])) {
-            return true;
         }
 
         // Internal still needs a relationship to this process — being internal
