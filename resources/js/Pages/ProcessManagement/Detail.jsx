@@ -1859,12 +1859,29 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     // again, and the card looks broken while quietly dropping the work.
     const conflictRef = useRef(false);
     const conflictVersionRef = useRef(null); // server's current token, from the 409 body
+    // Separador que a aplicação de uma FINE quer deixar selecionado. A submissão
+    // que vem logo a seguir faz router.reload({ only: ['bankFines'] }) e o efeito
+    // aqui em baixo repunha o separador 0, mandando para o PDF e para a página do
+    // cliente o cenário antigo (vazio) em vez do que a FINE preencheu — validação
+    // #190, secção 4. A ref segura a seleção enquanto as props do servidor
+    // estiverem atrás do estado local. { proposalId, idx } — o proposalId evita
+    // que uma seleção pendente se aplique a outro processo.
+    const pendingActiveIdxRef = useRef(null);
 
     // Reload from backend when props change (after save / navigation).
     useEffect(() => {
         const rebuilt = buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition);
+        const pending = pendingActiveIdxRef.current;
+        const pendingHere = pending !== null && pending.proposalId === proposalId;
+        // Props atrasadas em relação ao estado local: o reload parcial da
+        // submissão da FINE reentra aqui com os cenários de ANTES da aplicação
+        // (o auto-save do mapa ainda vai a caminho). Reconstruir daqui apagava
+        // os valores acabados de aplicar e repunha o separador 0 — por isso
+        // ignora-se este lote de props e a seleção continua pendente.
+        if (pendingHere && simMapPayloadKey(rebuilt) !== simMapPayloadKey(scenariosRef.current)) return;
+        pendingActiveIdxRef.current = null;
         setScenarios(rebuilt);
-        setActiveIdx(0);
+        setActiveIdx(pendingHere ? Math.min(Math.max(pending.idx, 0), rebuilt.length - 1) : 0);
         // Freshly-loaded backend state IS the saved baseline — not dirty.
         savedKeyRef.current = simMapPayloadKey(rebuilt);
         // Resync the concurrency token — but NEVER backwards. The token is the
@@ -2115,46 +2132,54 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         //    página pública do cliente usam o cenário ativo, por isso deixar a
         //    aba antiga (vazia) selecionada arriscava enviar um mapa em branco
         //    ao cliente (validação #190, achado 3).
+        //    A aplicação é calculada FORA do updater do setScenarios: o updater
+        //    só corre na fase de render, por isso ler dele o índice aplicado era
+        //    uma corrida — o setActiveIdx a seguir podia ainda ver `null` e não
+        //    selecionar separador nenhum. `scenariosRef` traz sempre o estado
+        //    mais recente, e o resultado é aplicado de uma vez.
         let appliedIdx = null;
-        setScenarios(prev => {
-            let next = [...prev];
-            // Uma FINE pode descrever DOIS cenários do mesmo tipo (duas ofertas
-            // diferentes caem ambas em "outros"), por isso cada grupo tem de ir
-            // para um separador distinto — senão o segundo escrevia por cima do
-            // primeiro e a segunda oferta do banco desaparecia.
-            const usedIdx = new Set();
-            for (const group of (groups || [])) {
-                if (!group.fields.some(f => f.checked)) continue;
+        let next = [...scenariosRef.current];
+        // Uma FINE pode descrever DOIS cenários do mesmo tipo (duas ofertas
+        // diferentes caem ambas em "outros"), por isso cada grupo tem de ir
+        // para um separador distinto — senão o segundo escrevia por cima do
+        // primeiro e a segunda oferta do banco desaparecia.
+        const usedIdx = new Set();
+        for (const group of (groups || [])) {
+            if (!group.fields.some(f => f.checked)) continue;
 
-                let idx = group.type
-                    ? next.findIndex((s, i) => s.type === group.type && !usedIdx.has(i))
-                    : activeIdx;
-                if (idx < 0) {
-                    // O cenário que a FINE descreve ainda não existe no mapa —
-                    // cria-se com as mesmas colunas de banco.
-                    next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type)];
-                    idx = next.length - 1;
-                }
-                usedIdx.add(idx);
-
-                const clone = JSON.parse(JSON.stringify(next[idx]));
-                // H-1: a coluna é a do BANCO desta FINE dentro DESTE cenário. Se
-                // este separador ainda não tem esse banco, cria-se a coluna em vez
-                // de escrever às cegas por cima da coluna de outro banco.
-                let col = simBankColumnIndex(clone, bankName);
-                if (col < 0) col = simAppendBankColumn(clone, bankName || (activeScenario.banks[bankIndex] || ''));
-                for (const f of group.fields) {
-                    if (!f.checked) continue;
-                    if (clone[f.bucket] && clone[f.bucket][f.col]) {
-                        clone[f.bucket][f.col][col] = f.proposed;
-                    }
-                }
-                next[idx] = clone;
-                if (appliedIdx === null) appliedIdx = idx;
+            let idx = group.type
+                ? next.findIndex((s, i) => s.type === group.type && !usedIdx.has(i))
+                : activeIdx;
+            if (idx < 0) {
+                // O cenário que a FINE descreve ainda não existe no mapa —
+                // cria-se com as mesmas colunas de banco.
+                next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type)];
+                idx = next.length - 1;
             }
-            return next;
-        });
-        if (appliedIdx !== null) setActiveIdx(appliedIdx);
+            usedIdx.add(idx);
+
+            const clone = JSON.parse(JSON.stringify(next[idx]));
+            // H-1: a coluna é a do BANCO desta FINE dentro DESTE cenário. Se
+            // este separador ainda não tem esse banco, cria-se a coluna em vez
+            // de escrever às cegas por cima da coluna de outro banco.
+            let col = simBankColumnIndex(clone, bankName);
+            if (col < 0) col = simAppendBankColumn(clone, bankName || (activeScenario.banks[bankIndex] || ''));
+            for (const f of group.fields) {
+                if (!f.checked) continue;
+                if (clone[f.bucket] && clone[f.bucket][f.col]) {
+                    clone[f.bucket][f.col][col] = f.proposed;
+                }
+            }
+            next[idx] = clone;
+            if (appliedIdx === null) appliedIdx = idx;
+        }
+        setScenarios(next);
+        if (appliedIdx !== null) {
+            setActiveIdx(appliedIdx);
+            // Segura a seleção contra o reload parcial que a submissão dispara
+            // já a seguir (ver pendingActiveIdxRef).
+            pendingActiveIdxRef.current = { proposalId, idx: appliedIdx };
+        }
 
         // 2) SUBMIT the FINE — this is the explicit, confirmed publish (#187 review
         //    HIGH-1). Without a completed extraction to promote there is nothing to
@@ -2449,7 +2474,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                         className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium cursor-pointer transition-colors ${
                             idx === activeIdx ? 'bg-primary text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                         }`}
-                        onClick={() => setActiveIdx(idx)}
+                        onClick={() => {
+                            // A escolha à mão manda: descarta a seleção que a
+                            // aplicação de uma FINE tenha deixado pendente.
+                            pendingActiveIdxRef.current = null;
+                            setActiveIdx(idx);
+                        }}
                         title={simScenarioIsFilled(sc) ? undefined : 'Cenário ainda por preencher'}
                     >
                         <span>{scenarioLabels[idx]}</span>
