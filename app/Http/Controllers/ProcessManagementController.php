@@ -224,9 +224,29 @@ class ProcessManagementController extends Controller
             return false;
         }
 
-        // Only CreditManager and CEO can fill the simulation map
+        // Simulation map + FINE auto-analysis (Mapa de Simulações / "Analisar
+        // FINE"): CreditManager and CEO globally; the Gestor(a) de Crédito
+        // (CreditTeamManager) only on processes within her scope — the SAME
+        // per-process assignment check used for her other edits (see the
+        // CreditTeamManager branch below and canViewProposalDocuments). Never
+        // globally and never on another team's process.
+        //
+        // hasAnyRole()/hasRole(), not $user_role: a user may hold more than one
+        // role, and getRoleNames()->first() collapses that to whichever one the
+        // relation happens to return first — measured to be CreditTeamManager in
+        // every combination. Keying off it meant that GRANTING the GC role to a
+        // CEO *removed* his access to the map, because he stopped being read as
+        // a CEO. Same reasoning, and same CreditManager/CEO exemption, as
+        // assertBankManagerProcessScope — the two guards must agree about the
+        // same user.
         if ($action === 'simulation_map') {
-            return in_array($user_role, ['CreditManager', 'CEO']);
+            if ($user->hasAnyRole(['CreditManager', 'CEO'])) {
+                return true;
+            }
+            if ($user->hasRole('CreditTeamManager')) {
+                return $proposal && $this->proposalAssignedToGc($proposal, $user);
+            }
+            return false;
         }
 
         // Only CreditManager and CEO can edit everything
@@ -4508,6 +4528,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         $fields = array_intersect_key($data, array_flip(['gestor_nome', 'email', 'gestor_contacto']));
 
@@ -4551,6 +4572,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         [$sent, $failed, $noDocs] = $this->dispatchBankDocuments(
             $proposal,
@@ -4726,6 +4748,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         \App\Models\BankSendDraft::updateOrCreate(
             ['proposal_id' => $proposal->id],
@@ -4769,6 +4792,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         // Guarda os contactos (email + dados do gestor) para reutilização futura.
         foreach ($data['recipients'] as $r) {
@@ -4819,6 +4843,7 @@ class ProcessManagementController extends Controller
         $responded = $data['responded'] ?? true;
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         if ($responded) {
             $proposal->banks_responded_at = now();
@@ -4862,6 +4887,7 @@ class ProcessManagementController extends Controller
         $responded = $data['responded'] ?? true;
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         if (!$responded) {
             \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
@@ -4916,6 +4942,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
         $proposal->banks_daily_reminder_time = $data['time'] ?? null;
         $proposal->save();
 
@@ -4939,6 +4966,7 @@ class ProcessManagementController extends Controller
         }
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         if (!$proposal->selected_bank_name) {
             return redirect()->back()->withErrors(['bank_choice' => 'Este processo não tem nenhuma escolha registada.']);
@@ -4976,8 +5004,41 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
         MockModeService::ensureNotMockMode();
 
-        $userRole = Auth::user()?->getRoleNames()->first();
-        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+        // hasAnyRole(), not getRoleNames()->first(): a user may hold more than one
+        // role, and the role gate must recognise the grant regardless of which role
+        // happens to have the lowest (seed-order) id. Consistent with the
+        // hasRole()/hasAnyRole() logic in assertBankManagerProcessScope.
+        if (!Auth::user()?->hasAnyRole(['CreditTeamManager', 'CreditManager', 'CEO'])) {
+            abort(403, 'Sem permissão para gerir os bancos mutuantes deste processo.');
+        }
+    }
+
+    /**
+     * Per-process scope guard for the bank-manager / FINE endpoints. The role
+     * gate (checkBankManagerAccess) allows CreditManager, CEO and the Gestor(a)
+     * de Crédito (CreditTeamManager). CreditManager/CEO manage every process,
+     * but a CreditTeamManager may only act on processes within HER scope — the
+     * same per-process assignment check used for her other edits
+     * (proposalAssignedToGc). Blocks a GC on another team's process.
+     */
+    private function assertBankManagerProcessScope(Proposal $proposal): void
+    {
+        $user = Auth::user();
+
+        // hasRole(), not getRoleNames()->first(). This is a RESTRICTION, so it
+        // must fire whenever the user holds the role — and `first()` returns
+        // whichever of the user's roles has the lowest role id, i.e. it depends
+        // on the order the roles were SEEDED, not on anything about this user.
+        // Basing a security decision on that is fragile even where it happens
+        // to be correct today.
+        //
+        // The exemption is what keeps it correct: CreditManager and CEO manage
+        // every process, so someone who holds one of those AND the GC role stays
+        // global. Without it, a CEO who also carries CreditTeamManager would be
+        // locked out of every process that is not personally hers.
+        if ($user?->hasRole('CreditTeamManager')
+            && !$user->hasAnyRole(['CreditManager', 'CEO'])
+            && !$this->proposalAssignedToGc($proposal, $user)) {
             abort(403, 'Sem permissão para gerir os bancos mutuantes deste processo.');
         }
     }
@@ -4998,6 +5059,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
         $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
 
         $file = $request->file('file');
@@ -5024,6 +5086,13 @@ class ProcessManagementController extends Controller
         $this->checkBankManagerAccess();
 
         $fine = \App\Models\BankFine::findOrFail($fineId);
+        // firstOrFail (not find + if), so the scope guard fails CLOSED: an orphan
+        // FINE whose process was hard-deleted (bank_fines.proposal_id has no FK)
+        // 404s instead of skipping the check and letting an out-of-scope GC delete it.
+        $fineProposal = Proposal::where('business_sector_id', 2)
+            ->where('id', $fine->proposal_id)
+            ->firstOrFail();
+        $this->assertBankManagerProcessScope($fineProposal);
         if ($fine->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($fine->path)) {
             \Illuminate\Support\Facades\Storage::disk('public')->delete($fine->path);
         }
@@ -5070,6 +5139,11 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        // Same per-process scope as the FINE endpoints. Without it the role gate
+        // alone let a Gestora de Crédito write — and, with action=send, EMAIL —
+        // the client report of any process in the system, including another
+        // team's client.
+        $this->assertBankManagerProcessScope($proposal);
 
         $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
         $report->body = $data['body'] ?? '';
