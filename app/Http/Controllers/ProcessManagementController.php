@@ -224,9 +224,29 @@ class ProcessManagementController extends Controller
             return false;
         }
 
-        // Only CreditManager and CEO can fill the simulation map
+        // Simulation map + FINE auto-analysis (Mapa de Simulações / "Analisar
+        // FINE"): CreditManager and CEO globally; the Gestor(a) de Crédito
+        // (CreditTeamManager) only on processes within her scope — the SAME
+        // per-process assignment check used for her other edits (see the
+        // CreditTeamManager branch below and canViewProposalDocuments). Never
+        // globally and never on another team's process.
+        //
+        // hasAnyRole()/hasRole(), not $user_role: a user may hold more than one
+        // role, and getRoleNames()->first() collapses that to whichever one the
+        // relation happens to return first — measured to be CreditTeamManager in
+        // every combination. Keying off it meant that GRANTING the GC role to a
+        // CEO *removed* his access to the map, because he stopped being read as
+        // a CEO. Same reasoning, and same CreditManager/CEO exemption, as
+        // assertBankManagerProcessScope — the two guards must agree about the
+        // same user.
         if ($action === 'simulation_map') {
-            return in_array($user_role, ['CreditManager', 'CEO']);
+            if ($user->hasAnyRole(['CreditManager', 'CEO'])) {
+                return true;
+            }
+            if ($user->hasRole('CreditTeamManager')) {
+                return $proposal && $this->proposalAssignedToGc($proposal, $user);
+            }
+            return false;
         }
 
         // Only CreditManager and CEO can edit everything
@@ -2828,6 +2848,13 @@ class ProcessManagementController extends Controller
                 ];
             });
 
+        // Mapa de Simulações: the concurrency token and the last-write time in a
+        // single aggregate, so the auto-saving card can both guard against a
+        // concurrent save and show when the map was last written.
+        $simulationMapState = FundingSimulationMap::where('proposal_id', $proposal->id)
+            ->selectRaw('MAX(id) as version, MAX(updated_at) as saved_at')
+            ->first();
+
         // Transform proposal data for frontend
         $proposalData = [
             'id' => $proposal->id,
@@ -3274,6 +3301,16 @@ class ProcessManagementController extends Controller
             // bank-choice page via SimulationMapService so both render the
             // exact same data.
             'simulationScenarios' => \App\Services\SimulationMapService::scenariosFor($proposal),
+            // Optimistic-concurrency token for the auto-saving Mapa de Simulações:
+            // the max row id (strictly monotonic across delete+recreate saves).
+            'simulationMapVersion' => (int) ($simulationMapState?->version ?? 0),
+            // When the map was last written. The auto-save stamp must survive a
+            // reload: without a "Guardar" button, a blank spot where the button
+            // used to be is the GC's only cue, and it must not read as "nothing
+            // has ever been saved here".
+            'simulationMapSavedAt' => $simulationMapState?->saved_at
+                ? Carbon::parse($simulationMapState->saved_at)->toIso8601String()
+                : null,
         ];
 
         $sideMenuData = $this->getSideMenuData();
@@ -4509,6 +4546,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         $fields = array_intersect_key($data, array_flip(['gestor_nome', 'email', 'gestor_contacto']));
 
@@ -4552,6 +4590,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         [$sent, $failed, $noDocs] = $this->dispatchBankDocuments(
             $proposal,
@@ -4727,6 +4766,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         \App\Models\BankSendDraft::updateOrCreate(
             ['proposal_id' => $proposal->id],
@@ -4770,6 +4810,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         // Guarda os contactos (email + dados do gestor) para reutilização futura.
         foreach ($data['recipients'] as $r) {
@@ -4820,6 +4861,7 @@ class ProcessManagementController extends Controller
         $responded = $data['responded'] ?? true;
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         if ($responded) {
             $proposal->banks_responded_at = now();
@@ -4863,6 +4905,7 @@ class ProcessManagementController extends Controller
         $responded = $data['responded'] ?? true;
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         if (!$responded) {
             \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
@@ -4917,6 +4960,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
         $proposal->banks_daily_reminder_time = $data['time'] ?? null;
         $proposal->save();
 
@@ -4940,6 +4984,7 @@ class ProcessManagementController extends Controller
         }
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         if (!$proposal->selected_bank_name) {
             return redirect()->back()->withErrors(['bank_choice' => 'Este processo não tem nenhuma escolha registada.']);
@@ -4977,8 +5022,41 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
         MockModeService::ensureNotMockMode();
 
-        $userRole = Auth::user()?->getRoleNames()->first();
-        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+        // hasAnyRole(), not getRoleNames()->first(): a user may hold more than one
+        // role, and the role gate must recognise the grant regardless of which role
+        // happens to have the lowest (seed-order) id. Consistent with the
+        // hasRole()/hasAnyRole() logic in assertBankManagerProcessScope.
+        if (!Auth::user()?->hasAnyRole(['CreditTeamManager', 'CreditManager', 'CEO'])) {
+            abort(403, 'Sem permissão para gerir os bancos mutuantes deste processo.');
+        }
+    }
+
+    /**
+     * Per-process scope guard for the bank-manager / FINE endpoints. The role
+     * gate (checkBankManagerAccess) allows CreditManager, CEO and the Gestor(a)
+     * de Crédito (CreditTeamManager). CreditManager/CEO manage every process,
+     * but a CreditTeamManager may only act on processes within HER scope — the
+     * same per-process assignment check used for her other edits
+     * (proposalAssignedToGc). Blocks a GC on another team's process.
+     */
+    private function assertBankManagerProcessScope(Proposal $proposal): void
+    {
+        $user = Auth::user();
+
+        // hasRole(), not getRoleNames()->first(). This is a RESTRICTION, so it
+        // must fire whenever the user holds the role — and `first()` returns
+        // whichever of the user's roles has the lowest role id, i.e. it depends
+        // on the order the roles were SEEDED, not on anything about this user.
+        // Basing a security decision on that is fragile even where it happens
+        // to be correct today.
+        //
+        // The exemption is what keeps it correct: CreditManager and CEO manage
+        // every process, so someone who holds one of those AND the GC role stays
+        // global. Without it, a CEO who also carries CreditTeamManager would be
+        // locked out of every process that is not personally hers.
+        if ($user?->hasRole('CreditTeamManager')
+            && !$user->hasAnyRole(['CreditManager', 'CEO'])
+            && !$this->proposalAssignedToGc($proposal, $user)) {
             abort(403, 'Sem permissão para gerir os bancos mutuantes deste processo.');
         }
     }
@@ -5007,6 +5085,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
         $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
 
         $file = $request->file('file');
@@ -5037,6 +5116,13 @@ class ProcessManagementController extends Controller
         $this->checkBankManagerAccess();
 
         $fine = \App\Models\BankFine::findOrFail($fineId);
+        // firstOrFail (not find + if), so the scope guard fails CLOSED: an orphan
+        // FINE whose process was hard-deleted (bank_fines.proposal_id has no FK)
+        // 404s instead of skipping the check and letting an out-of-scope GC delete it.
+        $fineProposal = Proposal::where('business_sector_id', 2)
+            ->where('id', $fine->proposal_id)
+            ->firstOrFail();
+        $this->assertBankManagerProcessScope($fineProposal);
         // Delete from the private disk, and from the public one too: rows created
         // before LF-100074 may still point at a public-disk copy on installations
         // where fines:move-to-private has not run yet.
@@ -5069,13 +5155,11 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
-        // A CreditTeamManager is scoped to her own processes — same rule the
-        // rest of her access uses (proposalAssignedToGc).
-        $user = Auth::user();
-        if ($user->getRoleNames()->first() === 'CreditTeamManager'
-            && ! $this->proposalAssignedToGc($proposal, $user)) {
-            abort(403, 'Sem permissão para consultar as FINEs deste processo.');
-        }
+        // A CreditTeamManager is scoped to her own processes — the SAME helper
+        // every other bank-manager endpoint uses (hasRole + CreditManager/CEO
+        // exemption). Not getRoleNames()->first(): a CEO who also holds the GC
+        // role would otherwise be locked out of every FINE not personally hers.
+        $this->assertBankManagerProcessScope($proposal);
 
         $fine = \App\Models\BankFine::where('id', $fineId)
             ->where('proposal_id', $proposal->id)
@@ -5106,11 +5190,16 @@ class ProcessManagementController extends Controller
         // HeaderUtils::makeDisposition escapes the name correctly and adds a
         // filename* for accented PT names (Simulação…pdf), which the hand-built
         // addslashes header mangled (#187 review LOW).
+        // makeDisposition throws on '/' or '\\' in the name and on '%' (or any
+        // non-ASCII) in the fallback — a FINE saved as "LTV 80%.pdf" used to 500
+        // here, on the client's page too. Sanitize instead of trusting the name.
         $name = $fine->original_name ?: ('FINE-' . $fine->id . '.pdf');
+        $name = str_replace(['/', '\\'], '_', $name);
+        $fallback = str_replace('%', '_', preg_replace('/[^\x20-\x7e]/', '_', $name));
         $disposition = \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
             \Symfony\Component\HttpFoundation\HeaderUtils::DISPOSITION_INLINE,
             $name,
-            preg_replace('/[^\x20-\x7e]/', '_', $name) // ASCII fallback
+            $fallback
         );
 
         return response()->stream(function () use ($contents) {
@@ -5162,6 +5251,11 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        // Same per-process scope as the FINE endpoints. Without it the role gate
+        // alone let a Gestora de Crédito write — and, with action=send, EMAIL —
+        // the client report of any process in the system, including another
+        // team's client.
+        $this->assertBankManagerProcessScope($proposal);
 
         $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
         $report->body = $data['body'] ?? '';
@@ -5663,12 +5757,18 @@ class ProcessManagementController extends Controller
 
         // New payload: scenarios[] ("multiopções"). Legacy payload: a flat banks[]
         // is wrapped into a single scenario for backward compatibility.
+        // NOTE: a bank name is still required|string — the frontend
+        // (buildSimMapPayload) drops half-added, unnamed bank columns before
+        // sending, so a blank "+ Adicionar banco" column can never block the
+        // rest of the map. `scenarios.*.banks` is `present|array` (not
+        // `required`) so a scenario that momentarily has zero named banks does
+        // not 422 the whole auto-save.
         if ($request->has('scenarios')) {
             $validated = $request->validate([
                 'scenarios' => 'required|array',
                 'scenarios.*.name' => 'nullable|string',
                 'scenarios.*.loan_amount' => 'nullable|string',
-                'scenarios.*.banks' => 'required|array',
+                'scenarios.*.banks' => 'present|array',
                 'scenarios.*.banks.*.name' => 'required|string',
                 'scenarios.*.banks.*.expenses' => 'required|array',
                 'scenarios.*.banks.*.rates' => 'required|array',
@@ -5684,46 +5784,76 @@ class ProcessManagementController extends Controller
             $scenarios = [['name' => null, 'loan_amount' => null, 'banks' => $validated['banks']]];
         }
 
-        // Replace the whole map for this proposal (all scenarios).
-        FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
-
-        foreach ($scenarios as $scenarioIndex => $scenario) {
-            foreach ($scenario['banks'] as $bankData) {
-                $expenses = $bankData['expenses'] ?? [];
-                $rates = $bankData['rates'] ?? [];
-                FundingSimulationMap::create([
-                    'proposal_id' => $proposal->id,
-                    'scenario_index' => $scenarioIndex,
-                    'scenario_name' => $scenario['name'] ?? null,
-                    // "Valor do empréstimo" agora é por banco.
-                    'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
-                    'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
-                    'bank_name' => $bankData['name'],
-                    // "Valor do crédito" is stored in the legacy "mensalidade" column.
-                    'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
-                    // "Mensalidade" (valor da prestação) — the monthly instalment.
-                    'prestacao' => $expenses['prestacao'] ?? null,
-                    'duracao' => $expenses['duracao'] ?? null,
-                    'seguro_vida' => $expenses['seguroVida'] ?? null,
-                    'multirriscos' => $expenses['multirriscos'] ?? null,
-                    'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
-                    'custos_operacao' => $expenses['custosOperacao'] ?? null,
-                    'despesas_totais' => $expenses['despesasTotais'] ?? null,
-                    'spread' => $rates['spread'] ?? null,
-                    'euribor' => $rates['euribor'] ?? null,
-                ]);
+        // ---- Optimistic concurrency (MED-6) ----
+        // The auto-save writes continuously, so two GCs on the same process would
+        // otherwise overwrite each other every second, both seeing green. The
+        // client sends the version token it loaded/last saved (`base_version` =
+        // the max row id of this proposal's map, which is strictly monotonic
+        // because every save delete+recreates the rows with fresh ids). If it no
+        // longer matches, someone else saved in between → 409, and the client
+        // surfaces a conflict instead of clobbering.
+        $expectedVersion = $request->has('base_version') ? (int) $request->input('base_version') : null;
+        if ($expectedVersion !== null) {
+            $currentVersion = (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+            if ($currentVersion !== $expectedVersion) {
+                return response()->json([
+                    'success' => false,
+                    'conflict' => true,
+                    'message' => 'O mapa foi alterado por outro utilizador. Recarregue a página para ver a versão mais recente antes de guardar.',
+                    'current_version' => $currentVersion,
+                ], 409);
             }
         }
+
+        // Replace the whole map for this proposal (all scenarios), atomically
+        // (MED-5): the DELETE and the re-INSERTs run in one transaction, so an
+        // auto-save that fails mid-way can never leave a half-destroyed map.
+        $newVersion = DB::transaction(function () use ($proposal, $scenarios) {
+            FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+            foreach ($scenarios as $scenarioIndex => $scenario) {
+                foreach (($scenario['banks'] ?? []) as $bankData) {
+                    $expenses = $bankData['expenses'] ?? [];
+                    $rates = $bankData['rates'] ?? [];
+                    FundingSimulationMap::create([
+                        'proposal_id' => $proposal->id,
+                        'scenario_index' => $scenarioIndex,
+                        'scenario_name' => $scenario['name'] ?? null,
+                        // "Valor do empréstimo" agora é por banco.
+                        'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
+                        'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
+                        'bank_name' => $bankData['name'],
+                        // "Valor do crédito" is stored in the legacy "mensalidade" column.
+                        'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
+                        // "Mensalidade" (valor da prestação) — the monthly instalment.
+                        'prestacao' => $expenses['prestacao'] ?? null,
+                        'duracao' => $expenses['duracao'] ?? null,
+                        'seguro_vida' => $expenses['seguroVida'] ?? null,
+                        'multirriscos' => $expenses['multirriscos'] ?? null,
+                        'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
+                        'custos_operacao' => $expenses['custosOperacao'] ?? null,
+                        'despesas_totais' => $expenses['despesasTotais'] ?? null,
+                        'spread' => $rates['spread'] ?? null,
+                        'euribor' => $rates['euribor'] ?? null,
+                    ]);
+                }
+            }
+
+            return (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+        });
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
             return redirect()->back();
         }
 
-        // Otherwise return JSON (for API calls)
+        // Otherwise return JSON (for API calls / the debounced auto-save). The
+        // fresh `version` lets the client keep its optimistic-concurrency token
+        // in sync without a full page reload.
         return response()->json([
             'success' => true,
             'message' => 'Simulation map updated successfully',
+            'version' => $newVersion,
         ]);
     }
 
@@ -5751,6 +5881,10 @@ class ProcessManagementController extends Controller
         $this->checkBankManagerAccess();
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // ...but the role gate alone is not enough: a GC may only act on HER
+        // processes (#185, LF-100071). Same per-process scope as uploadFine.
+        $this->assertBankManagerProcessScope($proposal);
 
         $validated = $request->validate([
             'fine' => 'required|file|mimes:pdf|max:20480', // 20 MB
@@ -5853,6 +5987,9 @@ class ProcessManagementController extends Controller
         $this->checkBankManagerAccess();
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        // Publishing a FINE to the client is scoped to the GC's own processes,
+        // exactly like uploadFine (#185).
+        $this->assertBankManagerProcessScope($proposal);
 
         $validated = $request->validate([
             'extraction_id'   => ['required', 'integer'],
@@ -5908,6 +6045,11 @@ class ProcessManagementController extends Controller
                     if ($old->path && Storage::disk($disk)->exists($old->path)) {
                         Storage::disk($disk)->delete($old->path);
                     }
+                }
+                // Same as deleteFine: the extraction that produced the replaced
+                // FINE must not keep pointing at a file that no longer exists.
+                if ($old->path) {
+                    FineExtraction::where('stored_path', $old->path)->update(['stored_path' => null]);
                 }
                 $old->delete();
             });

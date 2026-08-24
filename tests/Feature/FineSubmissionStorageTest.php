@@ -6,6 +6,7 @@ use App\Http\Controllers\ProcessManagementController;
 use App\Models\BankContact;
 use App\Models\BankFine;
 use App\Models\BusinessSector;
+use App\Models\FineExtraction;
 use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\User;
@@ -764,5 +765,127 @@ class FineSubmissionStorageTest extends TestCase
             Storage::disk(ProcessManagementController::FINE_DISK)->delete($relative);
             Storage::disk('public')->delete($relative);
         }
+    }
+
+    // ---- #185 scope must survive #187 (validation findings F1/F2) ------------
+
+    /**
+     * analyzeFine used to be scoped per process via canEditProposal('simulation_map')
+     * (#185); switching to the role gate alone let a GC analyse a FINE on any
+     * process. assertBankManagerProcessScope restores the per-process rule.
+     */
+    public function test_gc_cannot_analyse_a_fine_on_another_teams_process(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+        $this->stubExtractionSuccess();
+
+        $gc = $this->makeUser('CreditTeamManager');
+        $theirs = $this->makeCreditProposal($this->makeUser('Consultant'), $this->makeUser('CreditTeamManager'));
+
+        $this->actingAs($gc)->post(
+            route('process.analyze-fine', $theirs->id),
+            ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
+        )->assertStatus(403);
+
+        $this->assertSame(0, FineExtraction::count());
+    }
+
+    public function test_gc_cannot_submit_an_analysed_fine_on_another_teams_process(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+        $this->stubExtractionSuccess();
+
+        $gc = $this->makeUser('CreditTeamManager');
+        $theirs = $this->makeCreditProposal($this->makeUser('Consultant'), $this->makeUser('CreditTeamManager'));
+
+        $extractionId = $this->actingAs($this->analyst())->post(
+            route('process.analyze-fine', $theirs->id),
+            ['fine' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
+        )->assertStatus(200)->json('extraction_id');
+
+        $this->actingAs($gc)->postJson(
+            route('process.fines.submit-analysed', $theirs->id),
+            ['extraction_id' => $extractionId, 'bank_name' => 'Banco Teste']
+        )->assertStatus(403);
+
+        $this->assertSame(0, BankFine::count());
+    }
+
+    /**
+     * viewFine must not decide on getRoleNames()->first(): a CEO who also holds
+     * the CreditTeamManager role is still global (LF-100071).
+     */
+    public function test_a_ceo_who_also_holds_the_gc_role_can_stream_any_fine(): void
+    {
+        Storage::fake('private');
+
+        $boss = $this->makeUser('CreditTeamManager');
+        $boss->assignRole('CEO');
+        $theirs = $this->makeCreditProposal($this->makeUser('Consultant'), $this->makeUser('CreditTeamManager'));
+
+        $this->actingAs($this->makeUser('CreditManager'))->post(
+            route('process.fines.upload', $theirs->id),
+            ['file' => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf')]
+        );
+        $fine = BankFine::firstOrFail();
+
+        $this->actingAs($boss)
+            ->get(route('process.fines.view', ['id' => $theirs->id, 'fineId' => $fine->id]))
+            ->assertStatus(200);
+    }
+
+    // ---- validation finding F4: a '%' in the file name must not 500 ----------
+
+    public function test_a_fine_named_with_a_percent_sign_still_streams(): void
+    {
+        Storage::fake('private');
+
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+        $uploader = $this->makeUser('CreditManager');
+
+        $this->actingAs($uploader)->post(
+            route('process.fines.upload', $proposal->id),
+            ['file' => UploadedFile::fake()->create('FINE LTV 80%.pdf', 10, 'application/pdf')]
+        );
+        $fine = BankFine::firstOrFail();
+        $this->assertSame('FINE LTV 80%.pdf', $fine->original_name);
+
+        $response = $this->actingAs($uploader)
+            ->get(route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id]))
+            ->assertStatus(200);
+        $response->assertHeader('Content-Type', 'application/pdf');
+        $this->assertStringContainsString('FINE LTV 80_.pdf', $response->headers->get('Content-Disposition'));
+    }
+
+    /**
+     * Replacing a bank's FINE on re-submit must not leave the previous
+     * extraction pointing at the file that was just deleted (mirrors deleteFine).
+     */
+    public function test_replacing_a_fine_clears_the_previous_extractions_stored_path(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+        $this->stubExtractionSuccess();
+
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+        $analyst = $this->analyst();
+
+        $first = $this->actingAs($analyst)->post(
+            route('process.analyze-fine', $proposal->id),
+            ['fine' => UploadedFile::fake()->create('v1.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
+        )->json('extraction_id');
+        $this->actingAs($analyst)->postJson(route('process.fines.submit-analysed', $proposal->id), ['extraction_id' => $first, 'bank_name' => 'Banco Teste'])->assertStatus(200);
+
+        $second = $this->actingAs($analyst)->post(
+            route('process.analyze-fine', $proposal->id),
+            ['fine' => UploadedFile::fake()->create('v2.pdf', 10, 'application/pdf'), 'bank_name' => 'Banco Teste']
+        )->json('extraction_id');
+        $this->actingAs($analyst)->postJson(route('process.fines.submit-analysed', $proposal->id), ['extraction_id' => $second, 'bank_name' => 'Banco Teste'])->assertStatus(200);
+
+        $this->assertSame(1, BankFine::where('proposal_id', $proposal->id)->count());
+        $this->assertNull(FineExtraction::findOrFail($first)->stored_path);
+        $this->assertNotNull(FineExtraction::findOrFail($second)->stored_path);
     }
 }

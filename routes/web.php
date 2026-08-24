@@ -439,6 +439,13 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map');
 
+        // POST alias for the on-unload beacon (HIGH-3): navigator.sendBeacon can
+        // only issue POST and cannot set headers, so the last-second flush of the
+        // Mapa de Simulações hits the same controller through this route with the
+        // CSRF token carried in the JSON body.
+        Route::post('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
+            ->name('process.update-simulation-map.beacon');
+
         // FINE auto-analysis (Phase 1) — upload a FINE PDF for a bank row and get
         // back a prefill suggestion. Feature-flag gated (404 when disabled).
         Route::post('/{id}/analyze-fine', [\App\Http\Controllers\ProcessManagementController::class, 'analyzeFine'])
