@@ -11,7 +11,7 @@
 // sempre editável. "Todos os bancos responderam" desliga a automação e mais
 // nada: escrever a um banco continua possível a qualquer momento (LF-357).
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { router } from '@inertiajs/react';
+import { router, usePage } from '@inertiajs/react';
 import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaExclamationTriangle, FaPaperclip, FaTimes } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
 import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
@@ -159,6 +159,33 @@ export default function BanksCommunicationCard({
             });
         });
     }, [initialBanks]);
+
+    // Same partial-send story as the modal: some banks got the email, one did
+    // not, and the response is a validation error. The server flashes which ones
+    // made it; untick exactly those so a retry is only the banks still missing.
+    // Read from the page props, not from onError — Inertia hands that callback
+    // the errors bag and nothing else.
+    const partialSend = usePage().props?.flash?.bankSendPartial;
+    const handledPartialRef = useRef(null);
+    useEffect(() => {
+        if (!partialSend?.sent?.length) {
+            return;
+        }
+        const signature = JSON.stringify(partialSend);
+        if (handledPartialRef.current === signature) {
+            return;
+        }
+        handledPartialRef.current = signature;
+
+        const done = new Set(partialSend.sent);
+        done.forEach((n) => touchedBanksRef.current.add(n));
+        setBanks((prev) => prev.map((b) => (done.has(b.bank_name) ? { ...b, include: false } : b)));
+        handleToast({
+            message: `Enviado a ${partialSend.sent.length} banco(s), falhou ${partialSend.failed?.length ?? 0}.`,
+            description: `Já receberam: ${partialSend.sent.join(', ')}. Reenvia só a ${(partialSend.failed || []).join(', ')}.`,
+            type: 'error',
+        });
+    }, [partialSend]);
     const [note, setNote] = useState('');
     const [subject, setSubject] = useState('');
     const [date, setDate] = useState('');
@@ -262,26 +289,11 @@ export default function BanksCommunicationCard({
                     setTime('');
                 }
             },
-            onError: (e, page) => {
-                // Partial failure: some banks already have the email. Saying only
-                // "não foi possível concluir" invited a retry that sent to them
-                // twice, so untick the ones that are done and name both halves.
-                const partial = page?.props?.flash?.bankSendPartial;
-                if (partial?.sent?.length) {
-                    const done = new Set(partial.sent);
-                    partial.sent.forEach((n) => touchedBanksRef.current.add(n));
-                    setBanks((prev) => prev.map((b) => (done.has(b.bank_name) ? { ...b, include: false } : b)));
-                    handleToast({
-                        message: `Enviado a ${partial.sent.length} banco(s), falhou ${partial.failed?.length ?? 0}.`,
-                        description: Object.values(e)[0],
-                        type: 'error',
-                    });
-
-                    return;
-                }
-
-                handleToast({ message: 'Não foi possível concluir', description: Object.values(e)[0], type: 'error' });
-            },
+            onError: (e) => handleToast({
+                message: 'Não foi possível concluir',
+                description: Object.values(e)[0],
+                type: 'error',
+            }),
             onFinish: () => setBusy(false),
         });
     };

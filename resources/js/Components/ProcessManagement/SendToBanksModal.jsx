@@ -10,8 +10,8 @@
 // banco, e o que escreve aqui é gravado no cadastro global (bank_contacts) pelo
 // próprio envio/agendamento, que é de onde as outras duas secções se
 // pré-preenchem.
-import React, { useMemo, useState } from 'react';
-import { router } from '@inertiajs/react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { router, usePage } from '@inertiajs/react';
 import { FaSpinner, FaRegCalendarAlt, FaRegClock } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
 import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
@@ -69,6 +69,36 @@ export default function SendToBanksModal({
     // set on a failed validation, self-clearing as the fields are filled.
     // Declared BEFORE the early return below: hooks must run on every render.
     const [showEmailErrors, setShowEmailErrors] = useState(false);
+
+    // A send where some banks succeeded and one failed comes back as a validation
+    // error, so the modal stays open — correct, the draft is preserved. But the
+    // toast used to read "não foi possível concluir", which is how a GC ends up
+    // pressing Enviar again and sending twice to the banks that had already
+    // received the documentation.
+    //
+    // The server flashes which banks made it. Read it from the page props rather
+    // than from the request callback: Inertia's onError is handed the errors bag
+    // and nothing else, so there is no page to read there.
+    const partial = usePage().props?.flash?.bankSendPartial;
+    const handledPartialRef = useRef(null);
+    useEffect(() => {
+        if (!partial?.sent?.length) {
+            return;
+        }
+        const signature = JSON.stringify(partial);
+        if (handledPartialRef.current === signature) {
+            return;
+        }
+        handledPartialRef.current = signature;
+
+        const done = new Set(partial.sent);
+        setBanks((prev) => prev.map((b) => (done.has(b.bank_name) ? { ...b, include: false } : b)));
+        handleToast({
+            message: `Enviado a ${partial.sent.length} banco(s), falhou ${partial.failed?.length ?? 0}.`,
+            description: `Já receberam: ${partial.sent.join(', ')}. Reenvia só a ${(partial.failed || []).join(', ')}.`,
+            type: 'error',
+        });
+    }, [partial]);
 
     if (!open) return null;
 
@@ -130,27 +160,11 @@ export default function SendToBanksModal({
         router.post(route(routeName, { id: proposalId }), { ...commonPayload(), ...extra }, {
             preserveScroll: true,
             onSuccess: () => { handleToast({ message: successMsg, type: 'success' }); onClose?.(); },
-            onError: (e, page) => {
-                // A send where some banks succeeded and one failed comes back as
-                // an error. Saying only "não foi possível concluir" made the GC
-                // press Enviar again, and the banks that had already received the
-                // documentation got it twice. Untick the ones that are done, so a
-                // retry is exactly the banks that still need it.
-                const partial = page?.props?.flash?.bankSendPartial;
-                if (partial?.sent?.length) {
-                    const done = new Set(partial.sent);
-                    setBanks((prev) => prev.map((b) => (done.has(b.bank_name) ? { ...b, include: false } : b)));
-                    handleToast({
-                        message: `Enviado a ${partial.sent.length} banco(s), falhou ${partial.failed?.length ?? 0}.`,
-                        description: Object.values(e)[0],
-                        type: 'error',
-                    });
-
-                    return;
-                }
-
-                handleToast({ message: 'Não foi possível concluir', description: Object.values(e)[0], type: 'error' });
-            },
+            onError: (e) => handleToast({
+                message: 'Não foi possível concluir',
+                description: Object.values(e)[0],
+                type: 'error',
+            }),
             onFinish: () => setBusy(false),
         });
     };
