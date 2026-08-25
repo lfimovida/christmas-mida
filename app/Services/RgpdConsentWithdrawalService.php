@@ -239,7 +239,14 @@ class RgpdConsentWithdrawalService
 
         // Structural facts worth keeping; everything else in `context` is or
         // may be about the client.
-        $keepContextKeys = ['bank_name', 'daily_reminder', 'has_documents'];
+        //
+        // `document_categories` holds "1º Titular · Cartão de Cidadão" — the
+        // TYPE of paper each bank received, which is a fact about the process,
+        // not about the person. Its sibling `document_labels` carries the
+        // filenames (which do reach for the client's name) and is deliberately
+        // absent from this list, so it is dropped like body_preview and
+        // attachment_names already are.
+        $keepContextKeys = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories'];
 
         $proposal->loadProposalDetails();
         $holderEmails = collect($proposal->proposalDetails?->accountHolders ?? [])

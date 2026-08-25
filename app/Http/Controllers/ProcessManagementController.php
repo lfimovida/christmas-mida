@@ -3644,6 +3644,12 @@ class ProcessManagementController extends Controller
                         'body_preview' => $context['body_preview'] ?? null,
                         'attachment_names' => $context['attachment_names'] ?? [],
                         'has_documents' => (bool) ($context['has_documents'] ?? false),
+                        // Which documents this bank received. Absent on rows
+                        // written before this shipped (and on purged ones, for
+                        // `document_labels`) — the UI falls back to the plain
+                        // "documentos em anexo" it showed before.
+                        'document_labels' => $context['document_labels'] ?? [],
+                        'document_categories' => $context['document_categories'] ?? [],
                         'is_reminder' => (bool) ($context['daily_reminder'] ?? false),
                         'sent_at_formatted' => $l->sent_at?->format('d-m-Y H:i'),
                     ];
@@ -5131,6 +5137,20 @@ class ProcessManagementController extends Controller
                         // indistinguishable from each other.
                         'body_preview' => self::emailBodyPreview($note),
                         'has_documents' => (bool) $zip,
+                        // WHICH documents went, not just that some did. The ZIP
+                        // is one opaque file, so this is the only record of it —
+                        // and partial sends are the normal way of working
+                        // (LF-353), which makes "what has this bank already
+                        // had?" a question the GC has to answer constantly.
+                        //
+                        // Split in two on purpose: `document_categories` is
+                        // structural and survives the RGPD purge (see the
+                        // allowlist in RgpdConsentWithdrawalService),
+                        // `document_labels` carries filenames and does not.
+                        'document_labels' => $zip['manifest'] ?? [],
+                        'document_categories' => array_values(array_unique(
+                            array_column($zip['manifest'] ?? [], 'category')
+                        )),
                         'attachment_names' => array_values(array_map(
                             fn ($a) => $a['name'],
                             $resolvedAttachments
@@ -6350,6 +6370,21 @@ class ProcessManagementController extends Controller
             return null;
         }
 
+        // Labels for the history line: the ZIP travels as ONE opaque file, so
+        // without this the record of what a bank actually received collapses
+        // into a boolean ("documentos em anexo"), while the ad-hoc files the GC
+        // dragged in from her computer were listed by name — the incidental
+        // named, the substance not.
+        //
+        // Mirrors the labels of the picker the GC chose from
+        // (Detail.jsx bankAttachableDocuments): the holder prefix appears ONLY
+        // when the process has a second holder, exactly like the frontend's
+        // `[group.label, category.title].filter(Boolean).join(' · ')`. Two
+        // holders means the same document type exists twice, so "Cartão de
+        // Cidadão" alone would not say whose.
+        $holderLabels = self::documentHolderLabels($proposal);
+        $manifest = [];
+
         $addedNames = [];
         foreach ($documents as $document) {
             $name = $document->presentationFilename();
@@ -6367,6 +6402,7 @@ class ProcessManagementController extends Controller
                 try {
                     $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
                     $addedNames[] = $name;
+                    $manifest[] = self::bankDocumentLabel($document, $name, $holderLabels);
                 } catch (\Throwable $e) {
                     // Skip it. Falling through to the raw file would send the
                     // bank the ciphertext under the document's own name.
@@ -6382,6 +6418,7 @@ class ProcessManagementController extends Controller
             if ($absolutePath) {
                 $zip->addFile($absolutePath, $name);
                 $addedNames[] = $name;
+                $manifest[] = self::bankDocumentLabel($document, $name, $holderLabels);
                 continue;
             }
 
@@ -6401,7 +6438,80 @@ class ProcessManagementController extends Controller
 
         $zip->close();
 
-        return ['path' => $zipTempPath, 'name' => 'documentos-processo-' . $proposal->id . '.zip'];
+        return [
+            'path' => $zipTempPath,
+            'name' => 'documentos-processo-' . $proposal->id . '.zip',
+            // Only what actually made it in: a document that failed to decrypt
+            // or whose file was missing is logged as a warning above and left
+            // out of the ZIP, so claiming it reached the bank would be a lie
+            // in the very record meant to prove what was sent.
+            'manifest' => $manifest,
+        ];
+    }
+
+    /**
+     * Map account_holder_id → "1º Titular" / "2º Titular", but ONLY for a
+     * process that has a second holder.
+     *
+     * With a single holder every document is his, so the prefix would be noise
+     * on every line — which is why the picker drops it too (Detail.jsx builds
+     * that group with `label: null`). Returning an empty map is how "no prefix"
+     * travels from here.
+     *
+     * @return array<int, string>
+     */
+    private static function documentHolderLabels(Proposal $proposal): array
+    {
+        $proposal->loadProposalDetails();
+        $holders = $proposal->proposalDetails?->accountHolders;
+
+        if (!$holders || $holders->count() < 2) {
+            return [];
+        }
+
+        $first = $holders->firstWhere('first_holder', true) ?? $holders->first();
+        $labels = [];
+        foreach ($holders as $holder) {
+            $labels[$holder->id] = $holder->id === $first?->id ? '1º Titular' : '2º Titular';
+        }
+
+        return $labels;
+    }
+
+    /**
+     * One manifest entry: what the GC saw in the picker, split so the RGPD
+     * purge can keep half of it.
+     *
+     *   category — "1º Titular · Cartão de Cidadão". Structural, no personal
+     *              data, so it survives a consent withdrawal and still answers
+     *              "what kind of paper went to this bank".
+     *   name     — the filename as it travels inside the ZIP. MAY carry the
+     *              client's name ("CC_Joao_Silva.pdf"), so it is deliberately
+     *              NOT in the purge allowlist and disappears with the rest.
+     *
+     * @param  array<int, string>  $holderLabels
+     * @return array{category: string, name: string}
+     */
+    private static function bankDocumentLabel(Document $document, string $name, array $holderLabels): array
+    {
+        $type = $document->fundingRequiredDocument?->title
+            ?: ($document->category ?: 'Documento');
+
+        $holder = $document->account_holder_id !== null
+            ? ($holderLabels[$document->account_holder_id] ?? null)
+            // No holder on a two-holder process is the shared checklist, which
+            // the picker groups under this same heading.
+            : (empty($holderLabels) ? null : 'Documentos Comuns');
+
+        return [
+            'category' => $holder ? ($holder . ' · ' . $type) : $type,
+            // The bare type, so the UI can tell "the filename adds nothing"
+            // (Cartão de Cidadão.pdf) from "the filename disambiguates"
+            // (Cartão de Cidadão (2).pdf — the ZIP's own numbering for a second
+            // file of the same type) without re-parsing the category apart.
+            'type'     => $type,
+            'name'     => $name,
+        ];
     }
 
     /**

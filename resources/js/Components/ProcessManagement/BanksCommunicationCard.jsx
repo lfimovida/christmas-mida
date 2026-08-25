@@ -31,6 +31,41 @@ const SHORT = {
     'SANTANDER': 'Santander',
 };
 
+// Um documento do manifesto, escrito como a gestora o reconhece.
+//
+// O nome do ficheiro só entra quando acrescenta alguma coisa. Quase todos os
+// documentos chegam chamados exatamente como a sua categoria
+// ("Cartão de Cidadão.pdf"), e repeti-lo dava linhas como "Cartão de Cidadão
+// (Cartão de Cidadão)". O caso que importa é o segundo ficheiro do MESMO tipo,
+// que o ZIP numera — daí o sufixo ser colado à categoria, para o titular
+// continuar à frente: "1º Titular · Cartão de Cidadão (2)".
+function docLabel(d) {
+    const category = d?.category || d?.type || '';
+    const type = d?.type || '';
+    const base = String(d?.name || '').replace(/\.[^.]+$/, '');
+
+    if (!base || base === type) return category;
+    if (type && base.startsWith(type)) return category + base.slice(type.length);
+    return category ? `${category} (${base})` : base;
+}
+
+// Que documentos foram neste email, para a linha do histórico.
+//
+// Devolve null quando não há registo — as linhas escritas antes disto existir
+// não o têm, e nesses casos o histórico volta a dizer só "documentos em anexo".
+// Depois de uma purga RGPD sobram as categorias (facto sobre o processo) mas
+// não os nomes dos ficheiros (podem levar o nome do cliente), e é por isso que
+// os dois campos são lidos em separado em vez de um só.
+function docsLine(log) {
+    const labels = log?.document_labels || [];
+    if (labels.length) {
+        return 'Documentos: ' + labels.map(docLabel).filter(Boolean).join(', ');
+    }
+
+    const categories = log?.document_categories || [];
+    return categories.length ? 'Documentos: ' + categories.join(', ') : null;
+}
+
 // Texto pré-definido do lembrete automático (a aba "Personalizar Email" permite
 // escrever um à medida).
 const DEFAULT_REMINDER =
@@ -469,9 +504,24 @@ export default function BanksCommunicationCard({
                                 {log.body_preview && (
                                     <p className="text-xs text-gray-500 line-clamp-2" title={log.body_preview}>{log.body_preview}</p>
                                 )}
+                                {/* QUE documentos foram, não só que foram
+                                    (LF-353 tornou o envio parcial o modo normal
+                                    de trabalhar). O ZIP viaja como um ficheiro
+                                    único, portanto esta linha é o único registo
+                                    do que cada banco recebeu.
+                                    Três estados, do mais informativo ao menos:
+                                    rótulos completos → só categorias (o que
+                                    sobra depois da purga RGPD) → o antigo
+                                    "documentos em anexo", que é o que as linhas
+                                    escritas antes disto continuam a mostrar. */}
+                                {docsLine(log) && (
+                                    <p className="text-[11px] text-gray-500 line-clamp-2" title={docsLine(log)}>
+                                        {docsLine(log)}
+                                    </p>
+                                )}
                                 <p className="text-[11px] text-gray-400 truncate">
                                     {log.recipient_email}
-                                    {log.has_documents ? ' · documentos em anexo' : ''}
+                                    {log.has_documents && !docsLine(log) ? ' · documentos em anexo' : ''}
                                     {log.attachment_names?.length ? ` · ${log.attachment_names.join(', ')}` : ''}
                                 </p>
                             </div>

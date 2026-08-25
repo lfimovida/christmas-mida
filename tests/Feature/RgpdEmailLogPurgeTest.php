@@ -58,6 +58,13 @@ class RgpdEmailLogPurgeTest extends TestCase
                 'has_documents'    => true,
                 'body_preview'     => 'Boa tarde, seguem os recibos da Joana Martins, que vive em Braga.',
                 'attachment_names' => ['CC Joana Martins.pdf', 'IRS 2025 Joana Martins.pdf'],
+                // Which documents this bank received. The two halves are purged
+                // differently on purpose: the filenames reach for the client's
+                // name, the document TYPE is a fact about the process.
+                'document_labels'     => [
+                    ['category' => '1º Titular · Cartão de Cidadão', 'type' => 'Cartão de Cidadão', 'name' => 'CC Joana Martins.pdf'],
+                ],
+                'document_categories' => ['1º Titular · Cartão de Cidadão'],
             ]),
             'sent_at'         => now(),
             'created_at'      => now(),
@@ -95,6 +102,8 @@ class RgpdEmailLogPurgeTest extends TestCase
             $this->assertStringNotContainsString('Braga', $raw);
             $this->assertStringNotContainsString('body_preview', $raw);
             $this->assertStringNotContainsString('attachment_names', $raw);
+            // The filenames go with everything else that names the client.
+            $this->assertStringNotContainsString('document_labels', $raw);
         }
 
         // The bank row keeps its audit value: which bank, when, with documents.
@@ -105,6 +114,12 @@ class RgpdEmailLogPurgeTest extends TestCase
         $context = json_decode((string) $bankRow->context, true);
         $this->assertSame('BPI', $context['bank_name']);
         $this->assertTrue($context['has_documents']);
+        // The record of WHAT this bank received survives the withdrawal — the
+        // type of paper, never the filename that carried the client's name. It
+        // is what still answers "was the Cartão de Cidadão ever sent to BPI?"
+        // once the personal data is gone.
+        $this->assertSame(['1º Titular · Cartão de Cidadão'], $context['document_categories']);
+        $this->assertArrayNotHasKey('document_labels', $context);
 
         // The row addressed to the client loses its recipient too.
         $clientRow = $rows->firstWhere('email_type_key', 'client_report_sent');
