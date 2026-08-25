@@ -249,8 +249,8 @@ export default function SendToBanksModal({
                     nenhuma por processo. Corrigir aqui um email muda-o para toda
                     a equipa, em todos os processos — e sem isto escrito, parece
                     uma correção local e inofensiva. */}
-                <p className="text-xs text-gray-500 mb-3 flex flex-wrap items-center gap-1">
-                    <FaExclamationTriangle className="shrink-0 text-accent" />
+                <p className="text-xs text-gray-500 mb-3 flex items-start gap-1.5">
+                    <FaExclamationTriangle className="shrink-0 text-accent mt-0.5" />
                     <span>
                         O gestor, email e contacto são do <strong>cadastro partilhado por todos os processos</strong> —
                         o que alterares aqui passa a valer para toda a equipa. Podes geri-los em{' '}

@@ -848,8 +848,8 @@ export default function BanksCommunicationCard({
                             {/* Mesmos três campos, mesmo cadastro partilhado que
                                 no modal dos documentos — e o mesmo risco de
                                 parecerem locais quando não são. */}
-                            <p className="text-xs text-gray-500 mb-3 flex flex-wrap items-center gap-1">
-                                <FaExclamationTriangle className="shrink-0 text-accent" />
+                            <p className="text-xs text-gray-500 mb-3 flex items-start gap-1.5">
+                                <FaExclamationTriangle className="shrink-0 text-accent mt-0.5" />
                                 <span>
                                     O gestor, email e contacto são do <strong>cadastro partilhado por todos os processos</strong> —
                                     o que alterares aqui passa a valer para toda a equipa. Podes geri-los em{' '}
