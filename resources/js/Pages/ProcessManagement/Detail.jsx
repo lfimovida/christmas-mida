@@ -942,10 +942,25 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
     //     when the gestor de crédito approves the submitted documentation.
     // We surface them in the list (so the consultor sees the current state when
     // the proposta IS in one of them), but disable selection and explain why.
+    //   - "Simulação banco" is set by ProcessManagementController::dispatchBankDocuments
+    //     on the FIRST send of the documentation to the banks.
+    //   - "Simulação de Bancos Enviada" is set when the simulations report is
+    //     sent to the client.
+    //   - "Banco Selecionado" is set by BankChoiceController when the CLIENT
+    //     confirms his bank on the public page — it is his decision, not ours.
+    //
+    // These three were selectable while every stage around them was locked, so
+    // the card invited a click it then refused: the stage flipped on screen, the
+    // server said no, and the only thing carrying the "no" was a toast that
+    // disappears. Locking them says the same thing before the click, and the
+    // tooltip explains what actually produces each one.
     const autoManagedStages = {
         "Documentos requisitados": "Definido automaticamente quando todos os titulares aceitam o RGPD. Não pode ser setado manualmente.",
         "Documentos em validação": "Definido automaticamente quando o cliente termina a submissão dos documentos. Move-se quando o gestor de crédito aprova ou rejeita.",
         "Documentos Aprovados": "Definido automaticamente quando o gestor de crédito aprova a documentação submetida pelo cliente.",
+        "Simulação banco": "Definido automaticamente no primeiro envio da documentação aos bancos, a partir de \"Documentos Aprovados\".",
+        "Simulação de Bancos Enviada": "Definido automaticamente quando o relatório de simulações é enviado ao cliente.",
+        "Banco Selecionado": "Definido automaticamente quando o cliente confirma o banco escolhido na página que lhe enviaste.",
     };
 
     return (
@@ -3437,11 +3452,20 @@ function EmailLogCard({ logs = [] }) {
                 <>
                     <div className="space-y-2">
                         {visibleLogs.map((log) => (
-                            <div key={log.id} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 bg-gray-50 rounded-lg px-3 py-2">
+                            <div key={log.id} className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3 bg-gray-50 rounded-lg px-3 py-2">
                                 <span className="text-xs text-gray-500 whitespace-nowrap sm:w-28">{log.sent_at_formatted}</span>
                                 <div className="flex-1 min-w-0">
                                     <p className="text-sm font-semibold text-gray-800 truncate">{log.type_name}</p>
-                                    <p className="text-xs text-gray-500 truncate">
+                                    {/* Qual foi o email, não só de que tipo era
+                                        (LF-1085) — é este registo que a Mida lê
+                                        para saber o que já foi comunicado. */}
+                                    {log.subject && (
+                                        <p className="text-xs font-medium text-gray-700 truncate" title={log.subject}>{log.subject}</p>
+                                    )}
+                                    {log.body_preview && (
+                                        <p className="text-xs text-gray-500 line-clamp-2" title={log.body_preview}>{log.body_preview}</p>
+                                    )}
+                                    <p className="text-[11px] text-gray-400 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
                                 </div>
@@ -4147,17 +4171,35 @@ const LIVE_SYNC_PROPS = [
     'banksDailyReminderTime',
     'banksRespondedAt',
     'banksRespondedByName',
-    // AO REBASE SOBRE O #189 (comunicação com os bancos): juntar aqui
-    // 'banksAutoRemindersEnabled', 'banksFirstSentAt' e
-    // 'canSendDocumentsToBanks'. Sem isso, o botão "Enviar para os bancos" e a
-    // etiqueta do primeiro envio ficam parados depois de um envio do cron —
-    // um partial reload só devolve as props que forem pedidas aqui.
+    // Comunicação com os bancos (#189). Sem estes, o botão "Enviar para os
+    // bancos" e a etiqueta do primeiro envio ficavam parados depois de um envio
+    // do cron — um partial reload só devolve as props que forem pedidas aqui.
+    'banksAutoRemindersEnabled',
+    'banksFirstSentAt',
+    'canSendDocumentsToBanks',
+    // Coisas que mudam FORA da sessão da GC e que ela vê no ecrã. O bankChoice
+    // era o pior dos quatro: sai de colunas da própria proposta, portanto a
+    // escolha do cliente MEXIA a assinatura, a página recarregava, dava a
+    // revisão por vista — e não trazia o cartão. Ficava preso até a proposta
+    // mudar outra vez por outro motivo. Os outros três não mexiam a assinatura,
+    // por isso apenas envelheciam; entram na mesma pela regra desta costura:
+    // disparar a mais é inofensivo, disparar a menos é o bug.
+    'bankChoice',
+    'bankFines',
+    'clientReport',
+    'processBankManagers',
 ];
 
 // Meio minuto: a sentinela é barata, mas em produção corre um único VPS e cada
 // detalhe aberto é um cliente a bater à porta. Para o caso de uso (a GC à espera
 // que o cliente submeta os documentos) meio minuto é "tempo real" que chegue.
 const LIVE_SYNC_POLL_MS = 30000;
+
+// Quanto tempo depois da última tecla é que um campo focado ainda conta como
+// "edição em curso". Generoso o suficiente para uma pausa a pensar no meio de
+// uma frase, curto o suficiente para um cursor esquecido não desligar a
+// sincronização o resto da tarde.
+const LIVE_SYNC_TYPING_GRACE_MS = 15000;
 
 /**
  * Mantém o detalhe alinhado com o servidor sem F5 (LF-1087).
@@ -4209,11 +4251,30 @@ function useLiveProcessState({ processId, revision, paused }) {
 
         // Alguém a escrever num campo é alguém a meio de uma edição que ainda não
         // chegou ao servidor.
+        //
+        // Mas ter o CURSOR num campo não é estar a escrever, e a primeira versão
+        // disto olhava só para o activeElement: bastava clicar na caixa de notas e
+        // não escrever nada para a sentinela ficar calada para sempre — sem teto,
+        // sem aviso, e sem sequer sondar ao focar a janela. Media-se ao segundo:
+        // zero sondagens em 38s com a etapa já mudada no servidor. E o cenário que
+        // partia era o desta funcionalidade, a GC à espera que o cliente submeta.
+        //
+        // Agora conta a última tecla, não o foco: só é "edição em curso" um campo
+        // focado onde se escreveu há pouco. Um cursor esquecido deixa de bloquear,
+        // e quem está mesmo a escrever continua protegido — a cada tecla a janela
+        // recomeça.
+        let lastTypedAt = 0;
+        const noteTyping = () => { lastTypedAt = Date.now(); };
+        document.addEventListener('keydown', noteTyping, true);
+        document.addEventListener('input', noteTyping, true);
+
         const isEditing = () => {
             const el = document.activeElement;
             if (!el) return false;
             const tag = el.tagName;
-            return tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
+            const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
+
+            return inField && (Date.now() - lastTypedAt) < LIVE_SYNC_TYPING_GRACE_MS;
         };
 
         const busy = () => pausedRef.current || visitsInFlight > 0 || isEditing();
@@ -4262,13 +4323,15 @@ function useLiveProcessState({ processId, revision, paused }) {
             clearInterval(timer);
             offStart();
             offFinish();
+            document.removeEventListener('keydown', noteTyping, true);
+            document.removeEventListener('input', noteTyping, true);
             document.removeEventListener('visibilitychange', onVisibilityChange);
             window.removeEventListener('focus', check);
         };
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {}, stateRevision = null }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {}, stateRevision = null }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -4812,6 +4875,39 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         return groups.filter((g) => g.categories.length > 0);
     }, [hasSecondHolder, holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments, holder1RequiredDocuments, identityTypeByHolder]);
 
+    // When each bank last heard from this process. bankEmailLogs arrives newest
+    // first, so the first row per bank is the latest one.
+    const lastBankSendByName = useMemo(() => {
+        const out = {};
+        for (const log of (bankEmailLogs || [])) {
+            if (log.bank_name && !out[log.bank_name]) out[log.bank_name] = log.sent_at_formatted;
+        }
+        return out;
+    }, [bankEmailLogs]);
+
+    // Flat list of the files already on the process, for the bank compose box
+    // to attach without a fresh upload (LF-356). Same files the documents panel
+    // shows, minus the purged ones; the label carries the category so two
+    // "documento.pdf" from different checklists stay distinguishable.
+    const bankAttachableDocuments = useMemo(() => {
+        const seen = new Set();
+        const out = [];
+        for (const group of docGroups) {
+            for (const category of group.categories || []) {
+                for (const file of category.files || []) {
+                    if (!file?.id || file.purged || seen.has(file.id)) continue;
+                    seen.add(file.id);
+                    out.push({
+                        id: file.id,
+                        name: file.name || category.title,
+                        category: [group.label, category.title].filter(Boolean).join(' · '),
+                    });
+                }
+            }
+        }
+        return out;
+    }, [docGroups]);
+
     // Lista fundida (todas as categorias) — usada pela lista "Documentos carregados".
     const submittedCategories = useMemo(
         () => buildCategoriesFrom([
@@ -5080,6 +5176,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 // The "RGPD já enviado" case ships a confirmation flag — give the
                 // user a chance to confirm a resend instead of dead-ending in a toast.
                 if (errors?.requires_rgpd_resend_confirmation) {
+                    // Not a refusal — the save is still on the table, so the
+                    // selection stays as she left it.
                     const proceed = window.confirm(
                         (errors.stage || 'O pedido de RGPD já foi enviado a este cliente.')
                         + '\n\nPretende reenviar o pedido?'
@@ -5089,6 +5187,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                     }
                     return;
                 }
+                // The save was refused, so the page must stop showing the stage
+                // she picked. Until now the selection stayed put and "De que
+                // lado estão as pendências?" — which follows the selected stage
+                // on purpose (LF-100075) — kept the side the refused stage would
+                // have produced. The toast said no while the screen said yes,
+                // and the toast is the half that disappears after a few seconds.
+                setCurrentStage(proposal?.stage || 'Novo');
+
                 handleToast({
                     message: errors?.cancel_reason || errors?.stage || 'Erro ao guardar processo',
                     type: 'error',
@@ -5718,7 +5824,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     rejectionHistory={docsRequest.rejection_history || []}
                                     validation={docsValidation}
                                     onSendToBanks={openBankModal}
-                                    canSendToBanks={!!effectivePermissions.canSendToBanks && proposal?.stage === 'Documentos Aprovados' && !showBanksCommunication}
+                                    // Repeated, partial sends: the button survives the
+                                    // first send and the appearance of the box, and
+                                    // only leaves when the simulations are in
+                                    // (canSendDocumentsToBanks, LF-353).
+                                    canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
                                     hasBankSendDraft={!!bankSendDraft}
                                 />
                             </section>
@@ -5757,6 +5867,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             bankContacts={bankContacts}
                             selectedDocumentIds={bankModalDocIds}
                             draft={bankSendDraft}
+                            previousSends={lastBankSendByName}
                         />
 
                         {/* RGPD consent proof modal — opens from the green
@@ -5794,8 +5905,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {/* Comunicação com os Bancos — lembretes e emails aos bancos
                             (pedido de simulações). Só existe depois de a GC ter
                             interagido com os bancos através de "Enviar para os
-                            bancos" (envio, agendamento ou rascunho) — até lá o
-                            ponto de entrada é esse botão no painel de documentos.
+                            bancos" (envio ou agendamento) — até lá o ponto de
+                            entrada é esse botão no painel de documentos, que
+                            agora continua lá para os envios seguintes (LF-353).
                             Posição: por baixo das notas, decisão do cliente 18/08. */}
                         {effectivePermissions.canViewDocuments && showBanksCommunication && (
                             <section className="mb-6 sm:mb-8">
@@ -5806,6 +5918,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     bankEmailLogs={bankEmailLogs}
                                     bankResponses={bankResponses}
                                     banksDailyReminderTime={banksDailyReminderTime}
+                                    banksAutoRemindersEnabled={banksAutoRemindersEnabled}
+                                    banksFirstSentAt={banksFirstSentAt}
+                                    processDocuments={bankAttachableDocuments}
                                     banksRespondedAt={banksRespondedAt}
                                     banksRespondedByName={banksRespondedByName}
                                     canManage={effectivePermissions.canSendToBanks}

@@ -306,4 +306,102 @@ class ProcessDetailLiveSyncTest extends TestCase
             ->getJson("/processos/detalhe/{$proposal->id}/estado")
             ->assertNotFound();
     }
+
+    /**
+     * O teste que fecha a classe de bug toda desta costura.
+     *
+     * `LIVE_SYNC_PROPS` é uma lista de STRINGS no frontend. Um nome mal escrito,
+     * ou uma prop que o controller renomeia, não parte nada: o partial reload
+     * simplesmente não devolve aquela prop, e a caixa correspondente fica parada
+     * no ecrã sem um único erro. Foi assim que o `bankChoice` ficou de fora — a
+     * escolha do banco pelo cliente mexia a assinatura, a página recarregava,
+     * dava a revisão por vista, e nunca trazia o cartão — e assim que as três
+     * props da comunicação com os bancos (#189) quase entraram em falta.
+     *
+     * Por isso a lista é lida do próprio ficheiro e confrontada com as props que
+     * a página serve de verdade. Se alguém acrescentar um nome que não existe, ou
+     * mudar o nome de uma prop sincronizada, isto fica vermelho.
+     */
+    public function test_every_name_in_live_sync_props_is_a_real_detail_prop(): void
+    {
+        $source = file_get_contents(resource_path('js/Pages/ProcessManagement/Detail.jsx'));
+        $this->assertIsString($source);
+
+        preg_match('/const LIVE_SYNC_PROPS = \[(.*?)\];/s', $source, $match);
+        $this->assertNotEmpty($match, 'Não encontrei a LIVE_SYNC_PROPS em Detail.jsx.');
+
+        preg_match_all("/'([^']+)'/", $match[1], $names);
+        $listed = $names[1];
+        $this->assertGreaterThan(20, count($listed), 'A lista parece ter sido lida mal.');
+
+        $props = $this->detailProps($this->makeProcess());
+
+        foreach ($listed as $name) {
+            $this->assertArrayHasKey(
+                $name,
+                $props,
+                "LIVE_SYNC_PROPS pede '{$name}', mas o detalhe não serve nenhuma prop com esse nome. "
+                . 'Um partial reload nunca a traria e a caixa que a usa ficaria parada.'
+            );
+        }
+
+        // As quatro que a validação do #193 apanhou em falta, nomeadas para que
+        // uma remoção distraída não passe só porque a lista continua grande.
+        foreach (['bankChoice', 'banksAutoRemindersEnabled', 'banksFirstSentAt', 'canSendDocumentsToBanks'] as $name) {
+            $this->assertContains($name, $listed, "'{$name}' tem de continuar sincronizada.");
+        }
+    }
+
+    /**
+     * A escolha do banco pelo cliente é o caso que mais dói: acontece FORA da
+     * sessão da GC, e sai de colunas da própria proposta — portanto mexia a
+     * assinatura na mesma. Aqui garante-se as duas metades: a assinatura mexe, e
+     * um partial reload traz mesmo o cartão atualizado.
+     */
+    public function test_the_client_bank_choice_moves_the_revision_and_comes_back_on_a_partial_reload(): void
+    {
+        $proposal = $this->makeProcess('Simulação de Bancos Enviada');
+        $revisionBefore = $this->stateRevision($proposal);
+
+        $proposal->selected_bank_name = 'CGD';
+        $proposal->bank_selected_at = now();
+        $proposal->save();
+
+        $this->assertNotSame($revisionBefore, $this->stateRevision($proposal));
+
+        $response = $this->actingAs($this->creditManager)
+            ->withHeaders([
+                'X-Inertia'                   => 'true',
+                'X-Inertia-Version'           => Inertia::getVersion(),
+                'X-Inertia-Partial-Component' => 'ProcessManagement/Detail',
+                'X-Inertia-Partial-Data'      => 'bankChoice,stateRevision',
+            ])
+            ->get("/processos/detalhe/{$proposal->id}");
+
+        $response->assertOk();
+        $this->assertSame('CGD', $response->json('props.bankChoice.selected_bank_name'));
+    }
+
+    /**
+     * Desde o #189 o cadastro dos gestores de banco é PARTILHADO, portanto outra
+     * GC a corrigir um contacto em Bancos Mutuantes muda o que se vê neste
+     * processo sem lhe tocar. A assinatura tem de reagir a isso.
+     */
+    public function test_the_revision_changes_when_the_shared_bank_registry_moves(): void
+    {
+        $proposal = $this->makeProcess('Simulação banco');
+        $revisionBefore = $this->stateRevision($proposal);
+
+        \App\Models\BankContact::create([
+            'bank_name'    => 'Banco BPI',
+            'gestor_nome'  => 'Alguém',
+            'email'        => 'bpi@example.test',
+        ]);
+
+        $this->assertNotSame(
+            $revisionBefore,
+            $this->stateRevision($proposal),
+            'Uma mexida no cadastro partilhado tem de ser vista pela sentinela.'
+        );
+    }
 }

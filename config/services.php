@@ -81,6 +81,17 @@ return [
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
     ],
 
+    // Correlação dos emails com os bancos (LF-100095 / LF-1094 / LF-1095).
+    'bank_email' => [
+        // A auto-resposta a emails sem assunto/ID ainda NÃO existe: a rejeição
+        // ao nível do servidor descrita na linha 1094 não pode correr no
+        // alojamento partilhado onde vive o MX do lfimovida.pt, e a alternativa
+        // (auto-resposta da aplicação) depende da caixa bancos@. Enquanto isto
+        // estiver desligado, o aviso aos bancos não promete uma devolução
+        // automática que ninguém faz.
+        'auto_reply_enabled' => env('BANK_EMAIL_AUTO_REPLY_ENABLED', false),
+    ],
+
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the
     // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
     // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.

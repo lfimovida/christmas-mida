@@ -28,12 +28,60 @@
         </td>
     </tr>
 
+    {{-- ============ AVISO DO SISTEMA (LF-1095) ============
+         Texto escrito pela própria L&F, usado como está. Fica no topo do corpo
+         e não no assunto: o assunto tem de continuar curto o suficiente para
+         sobreviver a reencaminhamentos, e isto é um parágrafo. A frase sobre a
+         devolução automática só aparece quando a auto-resposta existir mesmo
+         (config services.bank_email.auto_reply_enabled) — prometer uma
+         devolução que ninguém faz seria mentir a quem responde. --}}
+    @if (!empty($keepSubjectNotice))
+    <tr>
+        <td style="padding: 18px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FCF3DA; border: 1px solid #E2A90C; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 14px 20px; color: #5A4300; font-size: 13px; line-height: 1.6;">
+                        <span style="font-weight: 900;">Aviso do Sistema:</span>
+                        Para que a sua simulação seja recebida e associada corretamente a este cliente, por favor
+                        responda diretamente a este email <strong>sem alterar o assunto</strong>.
+                        @if (config('services.bank_email.auto_reply_enabled'))
+                            Emails sem o Nome e o NIF dos titulares do processo no assunto serão devolvidos automaticamente.
+                        @endif
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+    @endif
+
     {{-- ============ SAUDAÇÃO ============ --}}
     <tr>
         <td style="padding: 22px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
             <p style="margin: 0 0 12px;">Exmos. Senhores <strong>({{ $bankName }})</strong>,</p>
         </td>
     </tr>
+
+    {{-- ============ O PEDIDO (L&F 19/08) ============
+         O primeiro email com a documentação tem de dizer ao gestor bancário o
+         que se espera dele. Sem esta frase seguia a documentação e mais nada, e
+         a simulação ficava à espera de um pedido que ninguém tinha feito. Não
+         aparece nos lembretes nem nos envios seguintes — o pedido já foi
+         feito, e repeti-lo em cada anexo novo lia-se como insistência. --}}
+    @if (!empty($asksForSimulations))
+    <tr>
+        <td style="padding: 18px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
+            <p style="margin: 0 0 12px;">
+                Enviamos em anexo a documentação deste processo de crédito
+                <strong>para que possam analisá-la e enviar-nos a vossa simulação de financiamento</strong>.
+            </p>
+            <p style="margin: 0;">
+                Agradecemos que, em resposta a este email, nos façam chegar a
+                <strong>FINE / simulação</strong> com as condições que conseguem apresentar. Ficamos ao
+                dispor para qualquer esclarecimento ou documento adicional que precisem.
+            </p>
+        </td>
+    </tr>
+    @endif
 
     {{-- ============ NOTA DA GESTORA ============ --}}
     <tr>

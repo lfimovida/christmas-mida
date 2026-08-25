@@ -306,9 +306,12 @@ export default function ClientSubmittedDocsCard({
     lastSubmission = null,
     submissionHistory = [],
     onSendToBanks = null,
-    // "Enviar para os bancos" only shows while the process sits in "Documentos
-    // Aprovados" AND the "Comunicação com os Bancos" box does not exist yet —
-    // after the first send/schedule/draft the box takes over (Detail decides).
+    // "Enviar para os bancos" stays available for as long as the banks are
+    // still being asked for simulations — "Documentos Aprovados" and "Simulação
+    // banco" (Detail decides, from canSendDocumentsToBanks). It used to vanish
+    // after the first send, which made the send a one-shot: documentation
+    // arrives piecemeal, and the GC has to be able to forward what landed today
+    // to one bank and what lands tomorrow to another (L&F, 19/08 — LF-353).
     canSendToBanks = false,
     // A saved draft keeps the button here (the box only takes over on a real
     // send or schedule) — say so, otherwise nothing on the page tells the GC

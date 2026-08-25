@@ -2,6 +2,8 @@
 
 namespace App\Console\Commands;
 
+use App\Http\Controllers\ProcessManagementController;
+use App\Services\BankEmailCorrelation;
 use App\Mail\BankRemindersEscalationMail;
 use App\Mail\ProcessDocumentsToBanksMail;
 use App\Models\BankContact;
@@ -15,20 +17,32 @@ use Illuminate\Support\Facades\Mail;
 
 /**
  * Daily reminder to the banks that were sent a process's documents and have
- * not replied yet (LF-118): one email per outstanding bank, every WORKING day
- * at the hour stored on the proposal, until the bank is marked as responded or
- * the channel closes. Decisions (user, 18/08):
+ * not replied yet (LF-118/LF-355): one email per outstanding bank, every
+ * WORKING day at the hour stored on the proposal, until the bank is marked as
+ * responded or the cadence is switched off.
  *
- *  - fixed daily cadence, weekdays only — banks don't read on weekends;
+ *  - NOTHING goes out unless the GC armed the automation on that process
+ *    (banks_auto_reminders_enabled). This is the gate the André set on 23/08 to
+ *    hold together two irreconcilable briefs: the Margarida specified a daily
+ *    chase, the Liliana refused any automated mail towards a bank ("gestores
+ *    humanos não reagem bem a lembretes repetidos"). The cadence is built as
+ *    specified and stays dark until a human asks for it, process by process.
+ *  - the first reminder cannot go out before the DAY AFTER the documents were
+ *    sent (banks_first_sent_at). Without that anchor the command fired within
+ *    the minute — a bank got the documentation and a "reforçamos o pedido
+ *    enviado anteriormente" one minute apart, and the history showed two rows
+ *    for one action of the GC (LF-1084).
+ *  - weekdays only — banks don't read on weekends;
  *  - NO attachment — the bank already has the documents;
  *  - sender/reply-to is the process's credit manager, so the bank's reply
  *    lands in her inbox and she can mark it (falls back to the global sender
  *    when the process has no GC assigned);
  *  - only while the process sits in the bank-negotiation stages — a process
  *    that moved elsewhere (regression or selection) stops reminding;
- *  - anti-spam escalation: on the 5th day with no reply marked the GC gets a
- *    "check your inbox" email; on the 10th the daily reminder switches itself
- *    off and tells her (re-enable in the box if the silence is real).
+ *  - every 5th day without a single reply marked, the GC gets a "check your
+ *    inbox" email. The cadence itself no longer stops on its own: the L&F
+ *    asked for "todos os dias até que ela retire da seleção", and with the
+ *    opt-in above there is no longer a runaway to protect against.
  *
  * Runs every minute via the scheduler; banks_daily_reminder_last_sent_on is
  * the one-per-day dedupe.
@@ -47,23 +61,44 @@ class SendDailyBankReminders extends Command
     /** Stages where chasing the banks for simulations still makes sense. */
     public const ELIGIBLE_STAGES = ['Simulação banco', 'Simulação de Bancos Enviada'];
 
+    /** Every Nth silent day the GC is asked to check her inbox. */
     public const ALERT_DAY = 5;
-    public const STOP_DAY  = 10;
 
     public function handle(): int
     {
+        // Everything here is reckoned on the office clock, not the server's.
+        // APP_TIMEZONE is UTC while "sai todos os dias às 09:00" means 09:00 in
+        // Lisbon — an hour apart all summer, which was enough to send a 09:00
+        // cadence at 10:00 and to let a 23:30 send be "reminded" on what the
+        // office still calls the same evening.
+        $lisbonNow = ProcessManagementController::lisbonNow();
+
         // Weekdays only — a reminder landing on Saturday is read by nobody
         // and reads as spam on Monday.
-        if (now()->isWeekend()) {
+        if ($lisbonNow->isWeekend()) {
             return self::SUCCESS;
         }
 
-        $today = now()->toDateString();
-        $nowHm = now()->format('H:i');
+        // Admin → Definições de Email holds the master switch, like every other
+        // email the application sends.
+        if (!\App\Services\EmailNotificationService::isEnabled('bank_daily_reminder')) {
+            return self::SUCCESS;
+        }
 
-        $due = Proposal::whereNotNull('banks_daily_reminder_time')
+        $today = $lisbonNow->toDateString();
+        $nowHm = $lisbonNow->format('H:i');
+        // Midnight in Lisbon, expressed in the timezone the column is stored in,
+        // so "an earlier day than today" means an earlier day HERE.
+        $startOfToday = $lisbonNow->copy()->startOfDay()->utc();
+
+        $due = Proposal::where('banks_auto_reminders_enabled', true)
+            ->whereNotNull('banks_daily_reminder_time')
             ->whereNull('banks_responded_at')
             ->whereIn('stage', self::ELIGIBLE_STAGES)
+            // "a partir do segundo dia": the documents have to have gone out
+            // before today started.
+            ->whereNotNull('banks_first_sent_at')
+            ->where('banks_first_sent_at', '<', $startOfToday)
             ->where(function ($q) use ($today) {
                 $q->whereNull('banks_daily_reminder_last_sent_on')
                     ->orWhere('banks_daily_reminder_last_sent_on', '<', $today);
@@ -91,21 +126,52 @@ class SendDailyBankReminders extends Command
     /** @return int how many banks were reminded */
     private function remind(Proposal $proposal): int
     {
-        // Banks that were actually contacted on this process, minus the ones
-        // already marked as having replied.
+        // Banks that were actually contacted on this process, minus the ones the
+        // GC has taken out of the cadence — either because they replied, or
+        // because she simply pulled them from the selection (LF-355: "todos os
+        // dias até que ela retire da seleção"). Only the first of those two was
+        // implemented before, so quietening one bank meant recording a reply
+        // that never happened.
         $contacted = ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
             ->orderByDesc('sent_at')
             ->get(['recipient_name', 'recipient_email'])
             ->unique('recipient_name');
-        $responded = ProposalBankResponse::where('proposal_id', $proposal->id)
+        $excluded = ProposalBankResponse::where('proposal_id', $proposal->id)
+            ->where(function ($q) {
+                $q->whereNotNull('responded_at')->orWhereNotNull('reminders_muted_at');
+            })
             ->pluck('bank_name')->all();
 
-        $outstanding = $contacted->reject(fn ($log) => in_array($log->recipient_name, $responded, true));
+        // The day-after rule has to hold per BANK, not only per process.
+        // `banks_first_sent_at` records the first send on the PROCESS, and it
+        // is stamped once and never again — but partial sends are the normal
+        // way to work now (LF-353: four papers to the BPI today, two to the CGD
+        // tomorrow). Without this, a bank contacted for the first time at 08:20
+        // is told at 09:00 that we are "reforçando o pedido enviado
+        // anteriormente" — a request it has had for forty minutes. That is the
+        // LF-1084 double email, surviving for every bank after the first.
+        // Compared in SQL, against the same bound value the proposal-level
+        // `banks_first_sent_at < $startOfToday` filter uses in handle(), so both
+        // halves of the day-after rule read the clock the same way. Doing the
+        // comparison in PHP would reinterpret the stored string in the app
+        // timezone and shift it by the Lisbon offset.
+        $startOfToday = ProcessManagementController::lisbonNow()->startOfDay()->utc();
+
+        $contactedToday = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->groupBy('recipient_name')
+            ->havingRaw('MIN(sent_at) >= ?', [$startOfToday])
+            ->pluck('recipient_name')
+            ->all();
+
+        $outstanding = $contacted
+            ->reject(fn ($log) => in_array($log->recipient_name, $excluded, true))
+            ->reject(fn ($log) => in_array($log->recipient_name, $contactedToday, true));
 
         // Stamp the dedupe day even when there is nothing to send, so the
         // command does not re-evaluate this proposal every minute all day.
-        $proposal->banks_daily_reminder_last_sent_on = now()->toDateString();
+        $proposal->banks_daily_reminder_last_sent_on = ProcessManagementController::lisbonToday();
         $proposal->save();
 
         if ($outstanding->isEmpty()) {
@@ -121,6 +187,10 @@ class SendDailyBankReminders extends Command
         $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
         $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
 
+        // Same correlation contract as any other email to a bank: the token,
+        // the holders' name and NIF, and a Message-ID of our own (LF-100095).
+        $subject = BankEmailCorrelation::subject($proposal, 'Lembrete — pedido de simulação');
+
         $sent = 0;
         foreach ($outstanding as $log) {
             // Prefer the bank's current registered email; fall back to the
@@ -132,6 +202,8 @@ class SendDailyBankReminders extends Command
             }
 
             try {
+                $messageId = BankEmailCorrelation::messageId($proposal);
+
                 $mail = new ProcessDocumentsToBanksMail(
                     bankName: $log->recipient_name,
                     noteText: self::REMINDER_TEXT,
@@ -140,6 +212,9 @@ class SendDailyBankReminders extends Command
                     zipPath: null,
                     zipName: null,
                     isReminder: true,
+                    subjectOverride: $subject,
+                    outgoingMessageId: $messageId,
+                    keepSubjectNotice: true,
                 );
                 if ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
                     $mail->from($gc->email, $gc->name)->replyTo($gc->email, $gc->name);
@@ -147,21 +222,21 @@ class SendDailyBankReminders extends Command
                 Mail::to($email)->send($mail);
                 $sent++;
 
-                try {
-                    DB::table('proposal_email_logs')->insert([
-                        'proposal_id'     => $proposal->id,
-                        'email_type_key'  => 'documents_sent_to_bank',
-                        'recipient_email' => $email,
-                        'recipient_name'  => $log->recipient_name,
-                        'subject'         => "Lembrete: Processo de crédito {$processNumber} — pedido de simulação",
-                        'context'         => json_encode(['bank_name' => $log->recipient_name, 'daily_reminder' => true]),
-                        'sent_at'         => now(),
-                        'created_at'      => now(),
-                        'updated_at'      => now(),
-                    ]);
-                } catch (\Throwable $e) {
-                    // Never let the log table shape block the send.
-                }
+                // Shared writer: never blocks a send that already happened,
+                // never swallows the failure either — this table is what the
+                // cadence reads to know who was contacted.
+                ProcessManagementController::logBankEmail($proposal, [
+                    'recipient_email' => $email,
+                    'recipient_name'  => $log->recipient_name,
+                    'subject'         => $subject,
+                    'context'         => [
+                        'bank_name' => $log->recipient_name,
+                        'daily_reminder' => true,
+                        // So the history line says what this reminder said,
+                        // not merely that one went out (LF-1085).
+                        'body_preview' => ProcessManagementController::emailBodyPreview(self::REMINDER_TEXT),
+                    ],
+                ], $messageId);
             } catch (\Throwable $e) {
                 Log::error('Falha ao enviar lembrete diário ao banco', [
                     'proposal_id' => $proposal->id,
@@ -179,10 +254,16 @@ class SendDailyBankReminders extends Command
     }
 
     /**
-     * Anti-spam escalation to the GC: on day 5 a "check your inbox" email; on
-     * day 10 the daily reminder switches itself off and says so. Days are the
-     * distinct calendar days a daily reminder actually went out (including
-     * today's), so the thresholds survive restarts with no extra state.
+     * Nudge to the GC every ALERT_DAY silent days: "check your inbox and mark
+     * whoever answered", so a bank that already replied stops being chased.
+     * Days are the distinct calendar days a daily reminder actually went out
+     * (including today's), so the threshold survives restarts with no extra
+     * state.
+     *
+     * The cadence itself is never switched off here any more. It used to stop
+     * on the 10th day, which contradicts the cadence the L&F asked for on 19/08
+     * ("todos os dias até que ela retire da seleção") — and with the automation
+     * now opt-in per process there is no unattended cadence to rein in.
      */
     private function escalate(Proposal $proposal, string $processNumber, array $outstandingBanks, $gc): void
     {
@@ -192,22 +273,17 @@ class SendDailyBankReminders extends Command
             ->selectRaw('COUNT(DISTINCT DATE(sent_at)) as d')
             ->value('d');
 
-        $mode = null;
-        if ($days >= self::STOP_DAY) {
-            $proposal->banks_daily_reminder_time = null;
-            $proposal->save();
-            $mode = 'stopped';
-        } elseif ($days === self::ALERT_DAY) {
-            $mode = 'check';
+        if ($days < self::ALERT_DAY || $days % self::ALERT_DAY !== 0) {
+            return;
         }
 
-        if (!$mode || !$gc || !filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
+        if (!$gc || !filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
             return;
         }
 
         try {
             Mail::to($gc->email)->send(new BankRemindersEscalationMail(
-                mode: $mode,
+                mode: 'check',
                 processNumber: $processNumber,
                 processId: $proposal->id,
                 outstandingBanks: $outstandingBanks,
