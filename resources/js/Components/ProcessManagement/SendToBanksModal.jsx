@@ -130,7 +130,27 @@ export default function SendToBanksModal({
         router.post(route(routeName, { id: proposalId }), { ...commonPayload(), ...extra }, {
             preserveScroll: true,
             onSuccess: () => { handleToast({ message: successMsg, type: 'success' }); onClose?.(); },
-            onError: (e) => handleToast({ message: 'Não foi possível concluir', description: Object.values(e)[0], type: 'error' }),
+            onError: (e, page) => {
+                // A send where some banks succeeded and one failed comes back as
+                // an error. Saying only "não foi possível concluir" made the GC
+                // press Enviar again, and the banks that had already received the
+                // documentation got it twice. Untick the ones that are done, so a
+                // retry is exactly the banks that still need it.
+                const partial = page?.props?.flash?.bankSendPartial;
+                if (partial?.sent?.length) {
+                    const done = new Set(partial.sent);
+                    setBanks((prev) => prev.map((b) => (done.has(b.bank_name) ? { ...b, include: false } : b)));
+                    handleToast({
+                        message: `Enviado a ${partial.sent.length} banco(s), falhou ${partial.failed?.length ?? 0}.`,
+                        description: Object.values(e)[0],
+                        type: 'error',
+                    });
+
+                    return;
+                }
+
+                handleToast({ message: 'Não foi possível concluir', description: Object.values(e)[0], type: 'error' });
+            },
             onFinish: () => setBusy(false),
         });
     };

@@ -262,7 +262,26 @@ export default function BanksCommunicationCard({
                     setTime('');
                 }
             },
-            onError: (e) => handleToast({ message: 'Não foi possível concluir', description: Object.values(e)[0], type: 'error' }),
+            onError: (e, page) => {
+                // Partial failure: some banks already have the email. Saying only
+                // "não foi possível concluir" invited a retry that sent to them
+                // twice, so untick the ones that are done and name both halves.
+                const partial = page?.props?.flash?.bankSendPartial;
+                if (partial?.sent?.length) {
+                    const done = new Set(partial.sent);
+                    partial.sent.forEach((n) => touchedBanksRef.current.add(n));
+                    setBanks((prev) => prev.map((b) => (done.has(b.bank_name) ? { ...b, include: false } : b)));
+                    handleToast({
+                        message: `Enviado a ${partial.sent.length} banco(s), falhou ${partial.failed?.length ?? 0}.`,
+                        description: Object.values(e)[0],
+                        type: 'error',
+                    });
+
+                    return;
+                }
+
+                handleToast({ message: 'Não foi possível concluir', description: Object.values(e)[0], type: 'error' });
+            },
             onFinish: () => setBusy(false),
         });
     };

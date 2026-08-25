@@ -4652,9 +4652,19 @@ class ProcessManagementController extends Controller
         }
 
         if (!empty($failed)) {
-            return redirect()->back()->withErrors([
-                'recipients' => 'Falha no envio para: ' . implode(', ', $failed) . '.',
-            ]);
+            // A partial failure is not a failure. Some banks already have the
+            // documentation, and saying only "falha no envio" invited the GC to
+            // press Enviar again — which re-sent to everyone who had succeeded.
+            // Name both halves, and hand the frontend the list that succeeded so
+            // it can untick exactly those.
+            $message = empty($sent)
+                ? 'Falha no envio para: ' . implode(', ', $failed) . '.'
+                : 'Enviado a ' . implode(', ', $sent) . '. Falhou para: ' . implode(', ', $failed)
+                    . '. Reenvia só a estes — os restantes já receberam.';
+
+            return redirect()->back()
+                ->with('bankSendPartial', ['sent' => array_values($sent), 'failed' => array_values($failed)])
+                ->withErrors(['recipients' => $message]);
         }
 
         return redirect()->back()->with('success', 'Email enviado a ' . count($sent) . ' banco(s).');

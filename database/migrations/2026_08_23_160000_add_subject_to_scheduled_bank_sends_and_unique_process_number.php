@@ -55,18 +55,33 @@ return new class extends Migration
             }
         }
 
+        // An empty string is not a number, and the app already treats it as
+        // absent (generateNumber() skips it; BankEmailCorrelation falls back to
+        // "P{id}"). MySQL, however, counts '' as a value: two blank rows violate
+        // the unique index. Normalising them to NULL — which the index allows
+        // any number of — costs nothing semantically and removes a whole class
+        // of "index could not be created" that named none of the offending rows.
+        DB::table('proposals')->where('number', '')->update(['number' => null]);
+
         $duplicates = DB::table('proposals')
             ->select('number', DB::raw('COUNT(*) as total'))
             ->whereNotNull('number')
-            ->where('number', '!=', '')
             ->groupBy('number')
             ->havingRaw('COUNT(*) > 1')
             ->pluck('total', 'number');
 
         if ($duplicates->isNotEmpty()) {
+            // Deliberately not fatal: LF production runs migrations by hand on a
+            // live system, and the entrypoint migrates on every boot, so a throw
+            // here is a crash loop. But a skipped index used to be invisible
+            // afterwards — this migration was recorded as done and no later boot
+            // ever retried it. `bancos:indice-numero-processo` is the retry, and
+            // it runs daily, so the index appears by itself the day a human
+            // reconciles the duplicates named below.
             Log::error(
                 'proposals.number tem duplicados — índice único NÃO criado. '
                 . 'Enquanto existirem, o token [LF-n] de um email a um banco resolve para mais do que um processo. '
+                . 'Corre `php artisan bancos:indice-numero-processo` depois de os reconciliar. '
                 . 'Números repetidos: ' . $duplicates->keys()->implode(', ')
             );
 

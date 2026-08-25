@@ -509,6 +509,145 @@ class BankCommunicationTest extends TestCase
      * the scenario's clock sits months earlier describes a send that has not
      * happened yet, and the bank is — correctly — held back.
      */
+    /**
+     * M2 — a partial failure is not a total failure.
+     *
+     * When some banks get the email and one does not, the response used to say
+     * only "falha no envio", so the GC pressed Enviar again and everyone who had
+     * already received it got it twice. The response now names both halves and
+     * flashes the list that succeeded, so the box can untick exactly those.
+     */
+    public function test_a_partial_send_names_who_got_it_and_who_did_not(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+
+        // One bank's transport refuses; the other goes through.
+        \Illuminate\Support\Facades\Mail::shouldReceive('to')
+            ->andReturnUsing(function ($email) {
+                $pending = \Mockery::mock();
+                if ($email === 'gestor@cgd-teste.pt') {
+                    $pending->shouldReceive('send')->andThrow(new \RuntimeException('smtp recusou'));
+                } else {
+                    $pending->shouldReceive('send')->andReturnNull();
+                }
+
+                return $pending;
+            });
+
+        $response = $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'document_ids' => [$document->id],
+                'recipients'   => [
+                    ['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt', 'gestor_nome' => 'G', 'gestor_contacto' => '210000000'],
+                    ['bank_name' => 'CGD', 'email' => 'gestor@cgd-teste.pt', 'gestor_nome' => 'G', 'gestor_contacto' => '210000001'],
+                ],
+            ]);
+
+        $response->assertSessionHas('bankSendPartial', function ($partial) {
+            return $partial['sent'] === ['BPI'] && $partial['failed'] === ['CGD'];
+        });
+
+        $errors = session('errors')->get('recipients');
+        $this->assertStringContainsString('Enviado a BPI', $errors[0]);
+        $this->assertStringContainsString('Falhou para: CGD', $errors[0]);
+
+        // The bank that really received it is on the record, so the cadence and
+        // the "already contacted" logic do not treat it as a first contact later.
+        $this->assertSame(1, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('recipient_name', 'BPI')
+            ->count());
+    }
+
+    /**
+     * M4 — the UNIQUE index turned a silent duplicate into a 500 on creation.
+     *
+     * generateNumber() reads the current maximum and the insert happens after,
+     * so two processes created in the same instant can compute the same number.
+     * The collision must cost a retry, not the process.
+     */
+    public function test_a_colliding_process_number_is_regenerated_instead_of_500(): void
+    {
+        $first = $this->makeProcess();
+        $first->forceFill(['number' => '5001'])->save();
+
+        // Force the next generated number to collide by pointing the sequence at
+        // a number that already exists.
+        $second = new Proposal();
+        $second->forceFill([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $first->proposal_status_id,
+            'creator_id'         => $this->creditManager->id,
+            'stage'              => 'Novo',
+            'priority'           => 'media',
+            'number'             => '5001',
+        ]);
+
+        $second->save();
+
+        $this->assertNotSame('5001', $second->number, 'the collision must have been regenerated');
+        $this->assertSame(
+            1,
+            Proposal::where('number', '5001')->count(),
+            'only the original may keep the number'
+        );
+        $this->assertTrue($second->exists);
+    }
+
+    /**
+     * M5 — a scheduled send that dies must take its parked files with it.
+     *
+     * The files live on the private disk for the lifetime of the send they
+     * belong to. `dispatchBankDocuments` releases them on each of its own exits,
+     * but a throw can land before any of them, and the generic catch marked the
+     * row `failed` without releasing anything. Nothing points at the bytes
+     * afterwards — not even the RGPD purge, which walks by proposal and would
+     * only reach them if that client ever withdrew consent — so they were
+     * unreachable client paperwork, kept indefinitely.
+     *
+     * (The sibling "processo não encontrado" branch is defensive only:
+     * `scheduled_bank_sends.proposal_id` is ON DELETE CASCADE, so a deleted
+     * process takes its schedules with it. It was given the same cleanup for
+     * consistency, but it cannot be reached from a deleted proposal.)
+     */
+    public function test_a_scheduled_send_that_throws_releases_its_parked_files(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $path = 'bank-attachments/' . $proposal->id . '/orfao.pdf';
+        Storage::disk('private')->put($path, '%PDF-1.4 orfao');
+
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Com anexo',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'attachments'  => [['path' => $path, 'name' => 'orfao.pdf', 'mime' => 'application/pdf']],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        $controller = \Mockery::mock(\App\Http\Controllers\ProcessManagementController::class)->makePartial();
+        $controller->shouldReceive('dispatchBankDocuments')
+            ->andThrow(new \RuntimeException('falha a meio do envio'));
+        $this->app->instance(\App\Http\Controllers\ProcessManagementController::class, $controller);
+
+        Mail::fake();
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        $send->refresh();
+        $this->assertSame('failed', $send->status);
+        $this->assertSame('falha a meio do envio', $send->error);
+        $this->assertNull($send->attachments, 'the row must stop pointing at files it no longer owns');
+        $this->assertFalse(
+            Storage::disk('private')->exists($path),
+            'the parked file must not outlive the send it belonged to'
+        );
+    }
+
     private function logBankSend(
         Proposal $proposal,
         string $bank,
