@@ -2299,6 +2299,156 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Assinatura do estado visível de um processo (LF-1087).
+     *
+     * O detalhe fica aberto durante muito tempo enquanto o mundo lá fora se
+     * mexe: o cliente submete os documentos, a etapa avança sozinha, um envio
+     * agendado sai. Sem nada que avise, a página só se atualiza com F5 — foi
+     * assim que o menu lateral ficou a dizer "RGPD assinado" com o processo já
+     * em "documentos submetidos".
+     *
+     * A página compara periodicamente esta assinatura com a que recebeu e só
+     * recarrega quando ela muda. A regra que a governa: **disparar a mais é
+     * inofensivo, disparar a menos é o bug**. Uma tabela a mais na conta custa
+     * um recarregamento desnecessário de vez em quando; uma tabela a menos
+     * deixa a página a mentir até alguém carregar em F5.
+     *
+     * Daí esta lista ter de acompanhar `LIVE_SYNC_PROPS` no frontend — tudo o
+     * que é recarregado lá tem de ser vigiado aqui:
+     *   • a etapa e o resto da proposta (updated_at cobre pendência, datas, ...);
+     *   • os documentos (submissão do cliente, uploads, validações);
+     *   • os titulares e o mapa de simulações, que viajam dentro de `proposal`;
+     *   • os envios agendados aos bancos e o rascunho de envio (um agendamento
+     *     que sai deixa de estar pendente — é o cartão "agendado para X às Y"
+     *     que não se limpava);
+     *   • as respostas dos bancos, que a caixa da comunicação mostra e que nada
+     *     mais faria mexer: marcar uma resposta não toca na proposta;
+     *   • o histórico de emails do processo;
+     *   • e o universo de processos visível a este utilizador, porque as
+     *     contagens do menu lateral (`stages`, `unassignedCount`) são
+     *     transversais: mudam quando QUALQUER processo se mexe, não só este.
+     *     É o único item que faz a assinatura reagir a coisas de fora deste
+     *     processo — de propósito, para os números do menu não ficarem
+     *     dessincronizados da etapa que ele marca. É também o que mais dispara,
+     *     e a razão para a sentinela ser barata e o intervalo ser de 30s.
+     *
+     * @param  \Illuminate\Database\Eloquent\Builder|null  $scopeQuery  a query já
+     *         filtrada por visibilidade (a mesma que serve o menu lateral). Vem
+     *         de fora quando quem chama já a construiu, para não repetir o custo
+     *         de a montar (para alguns papéis implica resolver a equipa).
+     */
+    private function processStateRevision(Proposal $proposal, $scopeQuery = null): string
+    {
+        // "Quantos são" + "quando foi a última mexida" chega para apanhar
+        // inserções, atualizações E remoções em qualquer uma destas tabelas.
+        $agg = function ($query, string $timeColumn = 'updated_at'): string {
+            $row = $query->selectRaw("COUNT(*) AS total, MAX({$timeColumn}) AS last_change")->first();
+
+            return ((string) ($row->total ?? 0)) . '@' . ((string) ($row->last_change ?? ''));
+        };
+
+        $holders = AccountHolder::whereIn(
+            'funding_proposal_id',
+            FundingProposal::where('proposal_id', $proposal->id)->select('id')
+        );
+
+        // A parte transversal: as contagens que o menu lateral mostra, tal como
+        // ele as mostra (por etapa, mais os processos sem Gestor(a) de Crédito).
+        //
+        // Contar linhas + MAX(updated_at) não servia aqui: os timestamps do
+        // MySQL têm resolução de um segundo, portanto duas mexidas no mesmo
+        // segundo passariam despercebidas. Assinar a própria distribuição não
+        // tem esse ponto cego e ainda é mais preciso — só mexe quando os números
+        // no ecrã mexem, não sempre que alguém edita um campo qualquer.
+        $scope = $scopeQuery ? (clone $scopeQuery) : $this->getFilteredProposalsQuery();
+        $sideMenuCounts = $scope
+            ->selectRaw('stage, COUNT(*) AS total, SUM(CASE WHEN credit_manager_id IS NULL THEN 1 ELSE 0 END) AS unassigned')
+            ->groupBy('stage')
+            ->orderBy('stage')
+            ->get()
+            ->map(fn ($row) => $row->stage . ':' . $row->total . ':' . $row->unassigned)
+            ->implode(',');
+
+        return md5(implode('|', [
+            $proposal->stage,
+            (string) $proposal->updated_at,
+            // `updated_at` tem resolução de um segundo, e o resto da proposta
+            // viaja escondido atrás dele: uma mudança que caia no mesmo segundo
+            // de outra (ou do próprio carregamento da página) ficava invisível.
+            // A assinatura da distribuição do menu já tinha fugido a esse ponto
+            // cego; estas são as colunas da proposta que as caixas sincronizadas
+            // leem diretamente, e assiná-las não custa uma query — o modelo já
+            // está carregado.
+            (string) $proposal->selected_bank_name,
+            (string) $proposal->bank_selected_at,
+            (string) $proposal->bank_choice_sent_at,
+            (string) $proposal->docs_submitted_at,
+            (string) $proposal->docs_approved_at,
+            (string) $proposal->banks_auto_reminders_enabled,
+            (string) $proposal->banks_first_sent_at,
+            (string) $proposal->banks_daily_reminder_time,
+            (string) $proposal->pending_side,
+            $agg(Document::where('proposal_id', $proposal->id)),
+            $agg($holders),
+            $agg(FundingSimulationMap::where('proposal_id', $proposal->id)),
+            $agg(\App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)),
+            $agg(\App\Models\BankSendDraft::where('proposal_id', $proposal->id)),
+            $agg(\App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)),
+            $agg(\App\Models\ProposalEmailLog::where('proposal_id', $proposal->id), 'sent_at'),
+            // As FINEs e o relatório ao cliente também viajam para o ecrã e
+            // também podem mexer sem ser por esta sessão.
+            $agg(\App\Models\BankFine::where('proposal_id', $proposal->id), 'created_at'),
+            $agg(\App\Models\ProposalClientReport::where('proposal_id', $proposal->id)),
+            // O gestor de banco mostrado no processo é a fusão do que está
+            // definido AQUI com o cadastro global, e desde o #189 esse cadastro é
+            // partilhado: outra GC a corrigir um contacto em Bancos Mutuantes muda
+            // o que se vê neste processo sem lhe tocar. É o único item, além das
+            // contagens do menu, que faz a assinatura reagir a coisas de fora —
+            // de propósito, e barato (a tabela tem meia dúzia de linhas).
+            $agg(\App\Models\ProposalBankManager::where('proposal_id', $proposal->id)),
+            $agg(\App\Models\BankContact::query()),
+            $sideMenuCounts,
+        ]));
+    }
+
+    /**
+     * Sentinela do detalhe: devolve a assinatura acima em JSON (LF-1087).
+     *
+     * Deliberadamente minúsculo. É pedido de poucos em poucos segundos por cada
+     * detalhe aberto, por isso não pode ser o showDetail inteiro; a página só
+     * paga o recarregamento verdadeiro quando há mesmo novidade. `stage` viaja
+     * junto apenas para diagnóstico — quem decide é a assinatura.
+     *
+     * O acesso é o mesmo do detalhe: checkAccess() e a query já filtrada por
+     * visibilidade, para isto não virar uma forma de espreitar processos alheios.
+     */
+    public function detailState($processId)
+    {
+        $this->checkAccess();
+
+        // Processos mock vivem em sessão e não mudam por baixo de ninguém.
+        if (str_starts_with((string) $processId, 'mock_process_')) {
+            return response()->json(['revision' => 'mock', 'stage' => null]);
+        }
+
+        MockModeService::ensureNotMockMode();
+
+        $scopeQuery = $this->getFilteredProposalsQuery();
+
+        $proposal = (clone $scopeQuery)
+            ->where(function ($query) use ($processId) {
+                $query->where('number', $processId)
+                    ->orWhere('id', $processId);
+            })
+            ->firstOrFail();
+
+        return response()->json([
+            'revision' => $this->processStateRevision($proposal, $scopeQuery),
+            'stage'    => $proposal->stage,
+        ]);
+    }
+
+    /**
      * Show proposal detail page
      */
     public function showDetail($processId, Request $request): Response
@@ -3431,6 +3581,12 @@ class ProcessManagementController extends Controller
             // stage-change round-trip (notification emails delay the redirect-back
             // on sync-queue instances). Terminal stages map to null (side frozen).
             'stagePendingSideMap' => Proposal::STAGE_TO_PENDING_SIDE,
+            // Assinatura do estado com que esta página foi construída. A página
+            // compara-a com a do endpoint-sentinela e recarrega quando diferem
+            // — ver processStateRevision() (LF-1087). $baseQuery é a query já
+            // filtrada por visibilidade construída no topo do método: reaproveitá-la
+            // poupa montar outra igual só para a parte transversal da assinatura.
+            'stateRevision' => $this->processStateRevision($proposal, $baseQuery),
             'from' => $request->query('from'),
             'filter' => $request->query('filter'),
             'stages' => $sideMenuData['stages'],

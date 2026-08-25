@@ -10,6 +10,7 @@ import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/Sim
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { maybeCompressImage } from "@/lib/compressImage";
+import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
@@ -1198,7 +1199,9 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 // Holder Card Component
 function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false }) {
     const [isEditing, setIsEditing] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
+    // separado (LF-1086).
+    const [collapsed, setCollapsed] = useCollapseMemory(`holder:${holderId ?? holderNumber}`);
     const [resendingDocs, setResendingDocs] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
@@ -1455,7 +1458,7 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('notes');
     // Atribuição da nota + canais de entrega do alerta.
     const [assign, setAssign] = useState({ consultor: false, cliente: false, parceiro: false });
     const [assignOpen, setAssignOpen] = useState(true);
@@ -1849,7 +1852,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     // indicador não desaparecer a cada refresh — sem botão "Guardar", um espaço
     // vazio lê-se como "isto nunca foi gravado".
     const [lastSavedAt, setLastSavedAt] = useState(() => (initialMapSavedAt ? new Date(initialMapSavedAt) : null));
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('simulation-map');
     const [view, setView] = useState("primeiroMes");
     const [activeIdx, setActiveIdx] = useState(0);
 
@@ -1884,6 +1887,14 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     const pendingActiveIdxRef = useRef(null);
 
     // Reload from backend when props change (after save / navigation).
+    //
+    // A comparação é por CONTEÚDO, não por referência: desde que a página se
+    // recarrega sozinha quando o servidor muda (LF-1087), `initialScenarios`
+    // chega como um array novo em cada atualização de fundo, mesmo quando o
+    // mapa não mexeu — e a dependência por referência descartava o que a GC
+    // estivesse a escrever na grelha. Só se recomeça quando os dados do
+    // servidor são mesmo outros.
+    const backendScenariosKey = JSON.stringify([initialScenarios, defaultLoanCapital, defaultAcquisition]);
     useEffect(() => {
         const rebuilt = buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition);
         const pending = pendingActiveIdxRef.current;
@@ -1912,7 +1923,14 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         conflictVersionRef.current = null;
         setLastSavedAt(initialMapSavedAt ? new Date(initialMapSavedAt) : null);
         setSaveStatus('idle');
-    }, [initialScenarios, defaultLoanCapital, defaultAcquisition, initialMapVersion, initialMapSavedAt]);
+        // Dependência por CONTEÚDO (backendScenariosKey), não por referência: a
+        // live-sync (LF-1087) faz router.reload({ only: [...] }) a cada ~30s e
+        // `initialScenarios` chega como um array novo em cada tick de fundo. Uma
+        // dep por referência re-corria este efeito e `setScenarios(rebuilt)`
+        // apagava as edições em curso da GC. Só se reconstrói quando os dados do
+        // servidor mudam mesmo. initialMapVersion/initialMapSavedAt continuam nas
+        // deps para ressincronizar o token de concorrência e o carimbo.
+    }, [backendScenariosKey, initialMapVersion, initialMapSavedAt]);
 
     const activeScenario = scenarios[activeIdx] || scenarios[0];
     const banks = activeScenario.banks;
@@ -2998,7 +3016,7 @@ const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferê
 function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('details');
     const [resendModalOpen, setResendModalOpen] = useState(false);
     const [isResending, setIsResending] = useState(false);
     const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -3415,7 +3433,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
 // proposal_email_logs ledger; newest first.
 function EmailLogCard({ logs = [] }) {
     const [expanded, setExpanded] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('email-log');
     const visibleLogs = expanded ? logs : logs.slice(0, 5);
 
     return (
@@ -3775,7 +3793,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     const [body, setBody] = useState(clientReport?.body || "");
     const [busy, setBusy] = useState(false);
     const [uploading, setUploading] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('banks-process');
     // FINE escolhida no picker, à espera que a GC diga a que banco pertence.
     const [pendingFine, setPendingFine] = useState(null);
     const [pendingFineBankId, setPendingFineBankId] = useState('');
@@ -4114,7 +4132,206 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {} }) {
+// Etapas terminais: no menu lateral não vivem em "Por etapa" mas em
+// "CONCLUÍDOS", por isso um processo fechado marca a entrada correspondente.
+const SIDE_MENU_COMPLETED_BY_STAGE = {
+    'Escriturado': 'escriturados',
+    'Descontinuado': 'descontinuados',
+    'Cancelado': 'cancelados',
+    'Recusado RGPD': 'recusados-rgpd',
+};
+
+/**
+ * Props que descrevem "onde está o processo" (LF-1087). São as que a sentinela
+ * manda recarregar quando deteta uma mudança do lado do servidor. Ficam de fora
+ * as que não mexem enquanto a página está aberta (listas de bancos, opções de
+ * atribuição, flags de configuração) — não vale a pena pô-las no fio.
+ */
+const LIVE_SYNC_PROPS = [
+    'stateRevision',
+    'proposal',
+    'stages',
+    'unassignedCount',
+    'permissions',
+    'ccDocuments',
+    'sharedRequiredDocuments',
+    'docsSubmitted',
+    'docsApproved',
+    'docsComplete',
+    'docsTotalCount',
+    'docsValidation',
+    'showOtherDocuments',
+    'showSimulationMap',
+    'showBanksCommunication',
+    'stageIsTerminal',
+    'bankSendDraft',
+    'scheduledBankSends',
+    'bankEmailLogs',
+    'bankResponses',
+    'banksDailyReminderTime',
+    'banksRespondedAt',
+    'banksRespondedByName',
+    // Comunicação com os bancos (#189). Sem estes, o botão "Enviar para os
+    // bancos" e a etiqueta do primeiro envio ficavam parados depois de um envio
+    // do cron — um partial reload só devolve as props que forem pedidas aqui.
+    'banksAutoRemindersEnabled',
+    'banksFirstSentAt',
+    'canSendDocumentsToBanks',
+    // Coisas que mudam FORA da sessão da GC e que ela vê no ecrã. O bankChoice
+    // era o pior dos quatro: sai de colunas da própria proposta, portanto a
+    // escolha do cliente MEXIA a assinatura, a página recarregava, dava a
+    // revisão por vista — e não trazia o cartão. Ficava preso até a proposta
+    // mudar outra vez por outro motivo. Os outros três não mexiam a assinatura,
+    // por isso apenas envelheciam; entram na mesma pela regra desta costura:
+    // disparar a mais é inofensivo, disparar a menos é o bug.
+    'bankChoice',
+    'bankFines',
+    'clientReport',
+    'processBankManagers',
+];
+
+// Meio minuto: a sentinela é barata, mas em produção corre um único VPS e cada
+// detalhe aberto é um cliente a bater à porta. Para o caso de uso (a GC à espera
+// que o cliente submeta os documentos) meio minuto é "tempo real" que chegue.
+const LIVE_SYNC_POLL_MS = 30000;
+
+// Quanto tempo depois da última tecla é que um campo focado ainda conta como
+// "edição em curso". Generoso o suficiente para uma pausa a pensar no meio de
+// uma frase, curto o suficiente para um cursor esquecido não desligar a
+// sincronização o resto da tarde.
+const LIVE_SYNC_TYPING_GRACE_MS = 15000;
+
+/**
+ * Mantém o detalhe alinhado com o servidor sem F5 (LF-1087).
+ *
+ * Não recarrega às cegas de X em X segundos: pergunta a um endpoint minúsculo
+ * (`process.detail.state`) qual é a assinatura do estado do processo e só pede
+ * o recarregamento parcial quando ela difere da que veio com a página. Assim a
+ * página não pisca a barra de progresso de meio em meio minuto nem repete o
+ * showDetail inteiro sem motivo — e quando o cliente submete os documentos, a
+ * etapa muda em toda a página (cartão, cartão de pendências e menu lateral) em
+ * poucos segundos.
+ *
+ * Fica em pausa enquanto a utilizadora está a meio de qualquer coisa (a gravar,
+ * a apagar, com um modal aberto, a escrever num campo, ou com qualquer visita
+ * Inertia no ar): trocar-lhe os dados debaixo das mãos seria pior do que ficar
+ * desatualizado mais uns segundos.
+ */
+function useLiveProcessState({ processId, revision, paused }) {
+    const revisionRef = useRef(revision);
+    const pausedRef = useRef(paused);
+    const checkingRef = useRef(false);
+    const reloadingRef = useRef(false);
+
+    // A prop `revision` é a única fonte do que a página tem mesmo em mãos, e por
+    // isso é o único sítio que escreve em revisionRef: ela só muda quando um
+    // recarregamento chega ao fim e traz props novas. A assinatura NUNCA é
+    // adiantada à mão — se o reload falhar (rede em baixo, 500, sessão
+    // expirada), fica de pé a assinatura antiga e a ronda seguinte volta a
+    // tentar, em vez de a página ficar convencida de que já está atualizada e só
+    // recuperar caso o processo mude outra vez.
+    useEffect(() => { revisionRef.current = revision; }, [revision]);
+    useEffect(() => { pausedRef.current = paused; }, [paused]);
+
+    useEffect(() => {
+        if (!processId || typeof window === 'undefined') return undefined;
+
+        let cancelled = false;
+
+        // Uma visita Inertia em curso seria CANCELADA por um reload nosso, e uma
+        // visita cancelada dispara onCancel/onFinish mas não onSuccess — ou seja,
+        // o formulário do cartão nunca se limpava e a GC voltaria a submeter por
+        // cima de um pedido que o servidor pode já ter gravado. As gravações dos
+        // cartões filhos (titular, notas, mapa, detalhes, ...) são visitas
+        // Inertia que os estados desta página não veem, por isso contam-se as
+        // visitas no ar e a sentinela fica quieta enquanto houver alguma.
+        let visitsInFlight = 0;
+        const offStart = router.on('start', () => { visitsInFlight += 1; });
+        const offFinish = router.on('finish', () => { visitsInFlight = Math.max(0, visitsInFlight - 1); });
+
+        // Alguém a escrever num campo é alguém a meio de uma edição que ainda não
+        // chegou ao servidor.
+        //
+        // Mas ter o CURSOR num campo não é estar a escrever, e a primeira versão
+        // disto olhava só para o activeElement: bastava clicar na caixa de notas e
+        // não escrever nada para a sentinela ficar calada para sempre — sem teto,
+        // sem aviso, e sem sequer sondar ao focar a janela. Media-se ao segundo:
+        // zero sondagens em 38s com a etapa já mudada no servidor. E o cenário que
+        // partia era o desta funcionalidade, a GC à espera que o cliente submeta.
+        //
+        // Agora conta a última tecla, não o foco: só é "edição em curso" um campo
+        // focado onde se escreveu há pouco. Um cursor esquecido deixa de bloquear,
+        // e quem está mesmo a escrever continua protegido — a cada tecla a janela
+        // recomeça.
+        let lastTypedAt = 0;
+        const noteTyping = () => { lastTypedAt = Date.now(); };
+        document.addEventListener('keydown', noteTyping, true);
+        document.addEventListener('input', noteTyping, true);
+
+        const isEditing = () => {
+            const el = document.activeElement;
+            if (!el) return false;
+            const tag = el.tagName;
+            const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
+
+            return inField && (Date.now() - lastTypedAt) < LIVE_SYNC_TYPING_GRACE_MS;
+        };
+
+        const busy = () => pausedRef.current || visitsInFlight > 0 || isEditing();
+
+        const check = async () => {
+            if (cancelled || checkingRef.current || reloadingRef.current || busy()) return;
+            // Sem assinatura (processo mock) não há nada para vigiar.
+            if (!revisionRef.current) return;
+            if (document.visibilityState === 'hidden') return;
+
+            checkingRef.current = true;
+            try {
+                const { data } = await axios.get(route('process.detail.state', { processId }));
+                if (cancelled || !data?.revision || data.revision === revisionRef.current) return;
+                // A resposta demorou o que demorou: reavaliar antes de disparar,
+                // porque entretanto pode ter começado uma gravação.
+                if (busy()) return;
+                reloadingRef.current = true;
+                router.reload({
+                    only: LIVE_SYNC_PROPS,
+                    preserveScroll: true,
+                    preserveState: true,
+                    // Liberta a ronda seguinte aconteça o que acontecer (sucesso,
+                    // erro ou cancelamento). Quem marca a assinatura como vista é
+                    // a prop que vier nas props novas, não este callback.
+                    onFinish: () => { reloadingRef.current = false; },
+                });
+            } catch {
+                // Rede em baixo ou sessão expirada: cala-se e tenta à próxima.
+                reloadingRef.current = false;
+            } finally {
+                checkingRef.current = false;
+            }
+        };
+
+        const onVisibilityChange = () => {
+            if (document.visibilityState === 'visible') check();
+        };
+
+        const timer = setInterval(check, LIVE_SYNC_POLL_MS);
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        window.addEventListener('focus', check);
+
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+            offStart();
+            offFinish();
+            document.removeEventListener('keydown', noteTyping, true);
+            document.removeEventListener('input', noteTyping, true);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+            window.removeEventListener('focus', check);
+        };
+    }, [processId]);
+}
+
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {}, stateRevision = null }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -4916,6 +5133,27 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
     const issuersData = issuers;
 
+    // O menu lateral passa a marcar a etapa DESTE processo, e não a lista de
+    // onde se entrou nele (LF-1087). Era essa a origem do "no menu lateral
+    // continua a dizer rgpd assinado": a marca seguia o filtro do URL, que fica
+    // congelado enquanto se está dentro do processo, e por isso divergia do
+    // cartão da etapa assim que o processo avançava. Segue o mesmo `currentStage`
+    // otimista dos cartões, para os dois nunca mostrarem etapas diferentes.
+    const sideMenuCompleted = SIDE_MENU_COMPLETED_BY_STAGE[currentStage] ?? null;
+    const sideMenuStage = sideMenuCompleted ? null : currentStage;
+
+    // Vigia o servidor enquanto a página está aberta: o cliente pode submeter os
+    // documentos (e a etapa mudar sozinha) sem esta sessão ter feito nada.
+    useLiveProcessState({
+        processId: proposal?.id ?? processId,
+        revision: stateRevision,
+        paused: isSaving
+            || isDeleting
+            || isDeleteDialogOpen
+            || bankModalOpen
+            || cancelReasonModalOpen,
+    });
+
     const handleStageChange = (stage) => {
         setCurrentStage(stage);
     };
@@ -4961,6 +5199,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                     message: errors?.cancel_reason || errors?.stage || 'Erro ao guardar processo',
                     type: 'error',
                 });
+                // A gravação falhou: a etapa continua a ser a que o servidor tem.
+                // Sem isto a escolha otimista ficava no ecrã — e agora que o menu
+                // lateral também a segue (LF-1087), a página inteira passava a
+                // afirmar uma etapa que não existe, sem nada que a corrigisse (a
+                // sentinela só reage a mudanças, e aqui nada mudou).
+                setCurrentStage(proposal?.stage || 'Novo');
             },
             onFinish: () => {
                 setIsSaving(false);
@@ -5048,6 +5292,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     };
 
     return (
+        // Memória do estado minimizado das caixas e das secções de documentos
+        // (LF-1086), por utilizador e por processo.
+        <CollapseMemoryProvider userId={auth?.user?.id} scopeId={proposal?.id ?? processId}>
         <AuthenticatedLayout
             bgColor="bg-secondary"
             user={auth.user}
@@ -5084,8 +5331,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         stages={stagesData}
                         issuers={issuersData}
                         currentPriority={from === 'priority' && filter ? decodeURIComponent(filter) : null}
-                        currentStage={from === 'stage' && filter ? decodeURIComponent(filter) : null}
-                        currentCompleted={from === 'completed' && filter ? decodeURIComponent(filter) : null}
+                        currentStage={sideMenuStage}
+                        currentCompleted={sideMenuCompleted}
                         currentIssuerId={from === 'issuer' && filter ? Number(filter) : null}
                         currentCreditManagerId={from === 'gc' && filter && filter !== 'por-atribuir' ? Number(filter) : null}
                         currentUnassigned={from === 'gc' && filter === 'por-atribuir'}
@@ -5736,6 +5983,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 </div>
             </div>
         </AuthenticatedLayout>
+        </CollapseMemoryProvider>
     );
 }
 

@@ -20,6 +20,7 @@ import axios from 'axios';
 import { handleToast } from '@/Components/toast';
 import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
 import { maybeCompressImage } from '@/lib/compressImage';
+import { useCollapseMemory, useCollapsedSectionsMemory } from '@/lib/collapseMemory';
 
 // Cores da marca: accent (#EAB849, dourado), primary (#333, escuro).
 const STATUS = {
@@ -399,7 +400,9 @@ export default function ClientSubmittedDocsCard({
     const totalFiles = allFiles.length;
 
     const [selected, setSelected] = useState(() => new Set());
-    const [collapsed, setCollapsed] = useState(() => new Set());
+    // Secções (titular e categoria) recolhidas pela GC. Persistido por
+    // utilizador e por processo — LF-1086.
+    const [collapsed, setCollapsed] = useCollapsedSectionsMemory('docs:sections');
     const [busy, setBusy] = useState(false);
     // Which history tab the dialog is showing ('submissions' | 'returns'), or
     // null when closed. Both histories grow without bound, so they live in a
@@ -1535,7 +1538,9 @@ export function OtherDocumentsCard({
     docsSubmitted = false,
     docsApproved = false,
 }) {
-    const [open, setOpen] = useState(true);
+    // A caixa arranca aberta; o que se guarda é o estado recolhido (LF-1086).
+    const [collapsed, setCollapsed] = useCollapseMemory('other-documents');
+    const open = !collapsed;
     const [catOpen, setCatOpen] = useState(true);
     const [holderOpen, setHolderOpen] = useState(true);
     const [categoryId, setCategoryId] = useState(null);
@@ -1685,7 +1690,7 @@ export function OtherDocumentsCard({
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <div className="flex items-center justify-between">
                 <h3 className="text-primary font-extrabold text-lg sm:text-xl">Outros Documentos</h3>
-                <button type="button" onClick={() => setOpen((v) => !v)} className="p-1">
+                <button type="button" onClick={() => setCollapsed((v) => !v)} className="p-1">
                     <FaChevronDown className={`text-accent transition-transform ${open ? '' : '-rotate-90'}`} />
                 </button>
             </div>
