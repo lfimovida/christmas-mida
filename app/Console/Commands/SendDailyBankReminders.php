@@ -64,6 +64,60 @@ class SendDailyBankReminders extends Command
     /** Every Nth silent day the GC is asked to check her inbox. */
     public const ALERT_DAY = 5;
 
+    /**
+     * The date the next reminder would actually leave on, by the same rules
+     * handle() selects with — kept beside them so the two cannot drift.
+     *
+     * The box used to make the GC derive this herself, from the first-send
+     * anchor: "a partir do dia seguinte ao primeiro envio (19-08-2026 08:40)".
+     * That put two unrelated times in one sentence (09:00 is the reminder hour,
+     * 08:40 is when the documents went out) and, worse, it went stale — arming
+     * the cadence stamps `banks_daily_reminder_last_sent_on` with TODAY, so a
+     * process first sent days ago starts tomorrow, not the day after that first
+     * send. The toast said "a partir de amanhã" while the box still pointed at
+     * an anchor from the week before, and the two contradicted each other.
+     *
+     * Returns null when nothing is scheduled: cadence off, documents never
+     * sent, the process is closed to the banks, or it left the eligible stages.
+     */
+    public static function nextReminderDateFor(Proposal $proposal): ?\Carbon\CarbonInterface
+    {
+        if (!$proposal->banks_auto_reminders_enabled
+            || !$proposal->banks_daily_reminder_time
+            || $proposal->banks_responded_at
+            || !$proposal->banks_first_sent_at
+            || !in_array($proposal->stage, self::ELIGIBLE_STAGES, true)
+        ) {
+            return null;
+        }
+
+        $lisbonNow = ProcessManagementController::lisbonNow();
+        $candidate = $lisbonNow->copy()->startOfDay();
+
+        // Today only counts while its slot is still ahead of us, and only if
+        // today has not already been used — both mirror handle()'s filters.
+        $usedToday = $proposal->banks_daily_reminder_last_sent_on
+            && $proposal->banks_daily_reminder_last_sent_on->toDateString() >= $lisbonNow->toDateString();
+        $slotStillAhead = $proposal->banks_daily_reminder_time > $lisbonNow->format('H:i');
+
+        // "a partir do segundo dia": the documents must have gone out before
+        // today started, so a same-day send pushes the first reminder on.
+        $sentToday = $proposal->banks_first_sent_at->copy()
+            ->setTimezone($lisbonNow->getTimezone())
+            ->isSameDay($lisbonNow);
+
+        if ($usedToday || !$slotStillAhead || $sentToday) {
+            $candidate->addDay();
+        }
+
+        // Weekdays only — banks don't read on weekends.
+        while ($candidate->isWeekend()) {
+            $candidate->addDay();
+        }
+
+        return $candidate;
+    }
+
     public function handle(): int
     {
         // Everything here is reckoned on the office clock, not the server's.

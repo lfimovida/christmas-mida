@@ -142,6 +142,7 @@ export default function BanksCommunicationCard({
     // arms it here (André, 23/08 — LF-355/LF-357).
     banksAutoRemindersEnabled = false,
     banksFirstSentAt = null,
+    banksNextReminderOn = null,
     banksRespondedAt = null,
     banksRespondedByName = null,
     // Files already on the process, offered as attachments (LF-356).
@@ -941,14 +942,27 @@ export default function BanksCommunicationCard({
                                 ) : (
                                     <div className="flex flex-wrap items-center gap-2 bg-accent/90 text-black rounded-xl px-4 py-3 mb-4">
                                         <FaExclamationTriangle className="shrink-0" />
+                                        {/* States the date the next reminder
+                                            actually leaves on, computed by the
+                                            command that sends it. It used to
+                                            name the first-send anchor and let
+                                            the GC work the rest out — which put
+                                            two unrelated times in one sentence
+                                            (09:00 the reminder, 08:40 the send)
+                                            and went stale: arming the cadence
+                                            days after that send still starts
+                                            tomorrow, while the sentence pointed
+                                            at the day after the send. */}
                                         <p className="text-sm">
-                                            O lembrete automático sai <strong>todos os dias às {banksDailyReminderTime}</strong>,
-                                            a partir do dia seguinte ao primeiro envio{banksFirstSentAt ? <> ({banksFirstSentAt})</> : null},
+                                            O lembrete automático sai <strong>todos os dias úteis às {banksDailyReminderTime}</strong>,
                                             apenas para os bancos que ainda não responderam
                                             {outstandingContactedCount > 0 && (
                                                 <> — neste momento <strong>{outstandingContactedCount}</strong></>
                                             )}
                                             .
+                                            {banksNextReminderOn && (
+                                                <> O próximo sai a <strong>{banksNextReminderOn}</strong>.</>
+                                            )}
                                         </p>
                                         {canManage && (
                                             <button type="button" onClick={() => setEditDaily((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">

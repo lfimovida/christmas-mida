@@ -3674,6 +3674,13 @@ class ProcessManagementController extends Controller
             // unless the GC armed it (André, 23/08 — LF-355/LF-357).
             'banksAutoRemindersEnabled' => (bool) $proposal->banks_auto_reminders_enabled,
             'banksFirstSentAt' => $proposal->banks_first_sent_at?->format('d-m-Y H:i'),
+            // The date the next automatic reminder actually leaves on, computed
+            // by the command that sends it. The box used to state the first-send
+            // anchor instead and let the GC derive the rest — which read as two
+            // clashing times in one sentence and went stale the moment the
+            // cadence was armed days after that first send.
+            'banksNextReminderOn' => \App\Console\Commands\SendDailyBankReminders::nextReminderDateFor($proposal)
+                ?->format('d-m-Y'),
             // Estado "Todos os bancos responderam" — desliga os lembretes
             // automáticos; a caixa de escrita mantém-se (LF-357).
             'banksRespondedAt' => $proposal->banks_responded_at?->format('d-m-Y H:i'),
