@@ -63,6 +63,10 @@ export default function BanksCommunicationCard({
 }) {
     const [collapsed, setCollapsed] = useCollapseMemory('banks-communication');
     const [tab, setTab] = useState('lembrete'); // lembrete | personalizar
+    // Within "Personalizar Email": send now vs schedule. Two exclusive modes
+    // instead of one form carrying both buttons — see the tab strip below for
+    // what that ambiguity looked like on screen.
+    const [customMode, setCustomMode] = useState('enviar'); // enviar | agendar
     const [busy, setBusy] = useState(false);
 
     // Próximo lembrete agendado (o mais próximo por sair).
@@ -876,7 +880,33 @@ export default function BanksCommunicationCard({
                         </>
                     ) : (
                         <>
-                            <p className="text-sm text-gray-600 mb-2 font-semibold">Envia um email personalizado ao Banco</p>
+                            <p className="text-sm text-gray-600 mb-3 font-semibold">Envia um email personalizado ao Banco</p>
+
+                            {/* Enviar já e agendar são ações opostas, e viviam no
+                                MESMO formulário: "Enviar Agora" ficava dentro do
+                                bloco da data/hora, debaixo do título "Agenda a data
+                                e hora em que o email será enviado", enquanto
+                                "Agendar" ficava sozinho lá no fundo, do outro lado
+                                da grelha de bancos. O botão imediato lia-se como o
+                                de confirmar o agendamento, e o de agendar passava
+                                despercebido — ambos apareciam ANTES de se escolher
+                                os destinatários.
+                                Passam a ser dois modos exclusivos, no mesmo padrão
+                                de abas do SendToBanksModal ("Enviar" / "Agendar
+                                Envio"): em cada momento há uma única ação possível,
+                                sempre no fim e sempre depois da grelha de bancos.
+                                A data e a hora só existem no modo que as usa. */}
+                            <div className="flex flex-wrap gap-2 mb-4">
+                                <button type="button" onClick={() => setCustomMode('enviar')}
+                                    className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${customMode === 'enviar' ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                                    Enviar
+                                </button>
+                                <button type="button" onClick={() => setCustomMode('agendar')}
+                                    className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${customMode === 'agendar' ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
+                                    Agendar Envio
+                                </button>
+                            </div>
+
                             <input
                                 type="text"
                                 value={subject}
@@ -894,30 +924,37 @@ export default function BanksCommunicationCard({
 
                             {attachmentsBlock}
 
-                            <p className="text-sm text-gray-600 mb-2 font-semibold">Agenda a data e hora em que o email será enviado</p>
-                            <div className="flex flex-wrap items-center gap-3 mb-4">
-                                <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
-                                    <FaRegCalendarAlt className="text-accent" />
-                                    <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
-                                </label>
-                                <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
-                                    <FaRegClock className="text-accent" />
-                                    <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
-                                </label>
-                                <button type="button" onClick={handleSendCustomNow} disabled={busy || !canManage}
-                                    className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60">
-                                    Enviar Agora
-                                </button>
-                            </div>
-
                             <p className="text-sm text-gray-600 mb-3 font-semibold">Escolhe os Bancos que receberão este email</p>
                             {bankGrid}
 
+                            {customMode === 'agendar' && (
+                                <>
+                                    <p className="text-sm text-gray-600 mb-2 font-semibold">Agenda a data e hora em que o email será enviado</p>
+                                    <div className="flex flex-wrap items-center gap-3 mb-4">
+                                        <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
+                                            <FaRegCalendarAlt className="text-accent" />
+                                            <input type="date" value={date} onChange={(e) => setDate(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
+                                        </label>
+                                        <label className="relative inline-flex items-center gap-2 bg-gray-100 rounded-full px-4 py-2 text-sm text-gray-700 cursor-pointer">
+                                            <FaRegClock className="text-accent" />
+                                            <input type="time" value={time} onChange={(e) => setTime(e.target.value)} className={SINGLE_ICON_DATETIME_INPUT} />
+                                        </label>
+                                    </div>
+                                </>
+                            )}
+
                             <div className="flex flex-wrap items-center justify-end gap-3">
-                                <button type="button" onClick={handleScheduleCustom} disabled={busy || !canManage}
-                                    className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
-                                    {busy ? <FaSpinner className="animate-spin" /> : null} Agendar
-                                </button>
+                                {customMode === 'enviar' ? (
+                                    <button type="button" onClick={handleSendCustomNow} disabled={busy || !canManage}
+                                        className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                        {busy ? <FaSpinner className="animate-spin" /> : null} Enviar Agora
+                                    </button>
+                                ) : (
+                                    <button type="button" onClick={handleScheduleCustom} disabled={busy || !canManage}
+                                        className="bg-accent text-white px-6 py-2.5 rounded-full text-sm font-bold hover:bg-accent/90 disabled:opacity-60 inline-flex items-center gap-2">
+                                        {busy ? <FaSpinner className="animate-spin" /> : null} Agendar
+                                    </button>
+                                )}
                             </div>
                         </>
                     )}
