@@ -12,7 +12,7 @@
 // pré-preenchem.
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
-import { FaSpinner, FaRegCalendarAlt, FaRegClock } from 'react-icons/fa';
+import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaExclamationTriangle } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
 import { SINGLE_ICON_DATETIME_INPUT } from '@/Components/ProcessManagement/dateTimeInput';
 
@@ -243,7 +243,22 @@ export default function SendToBanksModal({
 
                 {/* Grelha de bancos — mesma estrutura da box "Comunicação com os
                     Bancos": uma linha por banco, com gestor, email e contacto. */}
-                <p className="text-sm text-gray-600 mb-3">Escolhe os Bancos que receberão os documentos:</p>
+                <p className="text-sm text-gray-600 mb-1">Escolhe os Bancos que receberão os documentos:</p>
+                {/* Estes três campos parecem ser deste processo e não são: o envio
+                    grava-os em `bank_contacts`, que tem uma linha por BANCO e
+                    nenhuma por processo. Corrigir aqui um email muda-o para toda
+                    a equipa, em todos os processos — e sem isto escrito, parece
+                    uma correção local e inofensiva. */}
+                <p className="text-xs text-gray-500 mb-3 flex flex-wrap items-center gap-1">
+                    <FaExclamationTriangle className="shrink-0 text-accent" />
+                    <span>
+                        O gestor, email e contacto são do <strong>cadastro partilhado por todos os processos</strong> —
+                        o que alterares aqui passa a valer para toda a equipa. Podes geri-los em{' '}
+                        <a href={route('bancos-mutuantes.index')} className="underline font-semibold" target="_blank" rel="noreferrer">
+                            Bancos Mutuantes
+                        </a>.
+                    </span>
+                </p>
                 <div className="space-y-2 mb-6">
                     {banks.map((b, idx) => (
                         <div key={b.bank_name} className="flex flex-col sm:flex-row sm:items-center gap-2">

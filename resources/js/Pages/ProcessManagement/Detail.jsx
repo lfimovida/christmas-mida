@@ -4923,6 +4923,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 // The "RGPD já enviado" case ships a confirmation flag — give the
                 // user a chance to confirm a resend instead of dead-ending in a toast.
                 if (errors?.requires_rgpd_resend_confirmation) {
+                    // Not a refusal — the save is still on the table, so the
+                    // selection stays as she left it.
                     const proceed = window.confirm(
                         (errors.stage || 'O pedido de RGPD já foi enviado a este cliente.')
                         + '\n\nPretende reenviar o pedido?'
@@ -4932,6 +4934,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                     }
                     return;
                 }
+                // The save was refused, so the page must stop showing the stage
+                // she picked. Until now the selection stayed put and "De que
+                // lado estão as pendências?" — which follows the selected stage
+                // on purpose (LF-100075) — kept the side the refused stage would
+                // have produced. The toast said no while the screen said yes,
+                // and the toast is the half that disappears after a few seconds.
+                setCurrentStage(proposal?.stage || 'Novo');
+
                 handleToast({
                     message: errors?.cancel_reason || errors?.stage || 'Erro ao guardar processo',
                     type: 'error',

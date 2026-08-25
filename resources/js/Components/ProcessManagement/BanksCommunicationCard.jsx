@@ -827,8 +827,14 @@ export default function BanksCommunicationCard({
 
                             {hasContactedBanks && (
                                 <p className="text-sm text-gray-600 mb-3">
+                                    {/* A concordância segue o número de bancos
+                                        CONTACTADOS, que é o sujeito da frase —
+                                        não o dos que responderam. Com um único
+                                        banco contactado e nenhuma resposta, o
+                                        plural dava "0 de 1 banco … já
+                                        responderam". */}
                                     <strong>{respondedContactedCount} de {contactedCount}</strong> banco{contactedCount === 1 ? '' : 's'} contactado{contactedCount === 1 ? '' : 's'} neste
-                                    processo {respondedContactedCount === 1 ? 'já respondeu' : 'já responderam'}
+                                    processo {contactedCount === 1 ? 'já respondeu' : 'já responderam'}
                                     {mutedContactedCount > 0 && (
                                         <> · <strong>{mutedContactedCount}</strong> fora dos lembretes</>
                                     )}
@@ -838,7 +844,20 @@ export default function BanksCommunicationCard({
                                 </p>
                             )}
 
-                            <p className="text-sm text-gray-600 mb-3">Edita a seleção de Bancos que receberá este lembrete:</p>
+                            <p className="text-sm text-gray-600 mb-1">Edita a seleção de Bancos que receberá este lembrete:</p>
+                            {/* Mesmos três campos, mesmo cadastro partilhado que
+                                no modal dos documentos — e o mesmo risco de
+                                parecerem locais quando não são. */}
+                            <p className="text-xs text-gray-500 mb-3 flex flex-wrap items-center gap-1">
+                                <FaExclamationTriangle className="shrink-0 text-accent" />
+                                <span>
+                                    O gestor, email e contacto são do <strong>cadastro partilhado por todos os processos</strong> —
+                                    o que alterares aqui passa a valer para toda a equipa. Podes geri-los em{' '}
+                                    <a href={route('bancos-mutuantes.index')} className="underline font-semibold" target="_blank" rel="noreferrer">
+                                        Bancos Mutuantes
+                                    </a>.
+                                </span>
+                            </p>
                             {bankGrid}
 
                             <div className="flex flex-wrap items-center justify-end gap-3">
