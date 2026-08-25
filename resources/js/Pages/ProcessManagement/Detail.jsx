@@ -5137,10 +5137,24 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     // onde se entrou nele (LF-1087). Era essa a origem do "no menu lateral
     // continua a dizer rgpd assinado": a marca seguia o filtro do URL, que fica
     // congelado enquanto se está dentro do processo, e por isso divergia do
-    // cartão da etapa assim que o processo avançava. Segue o mesmo `currentStage`
-    // otimista dos cartões, para os dois nunca mostrarem etapas diferentes.
-    const sideMenuCompleted = SIDE_MENU_COMPLETED_BY_STAGE[currentStage] ?? null;
-    const sideMenuStage = sideMenuCompleted ? null : currentStage;
+    // cartão da etapa assim que o processo avançava.
+    //
+    // Anchored to the PERSISTED stage, never to the optimistic `currentStage`.
+    // The side menu is a navigation index over the whole pipeline — its rows
+    // carry server-side counts — so marking a stage the process is not in yet
+    // contradicts those very counts: picking an unsaved stage used to move the
+    // mark onto a row counting 0 while this process stayed counted under its
+    // real stage. Selecting is not deciding; only "Guardar" is. The stage card
+    // draws the unsaved selection (it owns the edit), the menu draws the truth.
+    //
+    // This does NOT weaken LF-1087: `proposal` is in LIVE_SYNC_PROPS, so
+    // `proposal.stage` still tracks the server while the page is open and the
+    // mark keeps moving on its own (e.g. the client choosing his bank), no F5.
+    // After a successful save the props effect above realigns `currentStage`
+    // with `proposal.stage`, so card and menu converge on the same stage.
+    const persistedStage = proposal?.stage || "Novo";
+    const sideMenuCompleted = SIDE_MENU_COMPLETED_BY_STAGE[persistedStage] ?? null;
+    const sideMenuStage = sideMenuCompleted ? null : persistedStage;
 
     // Vigia o servidor enquanto a página está aberta: o cliente pode submeter os
     // documentos (e a etapa mudar sozinha) sem esta sessão ter feito nada.
