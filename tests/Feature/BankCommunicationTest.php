@@ -502,17 +502,30 @@ class BankCommunicationTest extends TestCase
     }
 
     /** Insert a documents_sent_to_bank log row — "this bank was contacted". */
-    private function logBankSend(Proposal $proposal, string $bank, string $email): void
-    {
+    /**
+     * `$sentAt` is not decoration: since the day-after rule became per-bank
+     * (LF-1084), the cadence reads this column to know when THIS bank was first
+     * contacted. A fixture that stamps the row with the real wall clock while
+     * the scenario's clock sits months earlier describes a send that has not
+     * happened yet, and the bank is — correctly — held back.
+     */
+    private function logBankSend(
+        Proposal $proposal,
+        string $bank,
+        string $email,
+        $sentAt = null
+    ): void {
+        $sentAt = $sentAt ?: now();
+
         DB::table('proposal_email_logs')->insert([
             'proposal_id'     => $proposal->id,
             'email_type_key'  => 'documents_sent_to_bank',
             'recipient_email' => $email,
             'recipient_name'  => $bank,
             'subject'         => 'Processo de crédito — Documentação',
-            'sent_at'         => now(),
-            'created_at'      => now(),
-            'updated_at'      => now(),
+            'sent_at'         => $sentAt,
+            'created_at'      => $sentAt,
+            'updated_at'      => $sentAt,
         ]);
     }
 
@@ -577,6 +590,101 @@ class BankCommunicationTest extends TestCase
             ->where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
             ->count());
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    /**
+     * LF-1084, the half that survived the first fix.
+     *
+     * `banks_first_sent_at` anchors the cadence to the first send on the
+     * PROCESS and is stamped once. But partial sends are the normal way to work
+     * (LF-353), so the second, third and fourth bank each get their first
+     * contact days later — and each was being chased the same morning with
+     * "reforçamos o pedido enviado anteriormente", for a request it had had for
+     * forty minutes. The day-after rule has to hold per bank.
+     */
+    public function test_a_bank_first_contacted_today_is_not_reminded_today(): void
+    {
+        // A Tuesday, so "today" and "yesterday" are both business days.
+        $tuesday = \Illuminate\Support\Carbon::parse('next tuesday');
+
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+
+        // The process has been running for days: BPI was contacted last week,
+        // the GC armed the 09:00 cadence, and it last ran yesterday.
+        $proposal->forceFill([
+            'stage'                             => 'Simulação banco',
+            'banks_daily_reminder_time'         => '09:00',
+            'banks_auto_reminders_enabled'      => true,
+            'banks_first_sent_at'               => $tuesday->copy()->subDays(4)->setTime(10, 0),
+            'banks_daily_reminder_last_sent_on' => $tuesday->copy()->subDay()->toDateString(),
+        ])->save();
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+
+        // 08:20, before the reminder hour: the dossier goes to the CGD for the
+        // first time.
+        \Illuminate\Support\Carbon::setTestNow($tuesday->copy()->setTime(8, 20));
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => [[
+                    'bank_name'       => 'CGD',
+                    'email'           => 'gestor@cgd-teste.pt',
+                    'gestor_nome'     => 'Gestor CGD',
+                    'gestor_contacto' => '210000001',
+                ]],
+                'document_ids' => [$document->id],
+            ]);
+
+        // 09:30 the same morning: the cadence runs.
+        \Illuminate\Support\Carbon::setTestNow($tuesday->copy()->setTime(9, 30));
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        $sent = Mail::sent(ProcessDocumentsToBanksMail::class);
+
+        // The CGD had its documents seventy minutes ago — it is not chased.
+        $this->assertSame(0, $sent->filter(fn ($m) => $m->hasTo('gestor@cgd-teste.pt'))->count());
+        // The BPI, contacted last week, still is — this must not silence the
+        // whole process, only the bank that has not had its day yet.
+        $this->assertSame(1, $sent->filter(fn ($m) => $m->hasTo('gestor@bpi-teste.pt'))->count());
+
+        // One GC action, one line in the CGD's history.
+        $this->assertSame(1, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('recipient_email', 'gestor@cgd-teste.pt')
+            ->count());
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    /** The day after, the bank that was quiet yesterday joins the cadence. */
+    public function test_a_bank_first_contacted_yesterday_is_reminded_today(): void
+    {
+        $tuesday = \Illuminate\Support\Carbon::parse('next tuesday');
+
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                             => 'Simulação banco',
+            'banks_daily_reminder_time'         => '09:00',
+            'banks_auto_reminders_enabled'      => true,
+            'banks_first_sent_at'               => $tuesday->copy()->subDays(4)->setTime(10, 0),
+            'banks_daily_reminder_last_sent_on' => $tuesday->copy()->subDay()->toDateString(),
+        ])->save();
+
+        \Illuminate\Support\Carbon::setTestNow($tuesday->copy()->subDay()->setTime(16, 0));
+        $this->logBankSend($proposal, 'CGD', 'gestor@cgd-teste.pt');
+
+        \Illuminate\Support\Carbon::setTestNow($tuesday->copy()->setTime(9, 30));
+        Mail::fake();
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        $this->assertSame(1, Mail::sent(ProcessDocumentsToBanksMail::class)
+            ->filter(fn ($m) => $m->hasTo('gestor@cgd-teste.pt'))->count());
 
         \Illuminate\Support\Carbon::setTestNow();
     }
@@ -1548,7 +1656,7 @@ class BankCommunicationTest extends TestCase
             'banks_auto_reminders_enabled' => true,
             'banks_first_sent_at'          => $lisbonSendMoment->copy()->utc(),
         ])->save();
-        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt', $lisbonSendMoment->copy()->utc());
 
         // 08:30 Lisbon the next morning = 07:30 UTC. The hour has not arrived
         // in Lisbon, even though the UTC clock already reads past 09:00 the
@@ -1583,7 +1691,12 @@ class BankCommunicationTest extends TestCase
             // 00:30 Tuesday in Lisbon = 23:30 Monday in UTC.
             'banks_first_sent_at'          => \Illuminate\Support\Carbon::parse('2026-07-07 00:30', 'Europe/Lisbon')->utc(),
         ])->save();
-        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt');
+        $this->logBankSend(
+            $proposal,
+            'BPI',
+            'gestor@bpi-teste.pt',
+            \Illuminate\Support\Carbon::parse('2026-07-07 00:30', 'Europe/Lisbon')->utc()
+        );
 
         \Illuminate\Support\Carbon::setTestNow(\Illuminate\Support\Carbon::parse('2026-07-07 09:30', 'Europe/Lisbon'));
         Mail::fake();

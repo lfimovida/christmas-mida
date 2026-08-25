@@ -143,7 +143,31 @@ class SendDailyBankReminders extends Command
             })
             ->pluck('bank_name')->all();
 
-        $outstanding = $contacted->reject(fn ($log) => in_array($log->recipient_name, $excluded, true));
+        // The day-after rule has to hold per BANK, not only per process.
+        // `banks_first_sent_at` records the first send on the PROCESS, and it
+        // is stamped once and never again — but partial sends are the normal
+        // way to work now (LF-353: four papers to the BPI today, two to the CGD
+        // tomorrow). Without this, a bank contacted for the first time at 08:20
+        // is told at 09:00 that we are "reforçando o pedido enviado
+        // anteriormente" — a request it has had for forty minutes. That is the
+        // LF-1084 double email, surviving for every bank after the first.
+        // Compared in SQL, against the same bound value the proposal-level
+        // `banks_first_sent_at < $startOfToday` filter uses in handle(), so both
+        // halves of the day-after rule read the clock the same way. Doing the
+        // comparison in PHP would reinterpret the stored string in the app
+        // timezone and shift it by the Lisbon offset.
+        $startOfToday = ProcessManagementController::lisbonNow()->startOfDay()->utc();
+
+        $contactedToday = ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->groupBy('recipient_name')
+            ->havingRaw('MIN(sent_at) >= ?', [$startOfToday])
+            ->pluck('recipient_name')
+            ->all();
+
+        $outstanding = $contacted
+            ->reject(fn ($log) => in_array($log->recipient_name, $excluded, true))
+            ->reject(fn ($log) => in_array($log->recipient_name, $contactedToday, true));
 
         // Stamp the dedupe day even when there is nothing to send, so the
         // command does not re-evaluate this proposal every minute all day.

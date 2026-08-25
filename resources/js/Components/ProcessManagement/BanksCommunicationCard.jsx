@@ -10,7 +10,7 @@
 // A grelha de bancos vem auto-preenchida (bank_contacts: gestor/email/contacto),
 // sempre editável. "Todos os bancos responderam" desliga a automação e mais
 // nada: escrever a um banco continua possível a qualquer momento (LF-357).
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { router } from '@inertiajs/react';
 import { FaSpinner, FaRegCalendarAlt, FaRegClock, FaChevronDown, FaExclamationTriangle, FaPaperclip, FaTimes } from 'react-icons/fa';
 import { handleToast } from '@/Components/toast';
@@ -106,19 +106,59 @@ export default function BanksCommunicationCard({
         email: b.email || '',
         gestor_contacto: b.gestor_contacto || '',
         // Default selection = the banks THIS process actually emailed, minus the
-        // ones that already replied — the same set the daily reminder targets
-        // (SendDailyBankReminders::remind). Checking the whole registry sent
-        // "reforçamos o pedido enviado anteriormente" to banks that never
-        // received the process. Before the first send (the box can already be up
-        // on a draft or a pending schedule) there is nothing to narrow by, so
-        // every bank stays available. Ticking one by hand still works — that is
-        // how a bank is added to the conversation later.
-        include: contactedBankNames.size > 0
-            ? contactedBankNames.has(b.bank_name) && !bankResponses?.[b.bank_name]?.responded
-            : !bankResponses?.[b.bank_name]?.responded,
+        // ones the GC has taken out of the cadence — the same set the daily
+        // reminder targets (SendDailyBankReminders::remind). Checking the whole
+        // registry sent "reforçamos o pedido enviado anteriormente" to banks
+        // that never received the process. Before the first send (the box can
+        // already be up on a draft or a pending schedule) there is nothing to
+        // narrow by, so every bank stays available. Ticking one by hand still
+        // works — that is how a bank is added to the conversation later.
+        //
+        // BOTH exits count, not just a reply: "retirar da seleção" (LF-355)
+        // exists precisely so the GC can quieten a bank without recording an
+        // answer that never came. The automatic cadence honours it; leaving it
+        // out here meant the manual "Dispara o email agora" nudged a bank she
+        // had deliberately pulled out, which is the whole point of the control.
+        include: (contactedBankNames.size === 0 || contactedBankNames.has(b.bank_name))
+            && !bankResponses?.[b.bank_name]?.responded
+            && !bankResponses?.[b.bank_name]?.reminders_muted,
     })), [bankContacts, bankResponses, contactedBankNames]);
 
     const [banks, setBanks] = useState(initialBanks);
+
+    // Inertia's router.post preserves component state by default, so this card
+    // is not remounted after "Marcar resposta" / "Retirar dos lembretes". The
+    // status column on the right reads the fresh props while the checkboxes on
+    // the left kept their first-mount value — a row could read "✓ Respondeu"
+    // with its box still ticked, and the next "Dispara o email agora" emailed
+    // that bank. Re-sync whenever the derived set really changes, preserving
+    // any box the GC has since ticked or unticked by hand.
+    const touchedBanksRef = useRef(new Set());
+    useEffect(() => {
+        setBanks((prev) => {
+            const previousById = new Map(prev.map((b) => [b.bank_name, b]));
+
+            return initialBanks.map((fresh) => {
+                const before = previousById.get(fresh.bank_name);
+                if (!before) {
+                    return fresh;
+                }
+
+                return {
+                    ...fresh,
+                    // Keep what she typed into the row…
+                    gestor_nome: before.gestor_nome,
+                    email: before.email,
+                    gestor_contacto: before.gestor_contacto,
+                    // …and her own tick, but never against a bank the server
+                    // now says replied or was muted.
+                    include: touchedBanksRef.current.has(fresh.bank_name)
+                        ? before.include && fresh.include
+                        : fresh.include,
+                };
+            });
+        });
+    }, [initialBanks]);
     const [note, setNote] = useState('');
     const [subject, setSubject] = useState('');
     const [date, setDate] = useState('');
@@ -135,7 +175,18 @@ export default function BanksCommunicationCard({
 
     const remindersOn = !!banksAutoRemindersEnabled && !!banksDailyReminderTime;
 
-    const setBank = (idx, patch) => setBanks((prev) => prev.map((b, i) => (i === idx ? { ...b, ...patch } : b)));
+    const setBank = (idx, patch) => setBanks((prev) => prev.map((b, i) => {
+        if (i !== idx) {
+            return b;
+        }
+        // Remember that this row's tick is hers, so the props re-sync above
+        // does not undo it on the next reload.
+        if ('include' in patch) {
+            touchedBanksRef.current.add(b.bank_name);
+        }
+
+        return { ...b, ...patch };
+    }));
 
     const recipients = () => banks
         .filter((b) => b.include && b.email.trim())
