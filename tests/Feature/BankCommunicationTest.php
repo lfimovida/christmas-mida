@@ -648,6 +648,55 @@ class BankCommunicationTest extends TestCase
         );
     }
 
+    /**
+     * The box announces a scheduled send, and it has to say which KIND.
+     *
+     * Two places schedule: the "Personalizar Email" tab (a free-text email) and
+     * the documents modal's "Agendar Envio" ("Escreve aqui uma nota para o
+     * banco", which carries the dossier). They post to the same endpoint, and
+     * the box called both an "envio personalizado" — so a scheduled dossier was
+     * described to the GC as the one thing it is not.
+     */
+    public function test_the_box_tells_a_scheduled_dossier_from_a_scheduled_custom_email(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+
+        // Scheduled from the documents modal: carries document ids.
+        $this->actingAs($this->creditManager)
+            ->post(route('process.schedule-bank-send', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+                'scheduled_at' => now()->addDay()->format('Y-m-d H:i:s'),
+            ]);
+
+        $page = $this->actingAs($this->creditManager)
+            ->get(route('process.detail', ['processId' => $proposal->id]));
+        $scheduled = $page->viewData('page')['props']['scheduledBankSends'];
+
+        $this->assertCount(1, $scheduled);
+        $this->assertTrue($scheduled[0]['has_documents'], 'a dossier must not be announced as a custom email');
+        $this->assertSame(['BPI'], $scheduled[0]['bank_names']);
+
+        // And the other scheduler: no documents at all.
+        \App\Models\ScheduledBankSend::query()->delete();
+        $this->actingAs($this->creditManager)
+            ->post(route('process.schedule-bank-send', ['id' => $proposal->id]), [
+                'note'         => 'Só um email.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [],
+                'scheduled_at' => now()->addDay()->format('Y-m-d H:i:s'),
+            ]);
+
+        $page = $this->actingAs($this->creditManager)
+            ->get(route('process.detail', ['processId' => $proposal->id]));
+        $scheduled = $page->viewData('page')['props']['scheduledBankSends'];
+
+        $this->assertCount(1, $scheduled);
+        $this->assertFalse($scheduled[0]['has_documents']);
+    }
+
     private function logBankSend(
         Proposal $proposal,
         string $bank,

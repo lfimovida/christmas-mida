@@ -3457,6 +3457,14 @@ class ProcessManagementController extends Controller
                     'id' => $s->id,
                     'status' => $s->status,
                     'scheduled_at' => $s->scheduled_at?->format('Y-m-d H:i:s'),
+                    // Which of the two schedulers made this. Both the documents
+                    // modal ("Agendar Envio") and the box's "Personalizar Email"
+                    // tab post to the same endpoint, and the box announced every
+                    // pending row as an "envio personalizado" — so a scheduled
+                    // dossier was described to the GC as a free-text email.
+                    // The list of documents is what tells them apart.
+                    'has_documents' => !empty($s->document_ids),
+                    'bank_names' => array_values(array_filter(array_column($s->recipients ?? [], 'bank_name'))),
                 ])->values(),
             // Histórico de emails enviados aos bancos (para a box "Comunicação com
             // os Bancos"). Newest first.

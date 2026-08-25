@@ -717,14 +717,34 @@ export default function BanksCommunicationCard({
                                 </div>
                             )}
 
-                            {/* Envio pontual agendado na aba "Personalizar Email". */}
+                            {/* Um envio agendado, vindo de QUALQUER um dos dois
+                                sítios que agendam: a aba "Personalizar Email" aqui
+                                ao lado, e o "Agendar Envio" do modal dos documentos
+                                ("Escreve aqui uma nota para o banco"). Os dois usam
+                                o mesmo endpoint, e isto anunciava os dois como
+                                "envio personalizado" — de modo que um dossier
+                                agendado era descrito à GC como um email à medida,
+                                que é precisamente a coisa que ele não leva. É o
+                                `document_ids` que os distingue, e os bancos são
+                                nomeados porque um agendamento é a única ação da
+                                caixa cujo efeito só se vê no dia seguinte. */}
                             {nextScheduled && (
                                 <div className="flex flex-wrap items-center gap-2 bg-gray-100 text-gray-700 rounded-xl px-4 py-3 mb-4">
                                     <FaRegCalendarAlt className="shrink-0 text-accent" />
                                     <p className="text-sm">
-                                        Há um envio personalizado agendado para o dia{' '}
+                                        Há um{' '}
+                                        <strong>
+                                            {nextScheduled.has_documents
+                                                ? 'envio de documentação'
+                                                : 'email personalizado'}
+                                        </strong>{' '}
+                                        agendado para{' '}
                                         <strong>{String(nextScheduled.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
-                                        às <strong>{String(nextScheduled.scheduled_at).slice(11, 16)}</strong>.
+                                        às <strong>{String(nextScheduled.scheduled_at).slice(11, 16)}</strong>
+                                        {nextScheduled.bank_names?.length
+                                            ? <>, para <strong>{nextScheduled.bank_names.join(', ')}</strong></>
+                                            : null}
+                                        .
                                     </p>
                                 </div>
                             )}
