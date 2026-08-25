@@ -40,30 +40,89 @@ const SHORT = {
 // que o ZIP numera — daí o sufixo ser colado à categoria, para o titular
 // continuar à frente: "1º Titular · Cartão de Cidadão (2)".
 function docLabel(d) {
-    const category = d?.category || d?.type || '';
-    const type = d?.type || '';
-    const base = String(d?.name || '').replace(/\.[^.]+$/, '');
+    // Só o TIPO: o titular é dito uma vez, no cabeçalho do grupo.
+    // Nas linhas antigas o campo `type` não existe e vem colado ao titular
+    // dentro de `category`, de onde se separa.
+    const category = String(d?.category || '');
+    const type = d?.type || (category.includes(' · ') ? category.split(' · ').slice(1).join(' · ') : category);
 
-    if (!base || base === type) return category;
-    if (type && base.startsWith(type)) return category + base.slice(type.length);
-    return category ? `${category} (${base})` : base;
+    // O " (n)" final é a numeração do ZIP para ficheiros homónimos, e é GLOBAL:
+    // dois Cartões de Cidadão por titular saíam como "(1)/(3)" num grupo e
+    // "(2)/(4)" no outro. Pior, não são os mesmos números do seletor, que
+    // numera dentro de cada titular — mostrá-los criava uma correspondência
+    // falsa entre os dois ecrãs. Descartado aqui; a repetição é dita pelo ×N.
+    const base = String(d?.name || '').replace(/\.[^.]+$/, '').replace(/\s\(\d+\)$/, '');
+
+    if (!base || base === type) return type;
+    return type ? `${type} (${base})` : base;
 }
 
-// Que documentos foram neste email, para a linha do histórico.
+// Junta repetições do mesmo tipo dentro de um titular: dois cartões de cidadão
+// são "Cartão de Cidadão ×2", não duas entradas iguais na mesma linha.
+function collapseRepeats(items) {
+    const counts = new Map();
+    for (const item of items) counts.set(item, (counts.get(item) || 0) + 1);
+    return [...counts.entries()].map(([item, n]) => (n > 1 ? `${item} ×${n}` : item));
+}
+
+// Que documentos foram neste email, agrupados por titular.
 //
-// Devolve null quando não há registo — as linhas escritas antes disto existir
-// não o têm, e nesses casos o histórico volta a dizer só "documentos em anexo".
+// Devolve [] quando não há registo — as linhas escritas antes disto existir não
+// o têm, e nesses casos o histórico volta a dizer só "documentos em anexo".
 // Depois de uma purga RGPD sobram as categorias (facto sobre o processo) mas
 // não os nomes dos ficheiros (podem levar o nome do cliente), e é por isso que
 // os dois campos são lidos em separado em vez de um só.
-function docsLine(log) {
+//
+// O agrupamento não é cosmético: um processo de dois titulares manda 14
+// documentos de uma vez, e em lista corrida saíam 14 repetições de "1º Titular
+// ·" numa tira que ninguém lê. Assim o titular é dito uma vez por grupo.
+function docsGroups(log) {
     const labels = log?.document_labels || [];
+
     if (labels.length) {
-        return 'Documentos: ' + labels.map(docLabel).filter(Boolean).join(', ');
+        const byHolder = new Map();
+        for (const d of labels) {
+            // `holder` só existe nas linhas escritas depois de o campo ter sido
+            // acrescentado; nas anteriores vem embutido no `category`
+            // ("1º Titular · Cartão de Cidadão"), de onde se recupera.
+            const holder = d?.holder
+                ?? (String(d?.category || '').includes(' · ') ? String(d.category).split(' · ')[0] : null);
+            const key = holder || '';
+            if (!byHolder.has(key)) byHolder.set(key, { holder, items: [] });
+            byHolder.get(key).items.push(docLabel(d));
+        }
+        return [...byHolder.values()].map((g) => ({
+            ...g,
+            // A contagem do cabeçalho conta DOCUMENTOS, por isso é tirada antes
+            // de as repetições colapsarem em "×2".
+            count: g.items.length,
+            items: collapseRepeats(g.items.filter(Boolean)),
+        }));
     }
 
+    // Pós-purga: sobram as categorias já compostas ("1º Titular · Cartão de
+    // Cidadão"), portanto o titular volta a ser separado a partir delas.
     const categories = log?.document_categories || [];
-    return categories.length ? 'Documentos: ' + categories.join(', ') : null;
+    if (!categories.length) return [];
+
+    const byHolder = new Map();
+    for (const c of categories) {
+        const parts = String(c).split(' · ');
+        const holder = parts.length > 1 ? parts[0] : null;
+        const type = parts.length > 1 ? parts.slice(1).join(' · ') : c;
+        const key = holder || '';
+        if (!byHolder.has(key)) byHolder.set(key, { holder, items: [] });
+        byHolder.get(key).items.push(type);
+    }
+    return [...byHolder.values()].map((g) => ({ ...g, count: g.items.length, items: collapseRepeats(g.items) }));
+}
+
+// Texto corrido equivalente, para o atributo title (o hover mostra tudo, mesmo
+// quando a caixa corta).
+function docsTitle(groups) {
+    return groups
+        .map((g) => (g.holder ? `${g.holder}: ` : '') + g.items.join(', '))
+        .join(' | ');
 }
 
 // Texto pré-definido do lembrete automático (a aba "Personalizar Email" permite
@@ -290,6 +349,30 @@ export default function BanksCommunicationCard({
         prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id]
     ));
 
+    // Os documentos do processo agrupados por titular, na ordem em que a
+    // checklist os apresenta ("1º Titular", "2º Titular", "Documentos Comuns").
+    // Chegam intercalados por ordem de criação, e num processo de dois
+    // titulares quase todos os tipos existem em duplicado — sem agrupar, saber
+    // de quem era cada linha obrigava a ler o sufixo de todas.
+    // Num processo de um titular `holder` é null e sai um único grupo sem
+    // cabeçalho, que é como a lista já se lia.
+    const documentGroups = useMemo(() => {
+        const byHolder = new Map();
+        for (const doc of processDocuments) {
+            const key = doc.holder || '';
+            if (!byHolder.has(key)) byHolder.set(key, { key: key || 'sem-titular', label: doc.holder || null, docs: [] });
+            byHolder.get(key).docs.push(doc);
+        }
+        return [...byHolder.values()];
+    }, [processDocuments]);
+
+    const allDocsSelected = processDocuments.length > 0
+        && attachedDocIds.length === processDocuments.length;
+
+    const toggleAllDocs = () => setAttachedDocIds(
+        allDocsSelected ? [] : processDocuments.map((d) => d.id)
+    );
+
     const addUploads = (fileList) => {
         const incoming = Array.from(fileList || []);
         const tooBig = incoming.filter((f) => f.size > MAX_ATTACHMENT_BYTES);
@@ -514,14 +597,30 @@ export default function BanksCommunicationCard({
                                     sobra depois da purga RGPD) → o antigo
                                     "documentos em anexo", que é o que as linhas
                                     escritas antes disto continuam a mostrar. */}
-                                {docsLine(log) && (
-                                    <p className="text-[11px] text-gray-500 line-clamp-2" title={docsLine(log)}>
-                                        {docsLine(log)}
-                                    </p>
-                                )}
+                                {(() => {
+                                    const groups = docsGroups(log);
+                                    if (!groups.length) return null;
+                                    const total = groups.reduce((n, g) => n + (g.count ?? g.items.length), 0);
+
+                                    return (
+                                        <div className="mt-1 mb-0.5" title={docsTitle(groups)}>
+                                            <p className="text-[11px] font-semibold text-gray-500">
+                                                {total} documento{total === 1 ? '' : 's'} enviado{total === 1 ? '' : 's'}
+                                            </p>
+                                            {groups.map((g, gi) => (
+                                                <p key={gi} className="text-[11px] text-gray-500 line-clamp-2">
+                                                    {g.holder && (
+                                                        <span className="font-semibold text-gray-600">{g.holder}: </span>
+                                                    )}
+                                                    {g.items.join(', ')}
+                                                </p>
+                                            ))}
+                                        </div>
+                                    );
+                                })()}
                                 <p className="text-[11px] text-gray-400 truncate">
                                     {log.recipient_email}
-                                    {log.has_documents && !docsLine(log) ? ' · documentos em anexo' : ''}
+                                    {log.has_documents && !docsGroups(log).length ? ' · documentos em anexo' : ''}
                                     {log.attachment_names?.length ? ` · ${log.attachment_names.join(', ')}` : ''}
                                 </p>
                             </div>
@@ -647,23 +746,66 @@ export default function BanksCommunicationCard({
         <div className="mb-4">
             <p className="text-sm text-gray-600 mb-2 font-semibold">Anexos</p>
 
+            {/* Agrupado por titular, e sem repetir o tipo.
+                Cada linha dizia "Declaração de IRS + Nota de Liquidação · 1º
+                Titular · Declaração de IRS + Nota de Liquidação" — o tipo duas
+                vezes, e a única informação nova ("1º Titular") no fim, atrás do
+                ruído. Com dois titulares são ~14 documentos intercalados por
+                ordem de criação (1º, 2º, 1º, 2º…) numa lista plana de 160px:
+                para saber o que era de quem havia que ler o sufixo de cada
+                linha. Com um titular só não há cabeçalhos — não há nada a
+                distinguir. */}
             {processDocuments.length > 0 && (
-                <div className="border border-gray-200 rounded-xl p-3 mb-3 max-h-[160px] overflow-y-auto">
-                    <p className="text-xs text-gray-500 mb-2">Documentos deste processo</p>
-                    <div className="space-y-1">
-                        {processDocuments.map((doc) => (
-                            <label key={doc.id} className="flex items-center gap-2 cursor-pointer text-sm text-gray-700">
-                                <input
-                                    type="checkbox"
-                                    checked={attachedDocIds.includes(doc.id)}
-                                    onChange={() => toggleDoc(doc.id)}
-                                    className="w-4 h-4 rounded accent-[#EAB849] shrink-0"
-                                />
-                                <span className="truncate" title={`${doc.category} — ${doc.name}`}>{doc.name}</span>
-                                {doc.category && <span className="text-xs text-gray-400 truncate hidden sm:inline">· {doc.category}</span>}
-                            </label>
-                        ))}
+                <div className="border border-gray-200 rounded-xl p-3 mb-3 max-h-[280px] overflow-y-auto">
+                    <div className="flex items-center justify-between gap-3 mb-2">
+                        <p className="text-xs text-gray-500">
+                            Documentos deste processo
+                            {attachedDocIds.length > 0 && (
+                                <span className="text-gray-400"> · {attachedDocIds.length} selecionado{attachedDocIds.length === 1 ? '' : 's'}</span>
+                            )}
+                        </p>
+                        {/* Com 14 documentos, "envio tudo" era 14 cliques. */}
+                        <button
+                            type="button"
+                            onClick={toggleAllDocs}
+                            className="text-xs font-bold text-accent underline shrink-0"
+                        >
+                            {allDocsSelected ? 'Limpar seleção' : 'Selecionar todos'}
+                        </button>
                     </div>
+
+                    {documentGroups.map((group) => (
+                        <div key={group.key} className="mb-3 last:mb-0">
+                            {group.label && (
+                                <p className="text-[11px] font-bold text-gray-500 uppercase tracking-wide mb-1">
+                                    {group.label}
+                                </p>
+                            )}
+                            <div className={`space-y-1 ${group.label ? 'pl-1' : ''}`}>
+                                {group.docs.map((doc) => (
+                                    <label key={doc.id} className="flex items-center gap-2 cursor-pointer text-sm text-gray-700">
+                                        <input
+                                            type="checkbox"
+                                            checked={attachedDocIds.includes(doc.id)}
+                                            onChange={() => toggleDoc(doc.id)}
+                                            className="w-4 h-4 rounded accent-[#EAB849] shrink-0"
+                                        />
+                                        <span className="truncate" title={`${doc.category || doc.type || ''} — ${doc.name}`}>
+                                            {doc.name}
+                                        </span>
+                                        {/* Só quando acrescenta. O nome é quase
+                                            sempre o próprio tipo — ou o tipo
+                                            mais um discriminador ("Cartão de
+                                            Cidadão (1)"), e aí repeti-lo a
+                                            seguir também não diz nada. */}
+                                        {doc.type && !String(doc.name || '').startsWith(doc.type) && (
+                                            <span className="text-xs text-gray-400 truncate hidden sm:inline">· {doc.type}</span>
+                                        )}
+                                    </label>
+                                ))}
+                            </div>
+                        </div>
+                    ))}
                 </div>
             )}
 

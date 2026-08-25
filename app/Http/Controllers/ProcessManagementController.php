@@ -6510,6 +6510,11 @@ class ProcessManagementController extends Controller
             // (Cartão de Cidadão (2).pdf — the ZIP's own numbering for a second
             // file of the same type) without re-parsing the category apart.
             'type'     => $type,
+            // Kept apart so the history can GROUP by holder. Joined into one
+            // string, fourteen documents rendered as "1º Titular · X, 2º
+            // Titular · Y, 1º Titular · Z…" — the prefix repeated on every
+            // item, which is exactly what makes it unreadable.
+            'holder'   => $holder,
             'name'     => $name,
         ];
     }

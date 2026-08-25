@@ -4900,6 +4900,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                     out.push({
                         id: file.id,
                         name: file.name || category.title,
+                        // Split out, not only pre-joined: the picker groups by
+                        // holder and drops the type when the name already says
+                        // it, and it can do neither from the joined string.
+                        // `category` stays for whoever still wants one label.
+                        type: category.title,
+                        holder: group.label || null,
                         category: [group.label, category.title].filter(Boolean).join(' · '),
                     });
                 }
