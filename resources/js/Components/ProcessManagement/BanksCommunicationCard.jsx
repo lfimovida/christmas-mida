@@ -31,60 +31,53 @@ const SHORT = {
     'SANTANDER': 'Santander',
 };
 
-// Um documento do manifesto, escrito como a gestora o reconhece.
-//
-// O nome do ficheiro só entra quando acrescenta alguma coisa. Quase todos os
-// documentos chegam chamados exatamente como a sua categoria
-// ("Cartão de Cidadão.pdf"), e repeti-lo dava linhas como "Cartão de Cidadão
-// (Cartão de Cidadão)". O caso que importa é o segundo ficheiro do MESMO tipo,
-// que o ZIP numera — daí o sufixo ser colado à categoria, para o titular
-// continuar à frente: "1º Titular · Cartão de Cidadão (2)".
+// One manifest document, written the way the credit manager recognises it.
 function docLabel(d) {
-    // Só o TIPO: o titular é dito uma vez, no cabeçalho do grupo.
-    // Nas linhas antigas o campo `type` não existe e vem colado ao titular
-    // dentro de `category`, de onde se separa.
+    // The TYPE only: the holder is said once, in the group heading. Older rows
+    // have no `type` field and carry it glued to the holder inside `category`,
+    // which is where it is recovered from.
     const category = String(d?.category || '');
     const type = d?.type || (category.includes(' · ') ? category.split(' · ').slice(1).join(' · ') : category);
 
-    // O " (n)" final é a numeração do ZIP para ficheiros homónimos, e é GLOBAL:
-    // dois Cartões de Cidadão por titular saíam como "(1)/(3)" num grupo e
-    // "(2)/(4)" no outro. Pior, não são os mesmos números do seletor, que
-    // numera dentro de cada titular — mostrá-los criava uma correspondência
-    // falsa entre os dois ecrãs. Descartado aqui; a repetição é dita pelo ×N.
+    // The trailing " (n)" is the ZIP's numbering for homonymous files, and it
+    // is GLOBAL: one holder's two ID cards came out "(1)/(3)" and the other's
+    // "(2)/(4)". Worse, those are not the picker's numbers, which run within
+    // each holder — showing them invented a correspondence between the two
+    // screens that does not exist. Dropped here; repetition is said by the ×N.
     const base = String(d?.name || '').replace(/\.[^.]+$/, '').replace(/\s\(\d+\)$/, '');
 
     if (!base || base === type) return type;
     return type ? `${type} (${base})` : base;
 }
 
-// Junta repetições do mesmo tipo dentro de um titular: dois cartões de cidadão
-// são "Cartão de Cidadão ×2", não duas entradas iguais na mesma linha.
+// Fold repeats of the same type within one holder: two ID cards read as
+// "Cartão de Cidadão ×2", not as the same entry twice on one line.
 function collapseRepeats(items) {
     const counts = new Map();
     for (const item of items) counts.set(item, (counts.get(item) || 0) + 1);
     return [...counts.entries()].map(([item, n]) => (n > 1 ? `${item} ×${n}` : item));
 }
 
-// Que documentos foram neste email, agrupados por titular.
+// Which documents went in this email, grouped by holder.
 //
-// Devolve [] quando não há registo — as linhas escritas antes disto existir não
-// o têm, e nesses casos o histórico volta a dizer só "documentos em anexo".
-// Depois de uma purga RGPD sobram as categorias (facto sobre o processo) mas
-// não os nomes dos ficheiros (podem levar o nome do cliente), e é por isso que
-// os dois campos são lidos em separado em vez de um só.
+// Returns [] when there is no record — rows written before this existed have
+// none, and the history falls back to a plain "documentos em anexo". After an
+// RGPD purge the categories survive (a fact about the process) but the
+// filenames do not (they reach for the client's name), which is why the two
+// fields are read separately rather than as one.
 //
-// O agrupamento não é cosmético: um processo de dois titulares manda 14
-// documentos de uma vez, e em lista corrida saíam 14 repetições de "1º Titular
-// ·" numa tira que ninguém lê. Assim o titular é dito uma vez por grupo.
+// The grouping is not cosmetic: a two-holder process sends 14 documents at
+// once, and in a flat list that came out as 14 repetitions of "1º Titular ·" in
+// a strip nobody reads. Grouped, the holder is said once.
 function docsGroups(log) {
     const labels = log?.document_labels || [];
 
     if (labels.length) {
         const byHolder = new Map();
         for (const d of labels) {
-            // `holder` só existe nas linhas escritas depois de o campo ter sido
-            // acrescentado; nas anteriores vem embutido no `category`
-            // ("1º Titular · Cartão de Cidadão"), de onde se recupera.
+            // `holder` only exists on rows written after the field was added;
+            // earlier ones carry it inside `category` ("1º Titular · Cartão de
+            // Cidadão"), which is where it is recovered from.
             const holder = d?.holder
                 ?? (String(d?.category || '').includes(' · ') ? String(d.category).split(' · ')[0] : null);
             const key = holder || '';
@@ -93,15 +86,15 @@ function docsGroups(log) {
         }
         return [...byHolder.values()].map((g) => ({
             ...g,
-            // A contagem do cabeçalho conta DOCUMENTOS, por isso é tirada antes
-            // de as repetições colapsarem em "×2".
+            // The heading counts DOCUMENTS, so it is taken before repeats fold
+            // into "×2".
             count: g.items.length,
             items: collapseRepeats(g.items.filter(Boolean)),
         }));
     }
 
-    // Pós-purga: sobram as categorias já compostas ("1º Titular · Cartão de
-    // Cidadão"), portanto o titular volta a ser separado a partir delas.
+    // Post-purge: only the composed categories survive ("1º Titular · Cartão de
+    // Cidadão"), so the holder is split back out of them.
     const categories = log?.document_categories || [];
     if (!categories.length) return [];
 
@@ -117,8 +110,8 @@ function docsGroups(log) {
     return [...byHolder.values()].map((g) => ({ ...g, count: g.items.length, items: collapseRepeats(g.items) }));
 }
 
-// Texto corrido equivalente, para o atributo title (o hover mostra tudo, mesmo
-// quando a caixa corta).
+// The same thing as flat text, for the title attribute — hover shows all of it
+// even where the box clips.
 function docsTitle(groups) {
     return groups
         .map((g) => (g.holder ? `${g.holder}: ` : '') + g.items.join(', '))
@@ -349,13 +342,15 @@ export default function BanksCommunicationCard({
         prev.includes(id) ? prev.filter((d) => d !== id) : [...prev, id]
     ));
 
-    // Os documentos do processo agrupados por titular, na ordem em que a
-    // checklist os apresenta ("1º Titular", "2º Titular", "Documentos Comuns").
-    // Chegam intercalados por ordem de criação, e num processo de dois
-    // titulares quase todos os tipos existem em duplicado — sem agrupar, saber
-    // de quem era cada linha obrigava a ler o sufixo de todas.
-    // Num processo de um titular `holder` é null e sai um único grupo sem
-    // cabeçalho, que é como a lista já se lia.
+    // The process documents grouped by holder, in the order the checklist
+    // presents them ("1º Titular", "2º Titular", "Documentos Comuns").
+    //
+    // They arrive interleaved by creation order, and on a two-holder process
+    // nearly every type exists twice — ungrouped, telling whose a row was meant
+    // reading the suffix of every single one.
+    //
+    // On a single-holder process `holder` is null, so one group comes out with
+    // no heading, which is how the list already read.
     const documentGroups = useMemo(() => {
         const byHolder = new Map();
         for (const doc of processDocuments) {
@@ -587,16 +582,16 @@ export default function BanksCommunicationCard({
                                 {log.body_preview && (
                                     <p className="text-xs text-gray-500 line-clamp-2" title={log.body_preview}>{log.body_preview}</p>
                                 )}
-                                {/* QUE documentos foram, não só que foram
-                                    (LF-353 tornou o envio parcial o modo normal
-                                    de trabalhar). O ZIP viaja como um ficheiro
-                                    único, portanto esta linha é o único registo
-                                    do que cada banco recebeu.
-                                    Três estados, do mais informativo ao menos:
-                                    rótulos completos → só categorias (o que
-                                    sobra depois da purga RGPD) → o antigo
-                                    "documentos em anexo", que é o que as linhas
-                                    escritas antes disto continuam a mostrar. */}
+                                {/* WHICH documents went, not just that some did
+                                    (LF-353 made the partial send the normal way
+                                    of working). The ZIP travels as one file, so
+                                    this line is the only record of what each
+                                    bank received.
+                                    Three states, most informative first: full
+                                    labels → categories only (what survives the
+                                    RGPD purge) → the old "documentos em anexo",
+                                    which is what rows written before this still
+                                    show. */}
                                 {(() => {
                                     const groups = docsGroups(log);
                                     if (!groups.length) return null;
@@ -706,6 +701,28 @@ export default function BanksCommunicationCard({
                                     </button>
                                 )
                             )}
+                            {/* The two mute states do NOT depend on the cadence
+                                in the same way.
+
+                                "Retirar dos lembretes" only means something
+                                when there are reminders to be pulled out of. It
+                                used to render unconditionally, and since NO
+                                process has the cadence armed (that is the
+                                guarantee L&F asked for — nothing leaves on its
+                                own unless someone turns it on), in practice it
+                                was always in the wrong state: the box said
+                                "Lembretes automáticos desligados · Nenhum email
+                                sai sozinho para um banco" and right beside it
+                                offered to pull a bank out of a cadence that
+                                does not exist. Clicking muted a bank against
+                                nothing — and the mute PERSISTS, so turning the
+                                reminders on later left that bank silent with
+                                nothing on the enabling screen to say why.
+
+                                "Fora dos lembretes · repor" stays visible even
+                                with the cadence off: it is the only way back
+                                for an already-muted bank, and hiding it would
+                                strand it in that state. */}
                             {contactedBankNames.has(b.bank_name) && !responses[b.bank_name]?.responded && (
                                 responses[b.bank_name]?.reminders_muted ? (
                                     <button
@@ -717,7 +734,7 @@ export default function BanksCommunicationCard({
                                     >
                                         Fora dos lembretes · repor
                                     </button>
-                                ) : (
+                                ) : remindersOn ? (
                                     <button
                                         type="button"
                                         onClick={() => toggleBankMuted(b.bank_name, true)}
@@ -727,7 +744,7 @@ export default function BanksCommunicationCard({
                                     >
                                         Retirar dos lembretes
                                     </button>
-                                )
+                                ) : null
                             )}
                             {contactedBankNames.has(b.bank_name) && !responses[b.bank_name]?.responded && reminderCounts[b.bank_name] > 0 && (
                                 <span className="text-[11px] text-gray-400 whitespace-nowrap">
@@ -746,15 +763,14 @@ export default function BanksCommunicationCard({
         <div className="mb-4">
             <p className="text-sm text-gray-600 mb-2 font-semibold">Anexos</p>
 
-            {/* Agrupado por titular, e sem repetir o tipo.
-                Cada linha dizia "Declaração de IRS + Nota de Liquidação · 1º
-                Titular · Declaração de IRS + Nota de Liquidação" — o tipo duas
-                vezes, e a única informação nova ("1º Titular") no fim, atrás do
-                ruído. Com dois titulares são ~14 documentos intercalados por
-                ordem de criação (1º, 2º, 1º, 2º…) numa lista plana de 160px:
-                para saber o que era de quem havia que ler o sufixo de cada
-                linha. Com um titular só não há cabeçalhos — não há nada a
-                distinguir. */}
+            {/* Grouped by holder, and without repeating the type.
+                Every row used to read "Declaração de IRS + Nota de Liquidação ·
+                1º Titular · Declaração de IRS + Nota de Liquidação" — the type
+                twice, with the only new information ("1º Titular") last, behind
+                the noise. With two holders that is ~14 documents interleaved by
+                creation order (1º, 2º, 1º, 2º…) in a flat 160px box: telling
+                whose was whose meant reading the suffix of every row. With a
+                single holder there are no headings — nothing to tell apart. */}
             {processDocuments.length > 0 && (
                 <div className="border border-gray-200 rounded-xl p-3 mb-3 max-h-[280px] overflow-y-auto">
                     <div className="flex items-center justify-between gap-3 mb-2">
@@ -764,7 +780,7 @@ export default function BanksCommunicationCard({
                                 <span className="text-gray-400"> · {attachedDocIds.length} selecionado{attachedDocIds.length === 1 ? '' : 's'}</span>
                             )}
                         </p>
-                        {/* Com 14 documentos, "envio tudo" era 14 cliques. */}
+                        {/* With 14 documents, "send everything" was 14 clicks. */}
                         <button
                             type="button"
                             onClick={toggleAllDocs}
@@ -793,11 +809,12 @@ export default function BanksCommunicationCard({
                                         <span className="truncate" title={`${doc.category || doc.type || ''} — ${doc.name}`}>
                                             {doc.name}
                                         </span>
-                                        {/* Só quando acrescenta. O nome é quase
-                                            sempre o próprio tipo — ou o tipo
-                                            mais um discriminador ("Cartão de
-                                            Cidadão (1)"), e aí repeti-lo a
-                                            seguir também não diz nada. */}
+                                        {/* Only when it adds something. The name
+                                            is nearly always the type itself —
+                                            or the type plus a discriminator
+                                            ("Cartão de Cidadão (1)"), and
+                                            repeating it after that says
+                                            nothing either. */}
                                         {doc.type && !String(doc.name || '').startsWith(doc.type) && (
                                             <span className="text-xs text-gray-400 truncate hidden sm:inline">· {doc.type}</span>
                                         )}
@@ -1074,20 +1091,22 @@ export default function BanksCommunicationCard({
                         <>
                             <p className="text-sm text-gray-600 mb-3 font-semibold">Envia um email personalizado ao Banco</p>
 
-                            {/* Enviar já e agendar são ações opostas, e viviam no
-                                MESMO formulário: "Enviar Agora" ficava dentro do
-                                bloco da data/hora, debaixo do título "Agenda a data
-                                e hora em que o email será enviado", enquanto
-                                "Agendar" ficava sozinho lá no fundo, do outro lado
-                                da grelha de bancos. O botão imediato lia-se como o
-                                de confirmar o agendamento, e o de agendar passava
-                                despercebido — ambos apareciam ANTES de se escolher
-                                os destinatários.
-                                Passam a ser dois modos exclusivos, no mesmo padrão
-                                de abas do SendToBanksModal ("Enviar" / "Agendar
-                                Envio"): em cada momento há uma única ação possível,
-                                sempre no fim e sempre depois da grelha de bancos.
-                                A data e a hora só existem no modo que as usa. */}
+                            {/* Sending now and scheduling are opposite actions,
+                                and they lived in the SAME form: "Enviar Agora"
+                                sat inside the date/time block, under the
+                                heading "Agenda a data e hora em que o email será
+                                enviado", while "Agendar" sat alone at the
+                                bottom, on the far side of the bank grid. The
+                                immediate button read as the one confirming the
+                                schedule, and the scheduling one went unnoticed —
+                                and both appeared BEFORE the recipients were
+                                picked.
+                                They are now two exclusive modes, on the same tab
+                                pattern SendToBanksModal already uses ("Enviar" /
+                                "Agendar Envio"): one possible action at a time,
+                                always last and always after the bank grid. The
+                                date and time exist only in the mode using
+                                them. */}
                             <div className="flex flex-wrap gap-2 mb-4">
                                 <button type="button" onClick={() => setCustomMode('enviar')}
                                     className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${customMode === 'enviar' ? 'bg-primary text-white' : 'bg-gray-100 text-gray-600 hover:bg-gray-200'}`}>
