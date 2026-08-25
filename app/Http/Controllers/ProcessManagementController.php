@@ -3273,6 +3273,10 @@ class ProcessManagementController extends Controller
                     'recipient_email'   => $log->recipient_email,
                     'recipient_name'    => $log->recipient_name,
                     'subject'           => $log->subject,
+                    // The registry the Mida reads has to say WHICH email went
+                    // out, not only its type (LF-1085). Only rows written since
+                    // this shipped carry a preview.
+                    'body_preview'      => $log->context['body_preview'] ?? null,
                     'reminder_day'      => $log->context['reminder_day'] ?? null,
                     'reminder_window'   => $log->context['reminder_window'] ?? null,
                     'days_left'         => $log->context['days_left'] ?? null,
@@ -3453,6 +3457,14 @@ class ProcessManagementController extends Controller
                     'id' => $s->id,
                     'status' => $s->status,
                     'scheduled_at' => $s->scheduled_at?->format('Y-m-d H:i:s'),
+                    // Which of the two schedulers made this. Both the documents
+                    // modal ("Agendar Envio") and the box's "Personalizar Email"
+                    // tab post to the same endpoint, and the box announced every
+                    // pending row as an "envio personalizado" — so a scheduled
+                    // dossier was described to the GC as a free-text email.
+                    // The list of documents is what tells them apart.
+                    'has_documents' => !empty($s->document_ids),
+                    'bank_names' => array_values(array_filter(array_column($s->recipients ?? [], 'bank_name'))),
                 ])->values(),
             // Histórico de emails enviados aos bancos (para a box "Comunicação com
             // os Bancos"). Newest first.
@@ -3460,25 +3472,48 @@ class ProcessManagementController extends Controller
                 ->where('email_type_key', 'documents_sent_to_bank')
                 ->orderByDesc('sent_at')
                 ->get(['recipient_name', 'recipient_email', 'subject', 'context', 'sent_at'])
-                ->map(fn ($l) => [
-                    'bank_name' => $l->recipient_name,
-                    'recipient_email' => $l->recipient_email,
-                    'subject' => $l->subject,
+                ->map(function ($l) {
                     // context is cast to array on the model — handle both shapes.
-                    'is_reminder' => is_array($l->context)
-                        ? (bool) ($l->context['daily_reminder'] ?? false)
-                        : str_contains((string) $l->context, '"daily_reminder":true'),
-                    'sent_at_formatted' => $l->sent_at?->format('d-m-Y H:i'),
-                ])->values(),
+                    $context = is_array($l->context)
+                        ? $l->context
+                        : (json_decode((string) $l->context, true) ?: []);
+
+                    return [
+                        'bank_name' => $l->recipient_name,
+                        'recipient_email' => $l->recipient_email,
+                        'subject' => $l->subject,
+                        // What the email actually said (LF-1085). Rows written
+                        // before this shipped carry no preview; the UI simply
+                        // shows the subject on those.
+                        'body_preview' => $context['body_preview'] ?? null,
+                        'attachment_names' => $context['attachment_names'] ?? [],
+                        'has_documents' => (bool) ($context['has_documents'] ?? false),
+                        'is_reminder' => (bool) ($context['daily_reminder'] ?? false),
+                        'sent_at_formatted' => $l->sent_at?->format('d-m-Y H:i'),
+                    ];
+                })->values(),
             // Respostas por banco (LF-118): quem já respondeu sai dos lembretes
-            // diários; o último a responder fecha o canal.
+            // diários. Marcar um banco marca esse banco e mais nenhum — fechar
+            // a cadência é sempre o botão explícito (LF-358).
             'bankResponses' => \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
                 ->get()
                 ->mapWithKeys(fn ($r) => [$r->bank_name => [
+                    // Two different facts, deliberately not conflated: the bank
+                    // answered, versus the GC took it out of the cadence
+                    // (LF-355's "retirar da seleção"). Either silences the
+                    // reminders; only the first is a reply.
+                    'responded' => $r->responded_at !== null,
                     'responded_at' => $r->responded_at?->format('d-m-Y H:i'),
+                    'reminders_muted' => $r->reminders_muted_at !== null,
+                    'reminders_muted_at' => $r->reminders_muted_at?->format('d-m-Y H:i'),
                 ]]),
             'banksDailyReminderTime' => $proposal->banks_daily_reminder_time,
-            // Estado "Todos os bancos responderam" (fecha o canal → só histórico).
+            // Per-process opt-in for automatic mail towards the banks — OFF
+            // unless the GC armed it (André, 23/08 — LF-355/LF-357).
+            'banksAutoRemindersEnabled' => (bool) $proposal->banks_auto_reminders_enabled,
+            'banksFirstSentAt' => $proposal->banks_first_sent_at?->format('d-m-Y H:i'),
+            // Estado "Todos os bancos responderam" — desliga os lembretes
+            // automáticos; a caixa de escrita mantém-se (LF-357).
             'banksRespondedAt' => $proposal->banks_responded_at?->format('d-m-Y H:i'),
             'banksRespondedByName' => $proposal->banks_responded_by
                 ? \App\Models\User::find($proposal->banks_responded_by)?->name
@@ -3557,6 +3592,17 @@ class ProcessManagementController extends Controller
                     || \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)->exists()
                     || \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
                         ->where('email_type_key', 'documents_sent_to_bank')->exists()),
+            // "Enviar para os bancos", in the documents panel, is not a one-shot
+            // any more (L&F, 19/08 — LF-353): documentation arrives in dribs and
+            // drabs, so the GC sends four papers to the BPI today and two to the
+            // CGD tomorrow, choosing documents and banks each time. The button
+            // stays until the simulations are in — which is the moment the
+            // process leaves the two stages below.
+            'canSendDocumentsToBanks' => in_array(
+                $proposal->stage,
+                ['Documentos Aprovados', 'Simulação banco'],
+                true
+            ),
             'stageIsTerminal' => $stageIsTerminal,
             'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
             'docsTotalCount' => $docsSlotSummary['total'],
@@ -4574,44 +4620,238 @@ class ProcessManagementController extends Controller
             'recipients.*.gestor_contacto' => 'nullable|string|max:255',
             'document_ids' => 'nullable|array',
             'document_ids.*' => 'integer',
+            // Ad-hoc files the GC attaches to a custom email (LF-356). The
+            // documents of the process travel through document_ids instead.
+            'attachments' => 'nullable|array|max:10',
+            'attachments.*' => ['file', 'max:15360', 'mimes:' . self::BANK_ATTACHMENT_EXTENSIONS],
+            'subject' => 'nullable|string|max:255',
         ], [
             'note.required' => 'Escreva a nota a enviar aos bancos.',
             'recipients.required' => 'Selecione pelo menos um banco com email.',
             'recipients.min' => 'Selecione pelo menos um banco com email.',
             'recipients.*.email.email' => 'Há um email de banco inválido.',
+            'attachments.max' => 'No máximo 10 anexos por email.',
+            'attachments.*.max' => 'Cada anexo pode ter no máximo 15 MB.',
+            'attachments.*.mimes' => self::BANK_ATTACHMENT_REFUSAL,
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
-        [$sent, $failed, $noDocs] = $this->dispatchBankDocuments(
+        $attachments = $this->storeBankEmailAttachments($proposal, $request->file('attachments', []));
+
+        [$sent, $failed, $noDocs, $blocked] = $this->dispatchBankDocuments(
             $proposal,
             $validated['note'],
             $validated['recipients'],
-            $validated['document_ids'] ?? null
+            $validated['document_ids'] ?? [],
+            $attachments,
+            $validated['subject'] ?? null
         );
+
+        if ($blocked) {
+            return redirect()->back()->withErrors([
+                'recipients' => 'O envio de emails aos bancos está desativado em Definições de Email.',
+            ]);
+        }
 
         if ($noDocs) {
             return redirect()->back()->withErrors(['recipients' => 'Não há documentos selecionados para enviar.']);
         }
 
         if (!empty($failed)) {
-            return redirect()->back()->withErrors([
-                'recipients' => 'Falha no envio para: ' . implode(', ', $failed) . '.',
-            ]);
+            // A partial failure is not a failure. Some banks already have the
+            // documentation, and saying only "falha no envio" invited the GC to
+            // press Enviar again — which re-sent to everyone who had succeeded.
+            // Name both halves, and hand the frontend the list that succeeded so
+            // it can untick exactly those.
+            $message = empty($sent)
+                ? 'Falha no envio para: ' . implode(', ', $failed) . '.'
+                : 'Enviado a ' . implode(', ', $sent) . '. Falhou para: ' . implode(', ', $failed)
+                    . '. Reenvia só a estes — os restantes já receberam.';
+
+            return redirect()->back()
+                ->with('bankSendPartial', ['sent' => array_values($sent), 'failed' => array_values($failed)])
+                ->withErrors(['recipients' => $message]);
         }
 
-        return redirect()->back()->with('success', 'Documentos enviados a ' . count($sent) . ' banco(s).');
+        return redirect()->back()->with('success', 'Email enviado a ' . count($sent) . ' banco(s).');
     }
 
     /**
-     * Envia o ZIP (dos documentos indicados, ou todos se null) a cada banco, com
-     * a nota. Reutilizado pelo envio imediato e pelo comando de agendamento.
+     * What a Gestora de Crédito may attach to an email going out to a bank.
      *
-     * @return array{0: array<string>, 1: array<string>, 2: bool}  [sent, failed, noDocs]
+     * The list is deliberately a whitelist of the paperwork this conversation is
+     * actually made of. Without it the only limits were "a file" and 15 MB, and
+     * the outgoing Content-Type came from the browser's own declaration — so the
+     * platform could be talked into delivering an executable to a bank, from the
+     * credit manager's own address, with a Content-Type of its sender's
+     * choosing. The mime that goes on the wire is derived from the file's
+     * contents below, never from what the client claimed.
      */
-    public function dispatchBankDocuments(Proposal $proposal, string $note, array $recipients, ?array $documentIds = null): array
+    public const BANK_ATTACHMENT_EXTENSIONS = 'pdf,doc,docx,odt,rtf,txt,xls,xlsx,ods,csv,ppt,pptx,jpg,jpeg,png,gif,webp,heic,zip';
+
+    private const BANK_ATTACHMENT_REFUSAL = 'Tipo de anexo não permitido. Envie documentos (PDF, Word, Excel, texto), imagens ou um ZIP.';
+
+    /** Where a process's ad-hoc bank attachments live on the private disk. */
+    private static function bankAttachmentsDirectory(Proposal|int $proposal): string
     {
+        return 'bank-attachments/' . ($proposal instanceof Proposal ? $proposal->id : $proposal);
+    }
+
+    /**
+     * Park the files the GC attached to a bank email on the private disk.
+     *
+     * They live only as long as the send they belong to: an immediate send
+     * consumes them on its way out, a scheduled one keeps them until its hour
+     * arrives (or until it is cancelled). deleteBankEmailAttachments() is the
+     * other half — nothing here is meant to accumulate, both because it would
+     * grow without bound and because these are client documents sitting outside
+     * the RGPD purge that covers the `documents` table.
+     *
+     * @param  array<int, \Illuminate\Http\UploadedFile>  $files
+     * @return array<int, array{path: string, name: string, mime: ?string, size: int}>
+     */
+    private function storeBankEmailAttachments(Proposal $proposal, array $files): array
+    {
+        $stored = [];
+
+        foreach ($files as $file) {
+            if (!$file || !$file->isValid()) {
+                continue;
+            }
+
+            try {
+                // Read the type off the contents, not off the request: the
+                // browser-declared getClientMimeType() is attacker-controlled
+                // and would travel straight onto the outgoing message.
+                $mime = $file->getMimeType() ?: 'application/octet-stream';
+
+                $relative = $file->store(self::bankAttachmentsDirectory($proposal), 'private');
+                if (!$relative) {
+                    continue;
+                }
+
+                $stored[] = [
+                    'path' => $relative,
+                    // The name is shown and used as the attachment filename, so
+                    // strip any path the client may have smuggled into it.
+                    'name' => basename($file->getClientOriginalName()),
+                    'mime' => $mime,
+                    'size' => $file->getSize(),
+                ];
+            } catch (\Throwable $e) {
+                Log::error('Falha ao guardar anexo para o banco', [
+                    'proposal_id' => $proposal->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+        }
+
+        return $stored;
+    }
+
+    /**
+     * Drop the parked files of a send that is over — delivered, refused or
+     * cancelled. The history keeps the names; the bytes have no reason to stay.
+     *
+     * @param  array<int, array<string, mixed>>  $attachments
+     */
+    public static function deleteBankEmailAttachments(?array $attachments): void
+    {
+        foreach ($attachments ?? [] as $a) {
+            $relative = $a['path'] ?? null;
+            if (!$relative) {
+                continue;
+            }
+
+            try {
+                Storage::disk('private')->delete($relative);
+            } catch (\Throwable $e) {
+                Log::warning('Falha ao apagar anexo de email ao banco', [
+                    'path'  => $relative,
+                    'error' => $e->getMessage(),
+                ]);
+            }
+        }
+    }
+
+    /**
+     * Everything this process ever parked for a bank email. Used by the RGPD
+     * purge, which walks the `documents` table and would otherwise leave these
+     * behind — they are client paperwork just the same.
+     */
+    public static function purgeBankEmailAttachments(Proposal|int $proposal): void
+    {
+        try {
+            Storage::disk('private')->deleteDirectory(self::bankAttachmentsDirectory($proposal));
+        } catch (\Throwable $e) {
+            Log::warning('Falha ao expurgar os anexos de email aos bancos', [
+                'proposal_id' => $proposal instanceof Proposal ? $proposal->id : $proposal,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Turn stored attachment records into what the Mailable wants: absolute
+     * paths. Rows whose file vanished are dropped rather than failing the send.
+     *
+     * @param  array<int, array<string, mixed>>  $attachments
+     * @return array<int, array{path: string, name: ?string, mime: ?string}>
+     */
+    private function resolveBankEmailAttachments(array $attachments): array
+    {
+        $resolved = [];
+
+        foreach ($attachments as $a) {
+            $relative = $a['path'] ?? null;
+            if (!$relative || !Storage::disk('private')->exists($relative)) {
+                continue;
+            }
+
+            $resolved[] = [
+                'path' => Storage::disk('private')->path($relative),
+                'name' => $a['name'] ?? basename($relative),
+                'mime' => $a['mime'] ?? null,
+            ];
+        }
+
+        return $resolved;
+    }
+
+    /**
+     * Envia a cada banco a nota da GC, com os documentos indicados em anexo
+     * (num ZIP) e os ficheiros que ela tenha anexado à mão. Reutilizado pelo
+     * envio imediato e pelo comando de agendamento.
+     *
+     * $documentIds says which documents ride along; an empty list (or null)
+     * attaches none, which is the plain message to a bank that LF-356/LF-357
+     * ask to stay available at any moment. Every caller picks its documents
+     * explicitly — the reminder tab used to pass an empty list and get the
+     * entire dossier re-attached to a one-line nudge.
+     *
+     * @param  array<int, array<string, mixed>>  $attachments  ad-hoc files, as stored by storeBankEmailAttachments()
+     * @return array{0: array<string>, 1: array<string>, 2: bool, 3: bool}  [sent, failed, noDocs, blocked]
+     */
+    public function dispatchBankDocuments(
+        Proposal $proposal,
+        string $note,
+        array $recipients,
+        ?array $documentIds = null,
+        array $attachments = [],
+        ?string $subjectOverride = null
+    ): array {
+        // Bank mail obeys Admin → Definições de Email like everything else. The
+        // recipients are not configurable there (they are the banks chosen on
+        // the process), but the switch is.
+        if (!\App\Services\EmailNotificationService::isEnabled('documents_sent_to_bank')) {
+            // Nothing will go out, so the parked files have no future.
+            self::deleteBankEmailAttachments($attachments);
+
+            return [[], [], false, true];
+        }
+
         // Persist bank contacts (email + dados do gestor) so they are reused next
         // time. Não sobrescreve com null: só atualiza os campos que vieram.
         foreach ($recipients as $r) {
@@ -4625,16 +4865,68 @@ class ProcessManagementController extends Controller
             );
         }
 
-        $zip = $this->zipProcessDocuments($proposal, $documentIds);
-        if (!$zip) {
-            return [[], [], true];
+        // No documents asked for is a decision ("send a message, attach
+        // nothing"), so only build a ZIP when some were named — and only then
+        // can the absence of one be an error.
+        $wantsDocuments = !empty($documentIds);
+        $zip = $wantsDocuments ? $this->zipProcessDocuments($proposal, $documentIds) : null;
+        if ($wantsDocuments && !$zip) {
+            self::deleteBankEmailAttachments($attachments);
+
+            return [[], [], true, false];
         }
+
+        $resolvedAttachments = $this->resolveBankEmailAttachments($attachments);
 
         $proposal->loadProposalDetails();
         $holders = $proposal->proposalDetails?->accountHolders;
         $firstHolder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
         $clientName = $firstHolder?->name;
         $processNumber = $proposal->number ?: ('GC ' . $proposal->id);
+
+        // The email that carries the documentation to a bank for the FIRST time
+        // has to ask THAT bank for the simulations (L&F, 19/08 — LF-354).
+        //
+        // Two things make this narrower than "has this bank heard from us":
+        //   • per bank, not per process — LF-353 makes partial sends the normal
+        //     way of working (the BPI hears from us today, the CGD tomorrow), so
+        //     a process-wide flag would greet every bank after the first with
+        //     documentation and nothing asked of it;
+        //   • it has to be an email that actually CARRIED documents — a
+        //     one-line "alguma novidade?" from the reminder tab must not use up
+        //     the bank's first impression.
+        // Read once, before the loop starts writing its own log rows.
+        $alreadySentDocuments = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->get(['recipient_name', 'context'])
+            ->filter(function ($log) {
+                $context = is_array($log->context)
+                    ? $log->context
+                    : (json_decode((string) $log->context, true) ?: []);
+
+                if (!empty($context['daily_reminder'])) {
+                    return false; // a nudge never carries the dossier
+                }
+
+                // Rows written before this branch have no has_documents key,
+                // and the code that wrote them always attached the documents.
+                return !array_key_exists('has_documents', $context) || $context['has_documents'];
+            })
+            ->pluck('recipient_name')
+            ->filter()
+            ->unique()
+            ->all();
+
+        // The subject is a correlation key, not a label. BankEmailCorrelation
+        // owns the shape — "[LF-5001] Nome (NIF …) — Documentação do processo" —
+        // and puts the token back in front of anything the GC typed that lost
+        // it, because a reply with no token is a reply nothing can match to a
+        // process later (LF-1094/LF-1095/LF-100095).
+        $subject = \App\Services\BankEmailCorrelation::subject(
+            $proposal,
+            $zip ? 'Documentação do processo' : 'Processo de crédito',
+            $subjectOverride
+        );
 
         // Sender: the process's credit manager (user decision 18/08), so the
         // bank's reply lands in her inbox — that is how she learns a bank
@@ -4646,13 +4938,24 @@ class ProcessManagementController extends Controller
         $failed = [];
         foreach ($recipients as $r) {
             try {
+                // Minted here, before the send, so it is known whatever the
+                // transport does with it — this is the id a bank's reply quotes
+                // in In-Reply-To, and the column holding it cannot ever be
+                // filled in after the fact.
+                $messageId = \App\Services\BankEmailCorrelation::messageId($proposal);
+
                 $mail = new \App\Mail\ProcessDocumentsToBanksMail(
                     bankName: $r['bank_name'],
                     noteText: $note,
                     processNumber: $processNumber,
                     clientName: $clientName,
-                    zipPath: $zip['path'],
-                    zipName: $zip['name'],
+                    zipPath: $zip['path'] ?? null,
+                    zipName: $zip['name'] ?? null,
+                    asksForSimulations: (bool) $zip && !in_array($r['bank_name'], $alreadySentDocuments, true),
+                    extraAttachments: $resolvedAttachments,
+                    subjectOverride: $subject,
+                    outgoingMessageId: $messageId,
+                    keepSubjectNotice: true,
                 );
                 if ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
                     $mail->from($gc->email, $gc->name)->replyTo($gc->email, $gc->name);
@@ -4660,21 +4963,24 @@ class ProcessManagementController extends Controller
                 \Illuminate\Support\Facades\Mail::to($r['email'])->send($mail);
                 $sent[] = $r['bank_name'];
 
-                try {
-                    \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insert([
-                        'proposal_id'     => $proposal->id,
-                        'email_type_key'  => 'documents_sent_to_bank',
-                        'recipient_email' => $r['email'],
-                        'recipient_name'  => $r['bank_name'],
-                        'subject'         => "Processo de crédito {$processNumber} — Documentação",
-                        'context'         => json_encode(['bank_name' => $r['bank_name']]),
-                        'sent_at'         => now(),
-                        'created_at'      => now(),
-                        'updated_at'      => now(),
-                    ]);
-                } catch (\Throwable $e) {
-                    // The log table shape may differ across environments — never let it block the send.
-                }
+                self::logBankEmail($proposal, [
+                    'recipient_email' => $r['email'],
+                    'recipient_name'  => $r['bank_name'],
+                    'subject'         => $subject,
+                    'context'         => [
+                        'bank_name' => $r['bank_name'],
+                        // The history line has to say WHICH email went out,
+                        // not just that one did (LF-1085) — with several
+                        // reminders and custom emails per bank the rows were
+                        // indistinguishable from each other.
+                        'body_preview' => self::emailBodyPreview($note),
+                        'has_documents' => (bool) $zip,
+                        'attachment_names' => array_values(array_map(
+                            fn ($a) => $a['name'],
+                            $resolvedAttachments
+                        )),
+                    ],
+                ], $messageId);
             } catch (\Throwable $e) {
                 $failed[] = $r['bank_name'];
                 Log::error('Falha ao enviar documentos ao banco', [
@@ -4685,9 +4991,14 @@ class ProcessManagementController extends Controller
             }
         }
 
-        if (is_file($zip['path'])) {
+        if ($zip && is_file($zip['path'])) {
             @unlink($zip['path']);
         }
+
+        // The attachments have left the building (or failed to). Either way this
+        // send is over and the parked copies are done — see
+        // storeBankEmailAttachments() on why they must not linger.
+        self::deleteBankEmailAttachments($attachments);
 
         // The draft is what the GC was still preparing. Once an email actually
         // went out its purpose ended — and from here on the box takes over the
@@ -4695,6 +5006,23 @@ class ProcessManagementController extends Controller
         // forever. Same cleanup scheduleBankSend already does.
         if (!empty($sent)) {
             \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->delete();
+
+            // The anchor of the reminder cadence: the first automatic reminder
+            // may only go out from the DAY AFTER this (L&F, 19/08 — LF-355).
+            // It used to be missing, and the daily command, finding no
+            // last_sent_on, fired within a minute of the send — one action by
+            // the GC, two rows in the history (LF-1084).
+            //
+            // Only an email that CARRIED THE DOCUMENTATION counts. A one-line
+            // "alguma novidade?" from the reminder tab travels with no
+            // documents, and letting it set the anchor meant the cadence could
+            // start counting from a message the bank had nothing to act on —
+            // and, while the anchor also gated LF-354, silently cost the real
+            // documentation email its request for the simulations.
+            if ($zip && $proposal->banks_first_sent_at === null) {
+                $proposal->banks_first_sent_at = now();
+                $proposal->banks_daily_reminder_last_sent_on = self::lisbonToday();
+            }
         }
 
         // First real send to the banks moves the process forward: the ball is
@@ -4704,16 +5032,22 @@ class ProcessManagementController extends Controller
         // process already past that stage must not touch it, and neither a
         // draft nor a not-yet-fired schedule reaches this point (client
         // decision 18/08: the stage moves when the email actually goes out).
-        if (!empty($sent) && $proposal->stage === 'Documentos Aprovados') {
+        //
+        // What the first send deliberately does NOT do any more is switch the
+        // daily reminder on. Automatic mail towards a bank now waits for the GC
+        // to ask for it, process by process (André, 23/08 — LF-355/LF-357):
+        // the cadence exists as the Margarida specified it, but nothing leaves
+        // for a bank on a timer that nobody armed.
+        $movedStage = !empty($sent) && $proposal->stage === 'Documentos Aprovados';
+        if ($movedStage) {
             $proposal->stage = 'Simulação banco';
-            // The first real send also switches on the daily reminder (LF-118):
-            // fixed cadence, default hour, editable in the box, running until
-            // each bank replies or the channel closes.
-            if (!$proposal->banks_daily_reminder_time) {
-                $proposal->banks_daily_reminder_time = '09:00';
-            }
-            $proposal->save();
+        }
 
+        if ($proposal->isDirty()) {
+            $proposal->save();
+        }
+
+        if ($movedStage) {
             try {
                 \App\Models\ProposalStatusHistory::create([
                     'proposal_id'        => $proposal->id,
@@ -4729,7 +5063,116 @@ class ProcessManagementController extends Controller
             }
         }
 
-        return [$sent, $failed, false];
+        return [$sent, $failed, false, false];
+    }
+
+    /**
+     * Write one bank email into the process's history.
+     *
+     * Two things this deliberately does NOT do. It does not let a logging
+     * failure break a send that already happened — the email is gone, refusing
+     * afterwards helps nobody. And it does not stay quiet about one: the
+     * previous version swallowed every exception into an empty catch, so a
+     * `proposal_email_logs` that did not match the code (LF production applies
+     * migrations by hand, after the code is already live) meant emails going
+     * out with no trace at all — the history blank, every bank greeted as a
+     * first contact forever, and the reminder cadence, which reads this table
+     * to know who was contacted, silently idle. All of it invisible.
+     *
+     * message_id goes in a second, separately guarded write for the same
+     * reason: it is the newest column, so it is the one most likely to be
+     * missing on a half-migrated environment, and losing the correlation id is
+     * much cheaper than losing the whole row.
+     *
+     * @param  array{recipient_email: string, recipient_name: ?string, subject: ?string, context: array}  $row
+     */
+    public static function logBankEmail(Proposal $proposal, array $row, ?string $messageId = null): void
+    {
+        $id = null;
+
+        try {
+            $id = \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insertGetId([
+                'proposal_id'     => $proposal->id,
+                'email_type_key'  => 'documents_sent_to_bank',
+                'recipient_email' => $row['recipient_email'],
+                'recipient_name'  => $row['recipient_name'] ?? null,
+                'subject'         => $row['subject'] ?? null,
+                'context'         => json_encode($row['context'] ?? []),
+                'sent_at'         => now(),
+                'created_at'      => now(),
+                'updated_at'      => now(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Email ao banco enviado mas NÃO registado no histórico', [
+                'proposal_id' => $proposal->id,
+                'bank'        => $row['recipient_name'] ?? null,
+                'error'       => $e->getMessage(),
+            ]);
+
+            return;
+        }
+
+        if (!$messageId || !$id) {
+            return;
+        }
+
+        try {
+            \Illuminate\Support\Facades\DB::table('proposal_email_logs')
+                ->where('id', $id)
+                ->update(['message_id' => $messageId]);
+        } catch (\Throwable $e) {
+            Log::warning('Message-ID do email ao banco não pôde ser guardado — a resposta deste banco não será associável', [
+                'proposal_id' => $proposal->id,
+                'log_id'      => $id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * The first line of an email, for the process's email history.
+     *
+     * Every row used to read "email enviado ao BPI" and nothing else, which
+     * made a week of reminders and custom messages indistinguishable — both for
+     * the GC scrolling the box and for the Mida reading the ledger to know what
+     * has already been said to whom (LF-1085).
+     */
+    public static function emailBodyPreview(?string $body, int $limit = 160): ?string
+    {
+        $stripped = strip_tags((string) $body);
+        // preg_replace returns null on malformed UTF-8 (the /u modifier makes
+        // the subject fail to compile as a string of code points). Falling
+        // through with null lost the preview AND raised a deprecation inside
+        // trim() — on the one email most likely to be worth reading back.
+        $collapsed = preg_replace('/\s+/u', ' ', $stripped) ?? preg_replace('/\s+/', ' ', $stripped) ?? $stripped;
+        $text = trim($collapsed);
+
+        if ($text === '') {
+            return null;
+        }
+
+        return \Illuminate\Support\Str::limit($text, $limit);
+    }
+
+    /**
+     * Today, and the time of day, as the office sees them.
+     *
+     * APP_TIMEZONE is UTC, so now() is UTC — while every hour a Gestora de
+     * Crédito types into the box ("o lembrete sai às 09:00") means 09:00 in
+     * Lisbon. In summer the two are an hour apart, which is enough to send a
+     * 09:00 cadence at 10:00 and to let a late-evening send be "reminded" on
+     * what the office still calls the same day.
+     */
+    public const OFFICE_TIMEZONE = 'Europe/Lisbon';
+
+    public static function lisbonNow(): \Illuminate\Support\Carbon
+    {
+        return now()->timezone(self::OFFICE_TIMEZONE);
+    }
+
+    public static function lisbonToday(): string
+    {
+        return self::lisbonNow()->toDateString();
     }
 
     /**
@@ -4795,10 +5238,18 @@ class ProcessManagementController extends Controller
             'recipients.*.gestor_contacto' => 'nullable|string|max:255',
             'document_ids' => 'nullable|array',
             'document_ids.*' => 'integer',
+            'attachments' => 'nullable|array|max:10',
+            'attachments.*' => ['file', 'max:15360', 'mimes:' . self::BANK_ATTACHMENT_EXTENSIONS],
+            // Was missing, so a subject the GC typed on a SCHEDULED custom
+            // email was stripped by validate() and never reached the send.
+            'subject' => 'nullable|string|max:255',
             'scheduled_at' => 'required|date|after:now',
         ], [
             'scheduled_at.after' => 'A data/hora do agendamento tem de ser no futuro.',
             'recipients.min' => 'Selecione pelo menos um banco com email.',
+            'attachments.max' => 'No máximo 10 anexos por email.',
+            'attachments.*.max' => 'Cada anexo pode ter no máximo 15 MB.',
+            'attachments.*.mimes' => self::BANK_ATTACHMENT_REFUSAL,
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -4819,8 +5270,15 @@ class ProcessManagementController extends Controller
         \App\Models\ScheduledBankSend::create([
             'proposal_id' => $proposal->id,
             'note' => $data['note'],
+            // The GC's subject has to survive the wait. It used to be dropped
+            // by validate() and forgotten, so a scheduled custom email went out
+            // hours later under the generic subject she had replaced.
+            'subject' => $data['subject'] ?? null,
             'recipients' => $data['recipients'],
             'document_ids' => $data['document_ids'] ?? [],
+            // Parked on the private disk now so they are still there when the
+            // scheduled hour arrives (LF-356).
+            'attachments' => $this->storeBankEmailAttachments($proposal, $request->file('attachments', [])),
             'scheduled_at' => $data['scheduled_at'],
             'status' => 'pending',
             'created_by' => Auth::id(),
@@ -4833,10 +5291,15 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Marcar "Todos os bancos responderam": fecha o canal de comunicação com os
-     * bancos (a box passa a mostrar apenas o histórico de emails). A partir daqui
-     * segue-se o envio das simulações ao cliente. Cancela também os envios
-     * agendados pendentes, já que não faz sentido continuarem a sair lembretes.
+     * Marcar "Todos os bancos responderam".
+     *
+     * Isto desliga a AUTOMAÇÃO e mais nada (L&F, 19/08 — LF-357): os lembretes
+     * diários param, os agendamentos por sair são cancelados, e a caixa continua
+     * a permitir escrever para qualquer banco, com anexos, a qualquer momento. A
+     * versão anterior fechava a secção inteira e só deixava lá o histórico, o
+     * que tirava à GC o único sítio onde podia falar com um banco a partir da
+     * plataforma.
+     *
      * Gestora de Crédito / Super Gestora / CEO apenas.
      */
     public function markBanksResponded(Request $request, $id)
@@ -4858,29 +5321,45 @@ class ProcessManagementController extends Controller
         if ($responded) {
             $proposal->banks_responded_at = now();
             $proposal->banks_responded_by = Auth::id();
+            // Only the automation stops. The compose box stays.
+            $proposal->banks_auto_reminders_enabled = false;
             $proposal->save();
 
-            // Já não faz sentido continuarem a sair lembretes agendados.
-            \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            // Já não faz sentido continuarem a sair lembretes agendados — e os
+            // ficheiros que esses agendamentos tinham em espera deixam de ter
+            // para onde ir.
+            $cancelled = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
                 ->where('status', 'pending')
-                ->update(['status' => 'cancelled']);
+                ->get();
+            foreach ($cancelled as $send) {
+                self::deleteBankEmailAttachments($send->attachments);
+            }
+            \App\Models\ScheduledBankSend::whereIn('id', $cancelled->pluck('id'))
+                ->update(['status' => 'cancelled', 'attachments' => null]);
 
-            return redirect()->back()->with('success', 'Marcado: todos os bancos responderam.');
+            return redirect()->back()->with('success', 'Marcado: todos os bancos responderam. Os lembretes automáticos foram desligados.');
         }
 
-        // Reabrir o canal (desfazer, em caso de engano).
+        // Reabrir a cadência (desfazer, em caso de engano). O histórico fica.
         $proposal->banks_responded_at = null;
         $proposal->banks_responded_by = null;
         $proposal->save();
 
-        return redirect()->back()->with('success', 'Canal de comunicação com os bancos reaberto.');
+        return redirect()->back()->with('success', 'Lembretes automáticos reativáveis — o processo volta a estar à espera dos bancos.');
     }
 
     /**
      * Mark (or unmark) ONE bank as having replied on this process (LF-118).
-     * A responded bank stops receiving the daily reminders; when the last
-     * contacted bank is marked, the channel closes automatically — same effect
-     * as the global "Todos os bancos responderam" button.
+     * A responded bank stops receiving the daily reminders.
+     *
+     * It does NOT close the channel, and that is the fix for LF-358. Marking
+     * the last CONTACTED bank used to flip the whole process to "todos os
+     * bancos responderam", which is how a GC who ticked Bankinter and CGD — the
+     * only two banks this process had ever emailed — ended up staring at a page
+     * that said every bank had answered, next to four banks she had not touched.
+     * The action was right, the panel's vocabulary was not: "todos" meant "all
+     * the ones contacted" while the grid showed the whole registry. Closing is
+     * now only ever the explicit button, and marking N banks marks exactly N.
      */
     public function markBankResponded(Request $request, $id)
     {
@@ -4900,9 +5379,19 @@ class ProcessManagementController extends Controller
         $this->assertBankManagerProcessScope($proposal);
 
         if (!$responded) {
-            \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+            $row = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
                 ->where('bank_name', $data['bank_name'])
-                ->delete();
+                ->first();
+
+            if ($row) {
+                // The row may also be carrying a reminder opt-out, which is a
+                // different decision and must survive un-marking the reply.
+                if ($row->reminders_muted_at) {
+                    $row->update(['responded_at' => null, 'responded_by' => null]);
+                } else {
+                    $row->delete();
+                }
+            }
 
             return redirect()->back()->with('success', 'Resposta do banco desmarcada.');
         }
@@ -4912,26 +5401,131 @@ class ProcessManagementController extends Controller
             ['responded_at' => now(), 'responded_by' => Auth::id()]
         );
 
-        // Last contacted bank without a reply just got one → close the channel.
+        // Nothing else changes state here. When the banks still waited on run
+        // out, say so — the GC decides whether that means the process is done
+        // with the banks, because only she knows if a bank she never emailed
+        // still has to be brought in.
         $contacted = \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
             ->where('email_type_key', 'documents_sent_to_bank')
             ->distinct()->pluck('recipient_name');
         $respondedNames = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+            ->whereNotNull('responded_at')
             ->pluck('bank_name');
+        $outstanding = $contacted->diff($respondedNames);
 
-        if ($contacted->isNotEmpty() && $contacted->diff($respondedNames)->isEmpty()) {
-            $proposal->banks_responded_at = now();
-            $proposal->banks_responded_by = Auth::id();
-            $proposal->save();
-
-            \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
-                ->where('status', 'pending')
-                ->update(['status' => 'cancelled']);
-
-            return redirect()->back()->with('success', 'Todos os bancos responderam — canal de comunicação fechado.');
+        if ($contacted->isNotEmpty() && $outstanding->isEmpty()) {
+            return redirect()->back()->with(
+                'success',
+                'Banco marcado como respondido. Já responderam todos os bancos contactados neste processo ('
+                . $contacted->implode(', ') . ').'
+            );
         }
 
         return redirect()->back()->with('success', 'Banco marcado como respondido.');
+    }
+
+    /**
+     * Cancel a scheduled send that has not fired yet.
+     *
+     * The box could create one and had no way to undo it. The only thing that
+     * cancelled a pending schedule was "Todos os bancos responderam" — an
+     * enormously bigger action that also disarms the cadence and closes the
+     * channel — so a GC who scheduled a send for tomorrow and changed her mind
+     * had to declare every bank answered to stop it. With the schedule sitting
+     * right there in the box announcing itself, "cancel" is the first thing she
+     * reaches for.
+     *
+     * Note the guard: `checkBankManagerAccess()` rather than the inline
+     * `getRoleNames()->first()` block its siblings use. That helper is the
+     * correct one (it uses hasAnyRole, so a multi-role user is recognised
+     * whatever their lowest role id happens to be) and this is new code — there
+     * is no reason to add another instance of a pattern already carded as a
+     * defect. The other seven endpoints are a separate sweep, deliberately not
+     * reopened here.
+     */
+    public function cancelScheduledBankSend(Request $request, $id)
+    {
+        $this->checkBankManagerAccess();
+
+        $data = $request->validate([
+            'scheduled_id' => 'required|integer',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        // Scoped to THIS proposal and to rows that have not gone out: a
+        // schedule id alone must never reach across processes, and a send that
+        // already fired cannot be "cancelled" after the bank has it.
+        $send = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            ->where('status', 'pending')
+            ->find($data['scheduled_id']);
+
+        if (!$send) {
+            return redirect()->back()->withErrors([
+                'scheduled' => 'Esse agendamento já não está pendente — pode ter sido enviado entretanto.',
+            ]);
+        }
+
+        self::deleteBankEmailAttachments($send->attachments);
+        $send->update([
+            'status'      => 'cancelled',
+            'attachments' => null,
+            'error'       => 'Cancelado pela Gestora de Crédito.',
+        ]);
+
+        return redirect()->back()->with('success', 'Envio agendado cancelado.');
+    }
+
+    /**
+     * Take ONE bank out of the automatic reminder cadence, or put it back.
+     *
+     * This is the "retirar da seleção" the L&F asked for on 19/08 ("todos os
+     * dias até que ela retire da seleção", LF-355) and the only per-bank stop
+     * that is not a claim about the bank. Until now the sole way to quieten a
+     * single bank was "Marcar resposta", which writes a reply that never
+     * happened into the very ledger the Mida reads back.
+     */
+    public function muteBankReminders(Request $request, $id)
+    {
+        $this->checkAccess();
+        $userRole = Auth::user()?->getRoleNames()->first();
+        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            abort(403, 'Sem permissão.');
+        }
+
+        $data = $request->validate([
+            'bank_name' => 'required|string|max:255',
+            'muted' => 'nullable|boolean',
+        ]);
+        $muted = $data['muted'] ?? true;
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        if (!$muted) {
+            $row = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
+                ->where('bank_name', $data['bank_name'])
+                ->first();
+
+            if ($row) {
+                // Same care as un-marking a reply: only the mute goes away.
+                if ($row->responded_at) {
+                    $row->update(['reminders_muted_at' => null, 'reminders_muted_by' => null]);
+                } else {
+                    $row->delete();
+                }
+            }
+
+            return redirect()->back()->with('success', 'Banco de volta aos lembretes automáticos.');
+        }
+
+        \App\Models\ProposalBankResponse::updateOrCreate(
+            ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
+            ['reminders_muted_at' => now(), 'reminders_muted_by' => Auth::id()]
+        );
+
+        return redirect()->back()->with('success', 'Banco retirado dos lembretes automáticos.');
     }
 
     /**
@@ -4953,12 +5547,31 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
-        $proposal->banks_daily_reminder_time = $data['time'] ?? null;
+        $time = $data['time'] ?? null;
+        $wasArmed = (bool) $proposal->banks_auto_reminders_enabled;
+
+        $proposal->banks_daily_reminder_time = $time;
+        // The hour IS the opt-in: setting one arms the cadence for this process,
+        // clearing it disarms it. Automatic mail to a bank never starts on its
+        // own (André, 23/08 — LF-355), so this endpoint is the only thing that
+        // can turn the flag on.
+        $proposal->banks_auto_reminders_enabled = $time !== null;
+
+        // Arming the cadence must not fire it the same day — the toast promises
+        // "a partir de amanhã" and that has to be true. Stamping only when the
+        // column was null left a process that had been muted for a week with a
+        // stale past date, which the command reads as "due today". Changing the
+        // hour of a cadence that is ALREADY running is left alone, so today's
+        // reminder is not silently skipped.
+        if ($time !== null && !$wasArmed) {
+            $proposal->banks_daily_reminder_last_sent_on = self::lisbonToday();
+        }
+
         $proposal->save();
 
-        return redirect()->back()->with('success', $data['time'] ?? false
-            ? 'Lembrete diário atualizado para as ' . $data['time'] . '.'
-            : 'Lembrete diário desativado.');
+        return redirect()->back()->with('success', $time
+            ? 'Lembretes automáticos ligados — sai um por dia às ' . $time . ', a partir de amanhã.'
+            : 'Lembretes automáticos desligados.');
     }
 
     /**

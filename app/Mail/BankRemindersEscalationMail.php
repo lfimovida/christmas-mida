@@ -12,11 +12,13 @@ use Illuminate\Queue\SerializesModels;
  * Escalation emails of the daily bank reminders (LF-118), sent to the credit
  * manager of the process:
  *
- *  - mode 'check' (day 5): the reminders keep going out with no bank marked as
- *    responded — asks her to check the inbox and mark any replies, so a bank
- *    that already answered stops being spammed.
- *  - mode 'stopped' (day 10): the daily reminder switched itself off; she can
- *    re-enable it in the box if the silence is real.
+ *  - mode 'check' (every 5th silent day): the reminders keep going out with no
+ *    bank marked as responded — asks her to check the inbox and mark any
+ *    replies, so a bank that already answered stops being spammed.
+ *  - mode 'stopped': the cadence switched itself off. No longer produced by
+ *    SendDailyBankReminders — the L&F asked on 19/08 for a cadence that runs
+ *    until the GC takes the bank out of the selection (LF-355) — but kept here
+ *    and in the template for the rows already sent and for a future caller.
  */
 class BankRemindersEscalationMail extends Mailable
 {
