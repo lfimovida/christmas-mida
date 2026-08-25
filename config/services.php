@@ -98,9 +98,17 @@ return [
     'fine' => [
         'enabled' => env('FINE_EXTRACTION_ENABLED', false),
         // Confidence below this threshold flags a field for GC review in the UI.
-        'low_confidence_threshold' => (float) env('FINE_LOW_CONFIDENCE_THRESHOLD', 0.7),
+        // `?:` (not the env default) so a present-but-empty env — docker-compose
+        // passing `FINE_LOW_CONFIDENCE_THRESHOLD: ${...}` when unset expands to
+        // "" and `(float) "" === 0.0`, which would silently flag NOTHING (0 is
+        // not nullish, so the controller/Detail.jsx fallbacks never rescue it).
+        'low_confidence_threshold' => (float) (env('FINE_LOW_CONFIDENCE_THRESHOLD') ?: 0.7),
         // Path to the pdftotext binary (poppler-utils). Text extraction step.
-        'pdftotext_bin' => env('FINE_PDFTOTEXT_BIN', 'pdftotext'),
+        // `?:` (not the env default) so an env that is present-but-empty — e.g.
+        // docker-compose passing `FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}`
+        // when the var is unset, which expands to "" — still falls back to the
+        // binary on PATH instead of trying to run an empty command.
+        'pdftotext_bin' => trim((string) env('FINE_PDFTOTEXT_BIN')) ?: 'pdftotext',
         // Max characters of extracted FINE text sent to the model. Real bank
         // FINEs run 18–29 pages / ~50k–125k chars (the offer table, seguros and
         // reembolso antecipado sit deep, past page 10), so the whole document

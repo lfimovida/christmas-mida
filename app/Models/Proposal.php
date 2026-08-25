@@ -79,6 +79,34 @@ class Proposal extends Model
     }
 
     /**
+     * The effective pending side to REPORT — the single source of truth shared by
+     * the lateral "De que lado estão as pendências?" card and Mida.
+     *
+     * It mirrors, in PHP, exactly what Detail.jsx derives from the
+     * `stagePendingSideMap` prop: an automatic (non-manual) process in a
+     * non-terminal stage follows the stage mapping; a manual pin or a terminal
+     * stage (mapping to null, side frozen) defers to the stored pending_side.
+     *
+     * Why not just read the pending_side column? The booted() saving() hook keeps
+     * the column aligned with the stage, but only for saves that go through
+     * Eloquent. A raw-SQL stage advance (the documented prod practice — no
+     * terminal, edits land via phpMyAdmin) bypasses the hook and leaves the
+     * column stale. Deriving here means the card and Mida agree regardless of how
+     * the stage was last changed.
+     */
+    public function effectivePendingSide(): ?string
+    {
+        if (! $this->pending_side_manual) {
+            $auto = self::pendingSideForStage($this->stage);
+            if ($auto !== null) {
+                return $auto;
+            }
+        }
+
+        return $this->pending_side;
+    }
+
+    /**
      * Keep pending_side in sync with stage. Whenever the stage column changes
      * (via service, controller or any other path), the side flips automatically
      * to whoever owns the next action — without anyone having to click on the

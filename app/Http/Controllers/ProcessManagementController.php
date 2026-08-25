@@ -21,6 +21,7 @@ use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
+use App\Support\BankNameMatcher;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -224,9 +225,29 @@ class ProcessManagementController extends Controller
             return false;
         }
 
-        // Only CreditManager and CEO can fill the simulation map
+        // Simulation map + FINE auto-analysis (Mapa de Simulações / "Analisar
+        // FINE"): CreditManager and CEO globally; the Gestor(a) de Crédito
+        // (CreditTeamManager) only on processes within her scope — the SAME
+        // per-process assignment check used for her other edits (see the
+        // CreditTeamManager branch below and canViewProposalDocuments). Never
+        // globally and never on another team's process.
+        //
+        // hasAnyRole()/hasRole(), not $user_role: a user may hold more than one
+        // role, and getRoleNames()->first() collapses that to whichever one the
+        // relation happens to return first — measured to be CreditTeamManager in
+        // every combination. Keying off it meant that GRANTING the GC role to a
+        // CEO *removed* his access to the map, because he stopped being read as
+        // a CEO. Same reasoning, and same CreditManager/CEO exemption, as
+        // assertBankManagerProcessScope — the two guards must agree about the
+        // same user.
         if ($action === 'simulation_map') {
-            return in_array($user_role, ['CreditManager', 'CEO']);
+            if ($user->hasAnyRole(['CreditManager', 'CEO'])) {
+                return true;
+            }
+            if ($user->hasRole('CreditTeamManager')) {
+                return $proposal && $this->proposalAssignedToGc($proposal, $user);
+            }
+            return false;
         }
 
         // Only CreditManager and CEO can edit everything
@@ -603,12 +624,7 @@ class ProcessManagementController extends Controller
                 ->whereNotNull('funding_required_document_id')
                 ->get();
             foreach ($staleDocs as $doc) {
-                if ($doc->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($doc->path)) {
-                    \Illuminate\Support\Facades\Storage::disk('public')->delete($doc->path);
-                }
-                if ($doc->path && \Illuminate\Support\Facades\Storage::disk('private')->exists($doc->path)) {
-                    \Illuminate\Support\Facades\Storage::disk('private')->delete($doc->path);
-                }
+                DocumentStorageService::deleteFile($doc->path);
                 $doc->delete();
             }
         }
@@ -1043,7 +1059,10 @@ class ProcessManagementController extends Controller
     {
         $name = $document->presentationFilename();
 
-        if ($document->path && Storage::disk('private')->exists($document->path)) {
+        // Encrypted documents have to be decrypted in memory; everything else is
+        // streamed straight off whichever disk holds it (private since
+        // LF-100089, public for rows not yet moved).
+        if ($document->encrypted) {
             try {
                 $contents = DocumentStorageService::getDecryptedContents($document);
                 $this->logDocumentsDownloaded($proposal, 1);
@@ -1056,13 +1075,18 @@ class ProcessManagementController extends Controller
                     'document_id' => $document->id,
                     'error'       => $e->getMessage(),
                 ]);
+                // Never fall through to the raw-file path below: the bytes on
+                // disk are ciphertext, and serving them under the document's own
+                // name hands over a corrupt file that looks legitimate.
+                abort(404, 'O documento selecionado não está disponível para download.');
             }
         }
 
-        if ($document->path && Storage::disk('public')->exists($document->path)) {
+        $disk = DocumentStorageService::diskFor($document->path);
+        if ($disk) {
             $this->logDocumentsDownloaded($proposal, 1);
 
-            return Storage::disk('public')->download($document->path, $name);
+            return Storage::disk($disk)->download($document->path, $name);
         }
 
         \Log::warning('Download documento: ficheiro não encontrado', [
@@ -1086,7 +1110,6 @@ class ProcessManagementController extends Controller
             abort(500, 'Não foi possível criar o ZIP.');
         }
 
-        $tempFiles = [];
         $zip = new \ZipArchive();
         if ($zip->open($zipTempPath, \ZipArchive::CREATE | \ZipArchive::OVERWRITE) !== true) {
             @unlink($zipTempPath);
@@ -1106,7 +1129,7 @@ class ProcessManagementController extends Controller
                 $name = $this->uniqueEntryName($document->presentationFilename(), $addedByFolder[$folder]);
                 $entry = $folder . '/' . $name;
 
-                if ($document->path && Storage::disk('private')->exists($document->path)) {
+                if ($document->encrypted) {
                     try {
                         $zip->addFromString($entry, DocumentStorageService::getDecryptedContents($document));
                         $addedByFolder[$folder][] = $name;
@@ -1117,36 +1140,19 @@ class ProcessManagementController extends Controller
                             'document_id' => $document->id,
                             'error'       => $e->getMessage(),
                         ]);
+                        // Skip it. Falling through would add the ciphertext to
+                        // the archive under the document's own name.
+                        continue;
                     }
                 }
 
                 // Unencrypted files go in by path, so they never sit in memory.
-                if ($document->path && Storage::disk('public')->exists($document->path)) {
-                    $zip->addFile(Storage::disk('public')->path($document->path), $entry);
+                $absolutePath = DocumentStorageService::absolutePath($document);
+                if ($absolutePath) {
+                    $zip->addFile($absolutePath, $entry);
                     $addedByFolder[$folder][] = $name;
                     $added++;
                     continue;
-                }
-
-                if ($document->url) {
-                    try {
-                        $content = @file_get_contents($document->url);
-                        if ($content !== false) {
-                            $tempFile = tempnam(sys_get_temp_dir(), 'lf_doc_');
-                            if ($tempFile && file_put_contents($tempFile, $content) !== false) {
-                                unset($content);
-                                $zip->addFile($tempFile, $entry);
-                                $tempFiles[] = $tempFile;
-                                $addedByFolder[$folder][] = $name;
-                                $added++;
-                                continue;
-                            }
-                            unset($content);
-                            if ($tempFile) { @unlink($tempFile); }
-                        }
-                    } catch (\Throwable $e) {
-                        // Falls through to the skip below.
-                    }
                 }
 
                 \Log::warning('Download ZIP: ficheiro não encontrado', [
@@ -1161,12 +1167,10 @@ class ProcessManagementController extends Controller
             if ($added === 0) {
                 $zip->close();
                 if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
-                foreach ($tempFiles as $tf) { @unlink($tf); }
                 abort(404, 'Os documentos selecionados não estão disponíveis para download.');
             }
 
             $zip->close();
-            foreach ($tempFiles as $tf) { @unlink($tf); }
 
             $this->logDocumentsDownloaded($proposal, $added);
 
@@ -1176,7 +1180,6 @@ class ProcessManagementController extends Controller
                 'Content-Type' => 'application/zip',
             ])->deleteFileAfterSend(true);
         } catch (\Throwable $e) {
-            foreach ($tempFiles as $tf) { @unlink($tf); }
             if (file_exists($zipTempPath)) { @unlink($zipTempPath); }
             if ($e instanceof \Symfony\Component\HttpKernel\Exception\HttpException) {
                 throw $e;
@@ -2391,6 +2394,7 @@ class ProcessManagementController extends Controller
 
             return Inertia::render('ProcessManagement/Detail', [
                 'proposal' => $proposalData,
+                'stagePendingSideMap' => Proposal::STAGE_TO_PENDING_SIDE,
                 'stages' => $sideMenuData['stages'],
                 'issuers' => $sideMenuData['issuers'],
                 'showIssuers' => false,
@@ -2619,7 +2623,7 @@ class ProcessManagementController extends Controller
                             return [
                                 'id' => $doc->id,
                                 'name' => $doc->name,
-                                'url' => $doc->url,
+                                'url' => $doc->viewUrl(),
                                 'size' => $doc->size,
                                 'purged' => $doc->purged_at !== null,
                             ];
@@ -2827,6 +2831,13 @@ class ProcessManagementController extends Controller
                     'created_at_formatted' => $note->created_at->format('d-m-Y H:i'),
                 ];
             });
+
+        // Mapa de Simulações: the concurrency token and the last-write time in a
+        // single aggregate, so the auto-saving card can both guard against a
+        // concurrent save and show when the map was last written.
+        $simulationMapState = FundingSimulationMap::where('proposal_id', $proposal->id)
+            ->selectRaw('MAX(id) as version, MAX(updated_at) as saved_at')
+            ->first();
 
         // Transform proposal data for frontend
         $proposalData = [
@@ -3231,7 +3242,7 @@ class ProcessManagementController extends Controller
                 return [
                     'id' => $doc->id,
                     'name' => $doc->name,
-                    'url' => $doc->url,
+                    'url' => $doc->viewUrl(),
                     'size' => $doc->size,
                 ];
             })->toArray(),
@@ -3278,6 +3289,16 @@ class ProcessManagementController extends Controller
             // bank-choice page via SimulationMapService so both render the
             // exact same data.
             'simulationScenarios' => \App\Services\SimulationMapService::scenariosFor($proposal),
+            // Optimistic-concurrency token for the auto-saving Mapa de Simulações:
+            // the max row id (strictly monotonic across delete+recreate saves).
+            'simulationMapVersion' => (int) ($simulationMapState?->version ?? 0),
+            // When the map was last written. The auto-save stamp must survive a
+            // reload: without a "Guardar" button, a blank spot where the button
+            // used to be is the GC's only cue, and it must not read as "nothing
+            // has ever been saved here".
+            'simulationMapSavedAt' => $simulationMapState?->saved_at
+                ? Carbon::parse($simulationMapState->saved_at)->toIso8601String()
+                : null,
         ];
 
         $sideMenuData = $this->getSideMenuData();
@@ -3403,6 +3424,13 @@ class ProcessManagementController extends Controller
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
             'proposal' => $proposalData,
+            // Stage -> pending side mapping (single source of truth on the model).
+            // The frontend uses it to keep the "De que lado estão as pendências?"
+            // card in lockstep with the (optimistic) stage selection, so the side
+            // updates immediately on save instead of lagging behind the slow
+            // stage-change round-trip (notification emails delay the redirect-back
+            // on sync-queue instances). Terminal stages map to null (side frozen).
+            'stagePendingSideMap' => Proposal::STAGE_TO_PENDING_SIDE,
             'from' => $request->query('from'),
             'filter' => $request->query('filter'),
             'stages' => $sideMenuData['stages'],
@@ -3482,24 +3510,22 @@ class ProcessManagementController extends Controller
             'banksRespondedByName' => $proposal->banks_responded_by
                 ? \App\Models\User::find($proposal->banks_responded_by)?->name
                 : null,
-            // Dados do Gestor Responsável POR PROCESSO (secção por baixo do mapa
-            // de simulações). As colunas/ordem vêm da lista de bancos. Cada campo
-            // mostra o valor deste processo quando existe; caso contrário cai no
-            // cadastro global (o que a GC preencheu na box "Comunicação com os
-            // Bancos") — pedido do cliente 14/08: pré-preenchido, sempre editável.
-            // Editar aqui continua a gravar APENAS o registo do processo.
+            // Dados do Gestor Responsável por banco. As colunas/ordem vêm da
+            // lista de bancos.
+            //
+            // PRECEDÊNCIA (decisão do produto, 24/08): manda o override DESTE
+            // processo; o cadastro global (bank_contacts) é só o fallback — a
+            // regra vive em BankManagerPrecedence. O #190 tinha-a invertido
+            // porque a matriz por processo deixou de ter editor; a matriz voltou
+            // (BanksProcessCard) e cada célula sobreposta é marcada como
+            // "definido neste processo", com um botão para repor o global.
             'processBankManagers' => (function () use ($proposal) {
                 $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
                     ->get()->keyBy('bank_name');
                 return \App\Models\BankContact::orderBy('bank_name')
                     ->get(['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
-                    ->map(fn ($bc) => [
-                        'id' => $bc->id,
-                        'bank_name' => $bc->bank_name,
-                        'gestor_nome' => ($pm[$bc->bank_name]->gestor_nome ?? null) ?: ($bc->gestor_nome ?? ''),
-                        'email' => ($pm[$bc->bank_name]->email ?? null) ?: ($bc->email ?? ''),
-                        'gestor_contacto' => ($pm[$bc->bank_name]->gestor_contacto ?? null) ?: ($bc->gestor_contacto ?? ''),
-                    ])->values();
+                    ->map(fn ($bc) => \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null))
+                    ->values();
             })(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
                 ->orderBy('created_at')
@@ -3509,7 +3535,8 @@ class ProcessManagementController extends Controller
                     'bank_contact_id' => $f->bank_contact_id,
                     'bank_name' => $f->bank_name,
                     'original_name' => $f->original_name,
-                    'url' => \Illuminate\Support\Facades\Storage::url($f->path),
+                    // Authenticated stream, not a public /storage URL (LF-100074).
+                    'url' => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $f->id]),
                     'created_at' => $f->created_at,
                 ])->values(),
             'clientReport' => (function () use ($proposal) {
@@ -4177,14 +4204,20 @@ class ProcessManagementController extends Controller
             }
         }
 
-        $path = $file->store('documents', 'public');
-        $url = asset('storage/' . $path);
+        // PRIVATE disk (LF-100089): these are the client's own documents —
+        // identity papers, payslips, bank statements attached to a credit
+        // process. On the public disk each one was readable at
+        // /storage/documents/{hash}.{ext} by anyone at all, and that URL was
+        // both handed to the frontend and stored in the row. Reads go through
+        // documents.view / documents.download, which authorize first.
+        $path = DocumentStorageService::storePersonalFile($file, 'documents');
 
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
             'size' => $fileSize,
-            'url' => $url,
+            // Not web-served any more; payloads emit the authenticated route.
+            'url' => null,
             'proposal_id' => $proposal->id,
             'account_holder_id' => $validated['holder_id'] ?? null,
             'created_by' => Auth::id(),
@@ -4203,7 +4236,7 @@ class ProcessManagementController extends Controller
             'document' => [
                 'id' => $document->id,
                 'name' => $document->name,
-                'url' => $document->url,
+                'url' => $document->viewUrl(),
             ],
         ];
 
@@ -4291,14 +4324,10 @@ class ProcessManagementController extends Controller
             abort(403, 'You do not have permission to delete documents');
         }
 
-        // Delete file from storage. Ad-hoc docs live on the public disk;
-        // slot/identity docs are encrypted on the private disk.
-        if ($document->path && Storage::disk('public')->exists($document->path)) {
-            Storage::disk('public')->delete($document->path);
-        }
-        if ($document->path && Storage::disk('private')->exists($document->path)) {
-            Storage::disk('private')->delete($document->path);
-        }
+        // Delete the file from storage. Everything lives on the private disk
+        // since LF-100089; rows predating documents:move-to-private may still
+        // have their only copy on the public one.
+        DocumentStorageService::deleteFile($document->path);
 
         $document->delete();
 
@@ -4529,6 +4558,7 @@ class ProcessManagementController extends Controller
      * Guardar os "Dados do Gestor Responsável" de um banco NESTE processo
      * (secção por baixo do mapa de simulações). É por processo — não toca no
      * cadastro global do banco (bank_contacts). Um campo por chamada (onBlur).
+     * Gravar vazio limpa o override e devolve a célula ao cadastro global.
      */
     public function updateBankManager(Request $request, $id)
     {
@@ -4546,8 +4576,9 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
-        $fields = array_intersect_key($data, array_flip(['gestor_nome', 'email', 'gestor_contacto']));
+        $fields = array_intersect_key($data, array_flip(\App\Support\BankManagerPrecedence::FIELDS));
 
         \App\Models\ProposalBankManager::updateOrCreate(
             ['proposal_id' => $proposal->id, 'bank_name' => $data['bank_name']],
@@ -4597,6 +4628,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         $attachments = $this->storeBankEmailAttachments($proposal, $request->file('attachments', []));
 
@@ -5151,6 +5183,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         \App\Models\BankSendDraft::updateOrCreate(
             ['proposal_id' => $proposal->id],
@@ -5202,6 +5235,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         // Guarda os contactos (email + dados do gestor) para reutilização futura.
         foreach ($data['recipients'] as $r) {
@@ -5264,6 +5298,7 @@ class ProcessManagementController extends Controller
         $responded = $data['responded'] ?? true;
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         if ($responded) {
             $proposal->banks_responded_at = now();
@@ -5323,6 +5358,7 @@ class ProcessManagementController extends Controller
         $responded = $data['responded'] ?? true;
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         if (!$responded) {
             $row = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
@@ -5394,6 +5430,7 @@ class ProcessManagementController extends Controller
         $muted = $data['muted'] ?? true;
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         if (!$muted) {
             $row = \App\Models\ProposalBankResponse::where('proposal_id', $proposal->id)
@@ -5438,6 +5475,7 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
         $time = $data['time'] ?? null;
         $wasArmed = (bool) $proposal->banks_auto_reminders_enabled;
 
@@ -5480,6 +5518,7 @@ class ProcessManagementController extends Controller
         }
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
 
         if (!$proposal->selected_bank_name) {
             return redirect()->back()->withErrors(['bank_choice' => 'Este processo não tem nenhuma escolha registada.']);
@@ -5517,11 +5556,52 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
         MockModeService::ensureNotMockMode();
 
-        $userRole = Auth::user()?->getRoleNames()->first();
-        if (!in_array($userRole, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+        // hasAnyRole(), not getRoleNames()->first(): a user may hold more than one
+        // role, and the role gate must recognise the grant regardless of which role
+        // happens to have the lowest (seed-order) id. Consistent with the
+        // hasRole()/hasAnyRole() logic in assertBankManagerProcessScope.
+        if (!Auth::user()?->hasAnyRole(['CreditTeamManager', 'CreditManager', 'CEO'])) {
             abort(403, 'Sem permissão para gerir os bancos mutuantes deste processo.');
         }
     }
+
+    /**
+     * Per-process scope guard for the bank-manager / FINE endpoints. The role
+     * gate (checkBankManagerAccess) allows CreditManager, CEO and the Gestor(a)
+     * de Crédito (CreditTeamManager). CreditManager/CEO manage every process,
+     * but a CreditTeamManager may only act on processes within HER scope — the
+     * same per-process assignment check used for her other edits
+     * (proposalAssignedToGc). Blocks a GC on another team's process.
+     */
+    private function assertBankManagerProcessScope(Proposal $proposal): void
+    {
+        $user = Auth::user();
+
+        // hasRole(), not getRoleNames()->first(). This is a RESTRICTION, so it
+        // must fire whenever the user holds the role — and `first()` returns
+        // whichever of the user's roles has the lowest role id, i.e. it depends
+        // on the order the roles were SEEDED, not on anything about this user.
+        // Basing a security decision on that is fragile even where it happens
+        // to be correct today.
+        //
+        // The exemption is what keeps it correct: CreditManager and CEO manage
+        // every process, so someone who holds one of those AND the GC role stays
+        // global. Without it, a CEO who also carries CreditTeamManager would be
+        // locked out of every process that is not personally hers.
+        if ($user?->hasRole('CreditTeamManager')
+            && !$user->hasAnyRole(['CreditManager', 'CEO'])
+            && !$this->proposalAssignedToGc($proposal, $user)) {
+            abort(403, 'Sem permissão para gerir os bancos mutuantes deste processo.');
+        }
+    }
+
+    /**
+     * Disk holding submitted FINE PDFs (BankFine::path). Private on purpose —
+     * see uploadFine. Every read goes through an authorization check first:
+     * viewFine below (internal users) or BankChoiceController::viewFine (the
+     * client, scoped to their bank-choice token).
+     */
+    public const FINE_DISK = 'private';
 
     /**
      * Upload a FINE PDF submitted to a specific bank for this process.
@@ -5532,6 +5612,9 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+            // Coluna do Mapa de Simulações ("CGD", "BPI"…) quando a FINE é
+            // submetida a partir do mapa e não da lista de bancos.
+            'bank_name' => ['nullable', 'string', 'max:255'],
             'file' => ['required', 'file', 'mimes:pdf', 'max:20480'],
         ], [
             'file.mimes' => 'A FINE tem de ser um ficheiro PDF.',
@@ -5539,15 +5622,28 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
         $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
 
+        // Sem contacto escolhido mas com um nome de banco, procura o cadastro
+        // correspondente: uma FINE sem banco nunca chega à página do cliente
+        // (LF-1092 — foi o que a Margarida teve de associar à mão).
+        if (! $bank && ! empty($data['bank_name'])) {
+            $bank = \App\Models\BankContact::all(['id', 'bank_name'])
+                ->first(fn ($bc) => \App\Support\BankNameMatcher::matches($bc->bank_name, $data['bank_name']));
+        }
+
         $file = $request->file('file');
-        $path = $file->store('fines/' . $proposal->id, 'public');
+        // PRIVATE disk (LF-100074): a FINE carries the client's name, loan amount
+        // and rates. On the public disk it was reachable by anyone who knew (or
+        // guessed) /storage/fines/{proposal_id}/{hash}.pdf — no auth at all.
+        // Reads go through the authenticated stream routes instead.
+        $path = $file->store('fines/' . $proposal->id, self::FINE_DISK);
 
         \App\Models\BankFine::create([
             'proposal_id' => $proposal->id,
             'bank_contact_id' => $bank?->id,
-            'bank_name' => $bank?->bank_name,
+            'bank_name' => $bank?->bank_name ?: ($data['bank_name'] ?? null),
             'path' => $path,
             'original_name' => $file->getClientOriginalName(),
             'size' => $file->getSize(),
@@ -5558,6 +5654,49 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Associar (ou corrigir) o banco de uma FINE já submetida — LF-1092. Uma
+     * FINE sem banco não aparece na página de escolha do cliente; em vez de
+     * obrigar a remover e voltar a carregar, a GC associa-a aqui.
+     */
+    public function assignFineBank(Request $request, $id, $fineId)
+    {
+        $this->checkBankManagerAccess();
+
+        $data = $request->validate([
+            'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // Scoped to the process in the URL: a fine id from another process is a
+        // 404, not a silent cross-process edit.
+        $fine = \App\Models\BankFine::where('id', $fineId)
+            ->where('proposal_id', $proposal->id)
+            ->firstOrFail();
+        $bank = !empty($data['bank_contact_id']) ? \App\Models\BankContact::find($data['bank_contact_id']) : null;
+
+        // MED-5 (#190 review): só se escreve quando um contacto resolveu. Uma
+        // FINE pode ter sido submetida com um bank_name em texto livre (uma
+        // coluna do mapa sem BankContact); apagá-lo por causa de um PATCH sem
+        // bank_contact_id devolvia a FINE ao balde "não aparece ao cliente".
+        // Limpar a associação é uma intenção diferente e precisa de rota própria.
+        if ($bank) {
+            $fine->bank_contact_id = $bank->id;
+            $fine->bank_name = $bank->bank_name;
+            $fine->save();
+
+            return redirect()->back()->with('success', "FINE associada ao banco {$bank->bank_name}.");
+        }
+
+        return redirect()->back()->with(
+            'success',
+            $fine->bank_name
+                ? "FINE mantida no banco {$fine->bank_name}."
+                : 'FINE sem banco associado.'
+        );
+    }
+
+    /**
      * Remove a submitted FINE (file + row).
      */
     public function deleteFine($fineId)
@@ -5565,12 +5704,101 @@ class ProcessManagementController extends Controller
         $this->checkBankManagerAccess();
 
         $fine = \App\Models\BankFine::findOrFail($fineId);
-        if ($fine->path && \Illuminate\Support\Facades\Storage::disk('public')->exists($fine->path)) {
-            \Illuminate\Support\Facades\Storage::disk('public')->delete($fine->path);
+        // firstOrFail (not find + if), so the scope guard fails CLOSED: an orphan
+        // FINE whose process was hard-deleted (bank_fines.proposal_id has no FK)
+        // 404s instead of skipping the check and letting an out-of-scope GC delete it.
+        $fineProposal = Proposal::where('business_sector_id', 2)
+            ->where('id', $fine->proposal_id)
+            ->firstOrFail();
+        $this->assertBankManagerProcessScope($fineProposal);
+        // Delete from the private disk, and from the public one too: rows created
+        // before LF-100074 may still point at a public-disk copy on installations
+        // where fines:move-to-private has not run yet.
+        foreach ([self::FINE_DISK, 'public'] as $disk) {
+            if ($fine->path && \Illuminate\Support\Facades\Storage::disk($disk)->exists($fine->path)) {
+                \Illuminate\Support\Facades\Storage::disk($disk)->delete($fine->path);
+            }
+        }
+        // A FINE submitted via "Analisar e submeter" shares its file with the
+        // FineExtraction that produced it; null that pointer so it doesn't dangle at
+        // a path we just deleted (#187 review LOW).
+        if ($fine->path) {
+            FineExtraction::where('stored_path', $fine->path)->update(['stored_path' => null]);
         }
         $fine->delete();
 
         return redirect()->back()->with('success', 'FINE removida.');
+    }
+
+    /**
+     * Stream a submitted FINE PDF to an internal user (LF-100074).
+     *
+     * Replaces the public /storage/fines/... URL: the bank managers of the
+     * process (CreditManager/CEO globally, the Gestora de Crédito only on a
+     * process of hers) are the only ones who get the bytes.
+     */
+    public function viewFine($id, $fineId)
+    {
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        // A CreditTeamManager is scoped to her own processes — the SAME helper
+        // every other bank-manager endpoint uses (hasRole + CreditManager/CEO
+        // exemption). Not getRoleNames()->first(): a CEO who also holds the GC
+        // role would otherwise be locked out of every FINE not personally hers.
+        $this->assertBankManagerProcessScope($proposal);
+
+        $fine = \App\Models\BankFine::where('id', $fineId)
+            ->where('proposal_id', $proposal->id)
+            ->firstOrFail();
+
+        return $this->streamFine($fine);
+    }
+
+    /**
+     * Shared FINE streaming response. Callers MUST authorize first.
+     * Falls back to the public disk for rows predating fines:move-to-private.
+     */
+    public static function streamFine(\App\Models\BankFine $fine)
+    {
+        $disk = null;
+        foreach ([self::FINE_DISK, 'public'] as $candidate) {
+            if ($fine->path && Storage::disk($candidate)->exists($fine->path)) {
+                $disk = $candidate;
+                break;
+            }
+        }
+        if (! $disk) {
+            abort(404);
+        }
+
+        $contents = Storage::disk($disk)->get($fine->path);
+
+        // HeaderUtils::makeDisposition escapes the name correctly and adds a
+        // filename* for accented PT names (Simulação…pdf), which the hand-built
+        // addslashes header mangled (#187 review LOW).
+        // makeDisposition throws on '/' or '\\' in the name and on '%' (or any
+        // non-ASCII) in the fallback — a FINE saved as "LTV 80%.pdf" used to 500
+        // here, on the client's page too. Sanitize instead of trusting the name.
+        $name = $fine->original_name ?: ('FINE-' . $fine->id . '.pdf');
+        $name = str_replace(['/', '\\'], '_', $name);
+        $fallback = str_replace('%', '_', preg_replace('/[^\x20-\x7e]/', '_', $name));
+        $disposition = \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
+            \Symfony\Component\HttpFoundation\HeaderUtils::DISPOSITION_INLINE,
+            $name,
+            $fallback
+        );
+
+        return response()->stream(function () use ($contents) {
+            echo $contents;
+        }, 200, [
+            'Content-Type'           => 'application/pdf',
+            'Content-Length'         => strlen($contents),
+            'Content-Disposition'    => $disposition,
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
+        ]);
     }
 
     /**
@@ -5611,6 +5839,11 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        // Same per-process scope as the FINE endpoints. Without it the role gate
+        // alone let a Gestora de Crédito write — and, with action=send, EMAIL —
+        // the client report of any process in the system, including another
+        // team's client.
+        $this->assertBankManagerProcessScope($proposal);
 
         $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
         $report->body = $data['body'] ?? '';
@@ -5634,6 +5867,24 @@ class ProcessManagementController extends Controller
             'scenario_index' => ['nullable', 'integer', 'min:0'],
         ]);
 
+        // O cenário que segue para o cliente tem de ter valores. Com os cinco
+        // cenários de taxa (LF-343) basta um clique no seletor "+ Cenário de
+        // taxa" para a aba ativa ser uma aba vazia, e o link de escolha do
+        // banco abriria numa comparação sem números.
+        $scenarioIndex = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
+        $scenarios = \App\Services\SimulationMapService::scenariosFor($proposal);
+        if (! empty($scenarios)) {
+            $chosen = collect($scenarios)->firstWhere('index', $scenarioIndex) ?? $scenarios[0];
+            // scenarioHasAnyValue, não scenarioIsFilled: aqui bloqueia-se o
+            // envio, e um mapa antigo preenchido só na coluna legada continua a
+            // ser uma comparação a sério.
+            if (! \App\Services\SimulationMapService::scenarioHasAnyValue($chosen)) {
+                return redirect()->back()->withErrors([
+                    'body' => 'O cenário selecionado do mapa de simulações está vazio — preenche-o (ou muda para outro cenário) antes de enviar o relatório ao cliente.',
+                ]);
+            }
+        }
+
         // Public bank-choice link (LF-100065): the report email carries the
         // tokenized URL where the client compares the banks and confirms one.
         // Token generated once (a re-send reuses the same link, like the docs
@@ -5645,7 +5896,7 @@ class ProcessManagementController extends Controller
             $proposal->bank_choice_token = $token;
         }
         $proposal->bank_choice_sent_at = now();
-        $proposal->bank_choice_scenario_index = (int) $request->input('scenario_index', $proposal->bank_choice_scenario_index ?? 0);
+        $proposal->bank_choice_scenario_index = $scenarioIndex;
         $proposal->save();
         $choiceUrl = route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]);
 
@@ -5672,12 +5923,17 @@ class ProcessManagementController extends Controller
             ];
         }
         foreach (\App\Models\BankFine::where('proposal_id', $proposal->id)->get() as $fine) {
-            if ($fine->path && Storage::disk('public')->exists($fine->path)) {
-                $attachments[] = [
-                    'path' => Storage::disk('public')->path($fine->path),
-                    'name' => $fine->original_name ?: ('FINE-' . $fine->id . '.pdf'),
-                    'mime' => 'application/pdf',
-                ];
+            // Private disk since LF-100074; 'public' stays as a fallback for rows
+            // whose file has not been moved yet.
+            foreach ([self::FINE_DISK, 'public'] as $disk) {
+                if ($fine->path && Storage::disk($disk)->exists($fine->path)) {
+                    $attachments[] = [
+                        'path' => Storage::disk($disk)->path($fine->path),
+                        'name' => $fine->original_name ?: ('FINE-' . $fine->id . '.pdf'),
+                        'mime' => 'application/pdf',
+                    ];
+                    break;
+                }
             }
         }
 
@@ -5868,7 +6124,6 @@ class ProcessManagementController extends Controller
         }
 
         $addedNames = [];
-        $tempFiles = [];
         foreach ($documents as $document) {
             $name = $document->presentationFilename();
             if (in_array($name, $addedNames)) {
@@ -5881,38 +6136,32 @@ class ProcessManagementController extends Controller
                 } while (in_array($name, $addedNames));
             }
 
-            if ($document->path && Storage::disk('private')->exists($document->path)) {
+            if ($document->encrypted) {
                 try {
                     $zip->addFromString($name, DocumentStorageService::getDecryptedContents($document));
                     $addedNames[] = $name;
-                    continue;
                 } catch (\Throwable $e) {
-                    // fall through
+                    // Skip it. Falling through to the raw file would send the
+                    // bank the ciphertext under the document's own name.
+                    \Log::warning('ZIP para bancos: falha ao desencriptar', [
+                        'document_id' => $document->id,
+                        'error'       => $e->getMessage(),
+                    ]);
                 }
+                continue;
             }
 
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                $zip->addFile(Storage::disk('public')->path($document->path), $name);
+            $absolutePath = DocumentStorageService::absolutePath($document);
+            if ($absolutePath) {
+                $zip->addFile($absolutePath, $name);
                 $addedNames[] = $name;
                 continue;
             }
 
-            if ($document->url) {
-                try {
-                    $content = @file_get_contents($document->url);
-                    if ($content !== false) {
-                        $tf = tempnam(sys_get_temp_dir(), 'lf_doc_');
-                        if ($tf && file_put_contents($tf, $content) !== false) {
-                            $zip->addFile($tf, $name);
-                            $tempFiles[] = $tf;
-                            $addedNames[] = $name;
-                            continue;
-                        }
-                    }
-                } catch (\Throwable $e) {
-                    // skip
-                }
-            }
+            \Log::warning('ZIP para bancos: ficheiro não encontrado', [
+                'document_id' => $document->id,
+                'path'        => $document->path,
+            ]);
         }
 
         if (empty($addedNames)) {
@@ -5920,16 +6169,10 @@ class ProcessManagementController extends Controller
             if (file_exists($zipTempPath)) {
                 @unlink($zipTempPath);
             }
-            foreach ($tempFiles as $tf) {
-                @unlink($tf);
-            }
             return null;
         }
 
         $zip->close();
-        foreach ($tempFiles as $tf) {
-            @unlink($tf);
-        }
 
         return ['path' => $zipTempPath, 'name' => 'documentos-processo-' . $proposal->id . '.zip'];
     }
@@ -6107,12 +6350,21 @@ class ProcessManagementController extends Controller
 
         // New payload: scenarios[] ("multiopções"). Legacy payload: a flat banks[]
         // is wrapped into a single scenario for backward compatibility.
+        // NOTE: a bank name is still required|string — the frontend
+        // (buildSimMapPayload) drops half-added, unnamed bank columns before
+        // sending, so a blank "+ Adicionar banco" column can never block the
+        // rest of the map. `scenarios.*.banks` is `present|array` (not
+        // `required`) so a scenario that momentarily has zero named banks does
+        // not 422 the whole auto-save.
         if ($request->has('scenarios')) {
             $validated = $request->validate([
                 'scenarios' => 'required|array',
                 'scenarios.*.name' => 'nullable|string',
+                // LF-343: one of the five named rate scenarios. NULL keeps a
+                // free "multiopções" scenario (LF-303) or a map filled before.
+                'scenarios.*.type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
                 'scenarios.*.loan_amount' => 'nullable|string',
-                'scenarios.*.banks' => 'required|array',
+                'scenarios.*.banks' => 'present|array',
                 'scenarios.*.banks.*.name' => 'required|string',
                 'scenarios.*.banks.*.expenses' => 'required|array',
                 'scenarios.*.banks.*.rates' => 'required|array',
@@ -6128,46 +6380,85 @@ class ProcessManagementController extends Controller
             $scenarios = [['name' => null, 'loan_amount' => null, 'banks' => $validated['banks']]];
         }
 
-        // Replace the whole map for this proposal (all scenarios).
-        FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
-
-        foreach ($scenarios as $scenarioIndex => $scenario) {
-            foreach ($scenario['banks'] as $bankData) {
-                $expenses = $bankData['expenses'] ?? [];
-                $rates = $bankData['rates'] ?? [];
-                FundingSimulationMap::create([
-                    'proposal_id' => $proposal->id,
-                    'scenario_index' => $scenarioIndex,
-                    'scenario_name' => $scenario['name'] ?? null,
-                    // "Valor do empréstimo" agora é por banco.
-                    'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
-                    'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
-                    'bank_name' => $bankData['name'],
-                    // "Valor do crédito" is stored in the legacy "mensalidade" column.
-                    'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
-                    // "Mensalidade" (valor da prestação) — the monthly instalment.
-                    'prestacao' => $expenses['prestacao'] ?? null,
-                    'duracao' => $expenses['duracao'] ?? null,
-                    'seguro_vida' => $expenses['seguroVida'] ?? null,
-                    'multirriscos' => $expenses['multirriscos'] ?? null,
-                    'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
-                    'custos_operacao' => $expenses['custosOperacao'] ?? null,
-                    'despesas_totais' => $expenses['despesasTotais'] ?? null,
-                    'spread' => $rates['spread'] ?? null,
-                    'euribor' => $rates['euribor'] ?? null,
-                ]);
+        // ---- Optimistic concurrency (MED-6) ----
+        // The auto-save writes continuously, so two GCs on the same process would
+        // otherwise overwrite each other every second, both seeing green. The
+        // client sends the version token it loaded/last saved (`base_version` =
+        // the max row id of this proposal's map, which is strictly monotonic
+        // because every save delete+recreates the rows with fresh ids). If it no
+        // longer matches, someone else saved in between → 409, and the client
+        // surfaces a conflict instead of clobbering.
+        $expectedVersion = $request->has('base_version') ? (int) $request->input('base_version') : null;
+        if ($expectedVersion !== null) {
+            $currentVersion = (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+            if ($currentVersion !== $expectedVersion) {
+                return response()->json([
+                    'success' => false,
+                    'conflict' => true,
+                    'message' => 'O mapa foi alterado por outro utilizador. Recarregue a página para ver a versão mais recente antes de guardar.',
+                    'current_version' => $currentVersion,
+                ], 409);
             }
         }
+
+        // Replace the whole map for this proposal (all scenarios), atomically
+        // (MED-5): the DELETE and the re-INSERTs run in one transaction, so an
+        // auto-save that fails mid-way can never leave a half-destroyed map.
+        $newVersion = DB::transaction(function () use ($proposal, $scenarios) {
+            FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
+
+            foreach ($scenarios as $scenarioIndex => $scenario) {
+                foreach (($scenario['banks'] ?? []) as $bankData) {
+                    $expenses = $bankData['expenses'] ?? [];
+                    $rates = $bankData['rates'] ?? [];
+                    FundingSimulationMap::create([
+                        'proposal_id' => $proposal->id,
+                        'scenario_index' => $scenarioIndex,
+                        'scenario_name' => $scenario['name'] ?? null,
+                        'scenario_type' => $scenario['type'] ?? null,
+                        // "Valor do empréstimo" agora é por banco.
+                        'loan_amount' => $bankData['loan_amount'] ?? ($expenses['valorEmprestimo'] ?? $scenario['loan_amount'] ?? null),
+                        'valor_aquisicao' => $expenses['valorAquisicao'] ?? null,
+                        'bank_name' => $bankData['name'],
+                        // "Valor do crédito" is stored in the legacy "mensalidade" column.
+                        'mensalidade' => $expenses['valorCredito'] ?? $expenses['mensalidade'] ?? null,
+                        // "Mensalidade" (valor da prestação) — the monthly instalment.
+                        'prestacao' => $expenses['prestacao'] ?? null,
+                        'duracao' => $expenses['duracao'] ?? null,
+                        'seguro_vida' => $expenses['seguroVida'] ?? null,
+                        // Proveniência do seguro de vida (linha 340): "simulador_lf"
+                        // quando veio do nosso simulador Real Vida. Nunca da FINE.
+                        'seguro_vida_fonte' => $expenses['seguroVidaFonte'] ?? null,
+                        'multirriscos' => $expenses['multirriscos'] ?? null,
+                        'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
+                        'custos_operacao' => $expenses['custosOperacao'] ?? null,
+                        // IMT + Imposto do Selo — linha própria, nunca somados ao DPA.
+                        'impostos_escritura' => $expenses['impostosEscritura'] ?? null,
+                        'despesas_totais' => $expenses['despesasTotais'] ?? null,
+                        'spread' => $rates['spread'] ?? null,
+                        'euribor' => $rates['euribor'] ?? null,
+                        // Estrutura da taxa em texto — o que se comunica em vez de
+                        // uma prestação futura projetada (decisão D2 de 20/08).
+                        'estrutura_taxa' => $rates['estruturaTaxa'] ?? null,
+                    ]);
+                }
+            }
+
+            return (int) (FundingSimulationMap::where('proposal_id', $proposal->id)->max('id') ?? 0);
+        });
 
         // If this is an Inertia request, redirect back to reload the page
         if ($request->header('X-Inertia')) {
             return redirect()->back();
         }
 
-        // Otherwise return JSON (for API calls)
+        // Otherwise return JSON (for API calls / the debounced auto-save). The
+        // fresh `version` lets the client keep its optimistic-concurrency token
+        // in sync without a full page reload.
         return response()->json([
             'success' => true,
             'message' => 'Simulation map updated successfully',
+            'version' => $newVersion,
         ]);
     }
 
@@ -6175,8 +6466,10 @@ class ProcessManagementController extends Controller
      * FINE auto-analysis (Phase 1): accept an uploaded FINE PDF for a bank row of
      * the Mapa de Simulações, run it through the extraction service, store the
      * file + extracted JSON + per-field confidence + raw model response, and
-     * return the prefill suggestion. Nothing is written onto the map here — the
-     * GC reviews the suggestion, confirms it, and saves the map as usual.
+     * return the prefill suggestion. Nothing is written onto the map here, and —
+     * since HIGH-1 of the #187 review — nothing is submitted to the client either:
+     * NO BankFine is created. The GC reviews the suggestion and, on confirm,
+     * submitAnalysedFine both applies the values and publishes the FINE.
      */
     public function analyzeFine(Request $request, $id)
     {
@@ -6185,24 +6478,43 @@ class ProcessManagementController extends Controller
             abort(404);
         }
 
-        $this->checkAccess();
+        // MED-3 (#187 review): analysing is a bank-manager action, so it uses the
+        // SAME gate as uploadFine/deleteFine — the Gestora de Crédito (the intended
+        // user per #185) is in this set. It used to require canEditProposal
+        // 'simulation_map' (CreditManager/CEO only), so the GC got a 403 on the very
+        // button rendered for her.
+        $this->checkBankManagerAccess();
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
-        if (! $this->canEditProposal($proposal, 'simulation_map')) {
-            abort(403, 'You do not have permission to analyse FINE documents');
-        }
+        // ...but the role gate alone is not enough: a GC may only act on HER
+        // processes (#185, LF-100071). Same per-process scope as uploadFine.
+        $this->assertBankManagerProcessScope($proposal);
 
         $validated = $request->validate([
             'fine' => 'required|file|mimes:pdf|max:20480', // 20 MB
             'scenario_index' => 'nullable|integer|min:0',
             'bank_name' => 'nullable|string|max:255',
+            // Same linkage as uploadFine: when the analysed column maps to a known
+            // BankContact the frontend sends its id; free-text bank columns send none.
+            'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
         ]);
 
         $file = $request->file('fine');
 
-        // Private disk — a FINE is client financial data, never publicly served.
-        $storedPath = $file->store('fine', 'private');
+        // HIGH-1 (#187 review): ANALYSING MUST NOT PUBLISH. This endpoint only
+        // extracts and previews — it creates NO BankFine, so nothing here reaches
+        // the client (BankChoiceController::finesByBank and the client-report email
+        // are both driven by BankFine rows). A GC can analyse several candidate
+        // FINEs to compare them without any of them being sent to the client. The
+        // actual submission is a separate, explicit step: submitAnalysedFine below,
+        // reached only by confirming the review dialog.
+        //
+        // The PDF is stored on the PRIVATE disk (LF-100074) at fines/{proposal_id}
+        // — the exact place a submitted FINE lives — so that submitAnalysedFine can
+        // promote it into a BankFine with no second copy. Until that promotion the
+        // file is unreferenced by any BankFine, so no route can stream it.
+        $storedPath = $file->store('fines/' . $proposal->id, self::FINE_DISK);
 
         $extraction = FineExtraction::create([
             'proposal_id' => $proposal->id,
@@ -6216,24 +6528,28 @@ class ProcessManagementController extends Controller
 
         try {
             $service = app(\App\Services\Fine\FineExtractionService::class);
-            $result = $service->extractFromPdf(Storage::disk('private')->path($storedPath));
+            $result = $service->extractFromPdf(Storage::disk(self::FINE_DISK)->path($storedPath));
 
             $extraction->update([
                 'status' => 'completed',
                 'extracted' => $result['extracted'],
                 'confidence' => $result['confidence'],
                 'mapped' => $result['mapped'],
+                // Um bloco por cenário descrito na FINE (LF-343).
+                'scenarios' => $result['scenarios'] ?? [],
                 'raw_response' => $result['raw_response'],
             ]);
 
             return response()->json([
                 'success' => true,
+                // The frontend hands this back to submitAnalysedFine on confirm.
                 'extraction_id' => $extraction->id,
                 'mapped' => $result['mapped'],
+                'scenarios' => $result['scenarios'] ?? [],
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
-            ]);
+            ] + $this->fineBankMismatch($result['extracted'] ?? [], $validated['bank_name'] ?? null));
         } catch (\Throwable $e) {
             Log::error('FINE extraction failed', [
                 'proposal_id' => $proposal->id,
@@ -6241,9 +6557,17 @@ class ProcessManagementController extends Controller
                 'error' => $e->getMessage(),
             ]);
 
+            // HIGH-2 (#187 review): a failed extraction persists NOTHING that could
+            // be retried into a duplicate. No BankFine was created, and the stored
+            // PDF is removed here so repeated failed analyses of the same file don't
+            // pile up unreferenced copies on the private disk.
+            if (Storage::disk(self::FINE_DISK)->exists($storedPath)) {
+                Storage::disk(self::FINE_DISK)->delete($storedPath);
+            }
             $extraction->update([
                 'status' => 'failed',
                 'error_message' => $e->getMessage(),
+                'stored_path' => null,
             ]);
 
             return response()->json([
@@ -6251,6 +6575,255 @@ class ProcessManagementController extends Controller
                 'message' => $e->getMessage() ?: 'Não foi possível analisar a FINE.',
             ], 422);
         }
+    }
+
+    /**
+     * O banco que a própria FINE identifica (Secção 1 — Mutuante) contra a coluna
+     * do Mapa de Simulações a partir da qual a análise foi lançada.
+     *
+     * O mutuante_nome já era extraído e deitado fora: uma FINE do BPI analisada
+     * na coluna da CGD passava sem um único sinal, e a oferta vinculativa acabava
+     * debaixo do nome errado no mapa, no PDF e na página do cliente. Isto devolve
+     * só o aviso — a decisão continua da GC (há trocas intencionais), por isso o
+     * "Aplicar" nunca é bloqueado.
+     *
+     * A comparação é CANÓNICA (BankNameMatcher, o mesmo comparador da página de
+     * escolha de banco do cliente): "Banco Santander Totta, S.A." e a coluna
+     * "SANTANDER" são o mesmo banco e não devem gerar aviso.
+     *
+     * Cala-se sempre que não tem a certeza — mutuante_nome ilegível, coluna sem
+     * nome, ou a pseudo-coluna "ATUAL" (o empréstimo atual do cliente numa
+     * Transferência, que não é uma coluna de banco). Um aviso que aparece a toda
+     * a hora ensina a GC a ignorá-lo no dia em que está certo.
+     *
+     * @param  array  $extracted  o bloco 'extracted' da extração
+     * @return array{fine_bank_name: ?string, bank_mismatch: bool}
+     */
+    private function fineBankMismatch(array $extracted, ?string $columnBankName): array
+    {
+        // O mapper devolve ['mutuante_nome' => ['value' => ..., 'raw' => ...]];
+        // extrações anteriores (e stubs) trazem o valor em bruto.
+        $fineBank = $extracted['mutuante_nome'] ?? null;
+        if (is_array($fineBank)) {
+            $fineBank = $fineBank['value'] ?? null;
+        }
+        $fineBank = is_scalar($fineBank) ? trim((string) $fineBank) : '';
+
+        return [
+            'fine_bank_name' => $fineBank !== '' ? $fineBank : null,
+            'bank_mismatch' => BankNameMatcher::conflicts($fineBank, $columnBankName),
+        ];
+    }
+
+    /**
+     * Seguro de vida do Mapa de Simulações — SEMPRE o nosso (Excel linha 340 /
+     * LF-100079: "O campo do seguro de vida da FINE não será tido em conta,
+     * sendo que o seguro de vida aplicado é o nosso").
+     *
+     * Corre a simulação Vida Habitação da Real Vida com a data de nascimento
+     * dos titulares do processo, o montante e o prazo da coluna do banco, e
+     * devolve o prémio MENSAL já formatado para a célula do mapa. Sem os dados
+     * necessários (ou com o simulador indisponível) devolve 422 com a razão — a
+     * célula fica em branco para a GC preencher à mão, nunca com o valor do banco.
+     */
+    public function quoteLifeInsurance(Request $request, $id)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+
+        if (! $this->canEditProposal($proposal, 'simulation_map')) {
+            abort(403, 'You do not have permission to edit simulation maps');
+        }
+
+        $validated = $request->validate([
+            'loan_amount' => 'required|string',
+            // A linha "Duração" do mapa. É suposto estar em ANOS (é o que a
+            // extração da FINE lá escreve), mas os mapas preenchidos à mão antes
+            // disso têm MESES — daí a normalização abaixo em vez de um cast.
+            'duracao' => 'required|string',
+            'spread' => 'nullable|string',
+            'euribor' => 'nullable|string',
+        ]);
+
+        $capital = \App\Services\Fine\FineFieldMapper::parseNumber($validated['loan_amount']);
+        // Meses ou anos, o simulador recebe sempre ANOS (validação #190: 480
+        // meses iam como 480 anos e o segurador recusava tudo).
+        $termYears = \App\Services\Fine\FineFieldMapper::durationToYears(
+            $validated['duracao'],
+            \App\Services\Insurance\RealVidaHabitacaoSimulator::MAX_TERM_YEARS
+        );
+        $spread = \App\Services\Fine\FineFieldMapper::parsePercent($validated['spread'] ?? null);
+        $euribor = \App\Services\Fine\FineFieldMapper::parsePercent($validated['euribor'] ?? null);
+
+        $proposal->loadProposalDetails();
+        $holders = $proposal->proposalDetails?->accountHolders;
+        $first = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
+        $second = $holders?->first(fn ($h) => $h->id !== ($first->id ?? null));
+
+        $birth = fn ($holder) => ($holder && ! empty($holder->birth_date)) ? (string) $holder->birth_date : null;
+
+        if (! $birth($first)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'O processo não tem a data de nascimento do titular — o seguro de vida tem de ser preenchido à mão.',
+            ], 422);
+        }
+
+        try {
+            $quote = app(\App\Services\Insurance\RealVidaHabitacaoSimulator::class)->quoteMonthly([
+                'birth_date_1' => $birth($first),
+                'birth_date_2' => $birth($second),
+                'capital' => $capital,
+                'term_years' => (int) ($termYears ?? 0),
+                'spread' => $spread,
+                'euribor' => $euribor,
+            ]);
+        } catch (\RuntimeException $e) {
+            // MED-2 (#190 review): as nossas mensagens de validação — dados em
+            // falta, prazo fora do intervalo, ou a recusa de negócio que o
+            // segurador explicou — são escritas para a GC ler e podem sair.
+            Log::warning('Simulação de seguro de vida recusada', [
+                'proposal_id' => $proposal->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => $e->getMessage() ?: 'Não foi possível simular o seguro de vida.',
+            ], 422);
+        } catch (\Throwable $e) {
+            // Falha de transporte: a mensagem traz o CORPO da resposta do
+            // segurador (páginas de erro, SOAP faults, hostnames internos). Fica
+            // no log; ao browser vai um texto fixo.
+            Log::warning('Simulação de seguro de vida falhou (transporte)', [
+                'proposal_id' => $proposal->id,
+                'error' => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'O simulador da Real Vida não respondeu. Preencha o valor do nosso seguro à mão.',
+            ], 422);
+        }
+
+        return response()->json([
+            'success' => true,
+            'value' => \App\Services\Fine\FineFieldMapper::formatMoneyPt($quote['monthly']),
+            'monthly' => $quote['monthly'],
+            'source' => \App\Services\Insurance\RealVidaHabitacaoSimulator::SOURCE,
+            'holders' => $birth($second) ? 2 : 1,
+        ]);
+    }
+
+    /**
+     * Promote an analysed FINE into a submitted FINE (BankFine) — the SUBMIT half
+     * that analyzeFine deliberately does not do (HIGH-1 #187 review).
+     *
+     * Reached only when the GC confirms the review dialog, so publishing to the
+     * client is always an explicit act. Idempotent and de-duplicated so a
+     * double-click, or re-analysing then submitting again for the same bank, never
+     * produces two client download links / two email attachments (HIGH-2).
+     */
+    public function submitAnalysedFine(Request $request, $id)
+    {
+        if (! config('services.fine.enabled')) {
+            abort(404);
+        }
+
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        // Publishing a FINE to the client is scoped to the GC's own processes,
+        // exactly like uploadFine (#185).
+        $this->assertBankManagerProcessScope($proposal);
+
+        $validated = $request->validate([
+            'extraction_id'   => ['required', 'integer'],
+            'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+            'bank_name'       => ['nullable', 'string', 'max:255'],
+        ]);
+
+        // Scope the extraction to THIS proposal, and require a completed analysis:
+        // you cannot submit another process's file, nor one whose extraction failed
+        // (that file was already deleted).
+        $extraction = FineExtraction::where('id', $validated['extraction_id'])
+            ->where('proposal_id', $proposal->id)
+            ->where('status', 'completed')
+            ->firstOrFail();
+
+        $storedPath = $extraction->stored_path;
+        if (! $storedPath || ! Storage::disk(self::FINE_DISK)->exists($storedPath)) {
+            return response()->json([
+                'success' => false,
+                'message' => 'O ficheiro analisado já não está disponível. Analise a FINE novamente.',
+            ], 422);
+        }
+
+        // Resolve the bank exactly like uploadFine: a known BankContact keeps its
+        // canonical name; a free-text column keeps the typed bank_name.
+        $bank = !empty($validated['bank_contact_id'])
+            ? \App\Models\BankContact::find($validated['bank_contact_id'])
+            : null;
+        $bankName = $bank?->bank_name ?? ($validated['bank_name'] ?? $extraction->bank_name);
+
+        // Idempotent: this exact analysed file is already a submitted FINE (e.g. a
+        // double-click). Return it rather than deleting-then-recreating, which would
+        // delete the file out from under the new row.
+        $already = \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->where('path', $storedPath)
+            ->first();
+        if ($already) {
+            return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $already)]);
+        }
+
+        // De-dup by bank column (HIGH-2): one submitted FINE per bank. Replacing a
+        // previous FINE for the same bank drops its file (private + any legacy
+        // public copy) so no orphan and no stale client link survive.
+        \App\Models\BankFine::where('proposal_id', $proposal->id)
+            ->when(
+                $bank,
+                fn ($q) => $q->where('bank_contact_id', $bank->id),
+                fn ($q) => $q->whereNull('bank_contact_id')->where('bank_name', $bankName)
+            )
+            ->get()
+            ->each(function ($old) {
+                foreach ([self::FINE_DISK, 'public'] as $disk) {
+                    if ($old->path && Storage::disk($disk)->exists($old->path)) {
+                        Storage::disk($disk)->delete($old->path);
+                    }
+                }
+                // Same as deleteFine: the extraction that produced the replaced
+                // FINE must not keep pointing at a file that no longer exists.
+                if ($old->path) {
+                    FineExtraction::where('stored_path', $old->path)->update(['stored_path' => null]);
+                }
+                $old->delete();
+            });
+
+        $bankFine = \App\Models\BankFine::create([
+            'proposal_id'     => $proposal->id,
+            'bank_contact_id' => $bank?->id,
+            'bank_name'       => $bankName,
+            'path'            => $storedPath,
+            'original_name'   => $extraction->original_filename,
+            'size'            => Storage::disk(self::FINE_DISK)->size($storedPath),
+            'uploaded_by'     => Auth::id(),
+        ]);
+
+        return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $bankFine)]);
+    }
+
+    /** The submitted-FINE shape the frontend adds to "FINEs submetidas". */
+    private function finePayload(Proposal $proposal, \App\Models\BankFine $fine): array
+    {
+        return [
+            'id'              => $fine->id,
+            'bank_contact_id' => $fine->bank_contact_id,
+            'bank_name'       => $fine->bank_name,
+            'original_name'   => $fine->original_name,
+            'url'             => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id]),
+        ];
     }
 
     /**
