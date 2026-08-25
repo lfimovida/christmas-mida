@@ -941,10 +941,25 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
     //     when the gestor de crédito approves the submitted documentation.
     // We surface them in the list (so the consultor sees the current state when
     // the proposta IS in one of them), but disable selection and explain why.
+    //   - "Simulação banco" is set by ProcessManagementController::dispatchBankDocuments
+    //     on the FIRST send of the documentation to the banks.
+    //   - "Simulação de Bancos Enviada" is set when the simulations report is
+    //     sent to the client.
+    //   - "Banco Selecionado" is set by BankChoiceController when the CLIENT
+    //     confirms his bank on the public page — it is his decision, not ours.
+    //
+    // These three were selectable while every stage around them was locked, so
+    // the card invited a click it then refused: the stage flipped on screen, the
+    // server said no, and the only thing carrying the "no" was a toast that
+    // disappears. Locking them says the same thing before the click, and the
+    // tooltip explains what actually produces each one.
     const autoManagedStages = {
         "Documentos requisitados": "Definido automaticamente quando todos os titulares aceitam o RGPD. Não pode ser setado manualmente.",
         "Documentos em validação": "Definido automaticamente quando o cliente termina a submissão dos documentos. Move-se quando o gestor de crédito aprova ou rejeita.",
         "Documentos Aprovados": "Definido automaticamente quando o gestor de crédito aprova a documentação submetida pelo cliente.",
+        "Simulação banco": "Definido automaticamente no primeiro envio da documentação aos bancos, a partir de \"Documentos Aprovados\".",
+        "Simulação de Bancos Enviada": "Definido automaticamente quando o relatório de simulações é enviado ao cliente.",
+        "Banco Selecionado": "Definido automaticamente quando o cliente confirma o banco escolhido na página que lhe enviaste.",
     };
 
     return (
