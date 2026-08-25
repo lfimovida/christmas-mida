@@ -5425,6 +5425,59 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * Cancel a scheduled send that has not fired yet.
+     *
+     * The box could create one and had no way to undo it. The only thing that
+     * cancelled a pending schedule was "Todos os bancos responderam" — an
+     * enormously bigger action that also disarms the cadence and closes the
+     * channel — so a GC who scheduled a send for tomorrow and changed her mind
+     * had to declare every bank answered to stop it. With the schedule sitting
+     * right there in the box announcing itself, "cancel" is the first thing she
+     * reaches for.
+     *
+     * Note the guard: `checkBankManagerAccess()` rather than the inline
+     * `getRoleNames()->first()` block its siblings use. That helper is the
+     * correct one (it uses hasAnyRole, so a multi-role user is recognised
+     * whatever their lowest role id happens to be) and this is new code — there
+     * is no reason to add another instance of a pattern already carded as a
+     * defect. The other seven endpoints are a separate sweep, deliberately not
+     * reopened here.
+     */
+    public function cancelScheduledBankSend(Request $request, $id)
+    {
+        $this->checkBankManagerAccess();
+
+        $data = $request->validate([
+            'scheduled_id' => 'required|integer',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        // Scoped to THIS proposal and to rows that have not gone out: a
+        // schedule id alone must never reach across processes, and a send that
+        // already fired cannot be "cancelled" after the bank has it.
+        $send = \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            ->where('status', 'pending')
+            ->find($data['scheduled_id']);
+
+        if (!$send) {
+            return redirect()->back()->withErrors([
+                'scheduled' => 'Esse agendamento já não está pendente — pode ter sido enviado entretanto.',
+            ]);
+        }
+
+        self::deleteBankEmailAttachments($send->attachments);
+        $send->update([
+            'status'      => 'cancelled',
+            'attachments' => null,
+            'error'       => 'Cancelado pela Gestora de Crédito.',
+        ]);
+
+        return redirect()->back()->with('success', 'Envio agendado cancelado.');
+    }
+
+    /**
      * Take ONE bank out of the automatic reminder cadence, or put it back.
      *
      * This is the "retirar da seleção" the L&F asked for on 19/08 ("todos os

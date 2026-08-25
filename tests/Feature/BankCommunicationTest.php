@@ -697,6 +697,99 @@ class BankCommunicationTest extends TestCase
         $this->assertFalse($scheduled[0]['has_documents']);
     }
 
+    /**
+     * A GC could create a scheduled send and had no way to undo it.
+     *
+     * The only thing that cancelled a pending schedule was "Todos os bancos
+     * responderam" — which also disarms the cadence and closes the channel — so
+     * stopping tomorrow's send meant declaring every bank answered.
+     */
+    public function test_a_pending_scheduled_send_can_be_cancelled(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $path = 'bank-attachments/' . $proposal->id . '/agendado.pdf';
+        Storage::disk('private')->put($path, '%PDF-1.4 agendado');
+
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Para amanhã',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'attachments'  => [['path' => $path, 'name' => 'agendado.pdf', 'mime' => 'application/pdf']],
+            'scheduled_at' => now()->addDay(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.cancel-scheduled-bank-send', ['id' => $proposal->id]), [
+                'scheduled_id' => $send->id,
+            ])->assertSessionHas('success');
+
+        $send->refresh();
+        $this->assertSame('cancelled', $send->status);
+        $this->assertNull($send->attachments);
+        $this->assertFalse(
+            Storage::disk('private')->exists($path),
+            'cancelling must release the parked files, like every other terminal path'
+        );
+
+        // And nothing goes out when the hour arrives.
+        \Illuminate\Support\Carbon::setTestNow(now()->addDays(2));
+        Mail::fake();
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+        Mail::assertNothingSent();
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    /** A schedule id from another process must not be cancellable through this one. */
+    public function test_cancelling_is_scoped_to_the_process_in_the_url(): void
+    {
+        $mine    = $this->makeProcess();
+        $theirs  = $this->makeProcess();
+
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $theirs->id,
+            'note'         => 'Do outro processo',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->addDay(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.cancel-scheduled-bank-send', ['id' => $mine->id]), [
+                'scheduled_id' => $send->id,
+            ]);
+
+        $this->assertSame('pending', $send->fresh()->status, 'another process\'s schedule must be untouched');
+    }
+
+    /** An already-sent schedule cannot be "cancelled" after the bank has it. */
+    public function test_a_send_that_already_fired_cannot_be_cancelled(): void
+    {
+        $proposal = $this->makeProcess();
+
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Ja saiu',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->subHour(),
+            'status'       => 'sent',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.cancel-scheduled-bank-send', ['id' => $proposal->id]), [
+                'scheduled_id' => $send->id,
+            ])->assertSessionHasErrors('scheduled');
+
+        $this->assertSame('sent', $send->fresh()->status);
+    }
+
     private function logBankSend(
         Proposal $proposal,
         string $bank,

@@ -88,6 +88,26 @@ export default function BanksCommunicationCard({
         [contactedBankNames, responses]
     );
 
+    // Muted and outstanding, counted separately from "responded".
+    //
+    // "2 de 3 já responderam" reads as "one still owes us an answer" — but that
+    // one may be a bank the GC herself pulled out of the cadence, in which case
+    // nobody is being waited on at all. Saying only the reply count invites her
+    // to chase a silence she chose.
+    const mutedContactedCount = useMemo(
+        () => [...contactedBankNames].filter(
+            (name) => !responses[name]?.responded && responses[name]?.reminders_muted
+        ).length,
+        [contactedBankNames, responses]
+    );
+    const outstandingContactedCount = contactedCount - respondedContactedCount - mutedContactedCount;
+
+    // Banks on the pending schedule that have replied since it was created.
+    const alreadyRepliedOnSchedule = useMemo(
+        () => (nextScheduled?.bank_names || []).filter((name) => responses[name]?.responded),
+        [nextScheduled, responses]
+    );
+
     // How many daily reminders each bank already received — visible next to
     // the reply toggle so the GC sees the accumulated nudges at a glance.
     const reminderCounts = useMemo(() => {
@@ -325,6 +345,15 @@ export default function BanksCommunicationCard({
     };
 
     // Aba "Lembrete Automático": dispara já o lembrete (texto pré-definido).
+    const cancelScheduled = () => {
+        if (!nextScheduled?.id) return;
+        post(
+            'process.cancel-scheduled-bank-send',
+            { scheduled_id: nextScheduled.id },
+            'Envio agendado cancelado.'
+        );
+    };
+
     const handleSendReminderNow = () => {
         if (!validateBanks()) return;
         post('process.send-documents-to-banks', { note: DEFAULT_REMINDER, recipients: recipients(), document_ids: [] }, 'Lembrete enviado aos bancos.');
@@ -673,19 +702,47 @@ export default function BanksCommunicationCard({
                                 seguinte ao primeiro envio, só aos bancos sem
                                 resposta — e só se a GC o tiver ligado. */}
                             {remindersOn && !responded ? (
-                                <div className="flex flex-wrap items-center gap-2 bg-accent/90 text-black rounded-xl px-4 py-3 mb-4">
-                                    <FaExclamationTriangle className="shrink-0" />
-                                    <p className="text-sm">
-                                        O lembrete automático sai <strong>todos os dias às {banksDailyReminderTime}</strong>,
-                                        a partir do dia seguinte ao primeiro envio{banksFirstSentAt ? <> ({banksFirstSentAt})</> : null},
-                                        apenas para os bancos que ainda não responderam.
-                                    </p>
-                                    {canManage && (
-                                        <button type="button" onClick={() => setEditDaily((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">
-                                            Alterar horário
-                                        </button>
-                                    )}
-                                </div>
+                                // Armed — but "armed" and "will actually send" are
+                                // not the same thing. Once every contacted bank has
+                                // replied or been pulled out, the cadence has nobody
+                                // left to chase and goes out to no one. Promising a
+                                // daily email in an amber warning while nothing can
+                                // possibly be sent is the box telling the GC
+                                // something untrue, so say the quiet state plainly
+                                // and drop the alarm colour with it.
+                                hasContactedBanks && outstandingContactedCount === 0 ? (
+                                    <div className="flex flex-wrap items-center gap-2 bg-gray-50 border border-gray-200 text-gray-700 rounded-xl px-4 py-3 mb-4">
+                                        <FaRegClock className="shrink-0 text-accent" />
+                                        <p className="text-sm">
+                                            A cadência está <strong>ligada às {banksDailyReminderTime}</strong>, mas neste momento
+                                            não há nenhum banco por responder — <strong>não sai nenhum email</strong>. Volta a
+                                            sair assim que repuseres um banco nos lembretes ou contactares um banco novo.
+                                        </p>
+                                        {canManage && (
+                                            <button type="button" onClick={() => setEditDaily((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">
+                                                Alterar horário
+                                            </button>
+                                        )}
+                                    </div>
+                                ) : (
+                                    <div className="flex flex-wrap items-center gap-2 bg-accent/90 text-black rounded-xl px-4 py-3 mb-4">
+                                        <FaExclamationTriangle className="shrink-0" />
+                                        <p className="text-sm">
+                                            O lembrete automático sai <strong>todos os dias às {banksDailyReminderTime}</strong>,
+                                            a partir do dia seguinte ao primeiro envio{banksFirstSentAt ? <> ({banksFirstSentAt})</> : null},
+                                            apenas para os bancos que ainda não responderam
+                                            {outstandingContactedCount > 0 && (
+                                                <> — neste momento <strong>{outstandingContactedCount}</strong></>
+                                            )}
+                                            .
+                                        </p>
+                                        {canManage && (
+                                            <button type="button" onClick={() => setEditDaily((v) => !v)} className="ml-auto text-sm font-bold underline shrink-0">
+                                                Alterar horário
+                                            </button>
+                                        )}
+                                    </div>
+                                )
                             ) : (
                                 <div className="bg-gray-50 border border-gray-200 rounded-xl px-4 py-3 mb-4">
                                     <p className="text-sm text-gray-700 font-semibold mb-1">Lembretes automáticos desligados</p>
@@ -745,14 +802,39 @@ export default function BanksCommunicationCard({
                                             ? <>, para <strong>{nextScheduled.bank_names.join(', ')}</strong></>
                                             : null}
                                         .
+                                        {/* A GC pode ter marcado respostas DEPOIS de
+                                            agendar. O envio sai na mesma — é
+                                            documentação, não um lembrete — mas ela
+                                            não tem por onde saber, e amanhã de manhã
+                                            já não se lembra de o ter agendado. */}
+                                        {alreadyRepliedOnSchedule.length > 0 && (
+                                            <> Nota: <strong>{alreadyRepliedOnSchedule.join(', ')}</strong>{' '}
+                                            {alreadyRepliedOnSchedule.length === 1 ? 'já respondeu' : 'já responderam'} entretanto.</>
+                                        )}
                                     </p>
+                                    {canManage && (
+                                        <button
+                                            type="button"
+                                            onClick={cancelScheduled}
+                                            disabled={busy}
+                                            title="Cancela este envio agendado. Nada é enviado."
+                                            className="ml-auto text-sm font-bold underline shrink-0 text-gray-700 hover:text-black disabled:opacity-60">
+                                            Cancelar envio
+                                        </button>
+                                    )}
                                 </div>
                             )}
 
                             {hasContactedBanks && (
                                 <p className="text-sm text-gray-600 mb-3">
                                     <strong>{respondedContactedCount} de {contactedCount}</strong> banco{contactedCount === 1 ? '' : 's'} contactado{contactedCount === 1 ? '' : 's'} neste
-                                    processo {respondedContactedCount === 1 ? 'já respondeu' : 'já responderam'}. Marcar um banco marca só esse.
+                                    processo {respondedContactedCount === 1 ? 'já respondeu' : 'já responderam'}
+                                    {mutedContactedCount > 0 && (
+                                        <> · <strong>{mutedContactedCount}</strong> fora dos lembretes</>
+                                    )}
+                                    {' · '}
+                                    <strong>{outstandingContactedCount}</strong> por responder.
+                                    {' '}Marcar um banco marca só esse.
                                 </p>
                             )}
 
