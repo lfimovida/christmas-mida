@@ -17,21 +17,101 @@ export const SIM_DEFAULT_BANKS = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKI
 export const SIM_EXPENSE_ROWS = [
     { key: "valorAquisicao", label: "Valor de Aquisição", kind: "principal" },
     { key: "valorEmprestimo", label: "Valor do empréstimo", kind: "principal" },
-    { key: "prestacao", label: "Mensalidade", kind: "monthly" },
+    // "período inicial" é literal: a prestação extraída da FINE é a do período
+    // de taxa fixa inicial, e num crédito misto o resto do prazo corre a
+    // Euribor + spread, que ninguém sabe hoje (decisão D2 de 20/08). O rótulo
+    // diz-lo em todo o lado — editor, PDF e página do cliente (#190 review H-2).
+    { key: "prestacao", label: "Mensalidade (período inicial)", kind: "monthly" },
     { key: "duracao", label: "Duração", kind: "duration" },
     { key: "seguroVida", label: "Seguro de Vida", kind: "monthly" },
     { key: "multirriscos", label: "Multirriscos", kind: "monthly" },
     { key: "outrasObrigacoes", label: "Custos Contratuais", kind: "onetime" },
     { key: "custosOperacao", label: "DPA (Documento particular autenticado)", kind: "onetime" },
+    // IMT + Imposto do Selo. Linha PRÓPRIA e não somados ao DPA: os impostos
+    // não dependem do banco, por isso somá-los à escritura inflacionava todas
+    // as colunas por igual e escondia a diferença entre bancos.
+    { key: "impostosEscritura", label: "Impostos de escritura (IMT + Selo)", kind: "onetime" },
 ];
 export const SIM_EXPENSE_KEYS = SIM_EXPENSE_ROWS.map(r => r.key);
 // Despesas mensais recorrentes (mensalidade + seguros) e custos únicos da escritura.
 export const SIM_TOTAL_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "monthly").map(r => r.key);
 export const SIM_ONETIME_KEYS = SIM_EXPENSE_ROWS.filter(r => r.kind === "onetime").map(r => r.key);
+// Linhas de taxa. "estruturaTaxa" é TEXTO, não percentagem: a estrutura da taxa
+// por extenso ("Fixa 24 meses a 3,1%, depois Euribor 6M + spread 0,9%"). Existe
+// por causa da decisão D2 da reunião de 20/08 — a prestação FUTURA em taxa
+// variável não é calculada nem apresentada (a Euribor a 2–3 anos é
+// desconhecida); comunica-se o spread e a estrutura, nunca uma projeção.
 export const SIM_RATE_ROWS = [
     { key: "spread", label: "Spread" },
     { key: "euribor", label: "TAN" },
+    { key: "estruturaTaxa", label: "Estrutura da taxa", kind: "text" },
 ];
+
+// Os cinco cenários de taxa que as FINEs descrevem (LF-343). Um cenário SEM
+// tipo é um cenário livre "multiopções" (LF-303, só Transferências) ou um mapa
+// preenchido antes desta funcionalidade — ambos continuam a funcionar.
+export const SIM_SCENARIO_TYPES = [
+    { key: "variavel_6m", label: "Taxa variável 6 meses" },
+    { key: "variavel_12m", label: "Taxa variável 12 meses" },
+    { key: "mista", label: "Taxa mista" },
+    { key: "fixa", label: "Taxa fixa" },
+    { key: "outros", label: "Outros" },
+];
+
+export function simScenarioTypeLabel(type) {
+    return SIM_SCENARIO_TYPES.find(t => t.key === type)?.label || null;
+}
+
+// Nome a mostrar num separador de cenário: o tipo, o nome livre, ou a ordem.
+export function simScenarioLabel(scenario, index = 0) {
+    return simScenarioTypeLabel(scenario?.type) || scenario?.name || `Cenário ${index + 1}`;
+}
+
+// Rótulos de TODOS os separadores, numerando os que partilham o mesmo tipo.
+// Uma FINE pode trazer duas ofertas diferentes que caem ambas em "outros"
+// (Euribor 3M e 1M, por exemplo): duas abas com o mesmo nome seriam
+// indistinguíveis para a GC e para o cliente.
+export function simScenarioLabels(scenarios = []) {
+    const totals = scenarios.reduce((acc, s) => {
+        const key = s?.type || null;
+        if (key) acc[key] = (acc[key] || 0) + 1;
+        return acc;
+    }, {});
+    const seen = {};
+    return scenarios.map((s, i) => {
+        const label = simScenarioLabel(s, i);
+        const key = s?.type || null;
+        if (!key || totals[key] < 2) return label;
+        seen[key] = (seen[key] || 0) + 1;
+        return `${label} ${seen[key]}`;
+    });
+}
+
+// Um cenário "preenchido" é um em que alguém pôs valores. Os que vêm do próprio
+// processo (valor de aquisição / do empréstimo) não contam — senão um cenário
+// vazio parecia preenchido. É esta contagem, e não o tipo de processo, que
+// decide se o PDF mostra cenários (LF-1090).
+// A lista de exclusão TEM de espelhar SimulationMapService::scenarioIsFilled()
+// (PHP): as duas respondem à mesma pergunta em superfícies diferentes (projeção
+// do servidor vs editor/PDF), e listas diferentes faziam a regra do LF-1090
+// disparar numa e não na outra.
+export function simScenarioIsFilled(scenario) {
+    if (!scenario) return false;
+    const ignoredExpenses = [
+        "valorAquisicao",
+        "valorEmprestimo",
+        "seguroVidaFonte", // proveniência, não um valor
+    ];
+    const anyValue = (bucket, ignored = []) =>
+        Object.entries(bucket || {}).some(([key, values]) =>
+            !ignored.includes(key) && (values || []).some(v => v != null && String(v).trim() !== "")
+        );
+    return anyValue(scenario.expenses, ignoredExpenses) || anyValue(scenario.rates);
+}
+
+export function simFilledScenarioCount(scenarios = []) {
+    return scenarios.filter(simScenarioIsFilled).length;
+}
 export const SIM_VIEWS = [
     { key: "primeiroMes", label: "1º Mês", title: "Custos de escritura — a pagar no início do processo" },
     { key: "mensal", label: "Mensal", title: "Poupança Mensal" },
@@ -135,11 +215,24 @@ export function simBuildView(scenario, viewKey) {
         ];
     // Backward-compat: totalRow = grand-total values (última linha).
     const totalRow = totalRows[totalRows.length - 1].values;
-    const rateRows = SIM_RATE_ROWS.map(row => ({
-        label: row.label,
-        values: scenario.banks.map((_, i) => scenario.rates[row.key][i] || ""),
-    }));
-    return { title: view.title, banks: scenario.banks, expenseRows, totalRows, totalRow, rateRows };
+    // #190 review H-2 — a vista "Até fim do empréstimo" multiplica a mensalidade
+    // do PERÍODO INICIAL por todo o prazo. Num cenário misto ou variável isso é
+    // uma projeção à taxa de hoje, e é a linha em destaque da comparação: quem
+    // a lê tem de saber com que pressuposto foi feita. Suprimir a vista é uma
+    // decisão de produto (André/Liliana) — a ressalva não é.
+    const caveat = viewKey === "final"
+        ? "Os totais até ao fim do empréstimo assumem que a mensalidade do período inicial se mantém durante todo o prazo. Em taxa variável ou mista a prestação muda quando o período inicial termina, conforme a Euribor em vigor nessa data — que hoje é desconhecida."
+        : null;
+    // Linhas de taxa sem um único valor não vão para o PDF nem para a página do
+    // cliente (evita uma linha "Estrutura da taxa" a "-" em todos os mapas
+    // antigos); no editor a linha aparece sempre, para se poder preencher.
+    const rateRows = SIM_RATE_ROWS
+        .map(row => ({
+            label: row.label,
+            values: scenario.banks.map((_, i) => (scenario.rates[row.key]?.[i]) || ""),
+        }))
+        .filter(row => row.values.some(v => String(v).trim() !== ""));
+    return { title: view.title, caveat, banks: scenario.banks, expenseRows, totalRows, totalRow, rateRows };
 }
 
 // Map a backend scenario (simulationScenarios prop) into editor state shape.
@@ -149,6 +242,8 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
     const acqFmt = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
     return {
         name: sc.name || "",
+        // Um dos cinco tipos de cenário (LF-343) ou null nos cenários livres.
+        type: sc.type || null,
         banks,
         expenses: {
             // "Valor de Aquisição" por banco — pré-preenchido com o valor submetido
@@ -160,18 +255,23 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
             prestacao: col(b => b.prestacao),
             duracao: col(b => b.duracao),
             seguroVida: col(b => b.seguro_vida),
+            // Proveniência do seguro de vida: "simulador_lf" quando foi o nosso
+            // simulador a calculá-lo. Nunca vem da FINE do banco (linha 340).
+            seguroVidaFonte: col(b => b.seguro_vida_fonte),
             multirriscos: col(b => b.multirriscos),
             outrasObrigacoes: col(b => b.outras_obrigacoes),
             custosOperacao: col(b => b.custos_operacao),
+            impostosEscritura: col(b => b.impostos_escritura),
         },
         rates: {
             spread: col(b => b.spread),
             euribor: col(b => b.euribor),
+            estruturaTaxa: col(b => b.estrutura_taxa),
         },
     };
 }
 
-export function simBlankScenario(indexForName, capital, isTransfer = false, acquisition = "") {
+export function simBlankScenario(indexForName, capital, isTransfer = false, acquisition = "", type = null) {
     const cap = capital ? simFmtMoney(simParseNum(capital)) : "";
     const acq = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
     // Transferência: 1ª coluna "ATUAL" (situação atual do empréstimo do cliente)
@@ -179,7 +279,8 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
     const banks = isTransfer ? ["ATUAL", ...SIM_DEFAULT_BANKS] : [...SIM_DEFAULT_BANKS];
     const n = banks.length;
     return {
-        name: `Cenário ${indexForName + 1}`,
+        name: type ? "" : `Cenário ${indexForName + 1}`,
+        type,
         banks,
         expenses: {
             valorAquisicao: Array(n).fill(acq),
@@ -187,11 +288,112 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
             prestacao: Array(n).fill(""),
             duracao: Array(n).fill(""),
             seguroVida: Array(n).fill(""),
+            seguroVidaFonte: Array(n).fill(""),
             multirriscos: Array(n).fill(""),
             outrasObrigacoes: Array(n).fill(""),
             custosOperacao: Array(n).fill(""),
+            impostosEscritura: Array(n).fill(""),
         },
-        rates: { spread: Array(n).fill(""), euribor: Array(n).fill("") },
+        rates: { spread: Array(n).fill(""), euribor: Array(n).fill(""), estruturaTaxa: Array(n).fill("") },
     };
+}
+
+// ---- Identidade do banco (porta JS de App\Support\BankNameMatcher) ----
+//
+// Cada cenário tem a SUA lista de colunas: "+ Adicionar banco", "remover" e a
+// edição do cabeçalho mexem só no separador ativo, por isso duas abas do mesmo
+// mapa podem ter bancos diferentes e por ordem diferente. Resolver a coluna de
+// destino pelo ÍNDICE da aba onde a FINE foi analisada escrevia a oferta de um
+// banco por baixo do nome de outro (revisão #190, H-1) — exactamente o erro que
+// o BankNameMatcher existe para evitar do lado do servidor. Aqui resolve-se
+// sempre por NOME canónico.
+//
+// Mantém-se alinhado com BankNameMatcher::ALIASES; um teste PHP guarda a tabela
+// do lado do servidor e SimBankMatchParityTest compara as duas listas.
+export const SIM_BANK_ALIASES = {
+    CGD: ['cgd', 'caixa geral de depositos', 'caixa geral depositos', 'caixa geral'],
+    BPI: ['bpi', 'banco bpi', 'bpi banco', 'banco bpi sa'],
+    SANTANDER: ['santander', 'banco santander', 'santander totta', 'banco santander totta', 'banco santander consumer'],
+    UCI: ['uci', 'union de creditos inmobiliarios', 'uci portugal'],
+    CA: ['ca', 'credito agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo'],
+    BANKINTER: ['bankinter', 'banco bankinter', 'bankinter portugal'],
+    NOVOBANCO: ['novobanco', 'novo banco', 'nb'],
+    MILLENNIUM: ['millennium', 'millennium bcp', 'bcp', 'banco comercial portugues'],
+    ABANCA: ['abanca', 'abanca portugal'],
+    EUROBIC: ['eurobic', 'banco bic', 'bic'],
+    CEMAH: ['cemah', 'caixa economica montepio', 'montepio', 'banco montepio'],
+};
+
+/** Minúsculas, sem acentos e sem os ruídos "banco/sa/lda/portugal". */
+export function simBankNormalize(name) {
+    let s = String(name ?? '').trim().toLowerCase();
+    if (s === '') return '';
+    s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    s = s.replace(/[^a-z0-9]+/gi, ' ');
+    s = s.replace(/\b(banco|bank|s\.?a\.?|sa|lda|portugal)\b/gi, ' ');
+    return s.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+// alias normalizado => código, do mais específico para o menos — é essa ordem
+// que impede "caixa central de credito agricola mutuo" de cair no prefixo de
+// outro banco. Construído uma vez.
+let simBankLookup = null;
+function simBankLookupTable() {
+    if (simBankLookup) return simBankLookup;
+    const pairs = [];
+    const seen = new Set();
+    for (const [code, aliases] of Object.entries(SIM_BANK_ALIASES)) {
+        for (const alias of aliases) {
+            const norm = simBankNormalize(alias);
+            if (norm === '' || seen.has(norm)) continue;
+            seen.add(norm);
+            pairs.push([norm, code]);
+        }
+    }
+    pairs.sort((a, b) => (b[0].length - a[0].length) || a[0].localeCompare(b[0]));
+    simBankLookup = pairs;
+    return pairs;
+}
+
+/**
+ * Código canónico de um nome de banco. Um banco desconhecido devolve o seu
+ * próprio nome normalizado em maiúsculas, para que duas grafias do mesmo banco
+ * desconhecido continuem a encontrar-se.
+ */
+export function simBankCanonical(name) {
+    const norm = simBankNormalize(name);
+    if (norm === '') return '';
+    const table = simBankLookupTable();
+    for (const [alias, code] of table) {
+        if (norm === alias) return code;
+    }
+    for (const [alias, code] of table) {
+        if (norm.startsWith(alias + ' ')) return code;
+    }
+    return norm.toUpperCase();
+}
+
+/** Os dois nomes designam o mesmo banco? */
+export function simBankMatches(a, b) {
+    const ca = simBankCanonical(a);
+    return ca !== '' && ca === simBankCanonical(b);
+}
+
+/** Índice da coluna desse banco no cenário, ou -1 se ainda não existir lá. */
+export function simBankColumnIndex(scenario, bankName) {
+    const target = simBankCanonical(bankName);
+    if (!scenario || target === '') return -1;
+    return (scenario.banks || []).findIndex(b => simBankCanonical(b) === target);
+}
+
+/**
+ * Acrescenta a coluna do banco ao cenário (mutando-o) e devolve o novo índice.
+ * Todas as linhas crescem em conjunto, senão os arrays ficavam desalinhados.
+ */
+export function simAppendBankColumn(scenario, bankName) {
+    scenario.banks.push(bankName || "");
+    for (const key of Object.keys(scenario.expenses)) scenario.expenses[key].push("");
+    for (const key of Object.keys(scenario.rates)) scenario.rates[key].push("");
+    return scenario.banks.length - 1;
 }
 
