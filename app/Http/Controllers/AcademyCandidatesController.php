@@ -10,6 +10,7 @@ use App\Models\User;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
+use App\Services\DocumentStorageService;
 use App\Services\PdfCompressionService;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -604,19 +605,31 @@ class AcademyCandidatesController extends Controller
             }
         }
 
-        $path = $file->store('academy/candidates/' . $candidate->id, 'public');
-        $url = asset('storage/' . $path);
+        // PRIVATE disk (LF-100089). A candidate's file is the most sensitive set
+        // in the academy — cartão de cidadão, certidão de registo criminal,
+        // habilitações, comprovativo de IBAN, fotografia — and on the public
+        // disk each one was readable at /storage/academy/candidates/{id}/{hash}
+        // by anyone who knew the path. Reads go through documents.view and
+        // documents.download, which authorize first.
+        $path = DocumentStorageService::storePersonalFile($file, 'academy/candidates/' . $candidate->id);
 
         // Delete existing document of the same type if it exists
         Document::where('candidate_id', $candidate->id)
             ->where('document_type', $validated['document_type'])
-            ->delete();
+            ->get()
+            ->each(function ($existing) {
+                // Drop the file as well: deleting only the row left the replaced
+                // document sitting on disk, still readable at its old URL.
+                DocumentStorageService::deleteFile($existing->path);
+                $existing->delete();
+            });
 
         $document = Document::create([
             'name' => $file->getClientOriginalName(),
             'path' => $path,
             'size' => $fileSize,
-            'url' => $url,
+            // Not web-served any more; the frontend uses documents.view.
+            'url' => null,
             'is_public' => false,
             'academy_specific' => true,
             'document_type' => $validated['document_type'],

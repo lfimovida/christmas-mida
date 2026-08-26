@@ -98,7 +98,7 @@ export function ViewMoreGroup({ children, comissionName, date, status, value, id
         const { errors } = fileRejections[0];
         if (errors[0]?.code === 'file-invalid-type') {
           handleToast({
-            message: 'Tipo de arquivo inválido',
+            message: 'Tipo de ficheiro inválido',
             type: 'error',
             description: 'Os formatos permitidos são PDF, JPEG e PNG.'
           });
