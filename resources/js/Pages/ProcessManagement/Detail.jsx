@@ -1206,7 +1206,17 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
+    const [birthDateValue, setBirthDateValue] = useState(birthDate || '');
     const [isSaving, setIsSaving] = useState(false);
+
+    // Ceiling for the date input, mirroring the server's before_or_equal:today.
+    // Built from local parts on purpose: toISOString() is UTC and would offer
+    // tomorrow to anyone editing late in the evening.
+    const todayIso = useMemo(() => {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    }, []);
 
     // Resumo do estado dos documentos pedidos (para a barra no card).
     const docsMissing = (requiredDocuments || []).filter((d) => !d.satisfied).length;
@@ -1223,12 +1233,13 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
         });
     };
 
-    // Update name, email, phone when props change
+    // Update name, email, phone, birth date when props change
     useEffect(() => {
         setNameValue(holderName);
         setEmailValue(email);
         setPhoneValue(phone);
-    }, [holderName, email, phone]);
+        setBirthDateValue(birthDate || '');
+    }, [holderName, email, phone, birthDate]);
 
     const handleSave = async () => {
         if (!holderId || !proposalId) return;
@@ -1238,7 +1249,8 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             await router.patch(route('process.update-holder', { proposalId, holderId }), {
                 name: nameValue,
                 email: emailValue,
-                phone: phoneValue
+                phone: phoneValue,
+                birth_date: birthDateValue || null
             }, {
                 preserveScroll: true,
                 onSuccess: () => {
@@ -1322,9 +1334,15 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         <label className="block text-sm font-bold text-gray-700 mb-2">Data de Nascimento</label>
                         <input
                             type="date"
-                            value={birthDate || ''}
-                            disabled
-                            className="w-full px-4 py-2 border rounded-lg text-sm bg-gray-100 border-gray-300 text-gray-700"
+                            value={birthDateValue}
+                            onChange={(e) => setBirthDateValue(e.target.value)}
+                            disabled={!isEditing}
+                            max={todayIso}
+                            className={`w-full px-4 py-2 border rounded-lg text-sm ${
+                                isEditing
+                                    ? 'bg-white border-gray-300 text-gray-700'
+                                    : 'bg-gray-100 border-gray-300 text-gray-700'
+                            }`}
                         />
                     </div>
                     <div>

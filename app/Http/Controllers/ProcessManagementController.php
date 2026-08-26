@@ -4137,7 +4137,20 @@ class ProcessManagementController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255',
             'phone' => 'required|string|max:50',
+            // Nullable, NOT required, and deliberately so: the column was made
+            // nullable by 2025_12_03_221256 and holders created before the field
+            // was collected still have it empty. Requiring it here would block
+            // editing those holders' name or email until somebody invented a
+            // birth date. Same date rules as emission and process creation.
+            'birth_date' => 'nullable|date|before_or_equal:today',
+        ], [
+            'birth_date.date' => 'A data de nascimento deve ser uma data válida.',
+            'birth_date.before_or_equal' => 'A data de nascimento deve ser hoje ou no passado.',
         ]);
+
+        // The date input posts '' when cleared. Store NULL instead, so "unknown"
+        // has one representation in a column that is a string, not a date.
+        $birthDate = ($validated['birth_date'] ?? '') !== '' ? $validated['birth_date'] : null;
 
         // Check if this is a mock process
         if (str_starts_with($proposalId, 'mock_process_')) {
@@ -4170,6 +4183,7 @@ class ProcessManagementController extends Controller
                 $accountHolders[$holderIndex]['email'] = $validated['email'];
                 $accountHolders[$holderIndex]['phone'] = $validated['phone'];
                 $accountHolders[$holderIndex]['phone_number'] = $validated['phone'];
+                $accountHolders[$holderIndex]['birth_date'] = $birthDate;
 
                 $mockProcess['proposal_details']['account_holders'] = $accountHolders;
                 MockModeService::updateMockProcess($proposalId, $mockProcess);
@@ -4197,6 +4211,7 @@ class ProcessManagementController extends Controller
         $holder->name = $validated['name'];
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
+        $holder->birth_date = $birthDate;
         $holder->save();
 
         // If the email changed AND there's a pending consent for this holder,
