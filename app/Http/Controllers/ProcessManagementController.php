@@ -6538,7 +6538,7 @@ class ProcessManagementController extends Controller
                 'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal',
             ])],
             'notes' => 'nullable|string|max:5000',
-            'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
+            'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
             'loan_capital' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
             'acquisition_value' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
             // When true, a financing_type change is logged to the history. The
@@ -6549,7 +6549,7 @@ class ProcessManagementController extends Controller
         ], [
             'financing_type.required' => 'O tipo de financiamento é obrigatório.',
             'financing_type.in' => 'O tipo de financiamento selecionado é inválido.',
-            'down_payment.max' => 'O valor de entrada não pode exceder 999.999,99 €.',
+            'down_payment.max' => 'O valor de entrada não pode exceder 999.999.999.999,99 €.',
             'loan_capital.max' => 'O capital de empréstimo não pode exceder o limite.',
         ]);
 
@@ -7314,7 +7314,7 @@ class ProcessManagementController extends Controller
             'client_phone' => ['required', 'string', 'max:255', 'regex:/^[0-9+\s-]{7,20}$/'],
             'priority' => 'nullable|in:alta,media,baixa',
             'financing_type' => 'nullable|string|max:255',
-            'down_payment' => 'nullable|numeric|min:0|max:999999.99',
+            'down_payment' => 'nullable|numeric|min:0|max:999999999999.99',
             'acquisition_value' => 'nullable|numeric|min:0|max:999999999999.99',
             'notes' => 'nullable|string',
             'has_second_holder' => 'nullable|boolean',
@@ -7341,7 +7341,7 @@ class ProcessManagementController extends Controller
             'priority.in' => 'A prioridade deve ser Alta, Média ou Baixa.',
             'down_payment.numeric' => 'O valor de entrada deve ser um número.',
             'down_payment.min' => 'O valor de entrada não pode ser negativo.',
-            'down_payment.max' => 'O valor de entrada não pode exceder 999.999,99 €.',
+            'down_payment.max' => 'O valor de entrada não pode exceder 999.999.999.999,99 €.',
             'second_holder_name.required_if' => 'O nome do 2º titular é obrigatório quando tem segundo titular.',
             'second_holder_birth_date.required_if' => 'A data de nascimento do 2º titular é obrigatória.',
             'second_holder_birth_date.date' => 'A data de nascimento do 2º titular deve ser válida.',
@@ -7529,9 +7529,9 @@ class ProcessManagementController extends Controller
             $message = $e->getMessage();
             $userMessage = 'Ocorreu um erro ao criar o processo. Por favor, tente novamente.';
             if (str_contains($message, 'Out of range') || str_contains($message, '22003') || str_contains($message, 'out of range')) {
-                $userMessage = 'Um dos valores numéricos (capital requisitado ou valor de entrada) excede o limite permitido. Por favor, utilize valores até 999.999.999.999,99 € no capital e até 999.999,99 € no valor de entrada.';
+                $userMessage = 'Um dos valores numéricos (capital requisitado ou valor de entrada) excede o limite permitido. Por favor, utilize valores até 999.999.999.999,99 €.';
             } elseif (str_contains($message, 'down_payment') || str_contains($message, 'requested_capital') || str_contains($message, 'loan_capital')) {
-                $userMessage = 'Os valores de capital ou valor de entrada estão fora dos limites. Capital requisitado: até 999.999.999.999,99 €. Valor de entrada: até 999.999,99 €.';
+                $userMessage = 'Os valores de capital ou valor de entrada estão fora dos limites. Utilize valores até 999.999.999.999,99 €.';
             }
             \Illuminate\Support\Facades\Log::error('ProcessManagementController store error: ' . $message, ['exception' => $e]);
             return redirect()->back()->withErrors(['error' => $userMessage]);
