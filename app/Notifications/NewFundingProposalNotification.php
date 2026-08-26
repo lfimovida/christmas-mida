@@ -6,7 +6,13 @@ class NewFundingProposalNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        return 'Nova Proposta de Financiamento';
+        $client = $this->resolveClientName();
+        $ref = $client
+            ?: (!empty($this->data['proposal_number']) ? $this->data['proposal_number'] : null);
+
+        return $ref
+            ? "Nova Proposta de Financiamento — {$ref}"
+            : 'Nova Proposta de Financiamento';
     }
 
     protected function getView(): string

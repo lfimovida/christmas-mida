@@ -13,18 +13,20 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('commission_fundings', function (Blueprint $table) {
-            $table->id();
-            $table->foreignIdFor(Commission::class)->constrained()->onDelete('cascade');
-            $table->enum('type', ['T', 'P',]); // Team (T), Personal (P)
-            $table->string('number');
-            $table->date('deed_date');
-            $table->decimal('deed_amount', 10, 4);
-            $table->decimal('commission_rate', 10, 4);
-            $table->decimal('commission', 10, 4);
-            $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('commission_fundings')) {
+            Schema::create('commission_fundings', function (Blueprint $table) {
+                $table->id();
+                $table->foreignIdFor(Commission::class)->constrained()->onDelete('cascade');
+                $table->enum('type', ['T', 'P',]); // Team (T), Personal (P)
+                $table->string('number');
+                $table->date('deed_date');
+                $table->decimal('deed_amount', 10, 4);
+                $table->decimal('commission_rate', 10, 4);
+                $table->decimal('commission', 10, 4);
+                $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
+                $table->timestamps();
+            });
+        }
     }
 
     /**

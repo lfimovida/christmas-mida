@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\AcademyModule;
 use App\Models\AcademyModuleVideo;
+use App\Support\UploadLimit;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -41,17 +42,28 @@ class AcademyModulesController extends Controller
         ]);
     }
 
-    public function create()
+    public function create(Request $request)
     {
-        return Inertia::render('Academy/Modules/Create');
+        return Inertia::render('Academy/Modules/Create', [
+            'maxUploadMb' => UploadLimit::effectiveVideoUploadMb(),
+            // Set by the PostTooLargeException handler (bootstrap/app.php)
+            // when a POST blows past PHP's post_max_size — the session isn't
+            // available at that point, so the error travels as a query flag.
+            // The flag carries the numeric limit (e.g. upload_error=64), so it
+            // must be detected by presence, NOT ->boolean(): filter_var("64",
+            // FILTER_VALIDATE_BOOLEAN) is false and would hide the banner.
+            'uploadTooLarge' => $request->filled('upload_error'),
+        ]);
     }
 
-    // Accepted video uploads: 2GB max per file.
-    private const VIDEO_MAX_KB = 2097152;
+    // Accepted video upload size: config-driven (ACADEMY_VIDEO_MAX_UPLOAD_MB),
+    // bounded by PHP's own limits — see App\Support\UploadLimit (LF-100061).
     private const VIDEO_MIMES = 'mimetypes:video/mp4,video/quicktime,video/x-msvideo,video/x-matroska,video/webm,video/mpeg,video/3gpp';
 
     public function store(Request $request)
     {
+        $maxMb = UploadLimit::effectiveVideoUploadMb();
+
         $validated = $request->validate([
             'nome' => 'required|string|max:255',
             'tipo' => 'required|in:consultor,diretor_equipa,diretor_distrito',
@@ -60,8 +72,8 @@ class AcademyModulesController extends Controller
             'is_active' => 'boolean',
             'videos' => 'nullable|array',
             'videos.*.titulo' => 'nullable|string|max:255',
-            'videos.*.file' => 'required|file|' . self::VIDEO_MIMES . '|max:' . self::VIDEO_MAX_KB,
-        ], $this->videoValidationMessages());
+            'videos.*.file' => 'required|file|' . self::VIDEO_MIMES . '|max:' . ($maxMb * 1024),
+        ], $this->videoValidationMessages($maxMb));
 
         $module = AcademyModule::create($validated);
 
@@ -75,18 +87,24 @@ class AcademyModulesController extends Controller
         return redirect()->route('academy.modules.index')->with('success', 'Módulo criado com sucesso.');
     }
 
-    public function edit($id)
+    public function edit(Request $request, $id)
     {
         $module = AcademyModule::with('videos')->findOrFail($id);
 
         return Inertia::render('Academy/Modules/Edit', [
             'module' => $module,
+            'maxUploadMb' => UploadLimit::effectiveVideoUploadMb(),
+            // Presence check, not ->boolean() — the flag carries the numeric
+            // limit (upload_error=64), which filter_var()'s BOOLEAN reads as false.
+            'uploadTooLarge' => $request->filled('upload_error'),
         ]);
     }
 
     public function update(Request $request, $id)
     {
         $module = AcademyModule::with('videos')->findOrFail($id);
+
+        $maxMb = UploadLimit::effectiveVideoUploadMb();
 
         $validated = $request->validate([
             'nome' => 'required|string|max:255',
@@ -98,8 +116,8 @@ class AcademyModulesController extends Controller
             'videos.*.id' => 'nullable|integer',
             'videos.*.titulo' => 'nullable|string|max:255',
             // A row keeps an existing file (has id) OR uploads a new one.
-            'videos.*.file' => 'nullable|file|' . self::VIDEO_MIMES . '|max:' . self::VIDEO_MAX_KB,
-        ], $this->videoValidationMessages());
+            'videos.*.file' => 'nullable|file|' . self::VIDEO_MIMES . '|max:' . ($maxMb * 1024),
+        ], $this->videoValidationMessages($maxMb));
 
         $module->update($validated);
 
@@ -131,13 +149,13 @@ class AcademyModulesController extends Controller
         return redirect()->route('academy.modules.index')->with('success', 'Módulo atualizado com sucesso.');
     }
 
-    private function videoValidationMessages(): array
+    private function videoValidationMessages(int $maxMb): array
     {
         return [
             'videos.*.file.required' => 'É obrigatório selecionar um ficheiro de vídeo.',
             'videos.*.file.file' => 'O vídeo não foi carregado corretamente.',
             'videos.*.file.mimetypes' => 'O ficheiro tem de ser um vídeo (MP4, MOV, AVI, MKV, WEBM).',
-            'videos.*.file.max' => 'Cada vídeo não pode exceder 2GB.',
+            'videos.*.file.max' => "O vídeo excede o limite de {$maxMb} MB.",
         ];
     }
 

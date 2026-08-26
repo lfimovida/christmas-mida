@@ -31,6 +31,11 @@ class AcademyModuleVideo extends Model
         return $this->belongsTo(AcademyModule::class, 'module_id');
     }
 
+    public function progress()
+    {
+        return $this->hasMany(AcademyVideoProgress::class, 'video_id');
+    }
+
     /**
      * URL the frontend uses to play the video. Points to a Range-enabled
      * streaming route (the public storage symlink served by `artisan serve`

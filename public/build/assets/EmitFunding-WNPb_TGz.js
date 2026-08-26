@@ -1,1 +1,0 @@
-import{j as i}from"./app-BHFV0flE.js";import{o as t}from"./AuthenticatedLayout-Bmwk17ue.js";import{R as r}from"./ResponsibilityCard-D5yuSho-.js";function m({...o}){return i.jsx(r,{Icon:t,title:"Emitir Financiamento",onClick:route("proposal.start-funding"),...o})}export{m as E};
