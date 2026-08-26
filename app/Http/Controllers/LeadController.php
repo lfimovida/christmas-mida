@@ -96,7 +96,14 @@ class LeadController extends Controller
      * Apply the visibility scope to a Lead query. Besides the viewer's own /
      * structure leads, everyone also sees leads sitting in the central pool
      * (unassigned pool/resgatada) — that is the Centro de Leads da L&F everyone
-     * can pick from.
+     * can pick from — AND any lead that belongs to nobody at all.
+     *
+     * That last clause is the guarantee (Ricardo, 26/08): **a lead nobody owns
+     * is visible to every user**. Leads captured from the public site arrive
+     * with no owner and no assignee, so without it they were visible only to
+     * the company-wide roles and never reached the people who work them. It
+     * also means no lead can ever fall out of every board — releasing an
+     * assignment leaves the lead visible instead of stranding it.
      */
     private function applyScope($query, ?array $scopeIds)
     {
@@ -107,7 +114,8 @@ class LeadController extends Controller
         return $query->where(function ($q) use ($scopeIds) {
             $q->whereIn('owner_id', $scopeIds)
                 ->orWhereIn('assigned_consultant_id', $scopeIds)
-                ->orWhere(fn ($p) => $p->availableInPool());
+                ->orWhere(fn ($p) => $p->availableInPool())
+                ->orWhere(fn ($p) => $p->unowned());
         });
     }
 
@@ -204,7 +212,8 @@ class LeadController extends Controller
         if ($scopeIds !== null
             && ! in_array($lead->owner_id, $scopeIds, true)
             && ! in_array($lead->assigned_consultant_id, $scopeIds, true)
-            && ! $lead->isAvailableInPool()) {
+            && ! $lead->isAvailableInPool()
+            && ! $lead->isUnowned()) {
             abort(403, 'Esta lead não pertence à sua estrutura.');
         }
 
@@ -685,13 +694,15 @@ class LeadController extends Controller
             abort(403, 'Não tem permissão para resgatar esta lead.');
         }
 
-        // Only a genuine Centro de Leads da L&F lead may be recovered to the pool.
-        // A consultant's own pessoal lead or a microsite lead is never a pool lead
-        // and must not leak into the central pool via "Resgatar".
-        $isPoolLead = Lead::normaliseSource($lead->source) === 'centro_lf'
-            && in_array($lead->pool_state, ['distributed', 'resgatada'], true);
+        // Only a lead that actually came out of the pool may be recovered to it.
+        // Keyed on `pool_state`, NOT on `source`: `source` is editable on the
+        // detail screen, so the old check let a consultant switch "Origem" to
+        // Pessoais and keep the lead beyond the reach of "Resgatar" for good. A
+        // lead that never entered the pool has pool_state 'none', so a personal
+        // lead still cannot leak into the central pool this way.
+        $isPoolLead = in_array($lead->pool_state, ['distributed', 'resgatada'], true);
         if (! $isPoolLead) {
-            return back()->withErrors(['pool' => 'Só pode resgatar leads do Centro de Leads da L&F.']);
+            return back()->withErrors(['pool' => 'Só pode resgatar leads que saíram do centro de leads.']);
         }
 
         if ($lead->assigned_consultant_id === null) {
