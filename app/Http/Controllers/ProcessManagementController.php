@@ -6862,6 +6862,13 @@ class ProcessManagementController extends Controller
             // Same linkage as uploadFine: when the analysed column maps to a known
             // BankContact the frontend sends its id; free-text bank columns send none.
             'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+        ], [
+            // Without these the generic message surfaces the raw field name
+            // ("O campo "fine" deve ser…"). uploadFine already words its own.
+            'fine.required' => 'A FINE é obrigatória.',
+            'fine.file' => 'A FINE tem de ser um ficheiro PDF.',
+            'fine.mimes' => 'A FINE tem de ser um ficheiro PDF.',
+            'fine.max' => 'A FINE não pode exceder 20MB.',
         ]);
 
         $file = $request->file('fine');
