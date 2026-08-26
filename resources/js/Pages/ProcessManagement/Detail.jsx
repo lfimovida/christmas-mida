@@ -2095,6 +2095,22 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
             // acabava por baixo do nome errado, no mapa, no PDF e na página do
             // cliente. -1 = o banco ainda não tem coluna nesse cenário; a coluna
             // é criada ao aplicar.
+            // "Valor de Aquisição" and "Valor do empréstimo" are SEEDED on every
+            // scenario from the process itself (simBlankScenario / simScenarioFromBackend),
+            // so their cells are never empty. Treating a seed as "a value the GC typed"
+            // meant the FINE's real figures were dropped for every bank after the first
+            // — only the first FINE landed while the scenario still had no columns — and
+            // the map ended up comparing one real loan against the process placeholder
+            // on all the other banks. A cell still holding the seed is nobody's edit.
+            const seededFromProcess = {
+                valorAquisicao: defaultAcquisition ? simFmtMoney(simParseNum(defaultAcquisition)) : '',
+                valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) : '',
+            };
+            const isUntouchedSeed = (key, current) =>
+                Object.prototype.hasOwnProperty.call(seededFromProcess, key)
+                && seededFromProcess[key] !== ''
+                && String(current).trim() === String(seededFromProcess[key]).trim();
+
             const buildFields = (mapped, targetScenario) => {
                 const col = targetScenario ? simBankColumnIndex(targetScenario, bankName) : -1;
                 return Object.entries(mapped || {}).map(([key, info]) => {
@@ -2111,8 +2127,9 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                         low: conf == null || conf < threshold,
                         // Default: keep out fields that would overwrite a value the GC
                         // already typed — those start unchecked so nothing is lost by
-                        // accident; empty cells are pre-checked for convenience.
-                        checked: current === '' || current == null,
+                        // accident; empty cells, and cells still holding the process
+                        // seed, are pre-checked for convenience.
+                        checked: current === '' || current == null || isUntouchedSeed(key, current),
                     };
                 });
             };
@@ -2172,16 +2189,10 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         if (!fineReview || fineSubmitting) return;
         const { bankIndex, bankName, groups, extractionId, bankContactId } = fineReview;
 
-        // Quantos separadores novos isto vai criar: por tipo, os grupos que a
-        // FINE traz a menos dos cenários que o mapa já tem desse tipo.
-        const created = Object.entries(
-            (groups || [])
-                .filter(g => g.type && g.fields.some(f => f.checked))
-                .reduce((acc, g) => ({ ...acc, [g.type]: (acc[g.type] || 0) + 1 }), {})
-        ).reduce((total, [type, wanted]) => {
-            const existing = scenarios.filter(s => s.type === type).length;
-            return total + Math.max(0, wanted - existing);
-        }, 0);
+        // Quantos separadores novos isto criou. Contado no ciclo abaixo, onde a
+        // criação acontece de facto: contá-lo à cabeça passou a dar um número a
+        // mais desde que um separador vazio é reaproveitado em vez de duplicado.
+        let created = 0;
 
         // 1) Copy the checked values into the map (client-side; the map's own
         //    auto-save persists them — there is no "Guardar" button since #186).
@@ -2208,10 +2219,31 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                 ? next.findIndex((s, i) => s.type === group.type && !usedIdx.has(i))
                 : activeIdx;
             if (idx < 0) {
-                // O cenário que a FINE descreve ainda não existe no mapa —
-                // cria-se com as mesmas colunas de banco.
-                next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type)];
-                idx = next.length - 1;
+                // The FINE's scenario type has no tab yet. Before creating one,
+                // adopt an untyped tab that is still empty — every process starts
+                // with exactly such a tab ("Cenário 1"), and appending beside it
+                // left it behind for good: a permanently empty FIRST tab. Clicking
+                // it showed a blank map, which reads as "it deleted everything",
+                // and applying the next FINE jumped back and made the data
+                // "reappear". Nothing was ever lost; the GC was just looking at a
+                // phantom tab. Prefer the tab she is on, then any other.
+                const canAdopt = (s, i) => !usedIdx.has(i) && !s.type && !simScenarioIsFilled(s);
+                const adoptIdx = canAdopt(next[activeIdx] ?? {}, activeIdx)
+                    ? activeIdx
+                    : next.findIndex(canAdopt);
+                if (adoptIdx >= 0) {
+                    // Clearing the name lets simScenarioLabel name it after the
+                    // type, so the tab stops reading "Cenário 1" once it holds a
+                    // typed offer.
+                    next[adoptIdx] = { ...next[adoptIdx], type: group.type, name: '' };
+                    idx = adoptIdx;
+                } else {
+                    // O cenário que a FINE descreve ainda não existe no mapa —
+                    // cria-se com as mesmas colunas de banco.
+                    next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type)];
+                    idx = next.length - 1;
+                    created += 1;
+                }
             }
             usedIdx.add(idx);
 
