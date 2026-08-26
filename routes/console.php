@@ -67,3 +67,15 @@ Schedule::command('banks:send-daily-reminders')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// O índice único em proposals.number é o que faz o token [LF-n] de um email a um
+// banco resolver para UM processo. A migração não o cria quando já há duplicados
+// — e não pode rebentar, porque a produção migra à mão e o contentor migra em
+// cada arranque —, mas isso deixava a falta do índice invisível a partir daí.
+// Esta verificação é a repetição: cria-o assim que for possível e, enquanto não
+// for, volta a dizer que falta, todos os dias, em vez de ficar esquecida.
+Schedule::command('bancos:indice-numero-processo --quiet-when-ok')
+    ->dailyAt('06:40')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();

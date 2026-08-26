@@ -30,6 +30,8 @@ class Proposal extends Model
         'escriturado_at' => 'datetime',
         'banks_responded_at' => 'datetime',
         'banks_daily_reminder_last_sent_on' => 'date',
+        'banks_auto_reminders_enabled' => 'boolean',
+        'banks_first_sent_at' => 'datetime',
         'bank_choice_sent_at' => 'datetime',
         'bank_selected_at' => 'datetime',
         'banks_responded_by' => 'integer',
@@ -100,6 +102,34 @@ class Proposal extends Model
     }
 
     /**
+     * The effective pending side to REPORT — the single source of truth shared by
+     * the lateral "De que lado estão as pendências?" card and Mida.
+     *
+     * It mirrors, in PHP, exactly what Detail.jsx derives from the
+     * `stagePendingSideMap` prop: an automatic (non-manual) process in a
+     * non-terminal stage follows the stage mapping; a manual pin or a terminal
+     * stage (mapping to null, side frozen) defers to the stored pending_side.
+     *
+     * Why not just read the pending_side column? The booted() saving() hook keeps
+     * the column aligned with the stage, but only for saves that go through
+     * Eloquent. A raw-SQL stage advance (the documented prod practice — no
+     * terminal, edits land via phpMyAdmin) bypasses the hook and leaves the
+     * column stale. Deriving here means the card and Mida agree regardless of how
+     * the stage was last changed.
+     */
+    public function effectivePendingSide(): ?string
+    {
+        if (! $this->pending_side_manual) {
+            $auto = self::pendingSideForStage($this->stage);
+            if ($auto !== null) {
+                return $auto;
+            }
+        }
+
+        return $this->pending_side;
+    }
+
+    /**
      * Keep pending_side in sync with stage. Whenever the stage column changes
      * (via service, controller or any other path), the side flips automatically
      * to whoever owns the next action — without anyone having to click on the
@@ -165,10 +195,13 @@ class Proposal extends Model
      * there is no dot — and lifted to the 5000 floor, so the first number
      * under this scheme is 5001.
      *
-     * Known limit: the read and the insert are not atomic, so two processes
-     * created in the same instant can compute the same number. The column has
-     * no unique index to catch it. Never observed since numbering started in
-     * April 2025.
+     * The read and the insert are not atomic, so two processes created in the
+     * same instant can compute the same number. Since LF-100095 the column
+     * carries a UNIQUE index — the `[LF-n]` token in a bank's subject line has
+     * to resolve to exactly one process — so that race is no longer a silent
+     * duplicate: it is a 1062 on the second insert. `performInsert()` below
+     * catches it and regenerates, so the collision costs a retry instead of a
+     * 500 in front of whoever was creating the process.
      */
     public static function generateNumber(): string
     {
@@ -180,6 +213,65 @@ class Proposal extends Model
         $lastSeq = $last ? (int) Str::afterLast($last->number, '.') : 0;
 
         return (string) (max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1);
+    }
+
+    /**
+     * How many times a colliding process number is regenerated before giving up.
+     *
+     * Three is plenty: each retry re-reads the current maximum, so the only way
+     * to burn one is another insert landing in the microseconds between the
+     * read and ours. Losing that race three times running would mean a level of
+     * concurrent process creation this business does not have.
+     */
+    private const NUMBER_COLLISION_RETRIES = 3;
+
+    /**
+     * Retry the insert when the process number collided.
+     *
+     * `generateNumber()` reads the current maximum and the insert happens after
+     * — a gap two simultaneous creations can both fit through. Before the UNIQUE
+     * index that produced two processes quietly sharing a number, which is
+     * exactly what makes a bank's `[LF-n]` reply ambiguous. With the index it
+     * would instead be an unhandled QueryException: a 500, and no process
+     * created, for a collision the user had nothing to do with.
+     *
+     * So: catch that specific violation, mint a fresh number, try again. Any
+     * other database error is rethrown untouched — this must never turn an
+     * unrelated failure into a silent retry loop.
+     */
+    protected function performInsert(\Illuminate\Database\Eloquent\Builder $query)
+    {
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                return parent::performInsert($query);
+            } catch (\Illuminate\Database\QueryException $e) {
+                if ($attempt >= self::NUMBER_COLLISION_RETRIES
+                    || !$this->isProcessNumberCollision($e)
+                ) {
+                    throw $e;
+                }
+
+                \Illuminate\Support\Facades\Log::warning(
+                    'Número de processo colidiu — a gerar outro',
+                    ['numero' => $this->number, 'tentativa' => $attempt + 1]
+                );
+
+                $this->number = self::generateNumber();
+                // The failed attempt marked the model as existing on some
+                // driver paths; make sure the retry is still an INSERT.
+                $this->exists = false;
+            }
+        }
+    }
+
+    /** A duplicate-key violation on `proposals.number`, and nothing else. */
+    private function isProcessNumberCollision(\Illuminate\Database\QueryException $e): bool
+    {
+        if ((string) ($e->errorInfo[1] ?? '') !== '1062') {
+            return false;
+        }
+
+        return str_contains($e->getMessage(), 'proposals_number_unique');
     }
 
     public function businessSector()

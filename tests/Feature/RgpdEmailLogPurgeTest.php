@@ -1,0 +1,201 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BusinessSector;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\RgpdConsentWithdrawalService;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * The RGPD withdrawal has to reach `proposal_email_logs`.
+ *
+ * Since LF-100095 the subject of every email to a bank carries the holders'
+ * full name and NIF on purpose, so a bank's reply can be matched back to a
+ * process. That put personal data in a table that previously held none — the
+ * logged subject used to be "Processo de crédito {n} — Documentação". The
+ * withdrawal reported a complete erasure while both names and both NIFs stayed
+ * in clear text, one row per bank per send, and were read straight back onto
+ * the process detail page.
+ */
+class RgpdEmailLogPurgeTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+        $this->seed(\Database\Seeders\RolesSeeder::class);
+        foreach (['CEO', 'CreditManager', 'Consultant'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+    }
+
+    public function test_withdrawal_strips_names_and_nifs_from_the_email_history(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        // What this PR now writes: the correlation subject, the body preview
+        // and the client's own filenames.
+        DB::table('proposal_email_logs')->insert([
+            'proposal_id'     => $proposal->id,
+            'email_type_key'  => 'documents_sent_to_bank',
+            'recipient_email' => 'gestor@bpi-teste.pt',
+            'recipient_name'  => 'BPI',
+            'subject'         => '[LF-9001] Joana Martins (NIF 245678913) — Documentação do processo',
+            'context'         => json_encode([
+                'bank_name'        => 'BPI',
+                'has_documents'    => true,
+                'body_preview'     => 'Boa tarde, seguem os recibos da Joana Martins, que vive em Braga.',
+                'attachment_names' => ['CC Joana Martins.pdf', 'IRS 2025 Joana Martins.pdf'],
+                // Which documents this bank received. The two halves are purged
+                // differently on purpose: the filenames reach for the client's
+                // name, the document TYPE is a fact about the process.
+                'document_labels'     => [
+                    ['category' => '1º Titular · Cartão de Cidadão', 'type' => 'Cartão de Cidadão', 'name' => 'CC Joana Martins.pdf'],
+                ],
+                'document_categories' => ['1º Titular · Cartão de Cidadão'],
+            ]),
+            'sent_at'         => now(),
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ]);
+
+        // A row addressed to the client herself.
+        DB::table('proposal_email_logs')->insert([
+            'proposal_id'     => $proposal->id,
+            'email_type_key'  => 'client_report_sent',
+            'recipient_email' => 'joana@teste.pt',
+            'recipient_name'  => 'Joana Martins',
+            'subject'         => 'Relatório do seu processo de crédito 9001',
+            'context'         => null,
+            'sent_at'         => now(),
+            'created_at'      => now(),
+            'updated_at'      => now(),
+        ]);
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        $rows = DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->get();
+        $this->assertCount(2, $rows);
+
+        foreach ($rows as $row) {
+            // No subject survives — the name and the NIF travelled in it.
+            $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $row->subject);
+            $this->assertStringNotContainsString('Joana', (string) $row->subject);
+            $this->assertStringNotContainsString('245678913', (string) $row->subject);
+
+            // Nothing personal survives in the context either.
+            $raw = (string) $row->context;
+            $this->assertStringNotContainsString('Joana', $raw);
+            $this->assertStringNotContainsString('Braga', $raw);
+            $this->assertStringNotContainsString('body_preview', $raw);
+            $this->assertStringNotContainsString('attachment_names', $raw);
+            // The filenames go with everything else that names the client.
+            $this->assertStringNotContainsString('document_labels', $raw);
+        }
+
+        // The bank row keeps its audit value: which bank, when, with documents.
+        $bankRow = $rows->firstWhere('email_type_key', 'documents_sent_to_bank');
+        $this->assertSame('BPI', $bankRow->recipient_name);
+        $this->assertSame('gestor@bpi-teste.pt', $bankRow->recipient_email);
+        $this->assertNotNull($bankRow->sent_at);
+        $context = json_decode((string) $bankRow->context, true);
+        $this->assertSame('BPI', $context['bank_name']);
+        $this->assertTrue($context['has_documents']);
+        // The record of WHAT this bank received survives the withdrawal — the
+        // type of paper, never the filename that carried the client's name. It
+        // is what still answers "was the Cartão de Cidadão ever sent to BPI?"
+        // once the personal data is gone.
+        $this->assertSame(['1º Titular · Cartão de Cidadão'], $context['document_categories']);
+        $this->assertArrayNotHasKey('document_labels', $context);
+
+        // The row addressed to the client loses its recipient too.
+        $clientRow = $rows->firstWhere('email_type_key', 'client_report_sent');
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $clientRow->recipient_email);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $clientRow->recipient_name);
+    }
+
+    /** A process with no email history must not break the withdrawal. */
+    public function test_withdrawal_still_succeeds_with_no_email_history(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+        $this->assertSame(0, DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->count());
+    }
+
+    /** @return array{0: Proposal, 1: ProposalRgpdConsent} */
+    private function makeConsentedProcess(): array
+    {
+        // Both statuses the flow needs: the one the process starts on, and the
+        // one the withdrawal moves it to. Without the second, the history row
+        // written at the end of the transaction fails on a NOT NULL column.
+        foreach ([
+            ['funding-pending-validation', 'Pendente de Validação'],
+            ['funding-rgpd-rejected', 'Recusado RGPD'],
+        ] as [$slug, $name]) {
+            if (!ProposalStatus::where('slug', $slug)->exists()) {
+                (new ProposalStatus())->forceFill([
+                    'slug'               => $slug,
+                    'name'               => $name,
+                    'business_sector_id' => 2,
+                ])->save();
+            }
+        }
+
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+
+        $creator = User::factory()->create();
+        $creator->assignRole('CreditManager');
+
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id'         => $creator->id,
+            'stage'              => 'Simulação banco',
+            'priority'           => 'media',
+            'number'             => '9001',
+        ]);
+
+        $details = FundingProposal::create([
+            'proposal_id'       => $proposal->id,
+            'financing_type'    => 'Crédito Pessoal',
+            'requested_capital' => 100000,
+        ]);
+
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id,
+            'name'                => 'Joana Martins',
+            'email'               => 'joana@teste.pt',
+            'phone_number'        => '912345678',
+            'first_holder'        => true,
+        ])->save();
+
+        $consent = new ProposalRgpdConsent();
+        $consent->forceFill([
+            'proposal_id'  => $proposal->id,
+            'client_name'  => 'Joana Martins',
+            'client_email' => 'joana@teste.pt',
+            'client_nif'   => '245678913',
+            'token'        => bin2hex(random_bytes(16)),
+            'sent_at'      => now()->subDay(),
+            'signed_at'    => now()->subHours(2),
+        ])->save();
+
+        return [$proposal->fresh(), $consent->fresh()];
+    }
+}
