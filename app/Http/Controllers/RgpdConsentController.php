@@ -58,6 +58,10 @@ class RgpdConsentController extends Controller
             // True when the client actively pressed "Recusar" (ip captured).
             // False when the cron timeout set rejected_at automatically.
             'rejectedExplicit' => $consent->rejected_ip !== null,
+            // A titular added to a process already under way (LF-100084):
+            // his refusal does NOT close the process (see reject() above), so
+            // the page must not tell him the proposal was refused.
+            'isLateAddition' => $consent->isLateAddition(),
         ]);
     }
 

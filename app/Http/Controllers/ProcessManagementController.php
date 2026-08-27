@@ -480,7 +480,9 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['rgpd_resend' => 'Este titular já aceitou o RGPD.']);
         }
         if ($activeConsent && $activeConsent->rejected_at) {
-            return back()->withErrors(['rgpd_resend' => 'Este titular recusou o RGPD. Crie uma nova proposta.']);
+            return back()->withErrors(['rgpd_resend' => $activeConsent->isLateAddition()
+                ? 'Este titular recusou o RGPD. Remove-o do processo — não é possível reenviar o pedido a quem já recusou.'
+                : 'Este titular recusou o RGPD. Crie uma nova proposta.']);
         }
 
         // Refreshes the active consent (or creates a fresh one when the previous
