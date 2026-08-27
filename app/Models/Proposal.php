@@ -402,6 +402,60 @@ class Proposal extends Model
         return $this->proposalRgpdConsents()->exists();
     }
 
+    /**
+     * Names of the titulares who do NOT currently have a signed, live RGPD
+     * consent — the ones blocking anything that needs consent from everyone.
+     * Empty means the process is clear to proceed.
+     *
+     * The unit is the TITULAR, not the consent row: each holder is judged by
+     * his own most recent non-superseded consent. Reading "the latest consent
+     * on the proposal" instead let a two-titular process through whenever the
+     * 1st titular signed after the 2nd was invited — which is the normal
+     * ordering once a 2.º titular is added mid-process (LF-100084).
+     *
+     * A holder with no live consent (his only row was superseded when his
+     * email was corrected) counts as pending: nothing signed is on file for
+     * him, so a fresh request has to go out before the process moves.
+     *
+     * Legacy proposals with no consent row at all predate the consent flow and
+     * cannot have one, so they return empty and are never blocked.
+     *
+     * The single source of truth behind the stage gate, the public documents
+     * page and the detail page, so the three cannot disagree about whether
+     * consent is complete.
+     */
+    public function pendingRgpdHolderNames(): array
+    {
+        $consents = $this->proposalRgpdConsents()->get();
+
+        if ($consents->isEmpty()) {
+            return [];
+        }
+
+        return $consents
+            ->groupBy('account_holder_id')
+            ->filter(function ($holderConsents) {
+                $active = $holderConsents->whereNull('superseded_at')->sortByDesc('id')->first();
+
+                return $active === null || $active->signed_at === null;
+            })
+            ->map(fn ($holderConsents) => $holderConsents->sortByDesc('id')->first()?->client_name)
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Whether the client's documents flow has to stay shut because a titular
+     * has not consented yet. Scoped to processes actually managed by the online
+     * flow — a legacy process has no consent to wait for and must keep working.
+     */
+    public function documentsBlockedByPendingRgpd(): bool
+    {
+        return $this->isManagedByOnlineDocsFlow()
+            && $this->pendingRgpdHolderNames() !== [];
+    }
+
     public function rgpdFullyAccepted(): bool
     {
         $consents = $this->proposalRgpdConsents()->whereNull('superseded_at')->get();
