@@ -33,6 +33,12 @@ const markdownComponents = {
     code: ({ node, ...props }) => (
         <code {...props} className="bg-neutral-100 rounded px-1 py-0.5 text-[0.85em]" />
     ),
+    // Fenced blocks (the flow diagram) are wider than a phone. Without this the
+    // <pre> pushes the whole article sideways; scrolling it inside its own box
+    // keeps the page itself from moving.
+    pre: ({ node, ...props }) => (
+        <pre {...props} className="overflow-x-auto bg-neutral-100 rounded-lg p-3 my-3 text-[0.85em] leading-snug" />
+    ),
     img: ({ node, ...props }) => (
         <img {...props} className="max-w-full h-auto rounded-lg my-3" />
     ),
