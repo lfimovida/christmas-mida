@@ -320,11 +320,13 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Block stage advancement when the latest RGPD consent for the proposal
-     * exists but has not been signed yet. Stages that withdraw the proposal
-     * (Cancelado/Descontinuado) and the consent-related stages themselves are
-     * exempt. Proposals predating the RGPD consent flow (no consent row at
-     * all) are also allowed through, since they cannot have a consent record.
+     * Block stage advancement while any titular is without a signed, live RGPD
+     * consent. Stages that withdraw the proposal (Cancelado/Descontinuado) and
+     * the consent-related stages themselves are exempt.
+     *
+     * What counts as pending — and why proposals predating the consent flow
+     * pass straight through — lives in Proposal::pendingRgpdHolderNames(),
+     * which the public documents page shares so the two cannot disagree.
      */
     private function ensureRgpdConsentAllowsStage($proposal, string $newStage): void
     {
@@ -333,13 +335,12 @@ class ProcessManagementController extends Controller
             return;
         }
 
-        $latestConsent = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
-            ->latest('id')
-            ->first();
+        $pendingNames = $proposal->pendingRgpdHolderNames();
 
-        if ($latestConsent && !$latestConsent->signed_at) {
+        if ($pendingNames !== []) {
             throw \Illuminate\Validation\ValidationException::withMessages([
-                'stage' => 'Não é possível avançar com esta proposta enquanto o cliente não aceitar o RGPD.',
+                'stage' => 'Não é possível avançar com esta proposta enquanto o RGPD não for aceite por todos os titulares. Em falta: '
+                    . implode(', ', $pendingNames) . '.',
             ]);
         }
     }
@@ -479,47 +480,21 @@ class ProcessManagementController extends Controller
             return back()->withErrors(['rgpd_resend' => 'Este titular já aceitou o RGPD.']);
         }
         if ($activeConsent && $activeConsent->rejected_at) {
-            return back()->withErrors(['rgpd_resend' => 'Este titular recusou o RGPD. Crie uma nova proposta.']);
+            return back()->withErrors(['rgpd_resend' => $activeConsent->isLateAddition()
+                ? 'Este titular recusou o RGPD. Remove-o do processo — não é possível reenviar o pedido a quem já recusou.'
+                : 'Este titular recusou o RGPD. Crie uma nova proposta.']);
         }
 
-        if ($activeConsent) {
-            // Pending or send-failed (sent_at null) — refresh sent_at and resend.
-            $activeConsent->update([
-                'sent_at'      => now(),
-                'client_email' => $holder->email,
-                'client_name'  => $holder->name,
-            ]);
-            $consent = $activeConsent->fresh();
-        } else {
-            // Either no consent exists yet OR the previous one is superseded.
-            $consent = \App\Models\ProposalRgpdConsent::create([
-                'proposal_id'       => $proposal->id,
-                'account_holder_id' => $holder->id,
-                'consultant_id'     => Auth::id() ?? $proposal->creator_id,
-                'client_email'      => $holder->email,
-                'client_name'       => $holder->name,
-                'sent_at'           => now(),
-            ]);
-        }
-
-        $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
-        $ok = \App\Services\EmailNotificationService::send(
-            'rgpd_consent_request',
-            [
-                'client_name'        => $consent->client_name,
-                'consultant_name'    => $proposal->creator?->name,
-                'financing_type'     => $proposal->proposalDetails?->financing_type,
-                'signing_url'        => $signingUrl,
-                'rgpd_withdraw_url'  => $signingUrl,
-                'proposal_id'        => $proposal->id,
-            ],
+        // Refreshes the active consent (or creates a fresh one when the previous
+        // was superseded by an email edit) and puts the request in the holder's
+        // inbox. sent_at stays null when the send failed.
+        $consent = \App\Models\ProposalRgpdConsent::dispatchForHolder(
             $proposal,
-            $consent->client_email
+            $holder,
+            Auth::id() ?? $proposal->creator_id
         );
 
-        if (!$ok) {
-            // Mark consent as send-failed so the UI shows the warning.
-            $consent->update(['sent_at' => null]);
+        if ($consent->sent_at === null) {
             return back()->withErrors(['rgpd_resend' => 'Falha ao enviar o email. Verifica a configuração.']);
         }
 
@@ -3112,6 +3087,11 @@ class ProcessManagementController extends Controller
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
                         'birth_date' => $holder->birth_date,
                         'first_holder' => $holder->first_holder,
+                        // Set only for a titular added to a process already
+                        // running (LF-100084) — his RGPD and documents are dated
+                        // from here, not from the start of the process.
+                        'added_at_formatted' => $holder->added_at?->format('d-m-Y H:i'),
+                        'added_by_name' => $holder->added_at ? $holder->addedBy()->first()?->name : null,
                         'documents' => $holderDocuments[$holder->id] ?? [],
                         'required_documents' => $requiredChecklist[$holder->id] ?? [],
                         // Any document belonging to this titular (identity + slot +
@@ -3484,6 +3464,8 @@ class ProcessManagementController extends Controller
                 true
             ),
             'canEditAccountHolder' => $this->canEditProposal($proposal, 'account_holder'),
+            'canAddAccountHolder' => $this->canAddAccountHolder($proposal)
+                && !in_array($proposal->stage, \App\Services\SecondHolderService::BLOCKED_STAGES, true),
             'canAddProcessNote' => $this->canEditProposal($proposal, 'add_note'),
             'canUploadDocuments' => $this->canEditProposal($proposal, 'upload_document'),
             'canViewDocuments' => $canViewDocuments,
@@ -4240,6 +4222,105 @@ class ProcessManagementController extends Controller
         }
 
         return redirect()->back()->with('success', 'Account holder updated successfully');
+    }
+
+    /**
+     * Whether the current user may add a 2.º titular to a running process
+     * (LF-100084). Deliberately stricter than 'account_holder', which lets a
+     * consultant fix a typo in his own client's name: adding a titular rewinds
+     * the process, re-opens the documentation and mails the client, so it is
+     * the credit team's call. Same audience as the documentation validation.
+     */
+    private function canAddAccountHolder($proposal): bool
+    {
+        return $this->canManageDocsValidation($proposal);
+    }
+
+    /**
+     * Add a 2.º titular to a process already under way.
+     *
+     * The stage/documentation consequences all live in SecondHolderService —
+     * see the rule documented there.
+     */
+    public function addAccountHolder(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        MockModeService::ensureNotMockMode();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+
+        if (!$this->canAddAccountHolder($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode adicionar um titular ao processo.');
+        }
+
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : '']);
+        $validated = $request->validate([
+            'name'       => 'required|string|max:255',
+            'email'      => 'required|string|email|max:255',
+            'phone'      => ['required', 'string', 'max:50', 'regex:/^[0-9+\s-]{7,20}$/'],
+            'birth_date' => 'required|date|before_or_equal:today',
+            'nif'        => 'nullable|digits:9',
+        ], [
+            'name.required'                => 'O nome do 2.º titular é obrigatório.',
+            'email.required'               => 'O email do 2.º titular é obrigatório.',
+            'email.email'                  => 'Indica um email válido — é para lá que segue o pedido de RGPD.',
+            'phone.required'               => 'O contacto telefónico do 2.º titular é obrigatório.',
+            'phone.regex'                  => 'O telefone deve ter entre 7 e 20 caracteres (números, espaços, hífens ou +).',
+            'birth_date.required'          => 'A data de nascimento do 2.º titular é obrigatória.',
+            'birth_date.before_or_equal'   => 'A data de nascimento deve ser hoje ou no passado.',
+            'nif.digits'                   => 'O NIF deve ter 9 dígitos.',
+        ]);
+
+        $result = \App\Services\SecondHolderService::add($proposal, $validated, Auth::user());
+
+        $message = '2.º titular adicionado.';
+        $message .= $result['email_sent']
+            ? ' Pedido de RGPD enviado a ' . $result['holder']->name . '.'
+            : ' O pedido de RGPD não saiu — usa "Enviar novo pedido" no cartão do titular.';
+
+        if ($result['rewound_from']) {
+            $message .= ' O processo recuou de «' . $result['rewound_from'] . '» para «RGPD enviado»;'
+                . ' a documentação já validada do 1.º titular mantém-se.';
+        }
+
+        return redirect()->back()->with('success', $message);
+    }
+
+    /**
+     * Remove a titular who was added to a running process, and put the process
+     * back where it was. The way out when the added titular refuses the RGPD
+     * or never signs — see SecondHolderService::remove().
+     */
+    public function removeAccountHolder(Request $request, $proposalId, $holderId)
+    {
+        $this->checkAccess();
+
+        MockModeService::ensureNotMockMode();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+
+        if (!$this->canAddAccountHolder($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode remover um titular do processo.');
+        }
+
+        $proposal->loadProposalDetails();
+        $holder = $proposal->proposalDetails?->accountHolders()->where('id', $holderId)->first();
+
+        if (!$holder) {
+            return back()->withErrors(['titular' => 'Titular não encontrado.']);
+        }
+
+        $result = \App\Services\SecondHolderService::remove($proposal, $holder, Auth::user());
+
+        $message = 'Titular ' . $result['holder_name'] . ' removido do processo,'
+            . ' juntamente com os documentos e o consentimento RGPD dele.';
+
+        if ($result['restored_to']) {
+            $message .= ' O processo voltou a «' . $result['restored_to'] . '».';
+        }
+
+        return redirect()->back()->with('success', $message);
     }
 
     /**

@@ -68,7 +68,7 @@ class SendCreditProcessReminders extends Command
             // deadline that no longer threatens the process.
             ->whereHas('proposal', fn ($q) => $q->whereIn('stage', Proposal::RGPD_PENDING_STAGES))
             ->when($proposalId, fn ($q) => $q->where('proposal_id', $proposalId))
-            ->with('proposal.creator')
+            ->with(['proposal.creator', 'accountHolder'])
             ->get();
 
         $sent = 0;
@@ -92,6 +92,12 @@ class SendCreditProcessReminders extends Command
                 $proposal->loadProposalDetails();
                 $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
 
+                // A titular added mid-process is exempt from the 7-day
+                // auto-refusal (see rgpd:check-expired), so his reminder must
+                // not threaten a deadline that will never fire — the template
+                // drops the "será descontinuado" copy when this is false.
+                $expires = !$consent->isLateAddition();
+
                 $ok = EmailNotificationService::send(
                     'rgpd_consent_reminder',
                     [
@@ -103,7 +109,8 @@ class SendCreditProcessReminders extends Command
                         'reminder_day'      => $day,
                         'reminder_window'   => 'rgpd',
                         'days_left'         => max(0, self::RGPD_WINDOW_DAYS - $day),
-                        'is_final_day'      => $day >= self::RGPD_WINDOW_DAYS,
+                        'expires'           => $expires,
+                        'is_final_day'      => $expires && $day >= self::RGPD_WINDOW_DAYS,
                         'deadline_date'     => $consent->sent_at->copy()->addDays(self::RGPD_WINDOW_DAYS)->format('d-m-Y'),
                         'consent_id'        => $consent->id,
                         '_dedupe_key'       => $dedupeKey,
