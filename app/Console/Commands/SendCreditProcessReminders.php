@@ -17,12 +17,14 @@ use Illuminate\Support\Facades\Log;
  *    rgpd:check-expired, which fires from day 8 on.
  *  - Document upload: the client has 30 days after "Documentos requisitados".
  *    Reminders on days 5, 10, 15, 20 and 25, then daily on the last 5 days
- *    (26–30, day 30 being the final alert).
+ *    (26–30, day 30 being the final alert). Expiry itself stays in
+ *    docs:check-expired, which cancels the process from day 31 on.
  *
- * Day counting is calendar-based (send date → today), matching the daily cron.
- * Idempotency: each send is recorded in proposal_email_logs with a dedupe_key;
- * a reminder whose key already exists is skipped, so re-runs on the same day
- * (or the dev day-simulator) never double-send.
+ * Day counting is calendar-based in the CLIENT's timezone (Europe/Lisbon — see
+ * Proposal::docsWindowDay), matching the daily cron. Idempotency: each send is
+ * recorded in proposal_email_logs with a dedupe_key; a reminder whose key
+ * already exists is skipped, so re-runs on the same day (or the dev
+ * day-simulator) never double-send.
  */
 class SendCreditProcessReminders extends Command
 {
@@ -33,20 +35,11 @@ class SendCreditProcessReminders extends Command
     public const RGPD_WINDOW_DAYS = 7;
     public const RGPD_REMINDER_DAYS = [2, 4, 6, 7];
 
-    public const DOCS_WINDOW_DAYS = 30;
+    public const DOCS_WINDOW_DAYS = Proposal::DOCS_WINDOW_DAYS;
     public const DOCS_REMINDER_DAYS = [5, 10, 15, 20, 25, 26, 27, 28, 29, 30];
 
-    /**
-     * Partial submissions outlive the 30-day window: docs:check-expired never
-     * cancels a process the client already sent something to, so the reminders
-     * carry on weekly instead of falling silent. Capped — past three months an
-     * extra email is not what unblocks the process.
-     */
-    public const DOCS_PARTIAL_TAIL_EVERY_DAYS = 7;
-    public const DOCS_PARTIAL_LAST_DAY = 90;
-
     /** Stages where the client can still upload into the docs link. */
-    private const DOCS_PENDING_STAGES = ['Documentos requisitados', 'Documentos em validação'];
+    private const DOCS_PENDING_STAGES = Proposal::DOCS_WINDOW_STAGES;
 
     /** Stages where the process is closed — never remind. */
     private const TERMINAL_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
@@ -160,8 +153,8 @@ class SendCreditProcessReminders extends Command
         foreach ($proposals as $proposal) {
             try {
                 $isPartial = $proposal->docs_submitted_at !== null;
-                $day = (int) $proposal->docs_request_sent_at->copy()->startOfDay()->diffInDays(today());
-                if (!$this->isDocsReminderDay($day, $isPartial)) {
+                $day = (int) $proposal->docsWindowDay();
+                if (!in_array($day, self::DOCS_REMINDER_DAYS, true)) {
                     continue;
                 }
 
@@ -218,26 +211,6 @@ class SendCreditProcessReminders extends Command
     }
 
     /**
-     * Whether day N of the docs window is a reminder day.
-     *
-     * Nothing submitted → the original schedule, which stops at day 30 because
-     * docs:check-expired cancels the process at day 31. With a partial
-     * submission there is no expiry, so the schedule keeps going weekly rather
-     * than leaving the client in silence with documents still owed.
-     */
-    private function isDocsReminderDay(int $day, bool $isPartial): bool
-    {
-        if (in_array($day, self::DOCS_REMINDER_DAYS, true)) {
-            return true;
-        }
-
-        return $isPartial
-            && $day > self::DOCS_WINDOW_DAYS
-            && $day <= self::DOCS_PARTIAL_LAST_DAY
-            && ($day - self::DOCS_WINDOW_DAYS) % self::DOCS_PARTIAL_TAIL_EVERY_DAYS === 0;
-    }
-
-    /**
      * Split docs_last_rejection_note into display lines.
      *
      * buildRejectionNote() writes one bullet per (holder, justification); the
@@ -263,10 +236,11 @@ class SendCreditProcessReminders extends Command
      * staff-triggered reminder on the proposal detail page so both channels
      * always send exactly the same email.
      *
-     * With a partial submission the deadline copy must not fire: the process is
-     * no longer subject to automatic cancellation, so promising the client it
-     * expires tomorrow would be false. days_left is nulled and is_final_day
-     * forced off; the template picks the "partial" variant from is_partial.
+     * The deadline copy fires whenever the process really is on the cancelling
+     * track — which, since LF-100081, includes partial submissions: they lost
+     * their exemption, so telling a client who sent four documents out of twelve
+     * that there is no deadline would now be the lie. is_partial only changes
+     * WHAT is asked for (the rest of the set, not a first submission).
      *
      * A returned process is a third case. Its slots all still hold a file — a
      * rejected upload is a filled slot — so the missing list comes back empty
@@ -287,19 +261,18 @@ class SendCreditProcessReminders extends Command
         $summary = $proposal->fundingDocumentSlotSummary(true);
 
         // The deadline copy is only true when the process actually matches
-        // docs:check-expired's own filter. Anything else — a partial
-        // submission, or a stage moved by hand — must not be told it expires
-        // tomorrow. Note this is NOT simply !$isPartial: a devolution nulls
-        // docs_submitted_at and restarts the window, so a returned process is
-        // back on the expiring track and the warning is honest again.
-        $canExpire = $proposal->stage === 'Documentos requisitados'
-            && $proposal->docs_submitted_at === null;
+        // docs:check-expired's own filter — the SAME predicate, so the two can
+        // never drift into promising one thing and doing another. A complete
+        // set awaiting validation, or a stage moved past documentation by hand,
+        // is not on the cancelling track and must not be told it expires.
+        //
+        // $summary is handed over because the predicate would otherwise walk the
+        // slots a second time — three more queries per reminder email.
+        $canExpire = $proposal->docsWindowExpires($summary);
 
-        // The documentation was sent back and has not come in again. reject()
-        // nulls docs_submitted_at, so this is exactly the window between the
-        // devolution and the next submission — the same one $canExpire covers.
-        $isReturned = $proposal->docs_last_rejection_at !== null
-            && $proposal->docs_submitted_at === null;
+        // The documentation was sent back and has not come in again — exactly
+        // the window between the devolution and the next submission.
+        $isReturned = $proposal->docsReturnedToClient();
 
         return [
             'client_name'         => $firstHolder->name,
@@ -320,7 +293,7 @@ class SendCreditProcessReminders extends Command
                 ? self::rejectionNoteLines($proposal->docs_last_rejection_note)
                 : [],
             'deadline_date'       => $canExpire
-                ? $proposal->docs_request_sent_at?->copy()->addDays(self::DOCS_WINDOW_DAYS)->format('d-m-Y')
+                ? $proposal->docsWindowDeadline()?->format('d-m-Y')
                 : null,
             'documents_filled'    => $summary['filled'],
             'documents_total'     => $summary['total'],

@@ -500,13 +500,29 @@ export default function ClientSubmittedDocsCard({
     const selectedIds = [...selected];
     const clearSelection = () => setSelected(new Set());
 
+    // LF-1088: the bulk bar only exists once the GC has actually picked
+    // something. Standing there permanently with "0/12 Selecionados" and four
+    // disabled buttons, it read as broken chrome — and it is the first thing
+    // above the table, so it pushed the documents themselves down the page.
+    // Ticking the first checkbox brings it in; clearing the last takes it away.
+    const showBulkBar = selectable && selectedIds.length > 0;
+
     // The client is only told about the documentation once nothing is left to
     // validate, so every per-document action asks the fresh page state whether
     // the cycle just closed and, if so, offers to notify. Returns true when the
     // dialog took over, so the caller skips its toast — a toast sliding in under
     // an open dialog reads as two competing messages.
+    //
+    // "Nothing left" is the whole point of the pending check. One rejection is
+    // enough to ENABLE the devolution (LF-352) but not to propose it: confirming
+    // nulls docs_submitted_at, re-stamps docs_request_sent_at — restarting the
+    // client's 30 days — rolls the stage back and emails him. Offering that
+    // after the first of twelve verdicts invites the documentation to go back
+    // with eleven files never opened. While anything is still pending the
+    // header button is the only way in, and it is a deliberate click.
     const offerFinalize = (page) => {
-        if (!page?.props?.docsValidation?.ready) return false;
+        const fresh = page?.props?.docsValidation;
+        if (!fresh?.ready || fresh.pending > 0) return false;
         setFinalizeOpen(true);
         return true;
     };
@@ -599,7 +615,7 @@ export default function ClientSubmittedDocsCard({
         for (const item of (validation?.rejected_items || [])) {
             const note = (item.note || '').trim();
             const holder = (item.holder || '').trim();
-            const key = `${note} ${holder}`;
+            const key = `${note}\u0000${holder}`;
             if (!groups.has(key)) {
                 groups.set(key, { note, holder, order: item.holder_order ?? Number.MAX_SAFE_INTEGER, labels: [] });
             }
@@ -667,9 +683,16 @@ export default function ClientSubmittedDocsCard({
         setDownloadOpen(false);
     };
 
+    // The bank send is reachable with nothing ticked (it lives in the header,
+    // not in the selection bar), so an empty selection means the whole set —
+    // which is what "enviar a documentação para os bancos" means at this stage,
+    // where every file on the process is approved. SendToBanksModal refuses an
+    // empty document list, so passing the selection straight through would open
+    // a dialog that cannot send. Ticking boxes narrows the send to those files.
     const bulkSendToBanks = () => {
-        if (!selectedIds.length) return;
-        if (onSendToBanks) { onSendToBanks(selectedIds); return; }
+        const ids = selectedIds.length ? selectedIds : bulkIds;
+        if (!ids.length) return;
+        if (onSendToBanks) { onSendToBanks(ids); return; }
         handleToast({ message: 'Selecione os bancos na secção respetiva', type: 'info' });
     };
 
@@ -806,8 +829,12 @@ export default function ClientSubmittedDocsCard({
                                         : `Lembrar cliente (${missingDocuments.length} em falta)`}
                                 </button>
                             )}
-                            {/* Only shows once every document carries a verdict — this
-                                is the step that notifies the client. */}
+                            {/* The step that notifies the client. Approving still
+                                requires every document validated and no slot
+                                missing; devolving needs only one rejection
+                                (LF-352) and stays available for the rest of the
+                                review, which is why it is a button and not
+                                something the panel opens by itself. */}
                             {canManage && validation?.ready && (
                                 <button
                                     type="button"
@@ -819,6 +846,26 @@ export default function ClientSubmittedDocsCard({
                                     }`}
                                 >
                                     {validation.ready === 'approve' ? '✓ Concluir e aprovar' : 'Devolver ao cliente'}
+                                </button>
+                            )}
+                            {/* O envio aos bancos vive aqui, e não na barra de
+                                seleção: desde a LF-1088 essa barra só existe
+                                depois de a GC marcar uma checkbox, e era a
+                                única porta para este passo — uma GC que volta
+                                ao processo com um rascunho guardado não via
+                                sinal nenhum dele. Sem seleção envia o conjunto
+                                todo; marcar documentos restringe o envio a
+                                esses. */}
+                            {canSendToBanks && (
+                                <button
+                                    type="button"
+                                    onClick={bulkSendToBanks}
+                                    title={hasBankSendDraft
+                                        ? 'Há um rascunho guardado — a nota e os bancos são recuperados ao abrir.'
+                                        : 'Sem documentos marcados envia a documentação toda; marca documentos para enviar só esses.'}
+                                    className={btnGold}
+                                >
+                                    {hasBankSendDraft ? 'Continuar rascunho de envio' : 'Enviar para os bancos'}
                                 </button>
                             )}
                         </div>
@@ -851,11 +898,12 @@ export default function ClientSubmittedDocsCard({
                 </div>
             )}
 
-            {/* Bulk action bar. Each action gates itself: validating only while
-                the cycle is open, downloading whenever the user may see the
-                documents, and sending to the banks only in "Documentos
-                Aprovados" before the bank-communication box exists. */}
-            {selectable && (
+            {/* Bulk action bar — only the genuinely multi-select actions live
+                here, since LF-1088 hid the whole bar until something is ticked:
+                validating (while the cycle is open) and downloading. The bank
+                send moved up to the header, where it is reachable with an empty
+                selection. Each action still gates itself on its own permission. */}
+            {showBulkBar && (
                 <div className="rounded-t-xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
                     <span className="text-white font-semibold text-sm mr-2">{selectedIds.length}/{totalFiles} Selecionados</span>
                     <div className="flex flex-wrap gap-2 sm:ml-auto">
@@ -890,19 +938,8 @@ export default function ClientSubmittedDocsCard({
                             </>
                         )}
                         {canDownload && (
-                            <button type="button" onClick={bulkDownload} disabled={!selectedIds.length} className={btnGold}>
+                            <button type="button" onClick={bulkDownload} className={btnGold}>
                                 Download seleção
-                            </button>
-                        )}
-                        {canSendToBanks && (
-                            <button
-                                type="button"
-                                onClick={bulkSendToBanks}
-                                disabled={!selectedIds.length}
-                                title={hasBankSendDraft ? 'Há um rascunho guardado — a nota e os bancos são recuperados ao abrir.' : undefined}
-                                className={btnGold}
-                            >
-                                {hasBankSendDraft ? 'Continuar rascunho de envio' : 'Enviar para os bancos'}
                             </button>
                         )}
                     </div>
@@ -912,7 +949,7 @@ export default function ClientSubmittedDocsCard({
             {/* Cabeçalho de colunas. Selecionar só faz sentido enquanto há algo
                 para validar — devolvida ao cliente, a lista é de leitura. */}
             {showDocsChrome && (
-                <div className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${selectable ? '' : 'rounded-t-xl bg-white'}`}>
+                <div className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${showBulkBar ? '' : 'rounded-t-xl bg-white'}`}>
                     {selectable && (
                         <input
                             type="checkbox"
@@ -1385,6 +1422,18 @@ export default function ClientSubmittedDocsCard({
                                         submeter — o cliente pode enviá-los na mesma altura.</>
                                     )}
                                 </p>
+                                {/* A devolução deixou de exigir veredicto em tudo
+                                    (LF-352), por isso pode ser confirmada a meio da
+                                    revisão. Quando isso acontece a GC tem de o ver:
+                                    os documentos por validar ficam por rever e o
+                                    prazo do cliente recomeça do zero. */}
+                                {validation.pending > 0 && (
+                                    <p className="text-sm text-amber-900 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 mb-3">
+                                        Ainda há <strong>{validation.pending}</strong> documento{validation.pending === 1 ? '' : 's'} por
+                                        validar. Ao devolver agora, {validation.pending === 1 ? 'esse documento fica' : 'esses documentos ficam'}{' '}
+                                        por rever, o cliente recebe apenas os motivos acima e os <strong>30 dias</strong> do prazo recomeçam.
+                                    </p>
+                                )}
                                 <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-2">
                                     {rejectedPreview.map((row, i) => (
                                         <div key={i} className="text-xs">

@@ -73,6 +73,29 @@ class Proposal extends Model
      */
     public const RGPD_PENDING_STAGES = ['Novo', 'RGPD enviado', 'RGPD Submetido'];
 
+    /**
+     * The documental window (LF-100081, L&F decision 20/08). The client has 30
+     * days from the document request to deliver a COMPLETE set; after that the
+     * process is cancelled automatically. This replaces the 90-day / 18-reminder
+     * calendar, which exempted partial submissions from the cancellation.
+     */
+    public const DOCS_WINDOW_DAYS = 30;
+
+    /**
+     * The deadline is the client's, so it is counted in his calendar days, not
+     * the server's. APP_TIMEZONE is UTC in every environment, and a document
+     * request sent at 00:30 Lisbon lands on the previous UTC date — counting in
+     * UTC would age the process by a day and cancel it early.
+     */
+    public const DOCS_WINDOW_TIMEZONE = 'Europe/Lisbon';
+
+    /**
+     * Stages where the documental clock still runs — the client owes documents,
+     * or the team is validating what he sent. Anything past these has left the
+     * documentation phase and must never be cancelled by docs:check-expired.
+     */
+    public const DOCS_WINDOW_STAGES = ['Documentos requisitados', 'Documentos em validação'];
+
     public static function pendingSideForStage(?string $stage): ?string
     {
         return self::STAGE_TO_PENDING_SIDE[$stage] ?? null;
@@ -481,11 +504,94 @@ class Proposal extends Model
             ->whereNotNull('funding_required_document_id');
     }
 
-    public function documentsSubmissionComplete(): bool
+    /**
+     * $slotSummary lets a caller that has just built the submitted-only summary
+     * hand it over instead of paying for it twice — the slot traversal is three
+     * queries. It must be a fundingDocumentSlotSummary(true) result.
+     */
+    public function documentsSubmissionComplete(?array $slotSummary = null): bool
     {
-        $summary = $this->fundingDocumentSlotSummary(true);
+        $summary = $slotSummary ?? $this->fundingDocumentSlotSummary(true);
 
         return $summary['total'] > 0 && $summary['filled'] === $summary['total'];
+    }
+
+    /**
+     * Which day of the 30-day documental window this process is on, counted in
+     * the client's calendar (Europe/Lisbon). Day 0 is the day the request went
+     * out; null when no request was ever sent.
+     */
+    public function docsWindowDay(): ?int
+    {
+        if (!$this->docs_request_sent_at) {
+            return null;
+        }
+
+        $tz = self::DOCS_WINDOW_TIMEZONE;
+
+        return (int) $this->docs_request_sent_at->copy()->setTimezone($tz)->startOfDay()
+            ->diffInDays(Carbon::now($tz)->startOfDay());
+    }
+
+    /** The last day of the window, as the client is told it in every email. */
+    public function docsWindowDeadline(): ?Carbon
+    {
+        if (!$this->docs_request_sent_at) {
+            return null;
+        }
+
+        return $this->docs_request_sent_at->copy()
+            ->setTimezone(self::DOCS_WINDOW_TIMEZONE)
+            ->startOfDay()
+            ->addDays(self::DOCS_WINDOW_DAYS);
+    }
+
+    /**
+     * Whether this process is on the track that ends in an automatic
+     * cancellation — the single condition docs:check-expired acts on and the
+     * reminder emails quote the deadline from, so the threat is never a bluff
+     * and never a surprise.
+     *
+     * A partial submission is INCLUDED (L&F decision 20/08 / PDF #13): sending
+     * four documents out of twelve does not buy more time. What stops the clock
+     * is a COMPLETE set of documentation sitting with the credit team — at that
+     * point nothing is owed and cancelling would punish the client for the
+     * team's own queue. Complete, note, however it got there: since the 19/08
+     * decision the GC files documents the client emailed her, and a process she
+     * completed on his behalf must not be cancelled for his silence.
+     *
+     * The exception to "complete stops the clock" is the devolution. A returned
+     * process has every slot full — a rejected upload is still a file in its
+     * slot — while the client owes corrections and the reminders are already
+     * warning him the process will be cancelled. Counting it as done would
+     * exempt exactly the processes those emails are threatening.
+     *
+     * Requires proposalDetails to be loaded (the slot count reads them).
+     *
+     * $slotSummary is passed through to documentsSubmissionComplete() by callers
+     * that already hold a fundingDocumentSlotSummary(true).
+     */
+    public function docsWindowExpires(?array $slotSummary = null): bool
+    {
+        $nothingOwed = $this->documentsSubmissionComplete($slotSummary) && !$this->docsReturnedToClient();
+
+        return in_array($this->stage, self::DOCS_WINDOW_STAGES, true)
+            && $this->docs_request_sent_at !== null
+            && $this->docs_approved_at === null
+            && !$nothingOwed;
+    }
+
+    /**
+     * Whether the documentation is currently back with the client for
+     * correction: it was returned and he has not submitted again since.
+     * reject() nulls docs_submitted_at, so any later submission is necessarily
+     * more recent than the devolution.
+     */
+    public function docsReturnedToClient(): bool
+    {
+        return $this->docs_last_rejection_at !== null
+            && ($this->docs_submitted_at === null
+                || $this->docs_submitted_at->lt($this->docs_last_rejection_at));
     }
 
     /**
@@ -754,9 +860,20 @@ class Proposal extends Model
      * not render must not be counted here, or the cycle could never be closed.
      *
      * 'ready' is the verdict the cycle is waiting for:
-     *   'reject'  — everything has a verdict and at least one was rejected;
+     *   'reject'  — at least one document was rejected;
      *   'approve' — everything has a verdict, none rejected, no required slot left;
      *   null      — nothing to close yet.
+     *
+     * The asymmetry between the two is deliberate (LF-352). Returning only
+     * needs ONE rejected document: what the client is told is "corrige isto",
+     * and a document nobody has looked at yet does not change that message. The
+     * old rule required a verdict on every file, so rejecting the documents of
+     * a single holder while the other holder's were still pending left the
+     * cycle unclosable — the GC saw "ainda há N documento(s) por validar" and
+     * the client never got the email with the reasons.
+     *
+     * Approving stays strict: closing the documentation as good while a file
+     * sits unjudged would approve documentation nobody read.
      */
     public function fundingValidationSummary(): array
     {
@@ -879,10 +996,10 @@ class Proposal extends Model
         $missingSlots = max(0, $slots['total'] - $slots['filled']);
 
         $ready = null;
-        if ($this->docs_submitted_at && !$this->docs_approved_at && count($files) > 0 && $pending === 0) {
+        if ($this->docs_submitted_at && !$this->docs_approved_at && count($files) > 0) {
             if (count($rejectedItems) > 0) {
                 $ready = 'reject';
-            } elseif ($missingSlots === 0) {
+            } elseif ($pending === 0 && $missingSlots === 0) {
                 $ready = 'approve';
             }
         }

@@ -3704,8 +3704,7 @@ function EmailLogCard({ logs = [] }) {
                                     </p>
                                 </div>
                                 {/* Um lembrete disparado pela equipa não tem
-                                    calendário; e com submissão parcial não há
-                                    prazo a contar, por isso só sai o dia. */}
+                                    calendário, por isso só sai o dia. */}
                                 {(log.is_manual || log.reminder_day != null) && (
                                     <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${
                                         log.is_manual ? 'bg-blue-100 text-blue-700'
@@ -3785,7 +3784,7 @@ function DevReminderDebugCard({ proposalId }) {
                         className="block mt-1 w-full max-w-full rounded-lg border-amber-300 text-sm"
                     >
                         <option value="rgpd">RGPD (7 dias — lembretes 2, 4, 6, 7; expira ≥ 8)</option>
-                        <option value="docs">Documentos (30 dias — lembretes 5,10,15,20,25 + 26–30; cancela ≥ 31; com submissão parcial não cancela e lembra de 7 em 7 dias até ao 90)</option>
+                        <option value="docs">Documentos (30 dias a contar do pedido — lembretes 5,10,15,20,25 + 26–30; cancela ≥ 31, incluindo submissões parciais, exceto documentação completa à espera de validação)</option>
                     </select>
                 </label>
                 <label className="text-xs font-bold text-amber-800">
