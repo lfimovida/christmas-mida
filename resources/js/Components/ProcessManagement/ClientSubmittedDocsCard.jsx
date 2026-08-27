@@ -28,6 +28,11 @@ const STATUS = {
     approved:      { label: 'Aprovado',      dot: 'bg-green-500', badge: 'bg-green-100 text-green-700' },
     rejected:      { label: 'Rejeitado',     dot: 'bg-red-500',   badge: 'bg-red-100 text-red-500' },
     nao_submetido: { label: 'Não submetido', dot: 'bg-amber-400', badge: 'bg-red-500 text-white' },
+    // Documento OPCIONAL por entregar: nunca bloqueia a submissão nem a aprovação
+    // (LF-119, ex.: "Escritura do imóvel" na Transferência). Não pode vestir o
+    // vermelho de "Não submetido" de um obrigatório em falta — usa um estilo
+    // neutro para o gestor perceber logo que não está à espera de nada.
+    nao_submetido_opcional: { label: 'Opcional — não entregue', dot: 'bg-gray-300', badge: 'bg-gray-100 text-gray-500' },
     // Identification collected at registration that is not a Cartão de Cidadão:
     // on file, outside the validation cycle, so it carries no verdict.
     // Identification kept on file / staff uploads outside the cycle. Only the
@@ -394,8 +399,16 @@ export default function ClientSubmittedDocsCard({
     // The identification row is a presentation split, not a checklist category —
     // counting it would make the client owe one document more than he does.
     const checklistCats = useMemo(() => allCats.filter((c) => !c.identityOnlyRow), [allCats]);
-    const totalCats = checklistCats.length;
-    const validatedCats = checklistCats.filter((c) => c.category_status === 'approved').length;
+    // Um documento OPCIONAL por entregar não é uma categoria pendente: nunca
+    // bloqueia a aprovação, por isso não pode inflacionar o denominador "X/Y"
+    // (senão lia-se 6/7 com tudo o que é obrigatório já validado). Assim que é
+    // entregue passa a ter um estado real e volta a contar como as outras.
+    const countableCats = useMemo(
+        () => checklistCats.filter((c) => !(c.is_required === false && c.category_status === 'nao_submetido')),
+        [checklistCats],
+    );
+    const totalCats = countableCats.length;
+    const validatedCats = countableCats.filter((c) => c.category_status === 'approved').length;
     const allFiles = useMemo(() => allCats.flatMap((c) => c.activeFiles), [allCats]);
     const totalFiles = allFiles.length;
 
@@ -1015,6 +1028,10 @@ export default function ClientSubmittedDocsCard({
                     // files themselves must render, so "not submitted" only means
                     // the empty presentation when there is truly nothing to show.
                     const notSubmitted = cat.category_status === 'nao_submetido' && cat.activeFiles.length === 0;
+                    // LF-119: um documento opcional por entregar é um estado
+                    // benigno — não pinta de vermelho nem conta como pendente.
+                    const isOptional = cat.is_required === false;
+                    const isOptionalEmpty = notSubmitted && isOptional;
 
                     // Before submission the identification gets its own presentation:
                     // one slot per side, with upload on whichever is missing. Outside
@@ -1049,7 +1066,9 @@ export default function ClientSubmittedDocsCard({
                                 {/* With no submission chrome there is no status to
                                     announce: the identification came from the agent, it
                                     is not "por validar" waiting on anyone. */}
-                                {showDocsChrome && (notSubmitted ? (
+                                {showDocsChrome && (isOptionalEmpty ? (
+                                    <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-gray-300" />
+                                ) : notSubmitted ? (
                                     <FaExclamationTriangle className="text-amber-400 text-sm shrink-0" />
                                 ) : (
                                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${s.dot}`} />
@@ -1060,7 +1079,9 @@ export default function ClientSubmittedDocsCard({
                                     className="flex flex-1 items-center gap-2 text-left min-w-0"
                                 >
                                     <span className="font-semibold text-sm truncate">
-                                        {cat.title}{!notSubmitted && cat.activeFiles.length > 0 ? ` (${cat.activeFiles.length})` : ''}
+                                        {cat.title}
+                                        {isOptional ? <span className="font-normal text-gray-300"> (opcional)</span> : ''}
+                                        {!notSubmitted && cat.activeFiles.length > 0 ? ` (${cat.activeFiles.length})` : ''}
                                     </span>
                                 </button>
 
@@ -1069,7 +1090,7 @@ export default function ClientSubmittedDocsCard({
                                        no cabeçalho, e o email lista tudo o que
                                        falta de uma vez. */
                                     <div className="flex items-center gap-2 shrink-0">
-                                        <StatusBadge status="nao_submetido" />
+                                        <StatusBadge status={isOptionalEmpty ? 'nao_submetido_opcional' : 'nao_submetido'} />
                                     </div>
                                 ) : (
                                     <button type="button" onClick={() => toggleCollapse(catKey)} className="shrink-0 p-1">
@@ -1155,7 +1176,7 @@ export default function ClientSubmittedDocsCard({
                         </div>
                     );
                 })}
-                {totalCats === 0 && (
+                {checklistCats.length === 0 && (
                     <p className="text-sm text-gray-400 italic py-6 text-center">
                         {showDocsChrome
                             ? 'Sem documentos pedidos para este processo.'
