@@ -409,6 +409,9 @@ class FundingProposalEmissionController extends Controller
             // Process CC documents from session
             $this->processCCDocumentsFromSession($proposalDB, $proposal);
 
+            // LF-249 — anexar o "Documento Importante" da emissão ao processo.
+            CCDocumentController::persistImportantDocumentFromSession($proposalDB, $proposal);
+
             DB::commit();
 
             // Dispatch notification (best-effort — never block the flow)
@@ -649,11 +652,17 @@ class FundingProposalEmissionController extends Controller
             'size' => $doc['size'],
         ])->values()->toArray();
 
+        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot).
+        $importantDocument = isset($proposal['important_document'])
+            ? ['name' => $proposal['important_document']['original_name'] ?? 'Documento', 'size' => $proposal['important_document']['size'] ?? null]
+            : null;
+
         return Inertia::render('Proposal/Funding/CCUpload', [
             'previousRoute' => $proposal['previous_route'],
             'titulars' => $titulars,
             'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatoryFunding(),
             'existingDocuments' => $existingDocuments,
+            'importantDocument' => $importantDocument,
         ]);
     }
 

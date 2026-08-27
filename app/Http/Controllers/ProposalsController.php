@@ -674,6 +674,9 @@ class ProposalsController extends Controller
                 'canEditCC' => false,
                 'ccDocuments' => $ccDocuments,
                 'titularsForCC' => [],
+                // LF-249 — mock proposals têm sempre zero (nunca passam pela
+                // emissão real, logo nunca têm Document(type=important)).
+                'importantDocuments' => [],
                 'isCoordinator' => false,
                 'isMock' => true,
             ]);
@@ -765,6 +768,17 @@ class ProposalsController extends Controller
             ])
             ->orderBy('created_at', 'desc')
             ->get();
+
+        // LF-249 — "Documento Importante" anexado na emissão (funding tem o
+        // equivalente em ProcessManagementController::showDetail; esta página é
+        // o único sítio de gestão que uma proposta de Seguros alcança, por isso
+        // é aqui que tem de aparecer, ou fica persistido mas nunca mais visível).
+        $importantDocuments = \App\Models\Document::where('proposal_id', $proposal->id)
+            ->where('document_type', 'important')
+            ->orderByDesc('created_at')
+            ->get(['id', 'name', 'size'])
+            ->map(fn ($d) => ['id' => $d->id, 'name' => $d->name, 'size' => $d->size])
+            ->all();
 
         // Load CC documents
         $ccDocuments = [];
@@ -1060,6 +1074,9 @@ class ProposalsController extends Controller
             'isMock' => false, // Real proposal
             'canReassign' => $canReassign,
             'assignableUsers' => $assignableUsers,
+            // LF-249 — mesma regra de privacidade que os cartões de cidadão:
+            // escondido do Coordenador.
+            'importantDocuments' => $isCoordinator ? [] : $importantDocuments,
         ]);
     }
 
