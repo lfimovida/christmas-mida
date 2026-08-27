@@ -3481,7 +3481,7 @@ class ProcessManagementController extends Controller
             'canAssignGc' => $this->canAssignGc($proposal),
             // Associar Parceiro(a) de Negócio — the credit team decides which
             // partner a process is tied to.
-            'canAssignPartner' => $this->canAssignBusinessPartner(),
+            'canAssignPartner' => $this->canAssignBusinessPartner($proposal),
         ];
 
         // Assignable GCs for the "Atribuir Gestor(a) de Crédito" select. Only
@@ -3944,6 +3944,30 @@ class ProcessManagementController extends Controller
                 }
             }
 
+            // Crédito aprovado (LF-241): até aqui esta etapa só disparava o
+            // alerta interno acima e o cliente ficava a saber pelo consultor.
+            //
+            // O guard no oldStage evita o reenvio ao RE-GRAVAR um processo que
+            // já está em 'Crédito Aprovado'. Limitação conhecida: se o processo
+            // recuar de etapa e voltar a avançar, o cliente recebe o email outra
+            // vez — não há marca persistida de "já avisado". É o mesmo
+            // comportamento do funding_deeded_client e do
+            // funding_cancelled_client; se algum dia isto incomodar, a correção
+            // é uma coluna do tipo funding_approved_notified_at aplicada aos
+            // três de uma vez, e não só a este.
+            if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
+                $approvedData = [
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'old_stage'       => $oldStage,
+                    'new_stage'       => $newStage,
+                    'client_name'     => $clientName,
+                ];
+                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
+                }
+            }
+
             // Escritura: além do genérico 'funding_stage_changed' acima, envia um
             // email dedicado ao responsável (staff) e ao cliente. Guarda no
             // oldStage para não reenviar se 'Escriturado' for gravado novamente.
@@ -4093,6 +4117,30 @@ class ProcessManagementController extends Controller
                 \App\Services\EmailNotificationService::send('funding_cancelled', $cancelData, $proposal);
                 if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
                     \App\Services\EmailNotificationService::send('funding_cancelled_client', $cancelData, $proposal, $firstHolder->email);
+                }
+            }
+
+            // Crédito aprovado (LF-241): até aqui esta etapa só disparava o
+            // alerta interno acima e o cliente ficava a saber pelo consultor.
+            //
+            // O guard no oldStage evita o reenvio ao RE-GRAVAR um processo que
+            // já está em 'Crédito Aprovado'. Limitação conhecida: se o processo
+            // recuar de etapa e voltar a avançar, o cliente recebe o email outra
+            // vez — não há marca persistida de "já avisado". É o mesmo
+            // comportamento do funding_deeded_client e do
+            // funding_cancelled_client; se algum dia isto incomodar, a correção
+            // é uma coluna do tipo funding_approved_notified_at aplicada aos
+            // três de uma vez, e não só a este.
+            if ($newStage === 'Crédito Aprovado' && $oldStage !== 'Crédito Aprovado') {
+                $approvedData = [
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'old_stage'       => $oldStage,
+                    'new_stage'       => $newStage,
+                    'client_name'     => $clientName,
+                ];
+                if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
+                    \App\Services\EmailNotificationService::send('funding_approved_client', $approvedData, $proposal, $firstHolder->email);
                 }
             }
 
@@ -7808,16 +7856,33 @@ class ProcessManagementController extends Controller
 
     /**
      * Who may associate / change / clear the Parceiro(a) de Negócio of a credit
-     * process. The credit team owns this decision — the same roles that send
-     * documents to the banks and edit the acquisition value.
+     * process. The credit team decides anywhere; the consultant decides on his
+     * OWN process (LF-100085).
+     *
+     * The consultant is the one who knows the partner — it is his introduction —
+     * and until he can associate one the partner cannot be picked as a recipient
+     * of process notes, since that checkbox is gated on the process having a
+     * partner at all. Widening this gate is what makes the notes half work; the
+     * notes path itself needed no change.
+     *
+     * Scoped with the same ownership test used everywhere else in this
+     * controller (creator or assignee). Called without a proposal — as the route
+     * middleware effectively is — a consultant gets no blanket permission.
      */
-    private function canAssignBusinessPartner(): bool
+    private function canAssignBusinessPartner(?Proposal $proposal = null): bool
     {
-        return in_array(
-            Auth::user()?->getRoleNames()->first(),
-            ['CreditTeamManager', 'CreditManager', 'CEO'],
-            true
-        );
+        $user = Auth::user();
+        $role = $user?->getRoleNames()->first();
+
+        if (in_array($role, ['CreditTeamManager', 'CreditManager', 'CEO'], true)) {
+            return true;
+        }
+
+        if ($role === 'Consultant' && $proposal) {
+            return $proposal->creator_id === $user->id || $proposal->assigned_id === $user->id;
+        }
+
+        return false;
     }
 
     /**
@@ -7851,7 +7916,7 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
-        if (!$this->canAssignBusinessPartner()) {
+        if (!$this->canAssignBusinessPartner($proposal)) {
             abort(403, 'Não tens permissão para associar o Parceiro de Negócio neste processo.');
         }
 

@@ -6,6 +6,7 @@ use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class Proposal extends Model
@@ -181,8 +182,11 @@ class Proposal extends Model
      * Next process number: a bare sequence number ("5001", "5002", …).
      *
      * Was duplicated verbatim as a private method in ProcessManagementController
-     * and FinancialEscrituradosController; both now call this, as does the
-     * generate-proposal-number endpoint behind the "sugerir número" button.
+     * and FinancialEscrituradosController; both now call this. The
+     * generate-proposal-number endpoint that also called it is gone (LF-349):
+     * every credit process is numbered on creation and the backfill closed the
+     * historic gaps, so there was nothing left for the "Gerar número" button to
+     * generate.
      *
      * The sequence is GLOBAL and CONTINUOUS — it never resets, not monthly,
      * not yearly. Client decision 2026-08-10 (second iteration, same day):
@@ -195,24 +199,84 @@ class Proposal extends Model
      * there is no dot — and lifted to the 5000 floor, so the first number
      * under this scheme is 5001.
      *
-     * The read and the insert are not atomic, so two processes created in the
-     * same instant can compute the same number. Since LF-100095 the column
-     * carries a UNIQUE index — the `[LF-n]` token in a bank's subject line has
-     * to resolve to exactly one process — so that race is no longer a silent
-     * duplicate: it is a 1062 on the second insert. `performInsert()` below
+     * Concurrency: inside a transaction the max row is locked, so two callers
+     * cannot read the same max. Outside one the read and the insert are not
+     * atomic, so two processes created in the same instant can compute the same
+     * number. Since LF-349/LF-100095 the column carries a UNIQUE index — the
+     * `[LF-n]` token in a bank's subject line has to resolve to exactly one
+     * process — so that race is no longer a silent duplicate that stalls the
+     * sequence: it is a 1062 on the second insert. `performInsert()` below
      * catches it and regenerates, so the collision costs a retry instead of a
      * 500 in front of whoever was creating the process.
      */
     public static function generateNumber(): string
     {
-        $last = self::whereNotNull('number')
+        $query = self::whereNotNull('number')
             ->where('number', '!=', '')
-            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
-            ->first();
+            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC");
+
+        if (DB::transactionLevel() > 0) {
+            $query->lockForUpdate();
+        }
+
+        $last = $query->first();
 
         $lastSeq = $last ? (int) Str::afterLast($last->number, '.') : 0;
 
         return (string) (max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1);
+    }
+
+    /**
+     * LF-349. Give a number to every credit process that has none.
+     *
+     * Numbering only happens on save (the hook above), so the 34 processes that
+     * existed before it was introduced — and were never touched since — carry a
+     * NULL number. The detail header falls back to the row id when the number is
+     * missing, which means those processes announce a database id as if it were
+     * their official reference: "N° GC 202" sitting next to a real "N° GC 5001".
+     * Two numbers from different universes, one of them made up.
+     *
+     * Oldest first, so the backfill order matches the order the processes were
+     * opened. Legacy LFS.mm.nnn numbers are deliberately left alone: they have
+     * been quoted to clients in emails and documents for a year.
+     *
+     * @return array<int, array{id: int, number: string}> what was (or would be) assigned
+     */
+    public static function backfillMissingNumbers(bool $dryRun = false): array
+    {
+        $assigned = [];
+
+        $pending = self::where('business_sector_id', ProcessAssignmentService::SECTOR_CREDIT)
+            ->where(fn ($q) => $q->whereNull('number')->orWhere('number', ''))
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get();
+
+        // The sequence is read once and then advanced in memory, so a dry run
+        // previews exactly the numbers a real run would write.
+        $next = (int) self::generateNumber();
+
+        foreach ($pending as $proposal) {
+            $number = (string) $next++;
+
+            if (!$dryRun) {
+                // Straight to the database: saving the model would re-enter the
+                // saving() hook and re-sync pending_side off the stage, which is
+                // not this backfill's business.
+                //
+                // updated_at is pinned to itself so the backfill does not make
+                // every affected process look freshly modified the morning after
+                // the deploy — the GC sorts and scans by that column.
+                self::where('id', $proposal->id)->update([
+                    'number'     => $number,
+                    'updated_at' => DB::raw('updated_at'),
+                ]);
+            }
+
+            $assigned[] = ['id' => $proposal->id, 'number' => $number];
+        }
+
+        return $assigned;
     }
 
     /**

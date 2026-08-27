@@ -499,9 +499,12 @@ Route::middleware('auth')->group(function () {
             ->name('process.update-credit-manager');
 
         // Associar/alterar/remover o Parceiro(a) de Negócio de um processo de
-        // crédito. Equipa de crédito (permissão validada no controller).
+        // crédito. Equipa de crédito em qualquer processo; o Consultor apenas no
+        // seu (LF-100085). O middleware não vê a proposta, por isso o scope do
+        // consultor é validado no controller — mesmo padrão da rota
+        // process.update-credit-manager acima.
         Route::post('/{id}/parceiro-negocio', [\App\Http\Controllers\ProcessManagementController::class, 'updateBusinessPartner'])
-            ->middleware('role:CreditManager,CEO,CreditTeamManager')
+            ->middleware('role:CreditManager,CEO,CreditTeamManager,Consultant')
             ->name('process.update-business-partner');
 
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
