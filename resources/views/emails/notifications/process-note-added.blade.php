@@ -1,45 +1,79 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Nova Nota em Processo de Financiamento</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo.png') }}" alt="Logo" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #333; font-weight: bold;">Nova Nota em Processo de Financiamento</h2>
+@section('title', 'Nova Nota em Processo de Financiamento')
+@section('preheader', 'Foi adicionada uma nova nota num processo de financiamento.')
 
-        <p>Foi adicionada uma nova nota num processo de financiamento.</p>
+@section('content')
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Crédito</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Nova Nota em Processo de Financiamento</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Nota</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
-            <h3 style="color: #333; margin-top: 0;">Detalhes:</h3>
-            @if(!empty($data['proposal_number']) || isset($data['proposal_id']))
-            <p style="margin: 10px 0;"><strong>Número do Processo:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}</p>
-            @endif
-            @if(!empty($data['client_name']))
-            <p style="margin: 10px 0;"><strong>Cliente:</strong> {{ $data['client_name'] }}</p>
-            @endif
-            @include('emails.partials.consultant-info', ['paragraph' => true])
-            @if(!empty($data['author_name']))
-            <p style="margin: 10px 0;"><strong>Adicionada por:</strong> {{ $data['author_name'] }}</p>
-            @endif
-        </div>
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Foi adicionada uma nova nota num processo de financiamento.</p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        @if(!empty($data['note']))
-        <div style="background-color: #ffffff; border-left: 4px solid #00A4DF; padding: 15px 20px; margin: 20px 0;">
-            <p style="margin: 0 0 8px 0; color: #666; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px;"><strong>Nota</strong></p>
-            <p style="margin: 0; color: #333; white-space: pre-wrap; line-height: 1.5;">{{ $data['note'] }}</p>
-        </div>
-        @endif
+    {{-- ============ DETALHES ============ --}}
+    <tr>
+        <td style="padding: 18px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
+                        <p style="margin: 0 0 8px; font-size: 12px; font-weight: 900; color: #E2A90C; text-transform: uppercase;">Detalhes</p>
+                        @if(!empty($data['proposal_number']) || isset($data['proposal_id']))
+                        <strong>Número do Processo:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>
+                        @endif
+                        @if(!empty($data['client_name']))
+                        <strong>Cliente:</strong> {{ $data['client_name'] }}<br>
+                        @endif
+                        @include('emails.partials.consultant-info', ['paragraph' => true])
+                        @if(!empty($data['author_name']))
+                        <strong>Adicionada por:</strong> {{ $data['author_name'] }}
+                        @endif
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;">
+    @if(!empty($data['note']))
+    {{-- ============ NOTA ============ --}}
+    <tr>
+        <td style="padding: 14px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FFFFFF; border-left: 4px solid #E2A90C;">
+                <tr>
+                    <td style="padding: 15px 20px;">
+                        <p style="margin: 0 0 8px; color: #888888; font-size: 12px; text-transform: uppercase; letter-spacing: 0.5px;"><strong>Nota</strong></p>
+                        <p style="margin: 0; color: #000000; white-space: pre-wrap; line-height: 1.5;">{{ $data['note'] }}</p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+    @endif
 
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
-            Esta mensagem foi gerada automaticamente pelo sistema de processos.
-        </p>
-    </div>
-</body>
-</html>
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Esta mensagem foi gerada automaticamente pelo sistema de processos.</p>
+        </td>
+    </tr>
+@endsection
