@@ -2624,6 +2624,15 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                     const clone = JSON.parse(JSON.stringify(s));
                     const col = simBankColumnIndex(clone, t.bankName);
                     if (col < 0) return s; // a coluna já não existe — não escrever às cegas
+                    // Reavaliado à CHEGADA da resposta, não só ao disparo: se a GC
+                    // escreveu um valor à mão durante a ida-e-volta ao segurador
+                    // (célula preenchida sem proveniência do simulador), a cotação
+                    // não escreve por cima — o invariante é "nunca sobre um valor
+                    // posto à mão", em qualquer momento.
+                    if (String(clone.expenses.seguroVida?.[col] || '').trim() !== ''
+                        && !(clone.expenses.seguroVidaFonte?.[col])) {
+                        return s;
+                    }
                     clone.expenses.seguroVida[col] = data.value;
                     if (!clone.expenses.seguroVidaFonte) clone.expenses.seguroVidaFonte = clone.banks.map(() => "");
                     clone.expenses.seguroVidaFonte[col] = data.source;
