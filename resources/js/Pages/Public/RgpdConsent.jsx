@@ -240,6 +240,18 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     className="font-bold text-[#E2A90C] underline"
                                 >
                                     Política de Privacidade
+                                </a>{" "}
+                                e as nossas{" "}
+                                {/* CGU = página pública /condicoes-gerais (decisão L&F 28/08);
+                                    apresentada aqui para que a prova de consentimento possa
+                                    declarar a sua aceitação com verdade. */}
+                                <a
+                                    href={route("terms-of-use")}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="font-bold text-[#E2A90C] underline"
+                                >
+                                    Condições Gerais de Utilização
                                 </a>.
                             </p>
 

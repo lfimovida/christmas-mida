@@ -51,7 +51,8 @@ class SimulationMapService
                         'seguro_vida' => $m->seguro_vida,
                         // Proveniência do seguro de vida: nunca vem da FINE do
                         // banco (linha 340) — ou é do nosso simulador, ou foi
-                        // escrito à mão pela GC.
+                        // escrito à mão pela GC. O FineReportWriter (LF-100091)
+                        // lê esta chave para saber se o valor é confirmado.
                         'seguro_vida_fonte' => $m->seguro_vida_fonte,
                         'multirriscos' => $m->multirriscos,
                         'outras_obrigacoes' => $m->outras_obrigacoes,
@@ -60,6 +61,13 @@ class SimulationMapService
                         // do banco, e somados à escritura escondiam a diferença
                         // entre colunas, que é o que o mapa serve para mostrar.
                         'impostos_escritura' => $m->impostos_escritura,
+                        // Total das despesas RECORRENTES mensais (prestação +
+                        // seguro de vida + multirriscos), gravado em "mensal"
+                        // (Detail.jsx = simTotalValue(...,"mensal")). É o número
+                        // recorrente correto; os custos únicos da escritura
+                        // (outras_obrigacoes/custos_operacao) NÃO entram aqui.
+                        // O FineReportWriter usa-o como total autoritativo.
+                        'despesas_totais' => $m->despesas_totais,
                         'spread' => $m->spread,
                         'euribor' => $m->euribor,
                         // Estrutura da taxa em texto — substitui a projeção de

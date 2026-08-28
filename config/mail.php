@@ -128,4 +128,21 @@ return [
         'contact' => env('CONTACTO_EMAIL'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Email Footer Contacts (company defaults)
+    |--------------------------------------------------------------------------
+    |
+    | Contactos genéricos da empresa mostrados no rodapé / blocos de contacto
+    | dos emails. Nos emails de cliente de um processo de crédito com Gestor(a)
+    | de Crédito atribuído(a) são substituídos, campo a campo, pelos contactos
+    | da GC (LF-100134) — ver Proposal::footerContact().
+    |
+    */
+
+    'footer_contacts' => [
+        'phone' => '+351 912 653 866',
+        'email' => 'financiamento@lfimovida.pt',
+    ],
+
 ];
