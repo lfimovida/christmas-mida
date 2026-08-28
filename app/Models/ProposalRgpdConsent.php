@@ -276,8 +276,11 @@ class ProposalRgpdConsent extends Model
 
             // Also send via WhatsApp when the channel is enabled + the holder
             // opted in (LF-152). Best-effort and fully gated inside the service —
-            // never affects the email flow above.
+            // never affects the email flow above. The signing URL is rebuilt from
+            // the consent token because dispatchForHolder (main's refactor) owns
+            // the per-holder URL now.
             try {
+                $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
                 \App\Services\WhatsAppService::sendTemplateForType(
                     'rgpd_consent_request',
                     (bool) $holder->whatsapp_opt_in,
