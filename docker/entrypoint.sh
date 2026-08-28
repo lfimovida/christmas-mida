@@ -22,6 +22,9 @@ mkdir -p \
     storage/logs \
     storage/app/{public,private,temp} \
     bootstrap/cache
+# Ownership is (re)applied AFTER the artisan block below, not here — see the
+# comment above that chown. This one only fixes up what a previous deploy left
+# behind, so artisan starts from a sane tree.
 chown -R www-data:www-data storage bootstrap/cache
 
 # storage symlink (idempotent — Laravel handles already-exists gracefully).
@@ -54,6 +57,16 @@ php artisan config:clear
 php artisan route:clear
 php artisan view:clear
 php artisan cache:clear
+
+# Re-apply ownership LAST, because everything above runs as root while apache
+# serves as www-data. Any file artisan created on the way here is root-owned,
+# and the private disk is visibility=private (0600 files / 0700 dirs), so
+# www-data cannot even read it back. That silently breaks migrations that MOVE
+# files rather than just touching the schema — documents:move-to-private
+# (LF-100089) and fines:move-to-private (LF-100074) both relocate client
+# documents onto the private disk, and a root-owned result means every one of
+# them 404s after the deploy while the migration itself reports success.
+chown -R www-data:www-data storage bootstrap/cache
 
 # Hand control to apache.
 exec "$@"

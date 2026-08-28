@@ -12,6 +12,7 @@ use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Storage;
+use App\Services\DocumentStorageService;
 use App\Services\PdfCompressionService;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
@@ -604,17 +605,15 @@ class AcademyCandidatesController extends Controller
             }
         }
 
-        // PRIVATE disk (coordinate with PR #191 / LF-100089). A candidate's file
-        // is the most sensitive set in the academy — cartão de cidadão, certidão
-        // de registo criminal, habilitações, comprovativo de IBAN, fotografia —
-        // and on the public disk each one was readable at
-        // /storage/academy/candidates/{id}/{hash} by anyone who knew the path.
-        // Reads go through documents.view / documents.download, which authorize
-        // first (see DocumentsController::canAccessDocument candidate branch).
-        // NOTE: #191 refactors this write into DocumentStorageService::storePersonalFile();
-        // on rebase, adopt that helper in place of the inline store below.
-        $path = $file->store('academy/candidates/' . $candidate->id, 'private');
-        @chmod(Storage::disk('private')->path($path), 0600);
+        // PRIVATE disk (LF-100089). A candidate's file is the most sensitive set
+        // in the academy — cartão de cidadão, certidão de registo criminal,
+        // habilitações, comprovativo de IBAN, fotografia — and on the public
+        // disk each one was readable at /storage/academy/candidates/{id}/{hash}
+        // by anyone who knew the path. Reads go through documents.view and
+        // documents.download, which authorize first (see
+        // DocumentsController::canAccessDocument candidate branch — scoped on
+        // the AcademyCandidatePolicy viewDocuments ability).
+        $path = DocumentStorageService::storePersonalFile($file, 'academy/candidates/' . $candidate->id);
 
         // Delete existing document of the same type if it exists — drop the file
         // too, not just the row, so a replaced document does not linger on disk.
@@ -622,13 +621,9 @@ class AcademyCandidatesController extends Controller
             ->where('document_type', $validated['document_type'])
             ->get()
             ->each(function ($existing) {
-                if ($existing->path) {
-                    foreach (['private', 'public'] as $disk) {
-                        if (Storage::disk($disk)->exists($existing->path)) {
-                            Storage::disk($disk)->delete($existing->path);
-                        }
-                    }
-                }
+                // Drop the file as well: deleting only the row left the replaced
+                // document sitting on disk, still readable at its old URL.
+                DocumentStorageService::deleteFile($existing->path);
                 $existing->delete();
             });
 
@@ -636,7 +631,7 @@ class AcademyCandidatesController extends Controller
             'name' => $file->getClientOriginalName(),
             'path' => $path,
             'size' => $fileSize,
-            // Not web-served any more; the frontend reads via documents.view.
+            // Not web-served any more; the frontend uses documents.view.
             'url' => null,
             'is_public' => false,
             'academy_specific' => true,

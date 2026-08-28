@@ -48,6 +48,10 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
+                // Which banks a partial send reached and which it did not, so
+                // the box can untick the ones that already have the documents
+                // instead of letting a retry send to them twice.
+                'bankSendPartial' => $request->session()->get('bankSendPartial'),
             ],
             // True only for users who can have an active personal post-training
             // form (Consultant / TeamDirector / JuniorDistrictDirector) AND are
