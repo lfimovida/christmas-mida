@@ -54,7 +54,8 @@ use RuntimeException;
  *    unconfirmed rather than mislabelled as ours.
  *  - Calibration 28/08: the real reports NEVER recommend a bank. The draft
  *    contains NO recommendation; a model output with recommendation-flavoured
- *    prose naming any bank is rejected. The deterministic lowest-monthly-cost
+ *    prose ANYWHERE in the document is rejected — whether or not it names a
+ *    bank (assertNoRecommendation). The deterministic lowest-monthly-cost
  *    computation is still returned as AUDIT METADATA (ai_draft_recommendation)
  *    for the blocked LF-100104 work — it is never part of the draft text.
  */
@@ -125,7 +126,6 @@ class FineReportWriter
         // scenario over the PROPOSED banks only. Audit metadata — NEVER in the
         // draft (calibration 28/08: real reports never recommend a bank).
         $recommendation = $this->ruleBasedRecommendation($scenario, $banks);
-        $bankNames = array_map(fn ($b) => (string) ($b['bank_name'] ?? ''), $banks);
 
         $response = $this->provider->chat([
             ['role' => 'system', 'content' => $this->systemPrompt()],
@@ -137,9 +137,9 @@ class FineReportWriter
             throw new RuntimeException('A Mida não devolveu texto para o relatório. Tenta novamente.');
         }
 
-        // Reject a draft in which the model recommends/ranks ANY bank — the
-        // real reports are strictly factual; the choice is the client's.
-        $this->assertNoRecommendation($modelDraft, $bankNames);
+        // Reject a draft with ANY recommendation/ranking phrasing — the real
+        // reports are strictly factual; the choice is the client's.
+        $this->assertNoRecommendation($modelDraft);
 
         // The fixed closing (anexos, Multirriscos, "meras simulações", 30 days —
         // and the transferência process costs) is bound deterministically in
@@ -166,7 +166,7 @@ class FineReportWriter
         $banks = [];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
-            if (BankNameMatcher::canonical($bank['bank_name'] ?? null) === BankNameMatcher::PSEUDO_BANK) {
+            if ($this->isCurrentLoanColumn($bank['bank_name'] ?? null)) {
                 $current = $current ?? $bank;
                 continue;
             }
@@ -174,6 +174,24 @@ class FineReportWriter
         }
 
         return [$current, $banks];
+    }
+
+    /**
+     * Whether a map column header denotes the client's CURRENT loan rather
+     * than a bank offer. Exact «ATUAL» matches via the canonical pseudo-bank;
+     * additionally, ANY header containing the token "atual" (review 28/08: a
+     * GC renames the column to "BCP ATUAL" to note which bank holds the loan)
+     * is the baseline — checked on the RAW header, because BankNameMatcher
+     * canonicalizes "BCP ATUAL" to the BCP bank and would turn the client's
+     * current loan into a competing offer (and the savings baseline is lost).
+     */
+    private function isCurrentLoanColumn(?string $name): bool
+    {
+        if (BankNameMatcher::canonical($name) === BankNameMatcher::PSEUDO_BANK) {
+            return true;
+        }
+
+        return (bool) preg_match('/\batual\b/u', $this->norm($name));
     }
 
     /**
@@ -372,9 +390,9 @@ PROMPT;
                 $prestacao = FineFieldMapper::parseNumber($bank['prestacao'] ?? null);
                 if ($prestacao !== null && $prestacao < $currentPrestacao) {
                     $lines[] = '    Poupança mensal face à prestação atual (calculada pelo sistema): '
-                        . FineFieldMapper::formatMoneyPt($currentPrestacao - $prestacao)
-                        . ' (de ' . FineFieldMapper::formatMoneyPt($currentPrestacao)
-                        . ' para ' . FineFieldMapper::formatMoneyPt($prestacao) . ')';
+                        . $this->money($currentPrestacao - $prestacao)
+                        . ' (de ' . $this->money($currentPrestacao)
+                        . ' para ' . $this->money($prestacao) . ')';
                 }
             }
         }
@@ -482,31 +500,64 @@ PROMPT;
     }
 
     /**
-     * Reject a draft with recommendation/ranking-flavoured prose that names any
-     * bank — the calibrated reports are strictly factual (the transferência
-     * savings sentence carries no recommendation keyword and passes).
+     * Reject a draft carrying ANY recommendation/ranking phrasing, anywhere in
+     * the document — the calibrated reports are strictly factual, so the draft
+     * must NEVER contain such prose, whether or not the sentence names a bank
+     * (review 28/08: "a primeira proposta apresentada", "o banco com as
+     * melhores condições" and friends recommend without naming anyone).
+     *
+     * Runs on the ASCII-flattened lowercase form (norm), so accents and casing
+     * are irrelevant. The factual sentences of the three real GC reports
+     * ("prestação mensal de 951,59€", "poupança mensal de 99,92€", "para a sua
+     * melhor análise", "Com os melhores cumprimentos") must all pass — the
+     * curated patterns below deliberately avoid them.
      */
-    private function assertNoRecommendation(string $draft, array $bankNames): void
+    private function assertNoRecommendation(string $draft): void
     {
-        $names = array_values(array_filter(array_map(fn ($n) => $this->norm($n), $bankNames), fn ($n) => $n !== ''));
-        if (empty($names)) {
-            return;
-        }
+        $flat = $this->norm($draft);
 
-        $sentences = preg_split('/(?<=[.!?\n])/u', $draft) ?: [];
-        $keyword = '/recomend|aconselh|sugere|sugerimos|mais\s+vantajos|melhor\s+(banco|op[cç][aã]o|escolha|solu|proposta|condi[cç])|opta[r]?\s+pel/iu';
+        $patterns = [
+            // recomendar / recomendação / aconselhar / aconselhável…
+            '/recomend|aconselh/',
+            // sugiro / sugere / sugerimos / sugerir / sugestão…
+            '/\bsug(?:iro|ere|erimos|erir|eria|est)/',
+            // opte / opta / optar / optamos / optando pelo|pela|por…
+            '/\bopt(?:e|a|ar|amos|ando|aria)\s+(?:pel|por\b)/',
+            // melhor banco / melhor(es) opção|condições|escolha|proposta|solução|oferta|alternativa
+            // (NOT bare "melhor": "para a sua melhor análise" and "melhores
+            // cumprimentos" are real-report boilerplate).
+            '/\bmelhor(?:es)?\s+(?:banco|opcao|opcoes|escolha|proposta|solucao|oferta|alternativa|condicao|condicoes)/',
+            // mais económica / mais vantajosa / mais barata / mais favorável / mais competitiva / mais atrativa
+            '/\bmais\s+(?:economic|vantajos|barat|favorav|competitiv|atrativ)/',
+            // vantajosa/vantajoso in any comparative garb
+            '/\bvantajos/',
+            // preferível / preferimos / preferência / prefira…
+            '/\bprefer|\bprefir/',
+            // escolha/opção "ideal"
+            '/\bideal\b/',
+            // positional ranking: "primeira opção", "em primeiro lugar",
+            // "o primeiro banco", "apresentado em primeiro"
+            '/\bprimeir[ao]s?\s+(?:opcao|opcoes|escolha|posicao|lugar|banco)/',
+            '/apresentad\w*\s+em\s+primeiro/',
+        ];
 
-        foreach ($sentences as $sentence) {
-            if (! preg_match($keyword, $sentence)) {
-                continue;
-            }
-            $flat = $this->norm($sentence);
-            foreach ($names as $name) {
-                if (str_contains($flat, $name)) {
-                    throw new RuntimeException('A Mida escreveu uma recomendação de banco — o relatório tem de ser factual. Gera o rascunho de novo.');
-                }
+        foreach ($patterns as $pattern) {
+            if (preg_match($pattern . 'u', $flat)) {
+                throw new RuntimeException('A Mida escreveu uma recomendação de banco — o relatório tem de ser factual. Gera o rascunho de novo.');
             }
         }
+    }
+
+    /**
+     * PT money for the pre-computed savings line, WITH the thousands separator
+     * ("1.051,51€") — the hand-typed map cells use it, so the model sees one
+     * format. Local on purpose: FineFieldMapper::formatMoneyPt mirrors the
+     * frontend's simFmtMoney (no separator) so prefilled cells keep matching
+     * hand-typed ones, and must not change here.
+     */
+    private function money(float $n): string
+    {
+        return number_format(round($n * 100) / 100, 2, ',', '.') . '€';
     }
 
     /** Lowercase ASCII-flattened form for tolerant substring matching. */

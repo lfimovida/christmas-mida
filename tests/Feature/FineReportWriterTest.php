@@ -223,6 +223,85 @@ class FineReportWriterTest extends TestCase
         $writer->writeFor($p, 0);
     }
 
+    /**
+     * Review 28/08 (MED): the old check only rejected a recommendation KEYWORD
+     * in the same sentence as a BANK NAME — ten recommendation phrasings walked
+     * straight through ("a primeira proposta apresentada", "as melhores
+     * condições", …). The check is now document-level: the calibrated draft
+     * must NEVER contain recommendation phrasing at all, bank named or not.
+     */
+    public function test_recommendation_phrasing_is_rejected_document_wide_even_without_a_bank_name(): void
+    {
+        $bypasses = [
+            'Sugiro que escolha a primeira proposta apresentada.',
+            'Sugerimos avançar com esta simulação.',
+            'A nossa sugestão recai sobre a segunda proposta.',
+            'Recomendamos a proposta com a prestação mais baixa.',
+            'Aconselhamos a avançar já com o processo.',
+            'Caso opte pela primeira proposta, terá menores encargos.',
+            'A primeira proposta apresenta as melhores condições.',
+            'Esta é a opção mais vantajosa para si.',
+            'É preferível a proposta mais económica.',
+            'Seria a escolha ideal para o seu perfil.',
+            'Apresentamos em primeiro lugar o banco com a prestação mais baixa.',
+        ];
+
+        foreach ($bypasses as $sentence) {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+            $this->bank($p, ['bank_name' => 'BPI', 'despesas_totais' => '750,00']);
+
+            $writer = new FineReportWriter($this->fakeProvider("Resumo factual.\n{$sentence}\nMais um parágrafo."));
+            try {
+                $writer->writeFor($p, 0);
+                $this->fail("bypass sentence must be rejected: {$sentence}");
+            } catch (\RuntimeException $e) {
+                $this->assertStringContainsString('factual', $e->getMessage(), $sentence);
+            }
+        }
+    }
+
+    /**
+     * The flip side: the STRICTLY FACTUAL prose of the three real GC reports
+     * (/root/Shared, calibration 28/08) must all pass the document-level check
+     * — including the phrases nearest the keyword list ("para a sua melhor
+     * análise", "prestação mensal de 951,59€", "poupança mensal de 99,92€",
+     * "mais o SPREAD de 0,75%", "mais ou menos").
+     */
+    public function test_factual_real_report_prose_is_never_rejected(): void
+    {
+        $realBodies = [
+            // GC 202 (transferência CGD).
+            'Caros Clientes, no seguimento da sua solicitação, de simulação para transferência de CH, enviamos em anexo a FINE, que demonstra a análise efetuada pela CGD. '
+            . 'Na CGD, na FINE com taxa fixa, na transferência do Montante 254.588,58€ simulou com um valor de 951,59€, com uma taxa mista, fixa durante 2 anos, de 2,80% e depois passa a taxa variável de 3,246%, com a Euribor a 6 meses, mais o SPRED de 0.65%. '
+            . 'A referir que no Millennium BCP, tem taxa variável a 12 meses TAN 3.504%, ficou atualmente a pagar um valor de 1.051,51€. '
+            . 'Em relação à prestação mensal, fica a poupar, passando de 1.051,51€ no Millennium BCP, para uma prestação de 951,59€ na CGD, que faz uma poupança mensal de 99.92€. '
+            . 'Em relação ao Seguro de Vida Habitação, na Real Vida Seguros, ficaria 30.34€/mês. '
+            . 'A nível da transferência do CH, a única despesa que vai ter com o processo é o pagamento da Certidão Permanente no valor de 15,00€ e o levantamento da hipoteca do outro banco, que tem um custo de mais ou menos 50,00€. '
+            . 'Enviamos o presente e-mail para a sua melhor análise e aguardamos uma resposta da sua parte.',
+            // GC 234 (aquisição CGD/STD/BPI).
+            'Cara Cliente, no seguimento, da sua solicitação de simulação para o financiamento, enviamos as FINEs, que demonstram as análises efetuadas, pelo seguinte Banco: CGD, STD e BPI. '
+            . 'Valor de Aquisição: 135.000€. O valor do montante de empréstimo simulado pelo Banco CGD - 135.000,00€, a mensalidade fica no valor de 488.60€, a simulação foi efetuada para 37 anos (444 Meses), com uma taxa mista, fixa durante 2 anos, de 2,8% e depois passa a taxa variável de 3,346% com a Euribor a 6 meses mais SPREAD de 0.75%. '
+            . 'O valor a pagar mais ou menos, de Escritura é o seguinte: - Banco CGD: 915€ - Banco BPI: 1023.55€. '
+            . 'O valor do Seguro de Vida junto da L&F para as simulações de todos os bancos fica a 7.22€/Mensal para os 135.000€ de emprestimo.',
+            // GC LFS.08.001 (aquisição, três bancos + impostos).
+            'Cara Cliente, no seguimento, da sua solicitação de simulação para o financiamento, enviamos as FINEs, que demonstram as análises efetuadas, pelo seguinte Banco: CGD, STD e BPI. '
+            . 'Valor de Aquisição: 350.000€. O valor do montante de empréstimo simulado pelo Banco STD - 100.000,00€, a mensalidade fica no valor de 681€, a simulação foi efetuada para 15 anos (180 Meses), com uma taxa mista, fixa durante 2 anos, de 2,80% e depois passa a taxa variável de 3,446% com a Euribor a 6 meses mais SPREAD de 0.80%. '
+            . 'Impostos sobre o valor de aquisição de 350.000€ e empréstimo de 110.000€. '
+            . 'Em anexo seguem as FINEs das simulações todas, para que possa verificar todos os pormenores e, ainda, os valores necessários para a aquisição, que terá de proceder ao pagamento de emolumentos e os impostos queira sempre confirmar junto das entidades competentes.',
+        ];
+
+        foreach ($realBodies as $i => $body) {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+
+            $writer = new FineReportWriter($this->fakeProvider($body));
+            $result = $writer->writeFor($p, 0);
+
+            $this->assertStringContainsString($body, $result['draft'], "real report body {$i} must pass");
+        }
+    }
+
     public function test_draft_never_carries_a_recommendation_and_always_gets_the_fixed_closing(): void
     {
         $p = $this->makeProposal();
@@ -305,8 +384,10 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString('TIPO DE PROCESSO: Transferência', $captured->user);
         $this->assertStringContainsString('SITUAÇÃO ATUAL DO CLIENTE', $captured->user);
         $this->assertStringNotContainsString('- Banco: ATUAL', $captured->user);
-        // The monthly saving is PRE-COMPUTED in PHP (1.051,51 − 951,59 = 99,92).
-        $this->assertStringContainsString('Poupança mensal face à prestação atual (calculada pelo sistema): 99,92€', $captured->user);
+        // The monthly saving is PRE-COMPUTED in PHP (1.051,51 − 951,59 = 99,92),
+        // and every money value carries the PT thousands separator so the model
+        // sees ONE format ("1.051,51€", matching the hand-typed map cells).
+        $this->assertStringContainsString('Poupança mensal face à prestação atual (calculada pelo sistema): 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
         // Aquisição-only rows stay out of a transferência prompt.
         $this->assertStringNotContainsString('Valor de aquisição', $captured->user);
         $this->assertStringNotContainsString('IMT', $captured->user);
@@ -323,6 +404,33 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString('validade de 30 dias', $result['draft']);
         $this->assertStringNotContainsString('necessário ter o imóvel', $result['draft']);
         $this->assertStringNotContainsString('valores necessários para a aquisição', $result['draft']);
+    }
+
+    /**
+     * Review 28/08 (MED): a GC renames the baseline column to note which bank
+     * holds the current loan ("BCP ATUAL") — BankNameMatcher canonicalizes
+     * that to the BCP bank, which turned the client's CURRENT loan into a
+     * competing offer and lost the savings baseline. Any header containing the
+     * token "atual" is the baseline.
+     */
+    public function test_renamed_atual_column_is_still_the_current_loan_baseline(): void
+    {
+        $p = $this->makeTransferProposal();
+        $this->bank($p, ['bank_name' => 'BCP ATUAL', 'prestacao' => '1.051,51', 'despesas_totais' => '500,00', 'euribor' => '3,504']);
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '951,59', 'despesas_totais' => '981,93']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('Resumo da transferência.', $captured));
+        $result = $writer->writeFor($p, 0);
+
+        // Baseline, not an offer: it feeds the SITUAÇÃO ATUAL block and the
+        // pre-computed saving, and never appears as a proposed bank.
+        $this->assertStringContainsString('SITUAÇÃO ATUAL DO CLIENTE', $captured->user);
+        $this->assertStringNotContainsString('- Banco: BCP ATUAL', $captured->user);
+        $this->assertStringContainsString('Poupança mensal face à prestação atual (calculada pelo sistema): 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+
+        // Excluded from the audit metric even though it is the cheapest row.
+        $this->assertSame('CGD', $result['recommendation']['bank_name']);
     }
 
     public function test_transferencia_without_current_prestacao_omits_the_saving(): void
@@ -381,6 +489,8 @@ class FineReportWriterTest extends TestCase
 
         $gc = $this->userWithRole('CreditTeamManager');
         $p = $this->makeProposal();
+        // The GC must be within the process scope (same guard as saveClientReport).
+        $p->forceFill(['credit_manager_id' => $gc->id])->save();
         $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
 
         ProposalClientReport::create([
@@ -444,7 +554,24 @@ class FineReportWriterTest extends TestCase
             ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
             ->assertForbidden();
 
-        // CEO is allowed.
+        // An UNRELATED CreditTeamManager — not the credit_manager, not the
+        // creator, not assigned — passes the role gate but must be stopped by
+        // the per-process scope guard (same as saveClientReport). Review 28/08
+        // blocker: without assertBankManagerProcessScope any GC could generate
+        // (and read back) the AI draft of any process in the system.
+        $unrelatedGc = $this->userWithRole('CreditTeamManager');
+        $this->actingAs($unrelatedGc)
+            ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
+            ->assertForbidden();
+
+        // The GC the process is assigned to IS allowed.
+        $assignedGc = $this->userWithRole('CreditTeamManager');
+        $p->forceFill(['credit_manager_id' => $assignedGc->id])->save();
+        $this->actingAs($assignedGc)
+            ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
+            ->assertOk();
+
+        // CEO is allowed on any process.
         $ceo = $this->userWithRole('CEO');
         $this->actingAs($ceo)
             ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])

@@ -4413,8 +4413,9 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                     </button>
                                 </div>
                                 <p className="text-[11px] text-gray-500 mb-2">
-                                    Gerado a partir do <strong>mapa de simulações aprovado</strong> (não da FINE). A recomendação
-                                    é <strong>automática (regra de menor custo)</strong> — revê e edita antes de usar.
+                                    Gerado a partir do <strong>mapa de simulações aprovado</strong> (não da FINE), seguindo a
+                                    estrutura dos relatórios das Gestoras de Crédito. <strong>Não contém recomendação de
+                                    banco</strong> — a escolha é do cliente. Revê e edita antes de usar.
                                 </p>
                                 {aiError && <p className="text-xs text-red-600 mb-2">{aiError}</p>}
                                 {aiDraft && (

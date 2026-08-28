@@ -6665,6 +6665,10 @@ class ProcessManagementController extends Controller
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        // Same per-process scope as saveClientReport and the FINE endpoints.
+        // Without it the role gate alone let any Gestora de Crédito generate
+        // (and read back) the AI draft of ANY process in the system.
+        $this->assertBankManagerProcessScope($proposal);
 
         try {
             $writer = app(\App\Services\Fine\FineReportWriter::class);
