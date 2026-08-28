@@ -5197,6 +5197,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const lastBankSendByName = useMemo(() => {
         const out = {};
         for (const log of (bankEmailLogs || [])) {
+            // A failed attempt (LF-1118) is not something the bank "heard".
+            if (log.failed) continue;
             if (log.bank_name && !out[log.bank_name]) out[log.bank_name] = log.sent_at_formatted;
         }
         return out;

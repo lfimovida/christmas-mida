@@ -164,8 +164,10 @@ export default function BanksCommunicationCard({
     }, [scheduledBankSends]);
 
     // Banks this process actually emailed, and which of them already replied.
+    // Failed attempts (LF-1118) are history rows too, but a bank whose email
+    // never left was NOT contacted — it must not count here.
     const contactedBankNames = useMemo(
-        () => new Set((bankEmailLogs || []).map((l) => l.bank_name)),
+        () => new Set((bankEmailLogs || []).filter((l) => !l.failed).map((l) => l.bank_name)),
         [bankEmailLogs]
     );
     const responses = bankResponses || {};
@@ -206,7 +208,7 @@ export default function BanksCommunicationCard({
     const reminderCounts = useMemo(() => {
         const counts = {};
         (bankEmailLogs || []).forEach((l) => {
-            if (l.is_reminder) counts[l.bank_name] = (counts[l.bank_name] || 0) + 1;
+            if (l.is_reminder && !l.failed) counts[l.bank_name] = (counts[l.bank_name] || 0) + 1;
         });
         return counts;
     }, [bankEmailLogs]);
@@ -571,7 +573,16 @@ export default function BanksCommunicationCard({
                                     {log.is_reminder && (
                                         <span className="text-[11px] font-bold text-gray-500 bg-gray-200 rounded-full px-2 py-0.5">lembrete</span>
                                     )}
+                                    {log.failed && (
+                                        <span className="text-[11px] font-bold text-red-700 bg-red-100 rounded-full px-2 py-0.5">falhou — não enviado</span>
+                                    )}
                                 </div>
+                                {/* Porque é que este email NÃO saiu (LF-1118): um
+                                    envio agendado ou lembrete falha sem ninguém ao
+                                    ecrã, e o motivo vivia só no log do servidor. */}
+                                {log.failed && log.failure_reason && (
+                                    <p className="text-xs font-medium text-red-700">{log.failure_reason}</p>
+                                )}
                                 {/* O que o email dizia, não só que saiu (LF-1085):
                                     com vários lembretes e emails personalizados por
                                     banco as linhas eram indistinguíveis umas das
