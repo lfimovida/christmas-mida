@@ -2585,4 +2585,205 @@ class BankCommunicationTest extends TestCase
 
         Mail::assertNothingSent();
     }
+
+    // -- LF-1118: a sender rejected by the relay must be named to the GC ----
+
+    /** Every bank email goes out From: this GC (decision 18/08, kept 28/08). */
+    private function assignGc(Proposal $proposal, string $email = 'gc2@lfimovida.pt'): User
+    {
+        $gc = User::factory()->create(['email' => $email]);
+        $gc->assignRole('CreditManager');
+        $proposal->forceFill(['credit_manager_id' => $gc->id])->save();
+
+        return $gc;
+    }
+
+    /** Make every Mail::to(...)->send(...) throw the given transport error. */
+    private function failEverySendWith(\Throwable $e): void
+    {
+        Mail::shouldReceive('to')->andReturnUsing(function () use ($e) {
+            $pending = \Mockery::mock();
+            $pending->shouldReceive('send')->andThrow($e);
+
+            return $pending;
+        });
+    }
+
+    public function test_a_sender_rejection_names_the_gc_address_in_the_error(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+
+        // What the Exim relay actually said on process 240.
+        $this->failEverySendWith(new \RuntimeException(
+            'Expected response code "250" but got code "550", with message '
+            . '"550-Verification failed for <gc2@lfimovida.pt> 550 Sender verify failed".'
+        ));
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->fresh()->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringContainsString('rejeitou o remetente gc2@lfimovida.pt', $error);
+        $this->assertStringContainsString('mailbox da Gestora não existe ou está inválida', $error);
+    }
+
+    public function test_a_generic_transport_failure_keeps_the_generic_message(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal);
+
+        $this->failEverySendWith(new \RuntimeException('Connection could not be established'));
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->fresh()->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringContainsString('Falha no envio para: BPI', $error);
+        $this->assertStringNotContainsString('rejeitou o remetente', $error);
+    }
+
+    public function test_a_rejection_naming_the_recipient_is_not_blamed_on_the_gc(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+
+        // Same relay wording, but about the RECIPIENT's mailbox — the GC's
+        // address is fine and must not be blamed.
+        $this->failEverySendWith(new \RuntimeException(
+            'Expected response code "250" but got code "550", with message '
+            . '"550-Verification failed for <gestor@bpi.pt> 550 Sender verify failed".'
+        ));
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->fresh()->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringContainsString('Falha no envio para: BPI', $error);
+        $this->assertStringNotContainsString('rejeitou o remetente', $error);
+    }
+
+    public function test_a_failed_send_writes_a_visible_failure_row_not_a_contact(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+
+        $this->failEverySendWith(new \RuntimeException(
+            '550-Verification failed for <gc2@lfimovida.pt> 550 Sender verify failed'
+        ));
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->fresh()->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ]);
+
+        // The failure is a history row the GC sees…
+        $row = DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'bank_email_failed')
+            ->first();
+        $this->assertNotNull($row, 'the failed attempt must be on the process email history');
+        $this->assertSame('BPI', $row->recipient_name);
+        $context = json_decode((string) $row->context, true);
+        $this->assertTrue($context['failed']);
+        $this->assertStringContainsString('gc2@lfimovida.pt', $context['failure_reason']);
+
+        // …but never a "contacted bank": the cadence and the first-contact
+        // greeting read this key, and nothing left the building.
+        $this->assertSame(0, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'documents_sent_to_bank')
+            ->count());
+    }
+
+    public function test_a_failed_daily_reminder_writes_a_visible_failure_row(): void
+    {
+        $tuesday = \Illuminate\Support\Carbon::parse('next tuesday');
+
+        $proposal = $this->makeProcess();
+        $proposal->forceFill([
+            'stage'                             => 'Simulação banco',
+            'banks_daily_reminder_time'         => '09:00',
+            'banks_auto_reminders_enabled'      => true,
+            'banks_first_sent_at'               => $tuesday->copy()->subDays(4)->setTime(10, 0),
+            'banks_daily_reminder_last_sent_on' => $tuesday->copy()->subDay()->toDateString(),
+        ])->save();
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+        $this->logBankSend($proposal, 'BPI', 'gestor@bpi-teste.pt', $tuesday->copy()->subDays(4)->setTime(10, 0));
+
+        \Illuminate\Support\Carbon::setTestNow($tuesday->copy()->setTime(9, 30));
+        $this->failEverySendWith(new \RuntimeException(
+            '550-Verification failed for <gc2@lfimovida.pt> 550 Sender verify failed'
+        ));
+
+        $this->artisan('banks:send-daily-reminders')->assertSuccessful();
+
+        $row = DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'bank_email_failed')
+            ->first();
+        $this->assertNotNull($row, 'a reminder that dies must leave a row the GC can see, not only a log line');
+        $context = json_decode((string) $row->context, true);
+        $this->assertTrue($context['failed']);
+        $this->assertTrue($context['daily_reminder']);
+        $this->assertStringContainsString('rejeitou o remetente gc2@lfimovida.pt', $context['failure_reason']);
+
+        \Illuminate\Support\Carbon::setTestNow();
+    }
+
+    public function test_a_failed_scheduled_send_records_the_actionable_reason(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Documentação em anexo.',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [$document->id],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        $this->failEverySendWith(new \RuntimeException(
+            '550-Verification failed for <gc2@lfimovida.pt> 550 Sender verify failed'
+        ));
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        $fresh = $send->fresh();
+        $this->assertSame('failed', $fresh->status);
+        $this->assertStringContainsString('BPI', $fresh->error);
+        $this->assertStringContainsString('rejeitou o remetente gc2@lfimovida.pt', $fresh->error);
+
+        // And the history row the GC actually looks at exists too.
+        $this->assertSame(1, DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'bank_email_failed')
+            ->count());
+    }
 }
