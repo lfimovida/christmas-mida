@@ -163,9 +163,20 @@ export default function BanksCommunicationCard({
         return pend.length ? pend[0] : null;
     }, [scheduledBankSends]);
 
+    // Envios agendados que FALHARAM (LF-1119). Um agendamento dispara sem
+    // ninguém a olhar — se falhar (dossier incompleto, ficheiros perdidos)
+    // o único rasto era a coluna `error`, que nada mostrava, e a GC ficava
+    // convencida de que o envio tinha saído. Mais recentes primeiro.
+    const failedScheduled = useMemo(
+        () => (scheduledBankSends || []).filter((s) => s.status === 'failed').slice().reverse(),
+        [scheduledBankSends]
+    );
+
     // Banks this process actually emailed, and which of them already replied.
+    // Failed attempts (LF-1118) are history rows too, but a bank whose email
+    // never left was NOT contacted — it must not count here.
     const contactedBankNames = useMemo(
-        () => new Set((bankEmailLogs || []).map((l) => l.bank_name)),
+        () => new Set((bankEmailLogs || []).filter((l) => !l.failed).map((l) => l.bank_name)),
         [bankEmailLogs]
     );
     const responses = bankResponses || {};
@@ -206,7 +217,7 @@ export default function BanksCommunicationCard({
     const reminderCounts = useMemo(() => {
         const counts = {};
         (bankEmailLogs || []).forEach((l) => {
-            if (l.is_reminder) counts[l.bank_name] = (counts[l.bank_name] || 0) + 1;
+            if (l.is_reminder && !l.failed) counts[l.bank_name] = (counts[l.bank_name] || 0) + 1;
         });
         return counts;
     }, [bankEmailLogs]);
@@ -571,7 +582,16 @@ export default function BanksCommunicationCard({
                                     {log.is_reminder && (
                                         <span className="text-[11px] font-bold text-gray-500 bg-gray-200 rounded-full px-2 py-0.5">lembrete</span>
                                     )}
+                                    {log.failed && (
+                                        <span className="text-[11px] font-bold text-red-700 bg-red-100 rounded-full px-2 py-0.5">falhou — não enviado</span>
+                                    )}
                                 </div>
+                                {/* Porque é que este email NÃO saiu (LF-1118): um
+                                    envio agendado ou lembrete falha sem ninguém ao
+                                    ecrã, e o motivo vivia só no log do servidor. */}
+                                {log.failed && log.failure_reason && (
+                                    <p className="text-xs font-medium text-red-700">{log.failure_reason}</p>
+                                )}
                                 {/* O que o email dizia, não só que saiu (LF-1085):
                                     com vários lembretes e emails personalizados por
                                     banco as linhas eram indistinguíveis umas das
@@ -1052,6 +1072,31 @@ export default function BanksCommunicationCard({
                                     )}
                                 </div>
                             )}
+
+                            {/* Envios agendados que falharam (LF-1119): sem isto
+                                um agendamento bloqueado desaparecia — a linha
+                                ficava 'failed' na base de dados e nada a
+                                mostrava, e a GC assumia que o envio tinha saído. */}
+                            {failedScheduled.map((s) => (
+                                <div key={`failed-${s.id}`} className="flex flex-wrap items-start gap-2 bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-3 mb-4">
+                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700 shrink-0">
+                                        {String(s.error || '').startsWith('Envio bloqueado')
+                                            ? 'Falhou — dossier incompleto'
+                                            : 'Falhou — não enviado'}
+                                    </span>
+                                    <p className="text-sm flex-1 min-w-[12rem]">
+                                        O <strong>{s.has_documents ? 'envio de documentação' : 'email personalizado'}</strong>{' '}
+                                        agendado para{' '}
+                                        <strong>{String(s.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
+                                        às <strong>{String(s.scheduled_at).slice(11, 16)}</strong>
+                                        {s.bank_names?.length
+                                            ? <> (para <strong>{s.bank_names.join(', ')}</strong>)</>
+                                            : null}{' '}
+                                        não saiu.
+                                        {s.error && <> {s.error}</>}
+                                    </p>
+                                </div>
+                            ))}
 
                             {hasContactedBanks && (
                                 <p className="text-sm text-gray-600 mb-3">

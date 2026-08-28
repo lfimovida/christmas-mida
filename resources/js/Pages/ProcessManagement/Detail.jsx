@@ -3910,6 +3910,13 @@ function EmailLogCard({ logs = [] }) {
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
                                 </div>
+                                {/* Um envio que não saiu (LF-1118) não pode
+                                    ler-se como mais um email enviado. */}
+                                {log.failed && (
+                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700">
+                                        Falhou
+                                    </span>
+                                )}
                                 {/* Um lembrete disparado pela equipa não tem
                                     calendário, por isso só sai o dia. */}
                                 {(log.is_manual || log.reminder_day != null) && (
@@ -5433,6 +5440,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const lastBankSendByName = useMemo(() => {
         const out = {};
         for (const log of (bankEmailLogs || [])) {
+            // A failed attempt (LF-1118) is not something the bank "heard".
+            if (log.failed) continue;
             if (log.bank_name && !out[log.bank_name]) out[log.bank_name] = log.sent_at_formatted;
         }
         return out;

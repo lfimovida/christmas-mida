@@ -3473,6 +3473,7 @@ class ProcessManagementController extends Controller
                 $fallbackNames = [
                     'documents_sent_to_bank' => 'Documentação enviada ao banco',
                     'client_report_sent'     => 'Relatório enviado ao cliente',
+                    self::BANK_EMAIL_FAILED_TYPE => 'Envio ao banco falhou',
                 ];
                 return $logs->map(fn ($log) => [
                     'id'                => $log->id,
@@ -3492,6 +3493,11 @@ class ProcessManagementController extends Controller
                     'days_left'         => $log->context['days_left'] ?? null,
                     'is_final_day'      => (bool) ($log->context['is_final_day'] ?? false),
                     'is_manual'         => (bool) ($log->context['is_manual'] ?? false),
+                    // Um envio que NÃO saiu (LF-1118) tem de se distinguir no
+                    // registo geral — sem isto a linha lia-se como mais um
+                    // email enviado.
+                    'failed'            => $log->email_type_key === self::BANK_EMAIL_FAILED_TYPE
+                        || (bool) ($log->context['failed'] ?? false),
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
@@ -3667,13 +3673,20 @@ class ProcessManagementController extends Controller
             // scheduled_at is formatted here on purpose: Eloquent's JSON
             // serialization converts datetimes to UTC ISO strings, so a reminder
             // scheduled for 09:00 Lisbon rendered as 08:00 in the box.
+            // Failed rows travel too (LF-1119): a scheduled send that was
+            // blocked — dossier incompleto, processo sem documentos — fires
+            // with nobody looking, and its only trace was the `error` column
+            // nothing rendered. The box shows them; pending rows keep exactly
+            // the shape and behaviour they had.
             'scheduledBankSends' => \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
-                ->where('status', 'pending')
+                ->whereIn('status', ['pending', 'failed'])
                 ->orderBy('scheduled_at')
                 ->get()
                 ->map(fn ($s) => [
                     'id' => $s->id,
                     'status' => $s->status,
+                    'error' => $s->status === 'failed' ? $s->error : null,
+                    'created_at' => $s->created_at?->format('Y-m-d H:i:s'),
                     'scheduled_at' => $s->scheduled_at?->format('Y-m-d H:i:s'),
                     // Which of the two schedulers made this. Both the documents
                     // modal ("Agendar Envio") and the box's "Personalizar Email"
@@ -3687,9 +3700,12 @@ class ProcessManagementController extends Controller
             // Histórico de emails enviados aos bancos (para a box "Comunicação com
             // os Bancos"). Newest first.
             'bankEmailLogs' => \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
-                ->where('email_type_key', 'documents_sent_to_bank')
+                // Failed attempts ride along under their own key (LF-1118) so
+                // the GC sees a scheduled send or reminder that never left —
+                // the frontend must NOT count those rows as contacted banks.
+                ->whereIn('email_type_key', ['documents_sent_to_bank', self::BANK_EMAIL_FAILED_TYPE])
                 ->orderByDesc('sent_at')
-                ->get(['recipient_name', 'recipient_email', 'subject', 'context', 'sent_at'])
+                ->get(['email_type_key', 'recipient_name', 'recipient_email', 'subject', 'context', 'sent_at'])
                 ->map(function ($l) {
                     // context is cast to array on the model — handle both shapes.
                     $context = is_array($l->context)
@@ -3713,6 +3729,9 @@ class ProcessManagementController extends Controller
                         'document_labels' => $context['document_labels'] ?? [],
                         'document_categories' => $context['document_categories'] ?? [],
                         'is_reminder' => (bool) ($context['daily_reminder'] ?? false),
+                        // Attempt that never left + why (LF-1118).
+                        'failed' => $l->email_type_key === self::BANK_EMAIL_FAILED_TYPE,
+                        'failure_reason' => $context['failure_reason'] ?? null,
                         'sent_at_formatted' => $l->sent_at?->format('d-m-Y H:i'),
                     ];
                 })->values(),
@@ -3835,8 +3854,11 @@ class ProcessManagementController extends Controller
                 ], true)
                 && ($proposal->banks_responded_at !== null
                     || \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)->exists()
+                    // A FAILED attempt counts too (LF-1118): if the only trace
+                    // of the conversation is a send that never left, hiding the
+                    // box would hide the very history row that explains why.
                     || \App\Models\ProposalEmailLog::where('proposal_id', $proposal->id)
-                        ->where('email_type_key', 'documents_sent_to_bank')->exists()),
+                        ->whereIn('email_type_key', ['documents_sent_to_bank', self::BANK_EMAIL_FAILED_TYPE])->exists()),
             // "Enviar para os bancos", in the documents panel, is not a one-shot
             // any more (L&F, 19/08 — LF-353): documentation arrives in dribs and
             // drabs, so the GC sends four papers to the BPI today and two to the
@@ -5113,14 +5135,21 @@ class ProcessManagementController extends Controller
 
         $attachments = $this->storeBankEmailAttachments($proposal, $request->file('attachments', []));
 
-        [$sent, $failed, $noDocs, $blocked] = $this->dispatchBankDocuments(
-            $proposal,
-            $validated['note'],
-            $validated['recipients'],
-            $validated['document_ids'] ?? [],
-            $attachments,
-            $validated['subject'] ?? null
-        );
+        try {
+            [$sent, $failed, $noDocs, $blocked, $failureReasons] = $this->dispatchBankDocuments(
+                $proposal,
+                $validated['note'],
+                $validated['recipients'],
+                $validated['document_ids'] ?? [],
+                $attachments,
+                $validated['subject'] ?? null
+            );
+        } catch (\App\Exceptions\BankDossierIncompleteException $e) {
+            // Some of the selected files are unavailable on the server: the
+            // send was blocked before anything left (LF-1119). The message
+            // names the files and tells the GC what to do.
+            return redirect()->back()->withErrors(['recipients' => $e->getMessage()]);
+        }
 
         if ($blocked) {
             return redirect()->back()->withErrors([
@@ -5129,7 +5158,14 @@ class ProcessManagementController extends Controller
         }
 
         if ($noDocs) {
-            return redirect()->back()->withErrors(['recipients' => 'Não há documentos selecionados para enviar.']);
+            // Truthful wording (LF-1119): this branch fires when the selected
+            // ids match no documents on the process any more (or the ZIP could
+            // not be created at all) — NOT when the GC forgot to select. Files
+            // that exist in the DB but are gone from disk take the blocking
+            // path above, which names them.
+            return redirect()->back()->withErrors([
+                'recipients' => 'Não foi possível preparar os documentos selecionados — já não existem no processo ou não puderam ser lidos. Atualiza a página e volta a escolher os documentos.',
+            ]);
         }
 
         if (!empty($failed)) {
@@ -5142,6 +5178,15 @@ class ProcessManagementController extends Controller
                 ? 'Falha no envio para: ' . implode(', ', $failed) . '.'
                 : 'Enviado a ' . implode(', ', $sent) . '. Falhou para: ' . implode(', ', $failed)
                     . '. Reenvia só a estes — os restantes já receberam.';
+
+            // When the relay refused the GC's OWN address (550 sender-verify),
+            // the fix is on her side, not the bank's — say so, naming the
+            // rejected sender (LF-1118). The reason is the same for every bank
+            // in that case, hence the de-duplication.
+            $actionable = implode(' ', array_unique(array_filter($failureReasons)));
+            if ($actionable !== '') {
+                $message .= ' ' . $actionable;
+            }
 
             return redirect()->back()
                 ->with('bankSendPartial', ['sent' => array_values($sent), 'failed' => array_values($failed)])
@@ -5305,7 +5350,9 @@ class ProcessManagementController extends Controller
      * entire dossier re-attached to a one-line nudge.
      *
      * @param  array<int, array<string, mixed>>  $attachments  ad-hoc files, as stored by storeBankEmailAttachments()
-     * @return array{0: array<string>, 1: array<string>, 2: bool, 3: bool}  [sent, failed, noDocs, blocked]
+     * @return array{0: array<string>, 1: array<string>, 2: bool, 3: bool, 4: array<string, ?string>}
+     *         [sent, failed, noDocs, blocked, failureReasons] — failureReasons maps a failed bank to an
+     *         actionable message (sender rejected by the relay) or null when the failure is generic.
      */
     public function dispatchBankDocuments(
         Proposal $proposal,
@@ -5322,7 +5369,7 @@ class ProcessManagementController extends Controller
             // Nothing will go out, so the parked files have no future.
             self::deleteBankEmailAttachments($attachments);
 
-            return [[], [], false, true];
+            return [[], [], false, true, []];
         }
 
         // Persist bank contacts (email + dados do gestor) so they are reused next
@@ -5346,7 +5393,30 @@ class ProcessManagementController extends Controller
         if ($wantsDocuments && !$zip) {
             self::deleteBankEmailAttachments($attachments);
 
-            return [[], [], true, false];
+            return [[], [], true, false, []];
+        }
+
+        // The bank must never receive a silently incomplete dossier (LF-1119):
+        // if ANY selected file could not go into the ZIP — gone from disk, or
+        // undecryptable — the whole send is blocked and the GC is told exactly
+        // which ones, instead of the bank getting 7 of 19 papers with a
+        // warning only the server log ever saw (process 240). She can then
+        // re-upload the files, or deliberately unselect them.
+        if ($wantsDocuments && !empty($zip['missing'])) {
+            if (!empty($zip['path']) && is_file($zip['path'])) {
+                @unlink($zip['path']);
+            }
+            self::deleteBankEmailAttachments($attachments);
+
+            throw new \App\Exceptions\BankDossierIncompleteException($zip['missing']);
+        }
+
+        if ($zip && $zip['path'] === null) {
+            // Defensive: an all-missing zip with no missing list cannot happen,
+            // but a null path must never reach the Mailable as an attachment.
+            self::deleteBankEmailAttachments($attachments);
+
+            return [[], [], true, false, []];
         }
 
         $resolvedAttachments = $this->resolveBankEmailAttachments($attachments);
@@ -5406,9 +5476,11 @@ class ProcessManagementController extends Controller
         // answered and marks it. Falls back to the app-wide sender when the
         // process has no GC assigned.
         $gc = $proposal->creditManager;
+        $senderEmail = ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) ? $gc->email : null;
 
         $sent = [];
         $failed = [];
+        $failureReasons = [];
         foreach ($recipients as $r) {
             try {
                 // Minted here, before the send, so it is known whatever the
@@ -5430,8 +5502,8 @@ class ProcessManagementController extends Controller
                     outgoingMessageId: $messageId,
                     keepSubjectNotice: true,
                 );
-                if ($gc && filter_var($gc->email, FILTER_VALIDATE_EMAIL)) {
-                    $mail->from($gc->email, $gc->name)->replyTo($gc->email, $gc->name);
+                if ($senderEmail) {
+                    $mail->from($senderEmail, $gc->name)->replyTo($senderEmail, $gc->name);
                 }
                 \Illuminate\Support\Facades\Mail::to($r['email'])->send($mail);
                 $sent[] = $r['bank_name'];
@@ -5470,11 +5542,33 @@ class ProcessManagementController extends Controller
                 ], $messageId);
             } catch (\Throwable $e) {
                 $failed[] = $r['bank_name'];
+                $reason = self::bankSenderRejectionMessage($e, $senderEmail);
+                $failureReasons[$r['bank_name']] = $reason;
                 Log::error('Falha ao enviar documentos ao banco', [
                     'proposal_id' => $proposal->id,
                     'bank'        => $r['bank_name'],
                     'error'       => $e->getMessage(),
                 ]);
+
+                // The failure goes into the process's email history too, as a
+                // row the GC can SEE (LF-1118). A manual send gets a toast, but
+                // a scheduled send fires with nobody looking — its only trace
+                // was the server log, and process 240 collected four silent
+                // 550s that way. Written under its own type key so nothing
+                // that reads 'documents_sent_to_bank' (the reminder cadence,
+                // "already contacted", the day-after rule) mistakes a failed
+                // attempt for a contacted bank.
+                self::logBankEmail($proposal, [
+                    'recipient_email' => $r['email'],
+                    'recipient_name'  => $r['bank_name'],
+                    'subject'         => $subject,
+                    'context'         => [
+                        'bank_name'      => $r['bank_name'],
+                        'failed'         => true,
+                        'failure_reason' => $reason ?: \Illuminate\Support\Str::limit($e->getMessage(), 300),
+                        'body_preview'   => self::emailBodyPreview($note),
+                    ],
+                ], null, self::BANK_EMAIL_FAILED_TYPE);
             }
         }
 
@@ -5550,7 +5644,59 @@ class ProcessManagementController extends Controller
             }
         }
 
-        return [$sent, $failed, false, false];
+        return [$sent, $failed, false, false, $failureReasons];
+    }
+
+    /**
+     * Ledger key of a bank email that did NOT go out. Deliberately distinct
+     * from 'documents_sent_to_bank': that key is read as "this bank was
+     * contacted" by the reminder cadence, the first-contact greeting and the
+     * checkbox defaults, and a failed attempt is none of those things.
+     */
+    public const BANK_EMAIL_FAILED_TYPE = 'bank_email_failed';
+
+    /**
+     * Turn an SMTP sender rejection into something the Gestora can act on.
+     *
+     * The From of every bank email is the process's GC (decision 18/08, kept
+     * on 28/08) — so when her mailbox does not exist on the sending server the
+     * relay refuses the ENVELOPE, e.g. «550 Verification failed for
+     * gc2@lfimovida.pt … Sender verify failed». That failure has nothing to do
+     * with the bank, and the generic «Falha no envio para: BPI» sent her
+     * chasing the bank's address instead of her own (LF-1118).
+     *
+     * Returns the actionable PT message when the exception looks like a
+     * sender rejection, null otherwise (the caller keeps its generic wording).
+     */
+    public static function bankSenderRejectionMessage(\Throwable $e, ?string $senderEmail): ?string
+    {
+        if (!$senderEmail) {
+            return null; // no custom From — a rejection cannot be about the GC
+        }
+
+        $message = $e->getMessage();
+
+        // The transport message must name the GC's OWN address. A relay can
+        // produce the same wording about the RECIPIENT («Verification failed
+        // for <gestor@bpi.pt>») — blaming that on the Gestora's mailbox would
+        // send her to fix an address that is fine.
+        if (stripos($message, $senderEmail) === false) {
+            return null;
+        }
+
+        $looksLikeSenderRejection =
+            stripos($message, 'verification failed') !== false
+            || stripos($message, 'sender verify') !== false
+            || stripos($message, 'sender address rejected') !== false
+            || (str_contains($message, '550') && preg_match('/verif|sender|remetente|mail from/i', $message));
+
+        if (!$looksLikeSenderRejection) {
+            return null;
+        }
+
+        return 'O servidor de email rejeitou o remetente ' . $senderEmail
+            . ' — a mailbox da Gestora não existe ou está inválida. '
+            . 'Corrige o email da Gestora (ou cria a mailbox) e tenta de novo.';
     }
 
     /**
@@ -5573,14 +5719,14 @@ class ProcessManagementController extends Controller
      *
      * @param  array{recipient_email: string, recipient_name: ?string, subject: ?string, context: array}  $row
      */
-    public static function logBankEmail(Proposal $proposal, array $row, ?string $messageId = null): void
+    public static function logBankEmail(Proposal $proposal, array $row, ?string $messageId = null, string $emailTypeKey = 'documents_sent_to_bank'): void
     {
         $id = null;
 
         try {
             $id = \Illuminate\Support\Facades\DB::table('proposal_email_logs')->insertGetId([
                 'proposal_id'     => $proposal->id,
-                'email_type_key'  => 'documents_sent_to_bank',
+                'email_type_key'  => $emailTypeKey,
                 'recipient_email' => $row['recipient_email'],
                 'recipient_name'  => $row['recipient_name'] ?? null,
                 'subject'         => $row['subject'] ?? null,
@@ -6764,8 +6910,17 @@ class ProcessManagementController extends Controller
 
     /**
      * Build a ZIP of all the process documents (same gathering as the
-     * "Descarregar todos" download). Returns ['path' => tempFile, 'name' => zip]
-     * or null when there is nothing to send. Caller must unlink the temp file.
+     * "Descarregar todos" download). Returns ['path' => tempFile, 'name' => zip,
+     * 'manifest' => rows, 'missing' => names] or null when there is nothing to
+     * send. Caller must unlink the temp file.
+     *
+     * 'missing' lists the presentation names of every selected document whose
+     * file could NOT go in (gone from disk, or undecryptable). It used to be a
+     * server-side warning only, and on process 240 the bank would have received
+     * 7 of 19 papers with nobody told (LF-1119) — the caller now blocks the
+     * send on it. When ALL files are missing the array shape still comes back
+     * (with 'path' => null), so that case is distinguishable from "nothing was
+     * selected at all".
      */
     private function zipProcessDocuments(Proposal $proposal, ?array $onlyIds = null): ?array
     {
@@ -6812,6 +6967,7 @@ class ProcessManagementController extends Controller
         // Cidadão" alone would not say whose.
         $holderLabels = self::documentHolderLabels($proposal);
         $manifest = [];
+        $missing = [];
 
         $addedNames = [];
         foreach ($documents as $document) {
@@ -6832,8 +6988,9 @@ class ProcessManagementController extends Controller
                     $addedNames[] = $name;
                     $manifest[] = self::bankDocumentLabel($document, $name, $holderLabels);
                 } catch (\Throwable $e) {
-                    // Skip it. Falling through to the raw file would send the
+                    // Do not fall through to the raw file — that would send the
                     // bank the ciphertext under the document's own name.
+                    $missing[] = $name;
                     \Log::warning('ZIP para bancos: falha ao desencriptar', [
                         'document_id' => $document->id,
                         'error'       => $e->getMessage(),
@@ -6850,6 +7007,7 @@ class ProcessManagementController extends Controller
                 continue;
             }
 
+            $missing[] = $name;
             \Log::warning('ZIP para bancos: ficheiro não encontrado', [
                 'document_id' => $document->id,
                 'path'        => $document->path,
@@ -6861,7 +7019,17 @@ class ProcessManagementController extends Controller
             if (file_exists($zipTempPath)) {
                 @unlink($zipTempPath);
             }
-            return null;
+
+            // Every selected file is unavailable. Coming back null here made
+            // this case indistinguishable from "nothing selected", and the GC
+            // was told «Não há documentos selecionados para enviar» — she HAD
+            // selected them; the server lost them (LF-1119).
+            return empty($missing) ? null : [
+                'path'     => null,
+                'name'     => null,
+                'manifest' => [],
+                'missing'  => $missing,
+            ];
         }
 
         $zip->close();
@@ -6874,6 +7042,7 @@ class ProcessManagementController extends Controller
             // out of the ZIP, so claiming it reached the bank would be a lie
             // in the very record meant to prove what was sent.
             'manifest' => $manifest,
+            'missing'  => $missing,
         ];
     }
 
