@@ -15,7 +15,7 @@
 import React, { useMemo, useState, useRef } from 'react';
 import { router } from '@inertiajs/react';
 import { FaChevronDown, FaEye, FaExclamationTriangle, FaEnvelope, FaSpinner, FaPlus } from 'react-icons/fa';
-import { Trash2 } from 'lucide-react';
+import { ExternalLink, Trash2 } from 'lucide-react';
 import axios from 'axios';
 import { handleToast } from '@/Components/toast';
 import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
@@ -754,6 +754,23 @@ export default function ClientSubmittedDocsCard({
 
     const btnGold = 'rounded-full bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 transition-colors';
 
+    // LF-1110: atalho estático para o portal Hapi (serviço externo, sem
+    // SSO/deep-link), pedido na reunião L&F de 27/08. Vive no cabeçalho da
+    // secção de documentos e abre em novo separador. Visível em qualquer fase
+    // do processo — antes da submissão o bloco de ações (showDocsChrome) não
+    // existe, por isso o botão é definido uma vez e rendido nos dois ramos.
+    const hapiPortalLink = (
+        <a
+            href="https://portal.hapi.pt/"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Abre o portal Hapi num novo separador"
+            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-4 py-2 text-xs font-bold text-gray-700 hover:bg-gray-50 transition-colors shrink-0"
+        >
+            <ExternalLink size={13} className="text-accent" /> Portal Hapi
+        </a>
+    );
+
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Cabeçalho */}
@@ -779,7 +796,7 @@ export default function ClientSubmittedDocsCard({
                         </p>
                     )}
                 </div>
-                {showDocsChrome && (
+                {showDocsChrome ? (
                     <div className="text-right">
                         {isReturned ? (
                             <>
@@ -799,6 +816,7 @@ export default function ClientSubmittedDocsCard({
                             </>
                         )}
                         <div className="mt-2 flex flex-wrap gap-2 justify-end">
+                            {hapiPortalLink}
                             {/* One way in, three tabs. Submissions, devolutions and
                                 downloads all open the same dialog on a different tab,
                                 so a button each was three doors to one room — and the
@@ -890,6 +908,10 @@ export default function ClientSubmittedDocsCard({
                             </p>
                         )}
                     </div>
+                ) : (
+                    // Antes da submissão não há bloco de ações — o atalho para o
+                    // portal Hapi rende sozinho, encostado à direita do cabeçalho.
+                    hapiPortalLink
                 )}
             </div>
 
