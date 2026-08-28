@@ -2585,4 +2585,131 @@ class BankCommunicationTest extends TestCase
 
         Mail::assertNothingSent();
     }
+
+    // -- LF-1119: the bank must never receive a silently incomplete dossier --
+
+    public function test_a_missing_file_blocks_the_send_and_names_it(): void
+    {
+        $proposal = $this->makeProcess();
+        $ok = $this->makeDocument($proposal);
+        $gone = $this->makeDocument($proposal);
+        Storage::disk('private')->delete($gone->path);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$ok->id, $gone->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringContainsString('Envio bloqueado', $error);
+        $this->assertStringContainsString('Recibos de vencimento', $error, 'the unavailable file must be NAMED to the GC');
+
+        // Blocked means blocked: nothing left, for ANY bank, and no history row
+        // claims otherwise.
+        Mail::assertNothingSent();
+        $this->assertSame(0, DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->count());
+    }
+
+    public function test_all_files_missing_blocks_with_the_named_list_not_the_old_lie(): void
+    {
+        $proposal = $this->makeProcess();
+        $gone1 = $this->makeDocument($proposal);
+        $gone2 = $this->makeDocument($proposal);
+        Storage::disk('private')->delete($gone1->path);
+        Storage::disk('private')->delete($gone2->path);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$gone1->id, $gone2->id],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        // The old message claimed she had selected nothing — she had; the
+        // server lost the files.
+        $this->assertStringNotContainsString('Não há documentos selecionados', $error);
+        $this->assertStringContainsString('Envio bloqueado: 2', $error);
+        $this->assertStringContainsString('Recibos de vencimento', $error);
+
+        Mail::assertNothingSent();
+    }
+
+    public function test_ids_matching_no_documents_get_a_truthful_message(): void
+    {
+        $proposal = $this->makeProcess();
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [999999],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringNotContainsString('Não há documentos selecionados', $error);
+        $this->assertStringContainsString('já não existem no processo', $error);
+
+        Mail::assertNothingSent();
+    }
+
+    public function test_an_all_present_selection_still_sends_normally(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+    }
+
+    public function test_a_scheduled_send_with_missing_files_is_blocked_and_records_them(): void
+    {
+        $proposal = $this->makeProcess();
+        $ok = $this->makeDocument($proposal);
+        $gone = $this->makeDocument($proposal);
+        Storage::disk('private')->delete($gone->path);
+
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Documentação em anexo.',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [$ok->id, $gone->id],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        $fresh = $send->fresh();
+        $this->assertSame('failed', $fresh->status);
+        $this->assertStringContainsString('Envio bloqueado', $fresh->error);
+        $this->assertStringContainsString('Recibos de vencimento', $fresh->error);
+
+        Mail::assertNothingSent();
+    }
 }
