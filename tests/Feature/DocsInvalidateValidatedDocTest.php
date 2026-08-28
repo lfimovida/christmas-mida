@@ -1,0 +1,316 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BusinessSector;
+use App\Models\Document;
+use App\Models\FundingProposal;
+use App\Models\FundingRequiredDocument;
+use App\Models\Proposal;
+use App\Models\ProposalEmailLog;
+use App\Models\ProposalRgpdConsent;
+use App\Models\ProposalStatus;
+use App\Models\ProposalStatusHistory;
+use App\Models\User;
+use App\Services\FundingDocumentRequestService;
+use Database\Seeders\EmailNotificationTypesSeeder;
+use Database\Seeders\FundingRequiredDocumentsSeeder;
+use Database\Seeders\RolesSeeder;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Str;
+use Tests\TestCase;
+
+/**
+ * LF-1097 — a GC invalida um documento JÁ VALIDADO com o processo em etapa
+ * avançada (pós-aprovação, até às etapas terminais exclusive).
+ *
+ * A ação reutiliza a semântica de FundingDocumentRequestService::reject():
+ * limpa docs_approved_at (o gate que tranca os uploads do cliente), reabre a
+ * janela de 30 dias, devolve o processo a "Documentos requisitados" e envia o
+ * MESMO email agregado de devolução (gated por funding_documents_rejected).
+ * A ressubmissão do cliente volta a pôr o processo em "Documentos em
+ * validação" (LF-100088).
+ */
+class DocsInvalidateValidatedDocTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private User $creditManager;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->seed(RolesSeeder::class);
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+        $this->seed(FundingRequiredDocumentsSeeder::class);
+        $this->seed(EmailNotificationTypesSeeder::class);
+
+        $this->creditManager = User::factory()->create();
+        $this->creditManager->assignRole('CreditManager');
+    }
+
+    // ——— Fixtures ———
+
+    /**
+     * Processo com a documentação aprovada e já em etapa avançada: um documento
+     * submetido e aprovado por slot obrigatório, docs_approved_at carimbado.
+     */
+    private function makeApprovedProcess(string $stage = 'Simulação de Bancos Enviada'): Proposal
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (!$status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        $proposal = Proposal::create([
+            'business_sector_id'   => 2,
+            'proposal_status_id'   => $status->id,
+            'creator_id'           => $this->creditManager->id,
+            'stage'                => $stage,
+            'priority'             => 'media',
+            'docs_request_token'   => Str::random(64),
+            'docs_request_sent_at' => now()->subDays(20),
+            'docs_submitted_at'    => now()->subDays(10),
+            'docs_approved_at'     => now()->subDays(9),
+        ]);
+
+        $details = FundingProposal::create([
+            'proposal_id'       => $proposal->id,
+            'financing_type'    => 'Crédito Pessoal',
+            'requested_capital' => 100000,
+        ]);
+
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id,
+            'name'                => 'João Silva',
+            'email'               => 'joao@teste.pt',
+            'phone_number'        => '912345678',
+            'first_holder'        => true,
+        ])->save();
+
+        (new ProposalRgpdConsent())->forceFill([
+            'proposal_id'  => $proposal->id,
+            'client_email' => 'joao@teste.pt',
+            'client_name'  => 'João Silva',
+            'token'        => Str::random(48),
+            'sent_at'      => now()->subDays(25),
+            'signed_at'    => now()->subDays(25),
+        ])->save();
+
+        // Todos os slots obrigatórios preenchidos, submetidos e APROVADOS —
+        // exatamente o estado em que finalizeDocsValidation aprovou o ciclo.
+        $holder = $details->accountHolders()->first();
+        foreach ($this->requirements() as $req) {
+            if ($req->title === 'Cartão de Cidadão') {
+                $this->approvedUpload($proposal, $req, $holder, 'front');
+                $this->approvedUpload($proposal, $req, $holder, 'back');
+                continue;
+            }
+            $this->approvedUpload($proposal, $req, $req->is_per_holder ? $holder : null);
+        }
+
+        return $proposal->fresh();
+    }
+
+    private function requirements()
+    {
+        return FundingRequiredDocument::forType('Crédito Pessoal')
+            ->where('is_required', true)->orderBy('order')->get();
+    }
+
+    private function approvedUpload(
+        Proposal $proposal,
+        FundingRequiredDocument $req,
+        ?AccountHolder $holder,
+        ?string $side = null
+    ): Document {
+        $doc = new Document();
+        $doc->forceFill([
+            'proposal_id'                  => $proposal->id,
+            'account_holder_id'            => $holder?->id,
+            'funding_required_document_id' => $req->id,
+            'name'                         => $req->title . ($side ? "-{$side}" : '') . '.pdf',
+            'path'                         => 'proposals/' . $proposal->id . '/req/' . uniqid() . '.pdf',
+            'document_type'                => 'funding_required',
+            'document_side'                => $side,
+            'is_sensitive'                 => true,
+            'encrypted'                    => true,
+            'submitted_at'                 => now()->subDays(10),
+            'review_status'                => 'approved',
+            'reviewed_at'                  => now()->subDays(9),
+            'reviewed_by'                  => $this->creditManager->id,
+        ])->save();
+
+        return $doc->fresh();
+    }
+
+    private function anyApprovedDoc(Proposal $proposal): Document
+    {
+        return Document::where('proposal_id', $proposal->id)
+            ->where('review_status', 'approved')
+            ->whereNotNull('funding_required_document_id')
+            ->whereNull('document_side')
+            ->firstOrFail();
+    }
+
+    private function invalidate(Proposal $proposal, Document $doc, string $note = 'O documento está desatualizado — falta a versão mais recente.')
+    {
+        return $this->actingAs($this->creditManager)
+            ->post("/processos/{$proposal->id}/docs/invalidar", [
+                'document_id' => $doc->id,
+                'note'        => $note,
+            ]);
+    }
+
+    // ——— Caminho feliz ———
+
+    public function test_invalidating_a_validated_doc_reopens_the_cycle(): void
+    {
+        $proposal = $this->makeApprovedProcess();
+        $doc = $this->anyApprovedDoc($proposal);
+        $oldWindowStart = $proposal->docs_request_sent_at;
+
+        $this->invalidate($proposal, $doc)->assertSessionHasNoErrors();
+
+        $proposal = $proposal->fresh();
+        $doc = $doc->fresh();
+
+        // O processo regressa a "Documentos requisitados" pelo caminho
+        // sancionado do serviço (as etapas de docs são AUTO_MANAGED).
+        $this->assertSame('Documentos requisitados', $proposal->stage);
+
+        // A aprovação cai — é o gate que volta a abrir os uploads do cliente
+        // (DocumentUploadController recusa tudo com docs_approved_at != null).
+        $this->assertNull($proposal->docs_approved_at);
+        $this->assertNull($proposal->docs_submitted_at);
+
+        // Janela de 30 dias reaberta: o relógio recomeça agora.
+        $this->assertTrue($proposal->docs_request_sent_at->gt($oldWindowStart));
+        $this->assertTrue($proposal->docs_request_sent_at->gt(now()->subMinute()));
+
+        // Veredicto por documento: rejeitado, com autor e nota.
+        $this->assertSame('rejected', $doc->review_status);
+        $this->assertSame($this->creditManager->id, $doc->reviewed_by);
+        $this->assertStringContainsString('desatualizado', (string) $doc->review_note);
+
+        // O MESMO email agregado de devolução, gated por funding_documents_rejected.
+        $this->assertSame(
+            1,
+            ProposalEmailLog::where('proposal_id', $proposal->id)
+                ->where('email_type_key', 'funding_documents_rejected')->count(),
+            'O cliente tem de receber o email agregado de devolução.'
+        );
+
+        // A nota agregada guardada no processo identifica o documento.
+        $this->assertStringContainsString('desatualizado', (string) $proposal->docs_last_rejection_note);
+        $this->assertSame($this->creditManager->id, $proposal->docs_last_rejection_by_user_id);
+
+        // Auditoria dedicada: quem invalidou, quando e que documento.
+        $this->assertTrue(
+            ProposalStatusHistory::where('proposal_id', $proposal->id)
+                ->where('user_id', $this->creditManager->id)
+                ->where('description', 'like', 'Documento validado invalidado após aprovação:%')
+                ->exists(),
+            'Tem de ficar registado quem invalidou e que documento.'
+        );
+    }
+
+    public function test_resubmission_after_invalidation_returns_to_validation_stage(): void
+    {
+        // LF-100088 — o regresso a "Documentos em validação" quando o cliente
+        // ressubmete funciona por timestamps; a invalidação não pode parti-lo.
+        $proposal = $this->makeApprovedProcess();
+        $this->invalidate($proposal, $this->anyApprovedDoc($proposal))->assertSessionHasNoErrors();
+        $proposal = $proposal->fresh();
+
+        // O cliente corrige o documento (novo upload, ainda não publicado) e
+        // volta a carregar em "Submeter documentos".
+        $proposal->loadProposalDetails();
+        $holder = $proposal->proposalDetails->accountHolders()->first();
+        $req = $this->requirements()->firstWhere('is_per_holder', true)
+            ?? $this->requirements()->first();
+        (new Document())->forceFill([
+            'proposal_id'                  => $proposal->id,
+            'account_holder_id'            => $req->is_per_holder ? $holder->id : null,
+            'funding_required_document_id' => $req->id,
+            'name'                         => 'corrigido.pdf',
+            'path'                         => 'proposals/' . $proposal->id . '/req/' . uniqid() . '.pdf',
+            'document_type'                => 'funding_required',
+            'is_sensitive'                 => true,
+            'encrypted'                    => true,
+            'submitted_at'                 => null,
+        ])->save();
+
+        $this->assertTrue(FundingDocumentRequestService::submitForReview($proposal->fresh()));
+        $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
+    }
+
+    // ——— Recusas ———
+
+    public function test_a_consultant_cannot_invalidate(): void
+    {
+        $proposal = $this->makeApprovedProcess();
+        $doc = $this->anyApprovedDoc($proposal);
+
+        $consultant = User::factory()->create();
+        $consultant->assignRole('Consultant');
+
+        $this->actingAs($consultant)
+            ->post("/processos/{$proposal->id}/docs/invalidar", [
+                'document_id' => $doc->id,
+                'note'        => 'Tentativa sem permissão.',
+            ])->assertForbidden();
+
+        $this->assertSame('approved', $doc->fresh()->review_status);
+        $this->assertNotNull($proposal->fresh()->docs_approved_at);
+    }
+
+    public function test_terminal_stages_refuse_the_invalidation(): void
+    {
+        foreach (['Escriturado', 'Cancelado', 'Descontinuado'] as $stage) {
+            $proposal = $this->makeApprovedProcess($stage);
+            $doc = $this->anyApprovedDoc($proposal);
+
+            $this->invalidate($proposal, $doc)
+                ->assertSessionHasErrors('docs_invalidate');
+
+            $this->assertSame($stage, $proposal->fresh()->stage, "Etapa {$stage} não pode reabrir o ciclo.");
+            $this->assertSame('approved', $doc->fresh()->review_status);
+            $this->assertNotNull($proposal->fresh()->docs_approved_at);
+        }
+    }
+
+    public function test_the_note_is_mandatory(): void
+    {
+        $proposal = $this->makeApprovedProcess();
+        $doc = $this->anyApprovedDoc($proposal);
+
+        $this->actingAs($this->creditManager)
+            ->post("/processos/{$proposal->id}/docs/invalidar", [
+                'document_id' => $doc->id,
+                'note'        => '',
+            ])->assertSessionHasErrors('note');
+
+        $this->assertSame('approved', $doc->fresh()->review_status);
+        $this->assertSame('Simulação de Bancos Enviada', $proposal->fresh()->stage);
+    }
+
+    public function test_before_approval_the_normal_reject_path_applies(): void
+    {
+        $proposal = $this->makeApprovedProcess();
+        $proposal->forceFill(['docs_approved_at' => null, 'stage' => 'Documentos em validação'])->save();
+        $doc = $this->anyApprovedDoc($proposal);
+
+        $this->invalidate($proposal, $doc)->assertSessionHasErrors('docs_invalidate');
+
+        $this->assertSame('approved', $doc->fresh()->review_status);
+        $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
+    }
+}

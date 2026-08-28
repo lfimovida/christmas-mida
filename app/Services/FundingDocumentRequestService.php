@@ -368,6 +368,37 @@ class FundingDocumentRequestService
     }
 
     /**
+     * A GC invalida um documento JÁ VALIDADO depois de a documentação ter sido
+     * aprovada (LF-1097 — aconteceu na prática em "Simulação de Bancos
+     * Enviada"). Reutiliza a semântica de reject(): limpa docs_approved_at (o
+     * carimbo que tranca os uploads do cliente), reabre a janela de 30 dias,
+     * devolve o processo a "Documentos requisitados" e envia o MESMO email
+     * agregado de devolução ao cliente. As etapas de docs são AUTO_MANAGED —
+     * este é o caminho sancionado interno, não uma transição manual.
+     *
+     * O chamador marca o documento como rejeitado (review_status/review_note)
+     * ANTES de chamar isto, para que a nota agregada e o painel contem a mesma
+     * história.
+     */
+    public static function invalidateApproved(Proposal $proposal, \App\Models\User $rejecter, string $note): bool
+    {
+        if (!$proposal->docs_approved_at) {
+            return false; // nothing approved — the normal reject() path applies
+        }
+        if (!$proposal->docs_submitted_at) {
+            return false; // no submission on file — nothing to send back
+        }
+
+        // Reabrir o ciclo: sem docs_approved_at, reject() volta a aceitar o
+        // processo e o DocumentUploadController volta a aceitar uploads do
+        // cliente (o gate é exatamente este timestamp).
+        $proposal->docs_approved_at = null;
+        $proposal->save();
+
+        return self::reject($proposal, $rejecter, $note);
+    }
+
+    /**
      * Send (or re-send) the "documentação devolvida" emails: the note to the
      * client and an internal copy to the consultor. Split out of reject() so the
      * credit team can put the same message back in the client's inbox without

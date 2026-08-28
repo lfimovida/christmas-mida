@@ -356,6 +356,11 @@ export default function ClientSubmittedDocsCard({
     // to send onwards. Same permission that already governs seeing them.
     canDownload = false,
     downloadHistory = [],
+    // LF-1097 — invalidar um documento JÁ VALIDADO depois de a documentação
+    // ter sido aprovada (Detail liga isto quando docsApproved e a etapa não é
+    // terminal). Reabre o ciclo: o processo regressa a "Documentos
+    // requisitados" e o cliente é notificado com a justificação.
+    canInvalidate = false,
 }) {
     const isReturned = !!returnedAt && !showSubmissionChrome;
     // Everything that shows a document's verdict — statuses, dots, column header.
@@ -428,6 +433,11 @@ export default function ClientSubmittedDocsCard({
     const [reminderOpen, setReminderOpen] = useState(false);
     const [deleteTarget, setDeleteTarget] = useState(null);
     const [deleting, setDeleting] = useState(false);
+    // LF-1097 — invalidação de um documento validado (pós-aprovação): o
+    // ficheiro alvo, a justificação obrigatória e o estado do pedido.
+    const [invalidateTarget, setInvalidateTarget] = useState(null);
+    const [invalidateNote, setInvalidateNote] = useState('');
+    const [invalidating, setInvalidating] = useState(false);
     // Rejection notes, collected in the app's own dialog (native prompt() blocks
     // the page and looks nothing like the rest of the UI). One note per document
     // — the common field above them is only a shortcut to fill them all.
@@ -707,6 +717,32 @@ export default function ClientSubmittedDocsCard({
         if (!ids.length) return;
         if (onSendToBanks) { onSendToBanks(ids); return; }
         handleToast({ message: 'Selecione os bancos na secção respetiva', type: 'info' });
+    };
+
+    // LF-1097 — confirma a invalidação de um documento validado. O servidor
+    // marca o documento como rejeitado, limpa a aprovação, devolve o processo a
+    // "Documentos requisitados" e envia o email agregado de devolução — por
+    // isso a página é refetchada por inteiro (preserveState: false).
+    const confirmInvalidate = () => {
+        if (!invalidateTarget || invalidateNote.trim().length < 5) return;
+        setInvalidating(true);
+        router.post(route('process.docs.invalidate', { proposalId }), {
+            document_id: invalidateTarget.id,
+            note: invalidateNote.trim(),
+        }, {
+            preserveScroll: true,
+            preserveState: false,
+            onSuccess: () => {
+                handleToast({ message: 'Documento invalidado. O processo regressou a «Documentos requisitados» e o cliente foi notificado.', type: 'success' });
+                setInvalidateTarget(null);
+                setInvalidateNote('');
+            },
+            onError: (errors) => handleToast({
+                message: errors?.docs_invalidate || errors?.note || Object.values(errors || {})[0] || 'Não foi possível invalidar o documento',
+                type: 'error',
+            }),
+            onFinish: () => setInvalidating(false),
+        });
     };
 
     // Delete confirmation through the app's own dialog (the same one the rest of
@@ -1149,7 +1185,7 @@ export default function ClientSubmittedDocsCard({
                                                         : <StatusBadge status={f.review_status || 'pending'} />}
                                                 </div>
                                             )}
-                                            <div className="w-[216px] shrink-0 flex items-center gap-2 justify-center">
+                                            <div className="w-[216px] shrink-0 flex flex-wrap items-center gap-2 justify-center">
                                                 <a
                                                     href={route('documents.view', f.id)}
                                                     target="_blank"
@@ -1158,6 +1194,23 @@ export default function ClientSubmittedDocsCard({
                                                 >
                                                     <FaEye className="text-accent" /> Visualizar
                                                 </a>
+                                                {/* LF-1097 — invalidar um documento validado depois de a
+                                                    documentação estar aprovada. Só documentos do ciclo
+                                                    (com veredicto aprovado); os ficheiros da equipa e a
+                                                    identificação em arquivo não têm veredicto a anular. */}
+                                                {canInvalidate
+                                                    && f.review_status === 'approved'
+                                                    && !f.identity_only
+                                                    && !f.outside_cycle && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => { setInvalidateNote(''); setInvalidateTarget(f); }}
+                                                        title="Invalida este documento: o processo regressa a «Documentos requisitados» e o cliente é notificado"
+                                                        className="inline-flex items-center gap-1.5 rounded-full border border-red-600 px-3 py-1.5 text-xs font-bold text-red-700 hover:bg-red-50 shrink-0"
+                                                    >
+                                                        Invalidar
+                                                    </button>
+                                                )}
                                                 {/* Available on EVERY file in every phase (user
                                                     decision 19/08): uniform with "Outros
                                                     Documentos" — the dialog states the phase's
@@ -1333,6 +1386,57 @@ export default function ClientSubmittedDocsCard({
                         <div className="flex justify-end p-6 pt-0">
                             <button type="button" onClick={() => setHistoryTab(null)} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50">
                                 Fechar
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* LF-1097 — confirmação da invalidação, com justificação obrigatória:
+                é o que o cliente recebe por email para saber o que corrigir. */}
+            {invalidateTarget && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !invalidating && setInvalidateTarget(null)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl w-full max-w-lg shadow-xl p-6">
+                        <h3 className="text-lg font-black text-primary mb-2">Invalidar documento validado</h3>
+                        <p className="text-sm text-gray-700 mb-3">
+                            Vais invalidar <strong>{invalidateTarget.name}</strong>.
+                        </p>
+                        <div className="rounded-lg bg-red-50 border border-red-200 p-3 text-sm text-red-800 mb-4">
+                            O processo <strong>regressa a «Documentos requisitados»</strong>, a janela de
+                            30 dias do cliente recomeça, a página de submissão volta a aceitar uploads e
+                            o cliente recebe o email de devolução com a tua justificação. Quando ele
+                            voltar a submeter, o processo regressa a «Documentos em validação».
+                        </div>
+                        <label className="block text-xs font-black uppercase text-gray-500 mb-1">
+                            Justificação (obrigatória)
+                        </label>
+                        <textarea
+                            value={invalidateNote}
+                            onChange={(e) => setInvalidateNote(e.target.value)}
+                            rows={3}
+                            maxLength={1000}
+                            placeholder="Ex.: O documento está desatualizado — é necessária uma versão mais recente."
+                            className="w-full rounded-lg border border-gray-300 p-3 text-sm focus:border-accent focus:ring-accent"
+                        />
+                        {invalidateNote.trim().length > 0 && invalidateNote.trim().length < 5 && (
+                            <p className="text-xs text-red-600 mt-1">Mínimo 5 caracteres.</p>
+                        )}
+                        <div className="flex justify-end gap-2 mt-4">
+                            <button
+                                type="button"
+                                onClick={() => setInvalidateTarget(null)}
+                                disabled={invalidating}
+                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-60"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmInvalidate}
+                                disabled={invalidating || invalidateNote.trim().length < 5}
+                                className="px-5 py-2 rounded-lg bg-red-600 text-white font-bold hover:bg-red-700 disabled:opacity-60"
+                            >
+                                {invalidating ? 'A invalidar…' : 'Invalidar e notificar cliente'}
                             </button>
                         </div>
                     </div>

@@ -6204,6 +6204,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     onSendReminder={handleSendDocsReminder}
                                     canManageIdentity={canManageIdentity}
                                     canManage={!!docsRequest.can_validate && !docsApproved}
+                                    // LF-1097 — invalidar um documento já validado: só depois
+                                    // da aprovação e até às etapas terminais, exclusive. O
+                                    // backend impõe as mesmas condições.
+                                    canInvalidate={!!docsRequest.can_validate && docsApproved && !stageIsTerminal}
                                     // Downloading is not validating: it follows whoever can
                                     // already see the documents and outlives the cycle.
                                     canDownload={!!effectivePermissions.canViewDocuments}

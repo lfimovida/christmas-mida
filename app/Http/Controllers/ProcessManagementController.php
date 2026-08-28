@@ -991,6 +991,113 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-1097 — invalidar um documento JÁ VALIDADO com a documentação aprovada
+     * e o processo em etapa avançada (ex.: Simulação de Bancos Enviada).
+     * Reutiliza o caminho reject() através de
+     * FundingDocumentRequestService::invalidateApproved(): limpa
+     * docs_approved_at (desbloqueia os uploads do cliente), reabre a janela de
+     * 30 dias, devolve o processo a "Documentos requisitados" e envia o mesmo
+     * email agregado de devolução (gated por funding_documents_rejected). As
+     * etapas de docs são AUTO_MANAGED — este é o caminho sancionado interno.
+     * Disponível até às etapas terminais, exclusive.
+     */
+    public function invalidateValidatedDoc(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
+        if (!$this->canManageDocsValidation($proposal)) {
+            abort(403, 'Apenas a gestão de crédito pode invalidar documentos validados.');
+        }
+
+        $data = $request->validate([
+            'document_id' => 'required|integer',
+            'note'        => 'required|string|min:5|max:1000',
+        ], [
+            'note.required' => 'A justificação é obrigatória — é o que o cliente recebe para saber o que corrigir.',
+            'note.min'      => 'A justificação é demasiado curta (mínimo 5 caracteres).',
+            'note.max'      => 'A justificação não pode exceder 1000 caracteres.',
+        ]);
+
+        // Antes da aprovação o caminho normal é "Rejeitar Seleção" + finalizar.
+        if (!$proposal->docs_approved_at) {
+            return back()->withErrors(['docs_invalidate' => 'A documentação ainda não está aprovada — usa «Rejeitar Seleção» e «Devolver ao cliente».']);
+        }
+        // Num processo terminado já não há ciclo documental para reabrir.
+        if (in_array($proposal->stage, self::COMPLETED_STAGES, true)) {
+            return back()->withErrors(['docs_invalidate' => 'O processo está concluído — já não é possível invalidar documentos.']);
+        }
+
+        $document = Document::where('proposal_id', $proposal->id)
+            ->where('id', $data['document_id'])
+            ->whereNull('purged_at')
+            ->first();
+        if (!$document) {
+            return back()->withErrors(['docs_invalidate' => 'Documento não encontrado neste processo.']);
+        }
+        if ($document->review_status !== 'approved') {
+            return back()->withErrors(['docs_invalidate' => 'Só um documento validado pode ser invalidado.']);
+        }
+
+        $note = trim($data['note']);
+
+        // Veredicto por documento, com autor e nota — o mesmo rasto que a
+        // rejeição normal deixa.
+        $document->forceFill([
+            'review_status' => 'rejected',
+            'reviewed_at'   => now(),
+            'reviewed_by'   => Auth::id(),
+            'review_note'   => $note,
+        ])->save();
+
+        // O documento agora rejeitado é o único item rejeitado do processo
+        // (a aprovação exigiu zero rejeições), por isso a nota agregada sai
+        // exatamente como na devolução normal.
+        $proposal->loadProposalDetails();
+        $summary = $proposal->fundingValidationSummary();
+        $aggregatedNote = count($summary['rejected_items']) > 0
+            ? $this->buildRejectionNote($summary['rejected_items'])
+            : $note;
+        $invalidatedLabels = count($summary['rejected_items']) > 0
+            ? implode(', ', array_unique(array_column($summary['rejected_items'], 'label')))
+            : $document->name;
+
+        $ok = \App\Services\FundingDocumentRequestService::invalidateApproved(
+            $proposal,
+            Auth::user(),
+            $aggregatedNote
+        );
+
+        if (!$ok) {
+            // Repor o veredicto: nada mudou no processo.
+            $document->forceFill([
+                'review_status' => 'approved',
+                'review_note'   => null,
+            ])->save();
+
+            return back()->withErrors(['docs_invalidate' => 'Não foi possível invalidar o documento.']);
+        }
+
+        // Auditoria dedicada: quem invalidou, quando e que documento — a linha
+        // de reject() ("Documentação rejeitada…") alimenta o histórico de
+        // devoluções; esta identifica o ato de invalidação pós-aprovação.
+        try {
+            ProposalStatusHistory::create([
+                'proposal_id'        => $proposal->id,
+                'proposal_status_id' => $proposal->proposal_status_id,
+                'user_id'            => Auth::id(),
+                'description'        => 'Documento validado invalidado após aprovação: ' . $invalidatedLabels . '. Nota: ' . $note,
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Failed to write doc invalidation history', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+
+        return back()->with('success', 'Documento invalidado. O processo regressou a «Documentos requisitados» e o cliente foi notificado.');
+    }
+
+    /**
      * Descarregar os documentos selecionados no painel de documentos.
      *
      * One file comes down as itself; several are grouped into a ZIP with one
