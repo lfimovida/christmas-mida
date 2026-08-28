@@ -4,6 +4,7 @@ namespace App\Mail;
 
 use Illuminate\Bus\Queueable;
 use Illuminate\Mail\Mailable;
+use Illuminate\Mail\Mailables\Address;
 use Illuminate\Mail\Mailables\Attachment;
 use Illuminate\Mail\Mailables\Content;
 use Illuminate\Mail\Mailables\Envelope;
@@ -43,7 +44,16 @@ class ClientReportMail extends Mailable
             ? "Relatório do processo de crédito {$this->processNumber} enviado ao cliente"
             : "Relatório do seu processo de crédito {$this->processNumber}";
 
-        return new Envelope(subject: $subject);
+        // LF-308: a cópia do CLIENTE sai do endereço dos financiamentos; as
+        // cópias internas (consultor/superior/CEO) mantêm o remetente default.
+        $creditFrom = config('mail.credit_from');
+
+        return new Envelope(
+            subject: $subject,
+            from: $this->audience === 'client' && !empty($creditFrom['address'])
+                ? new Address($creditFrom['address'], $creditFrom['name'] ?? null)
+                : null,
+        );
     }
 
     public function content(): Content

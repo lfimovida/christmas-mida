@@ -89,9 +89,22 @@ abstract class BaseNotification extends Notification implements ShouldQueue
             $viewData['footerContact'] = $this->relatedModel->footerContact();
         }
 
-        return (new MailMessage)
+        $mail = (new MailMessage)
             ->subject($this->getSubject())
             ->view($this->getView(), $viewData);
+
+        // LF-308: os emails de CLIENTE do processo de crédito saem do endereço
+        // dos financiamentos (config mail.credit_from, com override por env) em
+        // vez do noreply genérico. A audiência é a mesma das keys acima: as
+        // keys de staff/banco/seguros nunca estão na lista e mantêm o default.
+        if (in_array($this->getTypeKey(), self::CLIENT_CREDIT_KEYS, true)) {
+            $creditFrom = config('mail.credit_from');
+            if (!empty($creditFrom['address'])) {
+                $mail->from($creditFrom['address'], $creditFrom['name'] ?? null);
+            }
+        }
+
+        return $mail;
     }
 
     /**

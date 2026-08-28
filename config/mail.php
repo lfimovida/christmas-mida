@@ -145,4 +145,22 @@ return [
         'email' => 'financiamento@lfimovida.pt',
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Credit-process Client Sender (LF-308)
+    |--------------------------------------------------------------------------
+    |
+    | Remetente (From) dos emails de CLIENTE do processo de crédito: em vez do
+    | noreply genérico (mail.from), o cliente vê o endereço dos financiamentos.
+    | Aplica-se às 12 notificações de cliente (BaseNotification::
+    | CLIENT_CREDIT_KEYS) e às pernas de cliente de ClientReportMail /
+    | ProcessNoteAlertMail. Emails de staff, bancos e seguros mantêm o default.
+    |
+    */
+
+    'credit_from' => [
+        'address' => env('MAIL_CREDIT_FROM_ADDRESS', 'financiamento@lfimovida.pt'),
+        'name' => env('MAIL_CREDIT_FROM_NAME', 'L&F Financiamentos'),
+    ],
+
 ];
