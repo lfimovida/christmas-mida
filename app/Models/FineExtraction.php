@@ -15,6 +15,8 @@ class FineExtraction extends Model
         'extracted' => 'array',
         'confidence' => 'array',
         'mapped' => 'array',
+        // One normalized block per offer scenario described in the FINE (LF-343).
+        'scenarios' => 'array',
     ];
 
     public function proposal()

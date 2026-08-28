@@ -27,7 +27,12 @@
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['client_name']) ? ', ' . $data['client_name'] : '' }}!</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            @if(($data['reason'] ?? null) === 'client_explicit')
+                            @if(($data['reason'] ?? null) === 'late_addition_explicit')
+                                {{-- Titular acrescentado a um processo já a decorrer: a recusa
+                                     dele não encerra o processo do 1.º titular, por isso o texto
+                                     não pode dizer que a proposta foi recusada. --}}
+                                Confirmamos que recusaste o pedido de consentimento RGPD, pelo que <strong>não vamos tratar os teus dados</strong> e não serás incluído neste processo de financiamento.
+                            @elseif(($data['reason'] ?? null) === 'client_explicit')
                                 Confirmamos que recusaste o pedido de consentimento RGPD. A tua proposta de financiamento foi, por isso, <strong>recusada</strong>.
                             @else
                                 Não recebemos o teu consentimento RGPD nos 7 dias seguintes ao envio do pedido, pelo que a tua proposta de financiamento foi automaticamente <strong>recusada</strong>.
@@ -43,7 +48,11 @@
     <tr>
         <td align="center" style="padding: 20px 32px 0;">
             <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                Se mudaste de ideias e ainda pretendes prosseguir, contacta o teu consultor para iniciar um novo processo.
+                @if(($data['reason'] ?? null) === 'late_addition_explicit')
+                    Se foi engano e ainda queres entrar neste financiamento, fala com o consultor — ele volta a enviar-te o pedido.
+                @else
+                    Se mudaste de ideias e ainda pretendes prosseguir, contacta o teu consultor para iniciar um novo processo.
+                @endif
             </p>
         </td>
     </tr>

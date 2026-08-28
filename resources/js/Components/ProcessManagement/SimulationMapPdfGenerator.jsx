@@ -53,6 +53,11 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     color: '#FFB100',
   },
+  tableCaveat: {
+    fontSize: 7,
+    color: '#555555',
+    marginTop: 5,
+  },
   tableHeader: {
     flexDirection: 'row',
     backgroundColor: '#FFB100',
@@ -148,6 +153,11 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
               {processId && (
                 <Text style={styles.dateSection}>Processo N° GC {processId}</Text>
               )}
+              {/* LF-1090 / anotação #29: a identificação do cenário só sai no
+                  PDF quando o processo tem mais do que um cenário preenchido —
+                  quem chama passa scenarioName=null nos processos de cenário
+                  único (tudo o que não é transferência, tipicamente), onde
+                  "cenário" não quer dizer nada para o cliente. */}
               {scenarioName ? (
                 <Text style={styles.dateSection}>Cenário: {scenarioName}</Text>
               ) : null}
@@ -222,6 +232,14 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
                   ))}
                 </View>
               ))}
+
+              {/* Ressalva da vista "Até fim do empréstimo" (#190 review H-2): o
+                  total assume a mensalidade do período inicial mantida até ao
+                  fim do prazo. O PDF vai para o cliente, por isso o pressuposto
+                  viaja com o número. */}
+              {view.caveat ? (
+                <Text style={styles.tableCaveat}>{view.caveat}</Text>
+              ) : null}
             </View>
           ))}
 

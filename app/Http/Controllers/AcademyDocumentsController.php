@@ -7,6 +7,7 @@ use App\Models\User;
 use App\Models\AcademyTrainee;
 use App\Models\AcademyTrainer;
 use App\Models\AcademyClass;
+use App\Services\DocumentStorageService;
 use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -217,14 +218,19 @@ class AcademyDocumentsController extends Controller
                 }
             }
 
-            $path = $file->store('academy/documents', 'public');
-            $url = asset('storage/' . $path);
+            // Private disk (LF-100089): academy documents carry names, diplomas
+            // and follow-up notes on identified people, and on the public disk
+            // every one was readable at /storage/academy/documents/... with no
+            // login. Reads go through academy.documents.view/download, which
+            // authorize first.
+            $path = DocumentStorageService::storePersonalFile($file, 'academy/documents');
 
             $document = Document::create([
                 'name' => $validated['name'] ?? $file->getClientOriginalName(),
                 'path' => $path,
                 'size' => $fileSize,
-                'url' => $url,
+                // Only external-link rows keep a url; a file-backed row has none.
+                'url' => null,
                 'is_public' => false,
                 'academy_specific' => true,
                 'category' => $validated['category'],
@@ -304,10 +310,8 @@ class AcademyDocumentsController extends Controller
 
             // If new file is uploaded, replace the old one
             if ($request->hasFile('file')) {
-                // Delete old file if exists
-                if ($document->path && Storage::disk('public')->exists($document->path)) {
-                    Storage::disk('public')->delete($document->path);
-                }
+                // Delete old file if exists (either disk — legacy rows are public)
+                DocumentStorageService::deleteFile($document->path);
 
                 $file = $request->file('file');
                 $fileSize = $file->getSize();
@@ -323,14 +327,11 @@ class AcademyDocumentsController extends Controller
                     }
                 }
 
-                $path = $file->store('academy/documents', 'public');
-                $url = asset('storage/' . $path);
-
                 $document->update([
                     'name' => $validated['name'] ?? $document->name ?? $file->getClientOriginalName(),
-                    'path' => $path,
+                    'path' => DocumentStorageService::storePersonalFile($file, 'academy/documents'),
                     'size' => $fileSize,
-                    'url' => $url,
+                    'url' => null,
                 ]);
             } else {
                 // Update only other fields if no new file
@@ -356,9 +357,7 @@ class AcademyDocumentsController extends Controller
             ]);
 
             // Delete old file if exists (switching from file to URL)
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                Storage::disk('public')->delete($document->path);
-            }
+            DocumentStorageService::deleteFile($document->path);
 
             $document->update([
                 'name' => $validated['name'],
@@ -410,25 +409,31 @@ class AcademyDocumentsController extends Controller
                 return redirect($document->url);
             }
 
-            // Check if file exists
-            if (!$document->path || !Storage::disk('public')->exists($document->path)) {
+            // Serve from whichever disk holds it — private since LF-100089,
+            // public for rows documents:move-to-private has not reached. The
+            // access check above is what gates the bytes.
+            $filePath = DocumentStorageService::absolutePath($document);
+            if (!$filePath) {
                 abort(404, 'Ficheiro não encontrado.');
             }
-
-            // Get file content and mime type
-            $filePath = Storage::disk('public')->path($document->path);
-            $mimeType = Storage::disk('public')->mimeType($document->path);
 
             // Return inline response for preview. Filename includes the
             // extension when missing, plus the UTF-8 fallback for accents.
             $friendly = $this->friendlyDownloadName($document);
             return response()->file($filePath, [
-                'Content-Type' => $mimeType,
+                'Content-Type' => DocumentStorageService::mimeFor($document),
+                // Only the previewable types render inline; anything else is
+                // forced to attachment, so an uploaded .html/.svg cannot execute
+                // on our origin with the viewer's session.
                 'Content-Disposition' => HeaderUtils::makeDisposition(
-                    HeaderUtils::DISPOSITION_INLINE,
+                    DocumentStorageService::isInlineSafe($document->path)
+                        ? HeaderUtils::DISPOSITION_INLINE
+                        : HeaderUtils::DISPOSITION_ATTACHMENT,
                     $friendly,
                     str_replace('%', '', Str::ascii($friendly))
                 ),
+                'X-Content-Type-Options' => 'nosniff',
+                'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             // Let genuine 403/404 responses through instead of masking them as 500.
@@ -466,11 +471,12 @@ class AcademyDocumentsController extends Controller
             return redirect($document->url);
         }
 
-        if (!Storage::disk('public')->exists($document->path)) {
+        $disk = DocumentStorageService::diskFor($document->path);
+        if (!$disk) {
             abort(404, 'Documento não encontrado.');
         }
 
-        return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
+        return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
     }
 
     /**
@@ -503,10 +509,8 @@ class AcademyDocumentsController extends Controller
 
         $isTrainerContext = $isTrainer && !$isAcademyDirector;
 
-        // Delete the file from storage
-        if ($document->path && Storage::disk('public')->exists($document->path)) {
-            Storage::disk('public')->delete($document->path);
-        }
+        // Delete the file from storage (either disk — legacy rows are public)
+        DocumentStorageService::deleteFile($document->path);
 
         // Remove user associations
         $document->assignedUsers()->detach();
