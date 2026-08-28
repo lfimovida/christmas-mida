@@ -18,6 +18,9 @@ class WhatsAppMessage extends Model
 {
     use HasFactory;
 
+    // Eloquent derivaria "whats_app_messages"; a migração cria "whatsapp_messages".
+    protected $table = 'whatsapp_messages';
+
     protected $guarded = [];
 
     protected $casts = [
