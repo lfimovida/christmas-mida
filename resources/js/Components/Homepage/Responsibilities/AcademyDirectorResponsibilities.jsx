@@ -50,6 +50,11 @@ export default function AcademyDirectorResponsibilities() {
                 Icon={AcademicHatIcon}
                 onClick={route("academy.modules.index")}
             />
+            <ResponsibilityCard
+                title="Perguntas dos Formandos"
+                Icon={BooksIcon}
+                onClick={route("academy.trainer.questions")}
+            />
             <PostTrainingFollowupCard />
         </div>
     );

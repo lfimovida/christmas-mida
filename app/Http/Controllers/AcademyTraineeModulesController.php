@@ -11,8 +11,9 @@ use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
 /**
- * Área do formando (Trainee): "Os Meus Módulos" — vídeos organizados em secções
- * (LF-271), com bloqueio de avanço no player e desbloqueio sequencial.
+ * Área do formando (Trainee): "A Minha Formação" — vídeos organizados em
+ * secções (LF-271), com bloqueio de avanço no player e desbloqueio sequencial.
+ * (A antiga página "Os Meus Módulos" foi absorvida por esta — LF-100057.)
  *
  * NO-SKIP (validado no servidor, não confiável apenas no cliente):
  *  - academy_video_progress.furthest_position guarda o ponto máximo (segundos)
@@ -62,7 +63,17 @@ class AcademyTraineeModulesController extends Controller
         return $sectionOrder * 1000000 + (int) $v->ordem;
     }
 
-    public function index()
+    /**
+     * "A Minha Formação" (XD "Formando - Detalhe do Vídeo"): página única com o
+     * player no-skip à esquerda, sidebar "Conteúdo da Formação | Mida" à
+     * direita e os separadores Vista Geral / Perguntas e Respostas /
+     * Observações / Feedbacks por baixo (dados do
+     * AcademyTraineeFormacaoController).
+     *
+     * A navegação entre vídeos é por URL (/formacao/{videoId?}); por omissão
+     * abre o primeiro vídeo desbloqueado ainda não concluído.
+     */
+    public function show(Request $request, $videoId = null)
     {
         $user = Auth::user();
         $trainee = AcademyTrainee::where('user_id', $user->id)->with('candidate')->first();
@@ -86,11 +97,70 @@ class AcademyTraineeModulesController extends Controller
             ->get()
             ->keyBy('video_id');
 
-        $payload = $modules->map(fn ($module) => $this->buildModulePayload($module, $progress));
+        $payload = $modules->map(fn ($module) => $this->buildModulePayload($module, $progress))->values();
 
-        return Inertia::render('Academy/Trainee/Modules', [
+        // Numeração global tipo XD ("19. Nome do Vídeo") — contínua ao longo
+        // de toda a formação (módulos → secções → vídeos, já ordenados).
+        $n = 1;
+        $flat = [];
+        $payload = $payload->map(function (array $module) use (&$n, &$flat) {
+            $module['sections'] = collect($module['sections'])->map(function (array $section) use (&$n, &$flat, $module) {
+                $section['videos'] = collect($section['videos'])->map(function (array $video) use (&$n, &$flat, $module, $section) {
+                    $video['numero'] = $n++;
+                    $flat[] = $video + [
+                        'module_nome' => $module['nome'],
+                        'module_descricao' => $module['descricao'],
+                        'section_titulo' => $section['titulo'],
+                        'test_unlocked' => $module['test_unlocked'],
+                    ];
+                    return $video;
+                })->values();
+                return $section;
+            })->values();
+            return $module;
+        });
+
+        $flat = collect($flat);
+
+        // Vídeo atual: o pedido no URL (404 se não pertencer à formação;
+        // de volta ao início se ainda estiver bloqueado) ou, por omissão, o
+        // primeiro desbloqueado ainda não concluído.
+        $current = null;
+        if ($videoId !== null) {
+            $current = $flat->firstWhere('id', (int) $videoId);
+            if (!$current) {
+                abort(404);
+            }
+            if (!$current['unlocked']) {
+                return redirect()->route('academy.trainee.formacao')
+                    ->with('error', 'Este vídeo ainda está bloqueado. Conclui o vídeo anterior primeiro.');
+            }
+        } else {
+            $current = $flat->first(fn ($v) => $v['unlocked'] && !$v['completed'])
+                ?? $flat->first(fn ($v) => $v['unlocked'])
+                ?? $flat->first();
+        }
+
+        // Observação (privada) e feedback próprios sobre o vídeo atual.
+        $note = $current
+            ? \App\Models\AcademyVideoNote::where('user_id', $user->id)->where('video_id', $current['id'])->first()
+            : null;
+        $feedback = $current
+            ? \App\Models\AcademyVideoFeedback::where('user_id', $user->id)->where('video_id', $current['id'])->first()
+            : null;
+
+        $cargo = trim((string) $trainee->candidate?->cargo_pretendido);
+
+        return Inertia::render('Academy/Trainee/Formacao', [
+            'formacao' => [
+                'titulo' => $cargo !== '' ? "Formação de {$cargo}" : 'A Minha Formação',
+                'perfil' => $cargo !== '' ? $cargo : null,
+            ],
             'modules' => $payload->values(),
-            'profile' => $trainee->candidate?->cargo_pretendido,
+            'current' => $current,
+            'qa' => $current ? AcademyTraineeFormacaoController::qaPayloadFor($current['id']) : [],
+            'note' => $note?->body,
+            'feedback' => $feedback ? ['rating' => $feedback->rating, 'comment' => $feedback->comment] : null,
         ]);
     }
 
@@ -120,6 +190,7 @@ class AcademyTraineeModulesController extends Controller
             $p = $progress->get($v->id);
             return [
                 'id' => $v->id,
+                'module_id' => $v->module_id,
                 'section_id' => $v->section_id,
                 'titulo' => $v->titulo ?: $v->original_name,
                 'url' => $v->url,

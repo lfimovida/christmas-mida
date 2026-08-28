@@ -130,9 +130,9 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
         $this->makeVideo($module, $secB, 0, 'B1');
 
         $this->actingAs($this->trainee)
-            ->get(route('academy.trainee.modules'))
+            ->get(route('academy.trainee.formacao'))
             ->assertInertia(fn (Assert $page) => $page
-                ->component('Academy/Trainee/Modules')
+                ->component('Academy/Trainee/Formacao')
                 ->where('modules.0.sections.0.titulo', 'Secção A')
                 ->where('modules.0.sections.1.titulo', 'Secção B')
                 ->where('modules.0.sections.0.videos.0.titulo', 'A1')
@@ -183,7 +183,7 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
         $this->progress($video, ['position' => 5, 'duration' => 10])->assertOk();
 
         $this->actingAs($this->trainee)
-            ->from(route('academy.trainee.modules'))
+            ->from(route('academy.trainee.formacao'))
             ->post(route('academy.trainee.modules.video-complete', $video->id))
             ->assertSessionHasErrors('video');
 
@@ -214,7 +214,7 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
 
         // E não é possível concluir.
         $this->actingAs($this->trainee)
-            ->from(route('academy.trainee.modules'))
+            ->from(route('academy.trainee.formacao'))
             ->post(route('academy.trainee.modules.video-complete', $video->id))
             ->assertSessionHasErrors('video');
 
@@ -241,7 +241,7 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
         $this->assertFalse((bool) $p->reached_end);
 
         $this->actingAs($this->trainee)
-            ->from(route('academy.trainee.modules'))
+            ->from(route('academy.trainee.formacao'))
             ->post(route('academy.trainee.modules.video-complete', $video->id))
             ->assertSessionHasErrors('video');
     }
@@ -343,7 +343,7 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
 
         // complete() também é rejeitado.
         $this->actingAs($this->trainee)
-            ->from(route('academy.trainee.modules'))
+            ->from(route('academy.trainee.formacao'))
             ->post(route('academy.trainee.modules.video-complete', $vInactive->id))
             ->assertSessionHasErrors('video');
     }
@@ -414,7 +414,7 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
 
         // Estado inicial: V1 desbloqueado, V2 bloqueado.
         $this->actingAs($this->trainee)
-            ->get(route('academy.trainee.modules'))
+            ->get(route('academy.trainee.formacao'))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('modules.0.sections.0.videos.0.unlocked', true)
                 ->where('modules.0.sections.0.videos.1.unlocked', false)
@@ -428,7 +428,7 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
         $this->watchAndComplete($v1);
 
         $this->actingAs($this->trainee)
-            ->get(route('academy.trainee.modules'))
+            ->get(route('academy.trainee.formacao'))
             ->assertInertia(fn (Assert $page) => $page
                 ->where('modules.0.sections.0.videos.1.unlocked', true)
             );
@@ -468,7 +468,7 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
         $this->watchAndComplete($v2);
 
         $this->actingAs($this->trainee)
-            ->get(route('academy.trainee.modules'))
+            ->get(route('academy.trainee.formacao'))
             ->assertInertia(fn (Assert $page) => $page->where('modules.0.test_unlocked', true));
 
         // start() deixa de bloquear: redireciona para a página de resposta.

@@ -37,6 +37,12 @@ export default function TrainerResponsibilities() {
                 invertColors
             />
             <ResponsibilityCard
+                title="Perguntas dos Formandos"
+                Icon={BooksIcon}
+                onClick={route("academy.trainer.questions")}
+                invertColors
+            />
+            <ResponsibilityCard
                 title="Calendário"
                 Icon={CalendarIcon}
                 onClick={route("academy.trainer.schedule.index")}
