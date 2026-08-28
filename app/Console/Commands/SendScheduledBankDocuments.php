@@ -31,36 +31,85 @@ class SendScheduledBankDocuments extends Command
         foreach ($due as $send) {
             $proposal = Proposal::find($send->proposal_id);
             if (!$proposal) {
-                $send->update(['status' => 'failed', 'error' => 'Processo não encontrado.']);
+                // The parked files belong to this send and nothing will ever
+                // deliver them now. Leaving them on disk with the row marked
+                // failed is client paperwork nobody can reach and nobody will
+                // clean up — not even the RGPD purge, which walks by proposal.
+                self::releaseAttachments($send);
+                $send->update([
+                    'status'      => 'failed',
+                    'attachments' => null,
+                    'error'       => 'Processo não encontrado.',
+                ]);
                 continue;
             }
 
             try {
-                [$sent, $failed, $noDocs] = $controller->dispatchBankDocuments(
+                [$sent, $failed, $noDocs, $blocked] = $controller->dispatchBankDocuments(
                     $proposal,
                     $send->note,
                     $send->recipients ?? [],
-                    $send->document_ids ?: null
+                    $send->document_ids ?? [],
+                    $send->attachments ?? [],
+                    $send->subject
                 );
 
+                // dispatchBankDocuments consumes the parked files on every
+                // path, so the column must stop pointing at them either way.
+                if ($blocked) {
+                    $send->update([
+                        'status' => 'failed',
+                        'attachments' => null,
+                        'error' => 'Emails aos bancos desativados em Definições de Email.',
+                    ]);
+                    continue;
+                }
+
                 if ($noDocs) {
-                    $send->update(['status' => 'failed', 'error' => 'Sem documentos para enviar.']);
+                    $send->update(['status' => 'failed', 'attachments' => null, 'error' => 'Sem documentos para enviar.']);
                     continue;
                 }
 
                 $send->update([
                     'status' => empty($failed) ? 'sent' : 'failed',
                     'sent_at' => now(),
+                    'attachments' => null,
                     'error' => empty($failed) ? null : ('Falha: ' . implode(', ', $failed)),
                 ]);
 
                 $this->info("Agendamento #{$send->id}: enviado a " . count($sent) . " banco(s).");
             } catch (\Throwable $e) {
-                $send->update(['status' => 'failed', 'error' => $e->getMessage()]);
+                // dispatchBankDocuments releases the files on each of its own
+                // exits, but a throw can land before any of them (zipping, or
+                // the proposal save). This row is terminal either way, so the
+                // files go with it rather than outliving every reference.
+                self::releaseAttachments($send);
+                $send->update([
+                    'status'      => 'failed',
+                    'attachments' => null,
+                    'error'       => $e->getMessage(),
+                ]);
                 Log::error('Falha no envio agendado aos bancos', ['scheduled_id' => $send->id, 'error' => $e->getMessage()]);
             }
         }
 
         return self::SUCCESS;
+    }
+
+    /**
+     * Best effort, and deliberately never fatal: failing to delete a file must
+     * not stop the row from being marked failed, or the command would retry the
+     * same broken send every minute.
+     */
+    private static function releaseAttachments(ScheduledBankSend $send): void
+    {
+        try {
+            ProcessManagementController::deleteBankEmailAttachments($send->attachments ?? []);
+        } catch (\Throwable $e) {
+            Log::warning('Anexos de um agendamento falhado não puderam ser apagados', [
+                'scheduled_id' => $send->id,
+                'error'        => $e->getMessage(),
+            ]);
+        }
     }
 }

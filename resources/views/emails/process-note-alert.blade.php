@@ -31,7 +31,7 @@
     <tr>
         <td style="padding: 22px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
             <p style="margin: 0 0 12px;">Exmo(a). Sr(a).{!! $recipientName ? ' <strong>'.e($recipientName).'</strong>' : '' !!},</p>
-            <p style="margin: 0;">Foi adicionada uma nova nota ao processo{!! $authorLabel ? ' por <strong>'.e($authorLabel).'</strong>' : '' !!}:</p>
+            <p style="margin: 0;">Foi adicionada uma nova nota ao processo{!! $authorLabel ? ' '.e($authorPreposition ?? 'por').' <strong>'.e($authorLabel).'</strong>' : '' !!}:</p>
         </td>
     </tr>
 

@@ -7,6 +7,7 @@ use App\Models\House;
 use App\Models\HouseImage;
 use App\Models\User;
 use App\Models\Document;
+use App\Services\DocumentStorageService;
 use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Storage;
@@ -189,14 +190,19 @@ class HouseController extends Controller
                     }
                 }
 
-                $path = $file->store('houses/' . $house->id . '/documents', 'public');
-                $url = asset('storage/' . $path);
+                // PRIVATE disk (LF-100089): an imóvel's documents include
+                // caderneta predial and certidões that name the owner. Public
+                // ones are still served — by documents.public.view/download,
+                // which check the is_public flag — but the file itself is no
+                // longer reachable by URL.
+                $path = DocumentStorageService::storePersonalFile($file, 'houses/' . $house->id . '/documents');
 
                 Document::create([
                     'name' => $documentNames[$index] ?? $file->getClientOriginalName(),
                     'path' => $path,
                     'size' => $fileSize,
-                    'url' => $url,
+                    // Not web-served any more; payloads emit the route.
+                    'url' => null,
                     'is_public' => isset($documentPublic[$index]) ? (bool)$documentPublic[$index] : false,
                     'house_id' => $house->id,
                     'created_by' => Auth::id(),
@@ -262,7 +268,7 @@ class HouseController extends Controller
                     return [
                         'id' => $document->id,
                         'name' => $document->name,
-                        'url' => $document->url,
+                        'url' => $document->viewUrl(),
                         'is_public' => $document->is_public,
                         'size' => $document->size,
                     ];
@@ -356,9 +362,7 @@ class HouseController extends Controller
                 $document = Document::find($documentId);
                 if ($document && $document->house_id === $house->id) {
                     // Delete file from storage
-                    if ($document->path && Storage::disk('public')->exists($document->path)) {
-                        Storage::disk('public')->delete($document->path);
-                    }
+                    DocumentStorageService::deleteFile($document->path);
                     $document->delete();
                 }
             }
@@ -433,8 +437,8 @@ class HouseController extends Controller
                         }
                     }
 
-                    $path = $file->store('houses/' . $house->id . '/documents', 'public');
-                    $url = asset('storage/' . $path);
+                    // PRIVATE disk (LF-100089) — see the store() counterpart.
+                    $path = DocumentStorageService::storePersonalFile($file, 'houses/' . $house->id . '/documents');
 
                     $docName = isset($documentNames[$index]) && !empty($documentNames[$index])
                         ? $documentNames[$index]
@@ -450,7 +454,7 @@ class HouseController extends Controller
                         'name' => $docName,
                         'path' => $path,
                         'size' => $fileSize,
-                        'url' => $url,
+                        'url' => null,
                         'is_public' => $isPublic,
                         'house_id' => $house->id,
                         'created_by' => Auth::id(),
@@ -569,13 +573,13 @@ class HouseController extends Controller
 
         // Delete documents
         foreach ($house->documents as $document) {
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                Storage::disk('public')->delete($document->path);
-            }
+            DocumentStorageService::deleteFile($document->path);
         }
 
-        // Delete directory
+        // Delete the directory on BOTH disks: the images are still public, the
+        // documents moved to the private one (LF-100089).
         Storage::disk('public')->deleteDirectory('houses/' . $house->id);
+        Storage::disk(DocumentStorageService::DISK)->deleteDirectory('houses/' . $house->id);
 
         $house->delete();
 
@@ -625,14 +629,14 @@ class HouseController extends Controller
             }
         }
 
-        $path = $file->store('houses/' . $house->id . '/documents', 'public');
-        $url = asset('storage/' . $path);
+        // PRIVATE disk (LF-100089) — see the store() counterpart.
+        $path = DocumentStorageService::storePersonalFile($file, 'houses/' . $house->id . '/documents');
 
         $document = Document::create([
             'name' => $validated['name'] ?? $file->getClientOriginalName(),
             'path' => $path,
             'size' => $fileSize,
-            'url' => $url,
+            'url' => null,
             'is_public' => $validated['is_public'] ?? false,
             'house_id' => $house->id,
             'created_by' => Auth::id(),
@@ -644,7 +648,7 @@ class HouseController extends Controller
             'document' => [
                 'id' => $document->id,
                 'name' => $document->name,
-                'url' => $document->url,
+                'url' => $document->viewUrl(),
                 'is_public' => $document->is_public,
                 'size' => $document->size,
             ],
@@ -666,10 +670,8 @@ class HouseController extends Controller
             ], 403);
         }
 
-        // Delete file from storage
-        if ($document->path && Storage::disk('public')->exists($document->path)) {
-            Storage::disk('public')->delete($document->path);
-        }
+        // Delete file from storage (either disk — legacy rows are public)
+        DocumentStorageService::deleteFile($document->path);
 
         $document->delete();
 
