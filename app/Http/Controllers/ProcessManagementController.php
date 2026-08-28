@@ -7572,7 +7572,10 @@ class ProcessManagementController extends Controller
      * Mapa de Simulações que o frontend enviou (upload único, sem coluna de
      * destino). O mutuante extraído (Secção 1) é comparado canonicamente
      * (BankNameMatcher) com cada coluna; a primeira que designa o MESMO banco é
-     * a sugestão. A pseudo-coluna «ATUAL» nunca é sugerida — é o empréstimo
+     * a sugestão. A coluna do empréstimo ATUAL nunca é sugerida — nem a
+     * pseudo-coluna «ATUAL» nem uma renomeada tipo "BCP ATUAL" (revisão 28/08:
+     * a mesma regra do token "atual" de BankNameMatcher::isCurrentLoan(),
+     * partilhada com o FineReportWriter e com o editor JS) — é o empréstimo
      * atual do cliente numa Transferência, não um banco.
      *
      * suggested_bank = null é o sinal de baixa confiança: mutuante ilegível, ou
@@ -7597,7 +7600,7 @@ class ProcessManagementController extends Controller
 
         foreach ($options as $option) {
             $option = is_scalar($option) ? trim((string) $option) : '';
-            if ($option === '' || BankNameMatcher::canonical($option) === BankNameMatcher::PSEUDO_BANK) {
+            if ($option === '' || BankNameMatcher::isCurrentLoan($option)) {
                 continue;
             }
             if (BankNameMatcher::matches($fineBank, $option)) {

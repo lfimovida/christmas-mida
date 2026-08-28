@@ -45,6 +45,7 @@ import {
     simAppendBankColumn,
     simBankCanonical,
     simBankMatches,
+    simBankIsCurrentLoan,
 } from '@/lib/simulationMap';
 import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
 
@@ -2364,13 +2365,15 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
             const fineBankName = data?.fine_bank_name || '';
             const suggestedBank = data?.suggested_bank || '';
 
-            // Opções do dropdown: as colunas do mapa (sem a pseudo-coluna
-            // "ATUAL" — o empréstimo atual do cliente numa Transferência não é
-            // um banco) e, quando a FINE é de um banco AINDA SEM coluna, a opção
-            // de criar essa coluna (o código curto do mutuante). applyFineReview
-            // já cria a coluna quando ela não existe no separador de destino.
+            // Opções do dropdown: as colunas do mapa (sem a coluna do
+            // empréstimo ATUAL — nem a pseudo-coluna nem uma renomeada tipo
+            // "BCP ATUAL": é o empréstimo atual do cliente numa Transferência,
+            // não um banco) e, quando a FINE é de um banco AINDA SEM coluna, a
+            // opção de criar essa coluna (o código curto do mutuante).
+            // applyFineReview já cria a coluna quando ela não existe no
+            // separador de destino.
             const columnOptions = banks
-                .filter(b => b && simBankCanonical(b) !== 'ATUAL')
+                .filter(b => b && !simBankIsCurrentLoan(b))
                 .map(b => ({ value: b, label: b, isNew: false }));
             let newColumnOption = null;
             if (fineBankName && !suggestedBank) {
@@ -2380,10 +2383,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                 }
             }
             const options = newColumnOption ? [...columnOptions, newColumnOption] : columnOptions;
-            // Pré-seleção: o banco sugerido pelo matcher; sem sugestão mas com
-            // mutuante legível, a nova coluna desse banco; caso contrário fica
-            // por escolher (baixa confiança — a decisão é da GC).
-            const initialBank = suggestedBank || (newColumnOption ? newColumnOption.value : '');
+            // Pré-seleção: SÓ o banco sugerido pelo matcher. Sem sugestão fica
+            // por escolher (aviso âmbar, baixa confiança — a decisão é da GC):
+            // um mutuante ilegível/ruído de OCR pré-selecionava a sua própria
+            // "(nova coluna)" com um nome de lixo (revisão 28/08). A opção de
+            // nova coluna continua no dropdown, mas nunca pré-selecionada.
+            const initialBank = suggestedBank || '';
 
             // Always open the confirm dialog (even with zero prefillable fields):
             // that dialog is the ONLY place the FINE gets submitted, so the GC must

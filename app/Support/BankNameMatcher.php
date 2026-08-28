@@ -189,4 +189,28 @@ class BankNameMatcher
     {
         return self::canonical($name);
     }
+
+    /**
+     * Whether a Mapa de Simulações column header denotes the client's CURRENT
+     * loan (the «ATUAL» baseline of a Transferência) rather than a bank offer.
+     *
+     * Exact «ATUAL» resolves via the canonical pseudo-bank; additionally, ANY
+     * header whose normalized form contains the token "atual" (review 28/08:
+     * a GC renames the column to "BCP ATUAL" to note which bank holds the
+     * loan) counts as the baseline. Without the token rule, "BCP ATUAL"
+     * canonicalizes to MILLENNIUM and a BCP FINE gets confidently suggested
+     * onto the client's current loan — the savings baseline is lost.
+     *
+     * Shared rule: FineReportWriter::isCurrentLoanColumn() delegates here and
+     * simBankIsCurrentLoan (resources/js/lib/simulationMap.js) mirrors it;
+     * SimBankMatchParityTest pins the token on both sides.
+     */
+    public static function isCurrentLoan(?string $name): bool
+    {
+        if (self::canonical($name) === self::PSEUDO_BANK) {
+            return true;
+        }
+
+        return (bool) preg_match('/\batual\b/u', self::normalize($name));
+    }
 }

@@ -270,4 +270,64 @@ class FineSingleUploadFlowTest extends TestCase
         $this->assertStringContainsString('changeFineReviewBank', $src);
         $this->assertStringContainsString('disabled={fineSubmitting || !fineReview.bankName}', $src);
     }
+
+    // ---- revisão 28/08: F3 (coluna ATUAL renomeada) e F4 (mutuante ruído) --
+
+    /**
+     * F3 — uma GC renomeia a coluna do empréstimo atual para "BCP ATUAL".
+     * Sem a regra do token, "BCP ATUAL" canonicaliza para MILLENNIUM e uma
+     * FINE do BCP era confiadamente pré-selecionada por cima da baseline do
+     * cliente. A coluna simples "BCP" continua a ser sugerida normalmente.
+     */
+    public function test_a_gc_renamed_current_loan_column_is_never_suggested(): void
+    {
+        // Só a coluna renomeada existe: NENHUMA sugestão (baixa confiança).
+        $this->analyze('Millennium BCP', ['BCP ATUAL', 'CGD'])
+            ->assertStatus(200)
+            ->assertJson(['suggested_bank' => null]);
+    }
+
+    public function test_the_plain_bank_column_is_still_suggested_next_to_a_renamed_current_one(): void
+    {
+        $this->analyze('Millennium BCP', ['BCP ATUAL', 'BCP', 'CGD'])
+            ->assertStatus(200)
+            ->assertJson(['suggested_bank' => 'BCP']);
+    }
+
+    /** F3 — o dropdown JS usa o MESMO espelho (nunca `!== 'ATUAL'` a seco). */
+    public function test_the_review_dropdown_excludes_renamed_current_loan_columns(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString('.filter(b => b && !simBankIsCurrentLoan(b))', $src);
+        $this->assertStringNotContainsString("simBankCanonical(b) !== 'ATUAL'", $src);
+    }
+
+    /**
+     * F4 — mutuante ilegível-mas-não-vazio (ruído de OCR): o servidor não tem
+     * sugestão e o editor NÃO pode pré-selecionar a "(nova coluna)" com o nome
+     * de lixo — fica por escolher, com o aviso âmbar; a opção de nova coluna
+     * continua disponível mas nunca selecionada.
+     */
+    public function test_an_ocr_noise_mutuante_yields_no_suggestion(): void
+    {
+        $this->analyze('B4NC0 ~Xy#! Qq', ['CGD', 'BPI', 'CA'])
+            ->assertStatus(200)
+            ->assertJson([
+                'suggested_bank' => null,
+                'fine_bank_name' => 'B4NC0 ~Xy#! Qq',
+            ]);
+    }
+
+    public function test_without_a_suggestion_nothing_is_preselected(): void
+    {
+        $src = $this->detailSource();
+
+        $this->assertStringContainsString("const initialBank = suggestedBank || '';", $src);
+        $this->assertStringNotContainsString(
+            'suggestedBank || (newColumnOption',
+            $src,
+            'a garbage-named "(nova coluna)" must never be preselected — null + amber hint'
+        );
+    }
 }

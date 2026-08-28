@@ -204,17 +204,17 @@ class FineReportWriter
      * than a bank offer. Exact «ATUAL» matches via the canonical pseudo-bank;
      * additionally, ANY header containing the token "atual" (review 28/08: a
      * GC renames the column to "BCP ATUAL" to note which bank holds the loan)
-     * is the baseline — checked on the RAW header, because BankNameMatcher
-     * canonicalizes "BCP ATUAL" to the BCP bank and would turn the client's
-     * current loan into a competing offer (and the savings baseline is lost).
+     * is the baseline — because BankNameMatcher canonicalizes "BCP ATUAL" to
+     * the BCP bank and would turn the client's current loan into a competing
+     * offer (and the savings baseline is lost).
+     *
+     * The rule lives in BankNameMatcher::isCurrentLoan() so the FINE
+     * suggestion endpoint and the JS editor apply the exact same token test
+     * (SimBankMatchParityTest pins it on both sides).
      */
     private function isCurrentLoanColumn(?string $name): bool
     {
-        if (BankNameMatcher::canonical($name) === BankNameMatcher::PSEUDO_BANK) {
-            return true;
-        }
-
-        return (bool) preg_match('/\batual\b/u', $this->norm($name));
+        return BankNameMatcher::isCurrentLoan($name);
     }
 
     /**

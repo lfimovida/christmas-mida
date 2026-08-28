@@ -261,4 +261,51 @@ class BankNameMatcherTest extends TestCase
             }
         }
     }
+
+    /**
+     * Revisão 28/08 (F3): a coluna do empréstimo ATUAL nunca é um alvo de
+     * banco — nem «ATUAL» exato, nem uma renomeada pela GC ("BCP ATUAL"), que
+     * canonicaliza para MILLENNIUM e punha uma FINE do BCP por cima da
+     * situação atual do cliente. A regra do token "atual" é a MESMA do
+     * FineReportWriter (que delega aqui).
+     *
+     * @dataProvider currentLoanHeaders
+     */
+    public function test_current_loan_column_headers_are_recognized(string $header): void
+    {
+        $this->assertTrue(
+            BankNameMatcher::isCurrentLoan($header),
+            "\"{$header}\" denotes the client's current loan"
+        );
+    }
+
+    public static function currentLoanHeaders(): array
+    {
+        return [
+            'canonical pseudo-column' => ['ATUAL'],
+            'lowercase' => ['atual'],
+            'GC-renamed with bank' => ['BCP ATUAL'],
+            'bank after the token' => ['Atual (BCP)'],
+            'accented word' => ['Situação Atual'],
+        ];
+    }
+
+    /** @dataProvider bankOfferHeaders */
+    public function test_plain_bank_columns_are_not_current_loan(string $header): void
+    {
+        $this->assertFalse(
+            BankNameMatcher::isCurrentLoan($header),
+            "\"{$header}\" is a bank offer column, not the current loan"
+        );
+    }
+
+    public static function bankOfferHeaders(): array
+    {
+        return [
+            'plain BCP' => ['BCP'],
+            'long registered name' => ['Caixa Geral de Depósitos'],
+            'token inside a word' => ['Atualizado'],
+            'empty header' => [''],
+        ];
+    }
 }
