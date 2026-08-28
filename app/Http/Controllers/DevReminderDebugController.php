@@ -25,8 +25,8 @@ class DevReminderDebugController extends Controller
 
         $validated = $request->validate([
             'window' => 'required|in:rgpd,docs',
-            // Up to 120 so the weekly tail of the docs window (days 31-90,
-            // partial submissions) can be simulated end to end.
+            // Past the 30-day window on purpose, so the automatic cancellation
+            // at the far end can be simulated too (LF-100081).
             'day'    => 'required|integer|min:0|max:120',
             'reset'  => 'sometimes|boolean',
         ]);
@@ -79,7 +79,16 @@ class DevReminderDebugController extends Controller
         if ($window === 'rgpd') {
             Artisan::call('rgpd:check-expired', ['--proposal' => $proposal->id]);
         } else {
-            Artisan::call('docs:check-expired', ['--proposal' => $proposal->id]);
+            // --grace-days: the simulator just backdated the request to day N,
+            // so at day 60 the process is 30 days past its deadline and the
+            // command's legacy guard would hold it. That guard is there to
+            // spare processes that predate the rule, and this one was anchored
+            // a second ago; handing it the simulated day always clears it,
+            // which is what "simulate the far end of the window" asks for.
+            Artisan::call('docs:check-expired', [
+                '--proposal'   => $proposal->id,
+                '--grace-days' => $day,
+            ]);
         }
         $output .= trim(Artisan::output()) . "\n";
         Artisan::call('reminders:credit-process', ['--proposal' => $proposal->id]);
