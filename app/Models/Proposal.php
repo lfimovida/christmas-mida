@@ -372,6 +372,37 @@ class Proposal extends Model
     }
 
     /**
+     * Contactos (telefone + email) a mostrar nos emails de CLIENTE deste
+     * processo de crédito (LF-100134): os da Gestor(a) de Crédito ATRIBUÍDA
+     * (credit_manager_id — nunca o lookup estrutural legado), com fallback POR
+     * CAMPO para os contactos genéricos da empresa (config mail.footer_contacts)
+     * quando a GC não tem o campo preenchido, não há GC atribuída, ou o processo
+     * não é de crédito.
+     *
+     * Query explícita (não acesso lazy) porque preventLazyLoading está ativo
+     * fora de produção e o BaseNotification faz unsetRelations() antes da queue.
+     *
+     * @return array{phone: string, email: string, is_gc: bool}
+     */
+    public function footerContact(): array
+    {
+        $defaults = config('mail.footer_contacts');
+
+        $gc = (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+            ? $this->creditManager()->first()
+            : null;
+
+        $phone = trim((string) ($gc?->phone_number ?? ''));
+        $email = trim((string) ($gc?->email ?? ''));
+
+        return [
+            'phone' => $phone !== '' ? $phone : $defaults['phone'],
+            'email' => $email !== '' ? $email : $defaults['email'],
+            'is_gc' => (bool) $gc,
+        ];
+    }
+
+    /**
      * Parceiro(a) de Negócio associado a este processo de crédito — um CONTACTO
      * reutilizável (business_partners), não um utilizador (decisão da reunião
      * de 13/08: o parceiro não tem login). NULL = sem parceiro. Serve de

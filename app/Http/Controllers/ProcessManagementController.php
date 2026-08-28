@@ -4947,7 +4947,10 @@ class ProcessManagementController extends Controller
                     $holders = $proposal->proposalDetails?->accountHolders;
                     $holder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
                     if ($holder && filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
-                        $recipients[] = ['email' => $holder->email, 'name' => $holder->name];
+                        // is_client: só a cópia do CLIENTE mostra os contactos da
+                        // GC atribuída no rodapé (LF-100134); internos/parceiro
+                        // mantêm os contactos genéricos da empresa.
+                        $recipients[] = ['email' => $holder->email, 'name' => $holder->name, 'is_client' => true];
                     }
                 }
                 if (in_array('parceiro', $targets, true)) {
@@ -4957,6 +4960,7 @@ class ProcessManagementController extends Controller
                     }
                 }
 
+                $clientFooterContact = $proposal->footerContact();
                 foreach ($recipients as $r) {
                     \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessNoteAlertMail(
                         noteText: $processNote->note,
@@ -4964,6 +4968,7 @@ class ProcessManagementController extends Controller
                         recipientName: $r['name'],
                         authorLabel: $authorLabel,
                         authorPreposition: $authorPreposition,
+                        footerContact: !empty($r['is_client']) ? $clientFooterContact : null,
                     ));
                 }
             } catch (\Throwable $e) {
@@ -6564,6 +6569,9 @@ class ProcessManagementController extends Controller
         ));
 
         try {
+            // LF-100134: a cópia do CLIENTE mostra os contactos da GC atribuída
+            // no rodapé; as cópias internas mantêm os contactos da empresa.
+            $clientFooterContact = $proposal->footerContact();
             foreach ($recipients as $r) {
                 \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ClientReportMail(
                     bodyText: $report->body,
@@ -6575,6 +6583,7 @@ class ProcessManagementController extends Controller
                     // Only the client gets the choice button — internal copies
                     // must not carry the client's action link.
                     choiceUrl: $r['audience'] === 'client' ? $choiceUrl : null,
+                    footerContact: $r['audience'] === 'client' ? $clientFooterContact : null,
                 ));
             }
         } catch (\Throwable $e) {
