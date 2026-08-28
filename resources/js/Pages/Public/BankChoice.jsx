@@ -383,6 +383,15 @@ export default function BankChoice({
                                 </table>
                             </div>
 
+                            {/* Ressalva da vista "Até fim do empréstimo": o total é
+                                calculado mantendo a mensalidade do período inicial
+                                até ao fim do prazo (#190 review H-2). */}
+                            {table.caveat && (
+                                <p className="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mt-3">
+                                    {table.caveat}
+                                </p>
+                            )}
+
                             {/* Confirmar */}
                             {!locked && (
                                 <div className="flex justify-end mt-4">

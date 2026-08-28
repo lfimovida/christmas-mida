@@ -160,9 +160,13 @@ class SimulationMapService
             return [];
         }
 
+        // MED-1 (#190 review): a FINE mais RECENTE ganha. Um banco reemitir a
+        // FINE corrigida (spread revisto, prazo corrigido) é rotina, e o cliente
+        // tem de ver a oferta que está de pé, não a que foi substituída. Ordem
+        // descendente + primeiro a entrar torna isso determinístico.
         $fines = BankFine::where('proposal_id', $proposal->id)
             ->whereNotNull('bank_name')
-            ->orderBy('id')
+            ->orderByDesc('id')
             ->get(['id', 'bank_name']);
 
         $byCanonical = [];

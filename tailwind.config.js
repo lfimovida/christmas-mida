@@ -9,6 +9,14 @@ export default {
         "./storage/framework/views/*.php",
         "./resources/views/**/*.blade.php",
         "./resources/js/**/*.jsx",
+        // Plain .js too. Class strings live in .js helpers as well as in
+        // components — `Components/ProcessManagement/dateTimeInput.js` holds the
+        // whole LF-1089 rule, and while this glob said `.jsx` only, Tailwind
+        // never saw those class names, never emitted the CSS, and the feature
+        // was inert in every build: the class was on the element and the
+        // `::-webkit-calendar-picker-indicator` rule simply did not exist, so
+        // the native black icon stayed next to the designed one.
+        "./resources/js/**/*.js",
     ],
 
     theme: {

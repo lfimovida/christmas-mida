@@ -17,7 +17,11 @@ export const SIM_DEFAULT_BANKS = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKI
 export const SIM_EXPENSE_ROWS = [
     { key: "valorAquisicao", label: "Valor de Aquisição", kind: "principal" },
     { key: "valorEmprestimo", label: "Valor do empréstimo", kind: "principal" },
-    { key: "prestacao", label: "Mensalidade", kind: "monthly" },
+    // "período inicial" é literal: a prestação extraída da FINE é a do período
+    // de taxa fixa inicial, e num crédito misto o resto do prazo corre a
+    // Euribor + spread, que ninguém sabe hoje (decisão D2 de 20/08). O rótulo
+    // diz-lo em todo o lado — editor, PDF e página do cliente (#190 review H-2).
+    { key: "prestacao", label: "Mensalidade (período inicial)", kind: "monthly" },
     { key: "duracao", label: "Duração", kind: "duration" },
     { key: "seguroVida", label: "Seguro de Vida", kind: "monthly" },
     { key: "multirriscos", label: "Multirriscos", kind: "monthly" },
@@ -211,6 +215,14 @@ export function simBuildView(scenario, viewKey) {
         ];
     // Backward-compat: totalRow = grand-total values (última linha).
     const totalRow = totalRows[totalRows.length - 1].values;
+    // #190 review H-2 — a vista "Até fim do empréstimo" multiplica a mensalidade
+    // do PERÍODO INICIAL por todo o prazo. Num cenário misto ou variável isso é
+    // uma projeção à taxa de hoje, e é a linha em destaque da comparação: quem
+    // a lê tem de saber com que pressuposto foi feita. Suprimir a vista é uma
+    // decisão de produto (André/Liliana) — a ressalva não é.
+    const caveat = viewKey === "final"
+        ? "Os totais até ao fim do empréstimo assumem que a mensalidade do período inicial se mantém durante todo o prazo. Em taxa variável ou mista a prestação muda quando o período inicial termina, conforme a Euribor em vigor nessa data — que hoje é desconhecida."
+        : null;
     // Linhas de taxa sem um único valor não vão para o PDF nem para a página do
     // cliente (evita uma linha "Estrutura da taxa" a "-" em todos os mapas
     // antigos); no editor a linha aparece sempre, para se poder preencher.
@@ -220,7 +232,7 @@ export function simBuildView(scenario, viewKey) {
             values: scenario.banks.map((_, i) => (scenario.rates[row.key]?.[i]) || ""),
         }))
         .filter(row => row.values.some(v => String(v).trim() !== ""));
-    return { title: view.title, banks: scenario.banks, expenseRows, totalRows, totalRow, rateRows };
+    return { title: view.title, caveat, banks: scenario.banks, expenseRows, totalRows, totalRow, rateRows };
 }
 
 // Map a backend scenario (simulationScenarios prop) into editor state shape.
@@ -284,5 +296,104 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
         },
         rates: { spread: Array(n).fill(""), euribor: Array(n).fill(""), estruturaTaxa: Array(n).fill("") },
     };
+}
+
+// ---- Identidade do banco (porta JS de App\Support\BankNameMatcher) ----
+//
+// Cada cenário tem a SUA lista de colunas: "+ Adicionar banco", "remover" e a
+// edição do cabeçalho mexem só no separador ativo, por isso duas abas do mesmo
+// mapa podem ter bancos diferentes e por ordem diferente. Resolver a coluna de
+// destino pelo ÍNDICE da aba onde a FINE foi analisada escrevia a oferta de um
+// banco por baixo do nome de outro (revisão #190, H-1) — exactamente o erro que
+// o BankNameMatcher existe para evitar do lado do servidor. Aqui resolve-se
+// sempre por NOME canónico.
+//
+// Mantém-se alinhado com BankNameMatcher::ALIASES; um teste PHP guarda a tabela
+// do lado do servidor e SimBankMatchParityTest compara as duas listas.
+export const SIM_BANK_ALIASES = {
+    CGD: ['cgd', 'caixa geral de depositos', 'caixa geral depositos', 'caixa geral'],
+    BPI: ['bpi', 'banco bpi', 'bpi banco', 'banco bpi sa'],
+    SANTANDER: ['santander', 'banco santander', 'santander totta', 'banco santander totta', 'banco santander consumer'],
+    UCI: ['uci', 'union de creditos inmobiliarios', 'uci portugal'],
+    CA: ['ca', 'credito agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo'],
+    BANKINTER: ['bankinter', 'banco bankinter', 'bankinter portugal'],
+    NOVOBANCO: ['novobanco', 'novo banco', 'nb'],
+    MILLENNIUM: ['millennium', 'millennium bcp', 'bcp', 'banco comercial portugues'],
+    ABANCA: ['abanca', 'abanca portugal'],
+    EUROBIC: ['eurobic', 'banco bic', 'bic'],
+    CEMAH: ['cemah', 'caixa economica montepio', 'montepio', 'banco montepio'],
+};
+
+/** Minúsculas, sem acentos e sem os ruídos "banco/sa/lda/portugal". */
+export function simBankNormalize(name) {
+    let s = String(name ?? '').trim().toLowerCase();
+    if (s === '') return '';
+    s = s.normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+    s = s.replace(/[^a-z0-9]+/gi, ' ');
+    s = s.replace(/\b(banco|bank|s\.?a\.?|sa|lda|portugal)\b/gi, ' ');
+    return s.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+// alias normalizado => código, do mais específico para o menos — é essa ordem
+// que impede "caixa central de credito agricola mutuo" de cair no prefixo de
+// outro banco. Construído uma vez.
+let simBankLookup = null;
+function simBankLookupTable() {
+    if (simBankLookup) return simBankLookup;
+    const pairs = [];
+    const seen = new Set();
+    for (const [code, aliases] of Object.entries(SIM_BANK_ALIASES)) {
+        for (const alias of aliases) {
+            const norm = simBankNormalize(alias);
+            if (norm === '' || seen.has(norm)) continue;
+            seen.add(norm);
+            pairs.push([norm, code]);
+        }
+    }
+    pairs.sort((a, b) => (b[0].length - a[0].length) || a[0].localeCompare(b[0]));
+    simBankLookup = pairs;
+    return pairs;
+}
+
+/**
+ * Código canónico de um nome de banco. Um banco desconhecido devolve o seu
+ * próprio nome normalizado em maiúsculas, para que duas grafias do mesmo banco
+ * desconhecido continuem a encontrar-se.
+ */
+export function simBankCanonical(name) {
+    const norm = simBankNormalize(name);
+    if (norm === '') return '';
+    const table = simBankLookupTable();
+    for (const [alias, code] of table) {
+        if (norm === alias) return code;
+    }
+    for (const [alias, code] of table) {
+        if (norm.startsWith(alias + ' ')) return code;
+    }
+    return norm.toUpperCase();
+}
+
+/** Os dois nomes designam o mesmo banco? */
+export function simBankMatches(a, b) {
+    const ca = simBankCanonical(a);
+    return ca !== '' && ca === simBankCanonical(b);
+}
+
+/** Índice da coluna desse banco no cenário, ou -1 se ainda não existir lá. */
+export function simBankColumnIndex(scenario, bankName) {
+    const target = simBankCanonical(bankName);
+    if (!scenario || target === '') return -1;
+    return (scenario.banks || []).findIndex(b => simBankCanonical(b) === target);
+}
+
+/**
+ * Acrescenta a coluna do banco ao cenário (mutando-o) e devolve o novo índice.
+ * Todas as linhas crescem em conjunto, senão os arrays ficavam desalinhados.
+ */
+export function simAppendBankColumn(scenario, bankName) {
+    scenario.banks.push(bankName || "");
+    for (const key of Object.keys(scenario.expenses)) scenario.expenses[key].push("");
+    for (const key of Object.keys(scenario.rates)) scenario.rates[key].push("");
+    return scenario.banks.length - 1;
 }
 
