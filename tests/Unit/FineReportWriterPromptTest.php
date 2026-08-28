@@ -82,16 +82,22 @@ class FineReportWriterPromptTest extends TestCase
 
     /**
      * Calibration 28/08: the prompt prescribes the structure of the real
-     * manual reports — saudação, enquadramento, valor de aquisição (aquisição
-     * only), fixed per-bank formula, escritura costs + IMT/Selo note, one
-     * Seguro de Vida sentence, transferência comparison, and no model-written
-     * closing (the boilerplate is appended in PHP).
+     * manual reports — enquadramento, valor de aquisição (aquisição only),
+     * fixed per-bank formula, escritura costs + IMT/Selo note, one Seguro de
+     * Vida sentence, transferência comparison, and no model-written closing
+     * (the boilerplate is appended in PHP). Product decision (Francisco
+     * 28/08): NO saudação — client-report.blade.php already greets the
+     * client, so the draft must start directly at the enquadramento line.
      */
     public function test_prompt_prescribes_the_real_report_structure(): void
     {
         $prompt = $this->writer()->systemPrompt();
 
-        $this->assertStringContainsString('Caro(a) Cliente', $prompt);
+        // The saudação is forbidden, not prescribed (it would duplicate the
+        // greeting the sending email template already renders).
+        $this->assertStringNotContainsString('Saudação:', $prompt);
+        $this->assertStringContainsString('NÃO escrevas saudação', $prompt);
+        $this->assertStringContainsString('começa DIRETAMENTE na frase de enquadramento', $prompt);
         $this->assertStringContainsString('No seguimento da sua solicitação', $prompt);
         $this->assertStringContainsString('Valor de Aquisição', $prompt);
         $this->assertStringContainsString('UM parágrafo por banco', $prompt);

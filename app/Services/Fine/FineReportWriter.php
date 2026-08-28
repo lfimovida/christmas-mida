@@ -20,8 +20,11 @@ use RuntimeException;
  *
  * CALIBRATED against the three REAL manual reports the GCs write today
  * (/root/Shared "Fwd_ Simulação Financiamento - GC …" examples, 28/08 —
- * checklist in LF-100091 «Calibração»). The draft follows their structure:
- *   saudação + enquadramento ("No seguimento… FINEs… pelos Bancos: X, Y, Z");
+ * checklist in LF-100091 «Calibração»). The draft follows their structure,
+ * MINUS the saudação (product decision Francisco 28/08: the sending template
+ * client-report.blade.php already greets the client, so a greeting in the
+ * draft would be duplicated — the draft starts directly at the enquadramento):
+ *   enquadramento ("No seguimento… FINEs… pelos Bancos: X, Y, Z");
  *   valor de aquisição (só em aquisição); um parágrafo por banco com fórmula
  *   fixa (montante simulado, prestação mensal, prazo, estrutura de taxa POR
  *   EXTENSO); custos de escritura por banco + nota IMT/Selo; Seguro de Vida
@@ -313,31 +316,35 @@ REGRAS OBRIGATÓRIAS (não as podes violar):
    recebes nos dados — nunca faças tu a subtração nem outra aritmética.
 
 ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
-1. Saudação: "Caro(a) Cliente,".
-2. Enquadramento, uma frase: em aquisição, "No seguimento da sua solicitação de
-   simulação para o financiamento, enviamos as FINEs, que demonstram as análises
-   efetuadas pelos Bancos: X, Y e Z."; em transferência, "No seguimento da sua
-   solicitação de simulação para a transferência do seu crédito habitação,
-   enviamos a FINE, que demonstra a análise efetuada pelo Banco X." Usa os nomes
-   dos bancos propostos tal como constam do cenário.
-3. Só em AQUISIÇÃO: o valor de aquisição ("Valor de Aquisição: 350.000€"). Se o
+1. Enquadramento, uma frase, LOGO NO INÍCIO: em aquisição, "No seguimento da sua
+   solicitação de simulação para o financiamento, enviamos as FINEs, que
+   demonstram as análises efetuadas pelos Bancos: X, Y e Z."; em transferência,
+   "No seguimento da sua solicitação de simulação para a transferência do seu
+   crédito habitação, enviamos a FINE, que demonstra a análise efetuada pelo
+   Banco X." Usa os nomes dos bancos propostos tal como constam do cenário.
+2. Só em AQUISIÇÃO: o valor de aquisição ("Valor de Aquisição: 350.000€"). Se o
    valor variar entre bancos, indica o valor respetivo antes do parágrafo de
    cada banco.
-4. UM parágrafo por banco proposto, fórmula fixa: o montante de empréstimo
+3. UM parágrafo por banco proposto, fórmula fixa: o montante de empréstimo
    simulado pelo Banco X, a prestação mensal, o prazo da simulação e a
    ESTRUTURA da taxa POR EXTENSO (ex.: "com uma taxa mista, fixa durante 2 anos
    a 2,8%, passando depois a taxa variável indexada à Euribor a 6 meses com um
    spread de 0,75%").
-5. Só em AQUISIÇÃO: os custos de escritura por banco, em lista curta ("O valor
+4. Só em AQUISIÇÃO: os custos de escritura por banco, em lista curta ("O valor
    aproximado a pagar de Escritura é o seguinte:" seguido de "- Banco X: N€"),
    apenas para os bancos com valor no mapa; e, se constar do mapa, uma nota dos
    impostos (IMT e Imposto do Selo) sobre o valor de aquisição.
-6. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
+5. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
    junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2). Se o
    valor diferir entre bancos, indica cada valor.
-7. Só em TRANSFERÊNCIA: a comparação com a situação atual — a prestação atual, a
+6. Só em TRANSFERÊNCIA: a comparação com a situação atual — a prestação atual, a
    prestação proposta e a poupança mensal calculada pelo sistema, se fornecida.
    Se o nome do banco atual não constar dos dados, escreve "no banco atual".
+NÃO escrevas saudação: NUNCA comeces com "Caro(a) Cliente", "Cara Cliente",
+"Caros Clientes", "Exmo(a). Sr(a)." nem qualquer outro cumprimento — o modelo de
+email que envia o relatório já sauda o cliente, e uma saudação no rascunho
+ficaria duplicada. O teu texto começa DIRETAMENTE na frase de enquadramento
+("No seguimento da sua solicitação…").
 NÃO escrevas fecho, despedida, assinatura nem referências aos anexos — o fecho
 (anexos, Seguro Multirriscos, validade de 30 dias) é acrescentado
 automaticamente pelo sistema a seguir ao teu texto.
