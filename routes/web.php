@@ -457,6 +457,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
             ->name('process.client-report.save');
 
+        // LF-100091 — Mida escreve o relatório: gera um rascunho (coluna ai_draft,
+        // nunca por cima do body) a partir do mapa de simulações aprovado. Não
+        // envia nada; o "Enviar" da GC continua a ser o portão humano.
+        Route::post('/{id}/relatorio-cliente/rascunho-ia', [\App\Http\Controllers\ProcessManagementController::class, 'generateClientReportDraft'])
+            ->name('process.client-report.ai-draft');
+
         Route::patch('/{id}/funding-details', [\App\Http\Controllers\ProcessManagementController::class, 'updateFundingDetails'])
             ->name('process.update-funding-details');
 
