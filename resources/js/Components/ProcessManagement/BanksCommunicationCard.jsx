@@ -178,6 +178,14 @@ export default function BanksCommunicationCard({
     const armedRef = useRef(new Set());
     useEffect(() => {
         const timers = [];
+        // Iniciar um reload CANCELA qualquer visita Inertia em curso — uma
+        // gravação de outro cartão perderia o onSuccess (a mesma armadilha que a
+        // sentinela do LF-1087 documenta no Detail). Contam-se as visitas no ar
+        // e salta-se o tiro que calhar em cima de uma; os tiros seguintes do
+        // burst (e a própria sentinela dos 30s) continuam a limpar o cartão.
+        let visitsInFlight = 0;
+        const offStart = router.on('start', () => { visitsInFlight += 1; });
+        const offFinish = router.on('finish', () => { visitsInFlight = Math.max(0, visitsInFlight - 1); });
         (scheduledBankSends || [])
             .filter((s) => s && s.status === 'pending')
             .forEach((s) => {
@@ -190,6 +198,7 @@ export default function BanksCommunicationCard({
                     armedRef.current.add(key);
                     [2000, 10000, 30000].forEach((delay) => {
                         timers.push(setTimeout(() => {
+                            if (visitsInFlight > 0) return;
                             router.reload({
                                 only: ['scheduledBankSends', 'bankEmailLogs'],
                                 preserveScroll: true,
@@ -202,7 +211,11 @@ export default function BanksCommunicationCard({
                 if (delay <= 0) fire();
                 else timers.push(setTimeout(fire, delay + 500));
             });
-        return () => timers.forEach(clearTimeout);
+        return () => {
+            timers.forEach(clearTimeout);
+            offStart();
+            offFinish();
+        };
     }, [scheduledBankSends]);
 
     // Banks this process actually emailed, and which of them already replied.
