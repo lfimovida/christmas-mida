@@ -8,6 +8,10 @@
         $financingType = !empty($data['financing_type']) ? $data['financing_type'] : 'Análise de Crédito';
         $signingUrl    = $data['signing_url'] ?? '#';
         $isFinalDay    = !empty($data['is_final_day']);
+        // A titular added to a process already running is exempt from the
+        // 7-day auto-refusal, so this reminder must not threaten a deadline
+        // that will never fire. Defaults to true — every other send expires.
+        $expires       = !array_key_exists('expires', $data) || $data['expires'];
     @endphp
 
     {{-- ============ TÍTULO ============ --}}
@@ -91,7 +95,11 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
                 <tr>
                     <td align="center" style="padding: 24px 28px;">
-                        <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Por motivos de conformidade legal e segurança dos teus dados, se o documento não for assinado no <strong>prazo de 7 dias após o primeiro contacto</strong>, o teu processo será automaticamente descontinuado por nós.</p>
+                        @if($expires)
+                            <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Por motivos de conformidade legal e segurança dos teus dados, se o documento não for assinado no <strong>prazo de 7 dias após o primeiro contacto</strong>, o teu processo será automaticamente descontinuado por nós.</p>
+                        @else
+                            <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Sem esta autorização não podemos tratar os teus dados, e o processo fica <strong>parado à tua espera</strong>. Assim que assinares, seguimos com a documentação.</p>
+                        @endif
                         <p style="margin: 0 0 14px; color: #000000; font-size: 14px; line-height: 1.6;">Se já assinaste o documento nas últimas horas, por favor desconsidera esta mensagem.</p>
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Com os melhores cumprimentos,<br>Equipa L&amp;F</p>
                     </td>

@@ -37,10 +37,16 @@ export default function DeleteConfirmationDialog({
                     </DialogDescription>
                 </div>
 
+                {/* Same button shape as the dialogs written inline on the process
+                    detail page (px-5/px-6 py-2, rounded-lg, bold, base size), so a
+                    delete confirmation does not read as a different product. Only
+                    typography and shape are overridden — the colours stay with the
+                    Button variants, which is what keeps dark mode working. */}
                 <DialogFooter>
                     <Button
                         type="button"
                         variant="outline"
+                        className="h-auto px-5 py-2 rounded-lg text-base font-bold"
                         onClick={onClose}
                         disabled={loading}
                     >
@@ -48,7 +54,7 @@ export default function DeleteConfirmationDialog({
                     </Button>
                     <Button
                         type="button"
-                        className="bg-red-600 hover:bg-red-700 text-white"
+                        className="h-auto px-6 py-2 rounded-lg text-base font-bold bg-red-600 hover:bg-red-700 text-white"
                         onClick={onConfirm}
                         disabled={loading}
                     >

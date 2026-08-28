@@ -232,7 +232,7 @@ class EmailNotificationTypesSeeder extends Seeder
             [
                 'key' => 'funding_documents_reminder',
                 'name' => 'Lembrete de Documentos em Falta',
-                'description' => 'Lembrete automático ao cliente enquanto os documentos não são submetidos: de 5 em 5 dias (dias 5, 10, 15 e 20) e, nos últimos 5 dias do prazo de 30 dias, um aviso diário "está a terminar" (dias 25 a 29, faltam 5 a 1 dias) até ao ultimato no dia 30.',
+                'description' => 'Lembrete ao cliente enquanto faltarem documentos: dias 5, 10, 15, 20 e 25 e, nos últimos 5 dias do prazo de 30 dias, um aviso diário "está a terminar" (dias 26 a 29) até ao ultimato no dia 30. Se o cliente já submeteu parte dos documentos o processo deixa de ser cancelado automaticamente, e o lembrete passa a semanal até ao dia 90, sem qualquer aviso de prazo. Também pode ser enviado à mão pela equipa a partir do processo.',
                 'category' => 'financing',
                 'is_active' => true,
                 'default_setting' => [
@@ -283,6 +283,51 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => ['CreditManager', 'CEO'],
                     'recipient_emails' => [],
                     'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
+                'key' => 'funding_bank_selected',
+                'name' => 'Cliente Escolheu o Banco (Notificação ao Staff)',
+                'description' => 'Dispara quando o cliente confirma a escolha do banco na página pública de Simulações e Comparações — o processo avança para "Banco Selecionado".',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CreditManager', 'CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
+                // Recipients are the banks the Gestora de Crédito picks on each
+                // process, so there is no recipient rule to configure here —
+                // what this entry gives the admin page is the on/off switch.
+                'key' => 'documents_sent_to_bank',
+                'name' => 'Documentação enviada ao Banco',
+                'description' => 'Email da Gestora de Crédito para o banco com a documentação do processo em anexo e o pedido explícito de envio das simulações. Os destinatários são os bancos escolhidos em cada processo; esta definição é o interruptor geral do envio.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => null,
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'bank_daily_reminder',
+                'name' => 'Lembrete diário ao Banco',
+                'description' => 'Lembrete automático diário aos bancos que ainda não responderam, a partir do dia seguinte ao primeiro envio da documentação. Além deste interruptor geral, a automação tem de ser ligada pela Gestora de Crédito processo a processo — por omissão está desligada.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => null,
+                    'user_related_field' => 'form_email',
                 ],
             ],
             [
@@ -397,6 +442,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => ['CreditManager'],
                     'recipient_emails' => [],
                     'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
+                'key' => 'funding_approved_client',
+                'name' => 'Crédito Aprovado (Cliente)',
+                'description' => 'Email ao cliente a avisar que o banco aprovou o crédito e que se segue a escritura.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
                 ],
             ],
             [
@@ -532,6 +591,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => ['AdministrativeCoordinator', 'FinancialDirector'],
                     'recipient_emails' => [],
                     'user_related_field' => 'user_id',
+                ],
+            ],
+            [
+                'key' => 'policy_created_client',
+                'name' => 'Seguro Ativo — Pedido de Feedback (Cliente)',
+                'description' => 'Email ao tomador do seguro quando a apólice é emitida, a pedir avaliação no Google.',
+                'category' => 'policies',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
                 ],
             ],
             [
@@ -799,6 +872,7 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_deeded',
             'funding_created',
             'funding_documents_submitted',
+            'funding_bank_selected',
             'funding_documents_rejected_consultant',
             'rgpd_consent_expired',
             'process_note_added',

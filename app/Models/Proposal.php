@@ -6,6 +6,7 @@ use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class Proposal extends Model
@@ -18,6 +19,7 @@ class Proposal extends Model
         'creator_id' => 'integer',
         'assigned_id' => 'integer',
         'credit_manager_id' => 'integer',
+        'business_partner_id' => 'integer',
         'business_sector_id' => 'integer',
         'proposal_status_id' => 'integer',
         'docs_request_sent_at' => 'datetime',
@@ -27,6 +29,13 @@ class Proposal extends Model
         'docs_request_send_failed' => 'boolean',
         'pending_side_manual' => 'boolean',
         'escriturado_at' => 'datetime',
+        'banks_responded_at' => 'datetime',
+        'banks_daily_reminder_last_sent_on' => 'date',
+        'banks_auto_reminders_enabled' => 'boolean',
+        'banks_first_sent_at' => 'datetime',
+        'bank_choice_sent_at' => 'datetime',
+        'bank_selected_at' => 'datetime',
+        'banks_responded_by' => 'integer',
     ];
 
     /**
@@ -45,7 +54,9 @@ class Proposal extends Model
         'Simulação banco'               => 'Banco',
         'Simulação de Bancos Enviada'   => 'Cliente',
         'Banco Selecionado'             => 'Banco',
-        'Crédito Aprovado'              => 'Cliente',
+        // Client decision 18/08 (LF-346): after the bank approves the credit the
+        // next move is the GC's, not the client's.
+        'Crédito Aprovado'              => 'GC',
         'Escrituras Agendada'           => 'Banco',
         'Escriturado'                   => null,
         'Cancelado'                     => null,
@@ -63,9 +74,60 @@ class Proposal extends Model
      */
     public const RGPD_PENDING_STAGES = ['Novo', 'RGPD enviado', 'RGPD Submetido'];
 
+    /**
+     * The documental window (LF-100081, L&F decision 20/08). The client has 30
+     * days from the document request to deliver a COMPLETE set; after that the
+     * process is cancelled automatically. This replaces the 90-day / 18-reminder
+     * calendar, which exempted partial submissions from the cancellation.
+     */
+    public const DOCS_WINDOW_DAYS = 30;
+
+    /**
+     * The deadline is the client's, so it is counted in his calendar days, not
+     * the server's. APP_TIMEZONE is UTC in every environment, and a document
+     * request sent at 00:30 Lisbon lands on the previous UTC date — counting in
+     * UTC would age the process by a day and cancel it early.
+     */
+    public const DOCS_WINDOW_TIMEZONE = 'Europe/Lisbon';
+
+    /**
+     * Stages where the documental clock still runs — the client owes documents,
+     * or the team is validating what he sent. Anything past these has left the
+     * documentation phase and must never be cancelled by docs:check-expired.
+     */
+    public const DOCS_WINDOW_STAGES = ['Documentos requisitados', 'Documentos em validação'];
+
     public static function pendingSideForStage(?string $stage): ?string
     {
         return self::STAGE_TO_PENDING_SIDE[$stage] ?? null;
+    }
+
+    /**
+     * The effective pending side to REPORT — the single source of truth shared by
+     * the lateral "De que lado estão as pendências?" card and Mida.
+     *
+     * It mirrors, in PHP, exactly what Detail.jsx derives from the
+     * `stagePendingSideMap` prop: an automatic (non-manual) process in a
+     * non-terminal stage follows the stage mapping; a manual pin or a terminal
+     * stage (mapping to null, side frozen) defers to the stored pending_side.
+     *
+     * Why not just read the pending_side column? The booted() saving() hook keeps
+     * the column aligned with the stage, but only for saves that go through
+     * Eloquent. A raw-SQL stage advance (the documented prod practice — no
+     * terminal, edits land via phpMyAdmin) bypasses the hook and leaves the
+     * column stale. Deriving here means the card and Mida agree regardless of how
+     * the stage was last changed.
+     */
+    public function effectivePendingSide(): ?string
+    {
+        if (! $this->pending_side_manual) {
+            $auto = self::pendingSideForStage($this->stage);
+            if ($auto !== null) {
+                return $auto;
+            }
+        }
+
+        return $this->pending_side;
     }
 
     /**
@@ -120,8 +182,11 @@ class Proposal extends Model
      * Next process number: a bare sequence number ("5001", "5002", …).
      *
      * Was duplicated verbatim as a private method in ProcessManagementController
-     * and FinancialEscrituradosController; both now call this, as does the
-     * generate-proposal-number endpoint behind the "sugerir número" button.
+     * and FinancialEscrituradosController; both now call this. The
+     * generate-proposal-number endpoint that also called it is gone (LF-349):
+     * every credit process is numbered on creation and the backfill closed the
+     * historic gaps, so there was nothing left for the "Gerar número" button to
+     * generate.
      *
      * The sequence is GLOBAL and CONTINUOUS — it never resets, not monthly,
      * not yearly. Client decision 2026-08-10 (second iteration, same day):
@@ -134,21 +199,143 @@ class Proposal extends Model
      * there is no dot — and lifted to the 5000 floor, so the first number
      * under this scheme is 5001.
      *
-     * Known limit: the read and the insert are not atomic, so two processes
-     * created in the same instant can compute the same number. The column has
-     * no unique index to catch it. Never observed since numbering started in
-     * April 2025.
+     * Concurrency: inside a transaction the max row is locked, so two callers
+     * cannot read the same max. Outside one the read and the insert are not
+     * atomic, so two processes created in the same instant can compute the same
+     * number. Since LF-349/LF-100095 the column carries a UNIQUE index — the
+     * `[LF-n]` token in a bank's subject line has to resolve to exactly one
+     * process — so that race is no longer a silent duplicate that stalls the
+     * sequence: it is a 1062 on the second insert. `performInsert()` below
+     * catches it and regenerates, so the collision costs a retry instead of a
+     * 500 in front of whoever was creating the process.
      */
     public static function generateNumber(): string
     {
-        $last = self::whereNotNull('number')
+        $query = self::whereNotNull('number')
             ->where('number', '!=', '')
-            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
-            ->first();
+            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC");
+
+        if (DB::transactionLevel() > 0) {
+            $query->lockForUpdate();
+        }
+
+        $last = $query->first();
 
         $lastSeq = $last ? (int) Str::afterLast($last->number, '.') : 0;
 
         return (string) (max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1);
+    }
+
+    /**
+     * LF-349. Give a number to every credit process that has none.
+     *
+     * Numbering only happens on save (the hook above), so the 34 processes that
+     * existed before it was introduced — and were never touched since — carry a
+     * NULL number. The detail header falls back to the row id when the number is
+     * missing, which means those processes announce a database id as if it were
+     * their official reference: "N° GC 202" sitting next to a real "N° GC 5001".
+     * Two numbers from different universes, one of them made up.
+     *
+     * Oldest first, so the backfill order matches the order the processes were
+     * opened. Legacy LFS.mm.nnn numbers are deliberately left alone: they have
+     * been quoted to clients in emails and documents for a year.
+     *
+     * @return array<int, array{id: int, number: string}> what was (or would be) assigned
+     */
+    public static function backfillMissingNumbers(bool $dryRun = false): array
+    {
+        $assigned = [];
+
+        $pending = self::where('business_sector_id', ProcessAssignmentService::SECTOR_CREDIT)
+            ->where(fn ($q) => $q->whereNull('number')->orWhere('number', ''))
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get();
+
+        // The sequence is read once and then advanced in memory, so a dry run
+        // previews exactly the numbers a real run would write.
+        $next = (int) self::generateNumber();
+
+        foreach ($pending as $proposal) {
+            $number = (string) $next++;
+
+            if (!$dryRun) {
+                // Straight to the database: saving the model would re-enter the
+                // saving() hook and re-sync pending_side off the stage, which is
+                // not this backfill's business.
+                //
+                // updated_at is pinned to itself so the backfill does not make
+                // every affected process look freshly modified the morning after
+                // the deploy — the GC sorts and scans by that column.
+                self::where('id', $proposal->id)->update([
+                    'number'     => $number,
+                    'updated_at' => DB::raw('updated_at'),
+                ]);
+            }
+
+            $assigned[] = ['id' => $proposal->id, 'number' => $number];
+        }
+
+        return $assigned;
+    }
+
+    /**
+     * How many times a colliding process number is regenerated before giving up.
+     *
+     * Three is plenty: each retry re-reads the current maximum, so the only way
+     * to burn one is another insert landing in the microseconds between the
+     * read and ours. Losing that race three times running would mean a level of
+     * concurrent process creation this business does not have.
+     */
+    private const NUMBER_COLLISION_RETRIES = 3;
+
+    /**
+     * Retry the insert when the process number collided.
+     *
+     * `generateNumber()` reads the current maximum and the insert happens after
+     * — a gap two simultaneous creations can both fit through. Before the UNIQUE
+     * index that produced two processes quietly sharing a number, which is
+     * exactly what makes a bank's `[LF-n]` reply ambiguous. With the index it
+     * would instead be an unhandled QueryException: a 500, and no process
+     * created, for a collision the user had nothing to do with.
+     *
+     * So: catch that specific violation, mint a fresh number, try again. Any
+     * other database error is rethrown untouched — this must never turn an
+     * unrelated failure into a silent retry loop.
+     */
+    protected function performInsert(\Illuminate\Database\Eloquent\Builder $query)
+    {
+        for ($attempt = 0; ; $attempt++) {
+            try {
+                return parent::performInsert($query);
+            } catch (\Illuminate\Database\QueryException $e) {
+                if ($attempt >= self::NUMBER_COLLISION_RETRIES
+                    || !$this->isProcessNumberCollision($e)
+                ) {
+                    throw $e;
+                }
+
+                \Illuminate\Support\Facades\Log::warning(
+                    'Número de processo colidiu — a gerar outro',
+                    ['numero' => $this->number, 'tentativa' => $attempt + 1]
+                );
+
+                $this->number = self::generateNumber();
+                // The failed attempt marked the model as existing on some
+                // driver paths; make sure the retry is still an INSERT.
+                $this->exists = false;
+            }
+        }
+    }
+
+    /** A duplicate-key violation on `proposals.number`, and nothing else. */
+    private function isProcessNumberCollision(\Illuminate\Database\QueryException $e): bool
+    {
+        if ((string) ($e->errorInfo[1] ?? '') !== '1062') {
+            return false;
+        }
+
+        return str_contains($e->getMessage(), 'proposals_number_unique');
     }
 
     public function businessSector()
@@ -182,6 +369,55 @@ class Proposal extends Model
      */
     public function creditManager() {
         return $this->belongsTo(User::class, 'credit_manager_id');
+    }
+
+    /**
+     * Contactos (telefone + email) a mostrar nos emails de CLIENTE deste
+     * processo de crédito (LF-100134): os da Gestor(a) de Crédito ATRIBUÍDA
+     * (credit_manager_id — nunca o lookup estrutural legado), com fallback POR
+     * CAMPO para os contactos genéricos da empresa (config mail.footer_contacts)
+     * quando a GC não tem o campo preenchido, não há GC atribuída, ou o processo
+     * não é de crédito.
+     *
+     * Query explícita (não acesso lazy) porque preventLazyLoading está ativo
+     * fora de produção e o BaseNotification faz unsetRelations() antes da queue.
+     *
+     * @return array{phone: string, email: string}
+     */
+    public function footerContact(): array
+    {
+        $defaults = config('mail.footer_contacts');
+
+        $gc = (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+            ? $this->creditManager()->first()
+            : null;
+
+        // Re-verificação no momento do uso (mesmo padrão de
+        // creditManagerOnCreate): se a GC atribuída entretanto perdeu o papel
+        // de GC — p.ex. trocado para Inactive na desativação —, os contactos
+        // dela deixam de valer e caímos nos genéricos da empresa.
+        if ($gc && !ProcessAssignmentService::isValidCreditManagerTarget($gc)) {
+            $gc = null;
+        }
+
+        $phone = trim((string) ($gc?->phone_number ?? ''));
+        $email = trim((string) ($gc?->email ?? ''));
+
+        return [
+            'phone' => $phone !== '' ? $phone : $defaults['phone'],
+            'email' => $email !== '' ? $email : $defaults['email'],
+        ];
+    }
+
+    /**
+     * Parceiro(a) de Negócio associado a este processo de crédito — um CONTACTO
+     * reutilizável (business_partners), não um utilizador (decisão da reunião
+     * de 13/08: o parceiro não tem login). NULL = sem parceiro. Serve de
+     * destinatário (email) das mensagens do canal do processo; o mesmo contacto
+     * pode estar associado a vários processos.
+     */
+    public function businessPartner() {
+        return $this->belongsTo(BusinessPartner::class, 'business_partner_id');
     }
 
     /**
@@ -291,6 +527,60 @@ class Proposal extends Model
         return $this->proposalRgpdConsents()->exists();
     }
 
+    /**
+     * Names of the titulares who do NOT currently have a signed, live RGPD
+     * consent — the ones blocking anything that needs consent from everyone.
+     * Empty means the process is clear to proceed.
+     *
+     * The unit is the TITULAR, not the consent row: each holder is judged by
+     * his own most recent non-superseded consent. Reading "the latest consent
+     * on the proposal" instead let a two-titular process through whenever the
+     * 1st titular signed after the 2nd was invited — which is the normal
+     * ordering once a 2.º titular is added mid-process (LF-100084).
+     *
+     * A holder with no live consent (his only row was superseded when his
+     * email was corrected) counts as pending: nothing signed is on file for
+     * him, so a fresh request has to go out before the process moves.
+     *
+     * Legacy proposals with no consent row at all predate the consent flow and
+     * cannot have one, so they return empty and are never blocked.
+     *
+     * The single source of truth behind the stage gate, the public documents
+     * page and the detail page, so the three cannot disagree about whether
+     * consent is complete.
+     */
+    public function pendingRgpdHolderNames(): array
+    {
+        $consents = $this->proposalRgpdConsents()->get();
+
+        if ($consents->isEmpty()) {
+            return [];
+        }
+
+        return $consents
+            ->groupBy('account_holder_id')
+            ->filter(function ($holderConsents) {
+                $active = $holderConsents->whereNull('superseded_at')->sortByDesc('id')->first();
+
+                return $active === null || $active->signed_at === null;
+            })
+            ->map(fn ($holderConsents) => $holderConsents->sortByDesc('id')->first()?->client_name)
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Whether the client's documents flow has to stay shut because a titular
+     * has not consented yet. Scoped to processes actually managed by the online
+     * flow — a legacy process has no consent to wait for and must keep working.
+     */
+    public function documentsBlockedByPendingRgpd(): bool
+    {
+        return $this->isManagedByOnlineDocsFlow()
+            && $this->pendingRgpdHolderNames() !== [];
+    }
+
     public function rgpdFullyAccepted(): bool
     {
         $consents = $this->proposalRgpdConsents()->whereNull('superseded_at')->get();
@@ -316,11 +606,94 @@ class Proposal extends Model
             ->whereNotNull('funding_required_document_id');
     }
 
-    public function documentsSubmissionComplete(): bool
+    /**
+     * $slotSummary lets a caller that has just built the submitted-only summary
+     * hand it over instead of paying for it twice — the slot traversal is three
+     * queries. It must be a fundingDocumentSlotSummary(true) result.
+     */
+    public function documentsSubmissionComplete(?array $slotSummary = null): bool
     {
-        $summary = $this->fundingDocumentSlotSummary(true);
+        $summary = $slotSummary ?? $this->fundingDocumentSlotSummary(true);
 
         return $summary['total'] > 0 && $summary['filled'] === $summary['total'];
+    }
+
+    /**
+     * Which day of the 30-day documental window this process is on, counted in
+     * the client's calendar (Europe/Lisbon). Day 0 is the day the request went
+     * out; null when no request was ever sent.
+     */
+    public function docsWindowDay(): ?int
+    {
+        if (!$this->docs_request_sent_at) {
+            return null;
+        }
+
+        $tz = self::DOCS_WINDOW_TIMEZONE;
+
+        return (int) $this->docs_request_sent_at->copy()->setTimezone($tz)->startOfDay()
+            ->diffInDays(Carbon::now($tz)->startOfDay());
+    }
+
+    /** The last day of the window, as the client is told it in every email. */
+    public function docsWindowDeadline(): ?Carbon
+    {
+        if (!$this->docs_request_sent_at) {
+            return null;
+        }
+
+        return $this->docs_request_sent_at->copy()
+            ->setTimezone(self::DOCS_WINDOW_TIMEZONE)
+            ->startOfDay()
+            ->addDays(self::DOCS_WINDOW_DAYS);
+    }
+
+    /**
+     * Whether this process is on the track that ends in an automatic
+     * cancellation — the single condition docs:check-expired acts on and the
+     * reminder emails quote the deadline from, so the threat is never a bluff
+     * and never a surprise.
+     *
+     * A partial submission is INCLUDED (L&F decision 20/08 / PDF #13): sending
+     * four documents out of twelve does not buy more time. What stops the clock
+     * is a COMPLETE set of documentation sitting with the credit team — at that
+     * point nothing is owed and cancelling would punish the client for the
+     * team's own queue. Complete, note, however it got there: since the 19/08
+     * decision the GC files documents the client emailed her, and a process she
+     * completed on his behalf must not be cancelled for his silence.
+     *
+     * The exception to "complete stops the clock" is the devolution. A returned
+     * process has every slot full — a rejected upload is still a file in its
+     * slot — while the client owes corrections and the reminders are already
+     * warning him the process will be cancelled. Counting it as done would
+     * exempt exactly the processes those emails are threatening.
+     *
+     * Requires proposalDetails to be loaded (the slot count reads them).
+     *
+     * $slotSummary is passed through to documentsSubmissionComplete() by callers
+     * that already hold a fundingDocumentSlotSummary(true).
+     */
+    public function docsWindowExpires(?array $slotSummary = null): bool
+    {
+        $nothingOwed = $this->documentsSubmissionComplete($slotSummary) && !$this->docsReturnedToClient();
+
+        return in_array($this->stage, self::DOCS_WINDOW_STAGES, true)
+            && $this->docs_request_sent_at !== null
+            && $this->docs_approved_at === null
+            && !$nothingOwed;
+    }
+
+    /**
+     * Whether the documentation is currently back with the client for
+     * correction: it was returned and he has not submitted again since.
+     * reject() nulls docs_submitted_at, so any later submission is necessarily
+     * more recent than the devolution.
+     */
+    public function docsReturnedToClient(): bool
+    {
+        return $this->docs_last_rejection_at !== null
+            && ($this->docs_submitted_at === null
+                || $this->docs_submitted_at->lt($this->docs_last_rejection_at));
     }
 
     /**
@@ -403,9 +776,53 @@ class Proposal extends Model
      */
     public function fundingDocumentSlotSummary(bool $submittedOnly = false): array
     {
+        $filled = 0;
+        $total = 0;
+
+        foreach ($this->fundingDocumentSlotStates($submittedOnly) as $slot) {
+            $total++;
+            $filled += $slot['filled'] ? 1 : 0;
+        }
+
+        return ['filled' => $filled, 'total' => $total];
+    }
+
+    /**
+     * The required-document slots still empty, in the order the checklist shows
+     * them. Same traversal as fundingDocumentSlotSummary() — see
+     * fundingDocumentSlotStates() — so the list can never disagree with the
+     * counter. Each row carries a `label` ready for the client: the document
+     * title, suffixed with the holder when the proposal has more than one.
+     */
+    public function fundingMissingDocumentSlots(bool $submittedOnly = true): array
+    {
+        $slots = $this->fundingDocumentSlotStates($submittedOnly);
+        $multiHolder = collect($slots)->pluck('account_holder_id')->filter()->unique()->count() > 1;
+
+        return collect($slots)
+            ->reject(fn ($slot) => $slot['filled'])
+            ->map(function ($slot) use ($multiHolder) {
+                $slot['label'] = $slot['title']
+                    . ($multiHolder && $slot['holder_name'] ? ' — ' . $slot['holder_name'] : '');
+                return $slot;
+            })
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Per-slot state of the funding checklist: one row per upload target, with
+     * whether it already holds a file. The single source of truth behind both
+     * fundingDocumentSlotSummary() (counts) and fundingMissingDocumentSlots()
+     * (what to ask the client for), so the two can never drift apart.
+     *
+     * Returns [['required_document_id','title','account_holder_id','holder_name','filled'], ...].
+     */
+    private function fundingDocumentSlotStates(bool $submittedOnly = false): array
+    {
         $details = $this->proposalDetails;
         if (!$details || !($details instanceof FundingProposal)) {
-            return ['filled' => 0, 'total' => 0];
+            return [];
         }
 
         $financingType = $details->financing_type;
@@ -424,11 +841,18 @@ class Proposal extends Model
                 ->get();
         }
         if ($requiredDocs->isEmpty()) {
-            return ['filled' => 0, 'total' => 0];
+            return [];
         }
 
-        $holderIds = $details->accountHolders()->pluck('id');
-        $perHolderCount = $holderIds->count();
+        // Ordered so the slots come out in the order the panel and the client's
+        // page render them — the unordered pluck() this replaced was harmless
+        // for counting but would shuffle the labels in the reminder email.
+        $holders = $details->accountHolders()
+            ->orderByDesc('first_holder')
+            ->orderBy('id')
+            ->get(['id', 'name', 'first_holder']);
+        $holderIds = $holders->pluck('id');
+        $holderLabels = $this->fundingHolderLabels($holders);
 
         // All funding-required uploads for this proposal (a slot may now hold
         // several files), grouped by required-doc id. Includes shared docs,
@@ -453,35 +877,259 @@ class Proposal extends Model
             ->pluck('account_holder_id')
             ->unique();
 
-        $total = 0;
-        $filled = 0;
+        $slots = [];
 
         foreach ($requiredDocs as $req) {
             $uploadedForReq = $uploaded->get($req->id) ?? collect();
+            $isCC = $req->title === 'Cartão de Cidadão';
 
-            if ($req->title === 'Cartão de Cidadão') {
-                // One slot per holder; satisfied by a CC upload OR a CC on file.
-                $total += $perHolderCount;
-                $filled += $holderIds->filter(function ($hid) use ($uploadedForReq, $identityHolderIds) {
-                    return $uploadedForReq->contains('account_holder_id', $hid) || $identityHolderIds->contains($hid);
-                })->count();
+            // Staff uploads (created_by set, filed through "Outros Documentos")
+            // count as filled — the document IS delivered, so reminders stop
+            // asking for it — but must not read as the client's own work:
+            // client_filled drives the public page's submit button, which only
+            // the client's files (or the CC given at creation) may enable.
+            $clientUploads = $uploadedForReq->filter(fn ($d) => $d->created_by === null);
+
+            if ($isCC || $req->is_per_holder) {
+                // One slot per holder. The CC is satisfied by a slot upload OR
+                // by a CC given at creation; every other per-holder document
+                // needs at least one file in the slot.
+                foreach ($holderIds as $hid) {
+                    $slots[] = [
+                        'required_document_id' => $req->id,
+                        'title'                => $req->title,
+                        'account_holder_id'    => $hid,
+                        'holder_name'          => $holderLabels[$hid] ?? null,
+                        'filled'               => $uploadedForReq->contains('account_holder_id', $hid)
+                            || ($isCC && $identityHolderIds->contains($hid)),
+                        'client_filled'        => $clientUploads->contains('account_holder_id', $hid)
+                            || ($isCC && $identityHolderIds->contains($hid)),
+                    ];
+                }
                 continue;
             }
 
+            // Shared document — single slot, satisfied by at least one file.
+            $slots[] = [
+                'required_document_id' => $req->id,
+                'title'                => $req->title,
+                'account_holder_id'    => null,
+                'holder_name'          => null,
+                'filled'               => $uploadedForReq->isNotEmpty(),
+                'client_filled'        => $clientUploads->isNotEmpty(),
+            ];
+        }
+
+        return $slots;
+    }
+
+    /**
+     * How many required slots hold something the CLIENT provided (his own
+     * uploads, published or pending, or the Cartão de Cidadão given at
+     * creation). Staff files added through "Outros Documentos" are excluded:
+     * they fill the slot for reminder purposes, but they must never enable the
+     * public page's "Submeter" button on a process where the client uploaded
+     * nothing.
+     */
+    public function fundingClientFilledSlotCount(): int
+    {
+        return collect($this->fundingDocumentSlotStates())
+            ->filter(fn ($slot) => $slot['client_filled'])
+            ->count();
+    }
+
+    /**
+     * How each holder is named when a per-holder document has to be
+     * disambiguated. The client reads these in the reminder email, so the
+     * holder's own name beats "2º Titular" — it is instantly recognisable.
+     * Falls back to the ordinal when the name is missing.
+     */
+    private function fundingHolderLabels($holders): array
+    {
+        return $holders->values()->mapWithKeys(fn ($holder, $idx) => [
+            $holder->id => trim((string) $holder->name) ?: (($idx + 1) . 'º Titular'),
+        ])->all();
+    }
+
+    /**
+     * State of the validation cycle for the "Documentos Submetidos pelo Cliente"
+     * panel: how many of the documents the credit team can act on already carry
+     * a verdict, and whether the cycle can be closed.
+     *
+     * The file set MIRRORS $buildChecklistRow in ProcessManagementController —
+     * submitted slot uploads whose slot still belongs to the current financing
+     * type, plus the Cartão de Cidadão given at creation. Anything the panel does
+     * not render must not be counted here, or the cycle could never be closed.
+     *
+     * 'ready' is the verdict the cycle is waiting for:
+     *   'reject'  — at least one document was rejected;
+     *   'approve' — everything has a verdict, none rejected, no required slot left;
+     *   null      — nothing to close yet.
+     *
+     * The asymmetry between the two is deliberate (LF-352). Returning only
+     * needs ONE rejected document: what the client is told is "corrige isto",
+     * and a document nobody has looked at yet does not change that message. The
+     * old rule required a verdict on every file, so rejecting the documents of
+     * a single holder while the other holder's were still pending left the
+     * cycle unclosable — the GC saw "ainda há N documento(s) por validar" and
+     * the client never got the email with the reasons.
+     *
+     * Approving stays strict: closing the documentation as good while a file
+     * sits unjudged would approve documentation nobody read.
+     */
+    public function fundingValidationSummary(): array
+    {
+        $empty = [
+            'total' => 0, 'pending' => 0, 'approved' => 0, 'rejected' => 0,
+            'missing_slots' => 0, 'ready' => null, 'rejected_items' => [],
+        ];
+
+        $details = $this->proposalDetails;
+        if (!$details || !($details instanceof FundingProposal)) {
+            return $empty;
+        }
+
+        $requiredDocs = FundingRequiredDocument::forType((string) $details->financing_type)->get();
+        if ($requiredDocs->isEmpty()) {
+            $requiredDocs = FundingRequiredDocument::forType('Crédito Pessoal')->get();
+        }
+        if ($requiredDocs->isEmpty()) {
+            return $empty;
+        }
+
+        // Ordered so the rejection note lists the 1st holder first. With more
+        // than one holder every document has to say WHOSE it is: the same
+        // category exists once per holder, and without the name the client
+        // cannot tell which of the two he has to correct.
+        $holders = $details->accountHolders()
+            ->orderByDesc('first_holder')
+            ->orderBy('id')
+            ->get(['id', 'name', 'first_holder']);
+        $holderIds = $holders->pluck('id');
+        $holderLabels = $this->fundingHolderLabels($holders);
+        $holderOrder = $holderIds->values()->flip()->all();
+        $multiHolder = $holders->count() > 1;
+        $titleById = $requiredDocs->pluck('title', 'id');
+
+        // The slot keys the panel actually renders a row for. An upload that
+        // matches no row (e.g. the financing type changed after it was sent)
+        // lives in "Outros Documentos" and is outside the validation cycle.
+        $renderedKeys = [];
+        foreach ($requiredDocs as $req) {
             if ($req->is_per_holder) {
-                // One slot per holder; satisfied by at least one file.
-                $total += $perHolderCount;
-                $filled += $holderIds->filter(
-                    fn ($hid) => $uploadedForReq->contains('account_holder_id', $hid)
-                )->count();
+                foreach ($holderIds as $hid) {
+                    $renderedKeys[] = $req->id . ':' . $hid;
+                }
             } else {
-                // Shared document — single slot, satisfied by at least one file.
-                $total += 1;
-                $filled += $uploadedForReq->isEmpty() ? 0 : 1;
+                $renderedKeys[] = $req->id . ':null';
+            }
+        }
+        $renderedKeys = array_flip($renderedKeys);
+
+        $files = [];
+
+        foreach (Document::where('proposal_id', $this->id)
+            ->whereNotNull('funding_required_document_id')
+            ->whereNotNull('submitted_at')
+            ->whereNull('purged_at')
+            // Staff uploads (created_by set, filed through "Outros Documentos")
+            // never enter the validation cycle: the client emailed them to the
+            // GC, so they are implicitly validated (client decision 19/08). A
+            // pending verdict on one of them must not keep the cycle open.
+            ->whereNull('created_by')
+            ->get() as $doc) {
+            $key = $doc->funding_required_document_id . ':' . ($doc->account_holder_id ?? 'null');
+            if (!isset($renderedKeys[$key])) {
+                continue;
+            }
+            $files[$doc->id] = [
+                'label'  => self::composeDocumentLabel(
+                    $titleById[$doc->funding_required_document_id] ?? 'Documento',
+                    $doc->fieldLabel() ?: $doc->name
+                ),
+                'holder' => $multiHolder ? ($holderLabels[$doc->account_holder_id] ?? null) : null,
+                'holder_order' => $holderOrder[$doc->account_holder_id] ?? PHP_INT_MAX,
+                'status' => $doc->review_status ?: 'pending',
+                'note'   => $doc->review_note,
+            ];
+        }
+
+        // Identity CC given at creation shows in the CC slot, so it is validated
+        // there too. Same condition as the checklist: a per-holder CC slot.
+        $ccReq = $requiredDocs->firstWhere('title', 'Cartão de Cidadão');
+        if ($ccReq && $ccReq->is_per_holder && $holderIds->isNotEmpty()) {
+            foreach (Document::whereIn('account_holder_id', $holderIds)
+                ->where('document_type', 'cc')
+                ->where('is_sensitive', true)
+                ->where(function ($q) {
+                    $q->where('identity_document_type', 'cc')->orWhereNull('identity_document_type');
+                })
+                ->whereNull('purged_at')
+                ->get() as $doc) {
+                $files[$doc->id] = [
+                    'label'  => self::composeDocumentLabel($ccReq->title, $doc->identityLabel()),
+                    'holder' => $multiHolder ? ($holderLabels[$doc->account_holder_id] ?? null) : null,
+                    'holder_order' => $holderOrder[$doc->account_holder_id] ?? PHP_INT_MAX,
+                    'status' => $doc->review_status ?: 'pending',
+                    'note'   => $doc->review_note,
+                ];
             }
         }
 
-        return ['filled' => $filled, 'total' => $total];
+        $pending = 0;
+        $approved = 0;
+        $rejectedItems = [];
+        foreach ($files as $f) {
+            if ($f['status'] === 'approved') {
+                $approved++;
+            } elseif ($f['status'] === 'rejected') {
+                $rejectedItems[] = [
+                    'label'        => $f['label'],
+                    'holder'       => $f['holder'],
+                    'holder_order' => $f['holder_order'],
+                    'note'         => $f['note'],
+                ];
+            } else {
+                $pending++;
+            }
+        }
+
+        $slots = $this->fundingDocumentSlotSummary(true);
+        $missingSlots = max(0, $slots['total'] - $slots['filled']);
+
+        $ready = null;
+        if ($this->docs_submitted_at && !$this->docs_approved_at && count($files) > 0) {
+            if (count($rejectedItems) > 0) {
+                $ready = 'reject';
+            } elseif ($pending === 0 && $missingSlots === 0) {
+                $ready = 'approve';
+            }
+        }
+
+        return [
+            'total'          => count($files),
+            'pending'        => $pending,
+            'approved'       => $approved,
+            'rejected'       => count($rejectedItems),
+            'missing_slots'  => $missingSlots,
+            'ready'          => $ready,
+            'rejected_items' => $rejectedItems,
+        ];
+    }
+
+    /**
+     * Name a document for the client: the category plus the file, unless the
+     * file label already carries the category ("Cartão de Cidadão (frente)"),
+     * which would otherwise read "Cartão de Cidadão — Cartão de Cidadão (frente)".
+     */
+    private static function composeDocumentLabel(string $title, ?string $fileLabel): string
+    {
+        $fileLabel = trim((string) $fileLabel);
+        if ($fileLabel === '') {
+            return $title;
+        }
+
+        return str_starts_with($fileLabel, $title) ? $fileLabel : $title . ' — ' . $fileLabel;
     }
 
     public function proposalDetails()

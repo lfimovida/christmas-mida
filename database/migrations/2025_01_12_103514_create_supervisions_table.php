@@ -11,14 +11,16 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('supervisions', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
-            $table->foreignId('supervisor_id')->constrained('users')->onDelete('cascade');
-            $table->date('start_date');
-            $table->date('end_date')->nullable();
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('supervisions')) {
+            Schema::create('supervisions', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
+                $table->foreignId('supervisor_id')->constrained('users')->onDelete('cascade');
+                $table->date('start_date');
+                $table->date('end_date')->nullable();
+                $table->timestamps();
+            });
+        }
     }
 
     /**

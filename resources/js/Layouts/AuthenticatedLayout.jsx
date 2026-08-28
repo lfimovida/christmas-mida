@@ -3,6 +3,7 @@ import Dropdown from "@/Components/Dropdown";
 import { Link, usePage } from "@inertiajs/react";
 import { AiOutlineMenu } from "react-icons/ai";
 import { BellIcon } from "@/Components/Icons";
+import { BookOpen } from "lucide-react";
 import NewsContainer from "@/Components/NewsContainer";
 import SeoHead from "@/Components/SeoHead";
 import { useEffect, useState } from "react";
@@ -31,13 +32,13 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
 
 
     return (
-        <div className={`outline w-full min-h-screen ${bgColor}`}>
+        <div className={`w-full min-h-screen ${bgColor}`}>
             <SeoHead noindex={true} />
             <header
                 style={{
                     backgroundPosition: "bottom"
                 }}
-                className="bg-hero w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 lg:h-[450px] lg:pt-12 lg:px-12 bg-neutral-900"
+                className="bg-hero w-full min-h-[300px] pb-6 pt-4 px-4 sm:pb-8 sm:pt-6 sm:px-6 lg:min-h-[450px] lg:pt-12 lg:px-12 bg-neutral-900"
             >
                 <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-3 sm:gap-0">
                     {/* Logo and Hamburger - Always aligned in same row */}
@@ -49,6 +50,14 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                             />
                         </Link>
                         <div className="inline-flex items-center gap-3 sm:hidden">
+                            <Link
+                                href={route("manual.index")}
+                                className="text-white"
+                                title="Manual"
+                                aria-label="Manual"
+                            >
+                                <BookOpen className="w-6 h-6" />
+                            </Link>
                             <Link
                                 href={route("notifications.index")}
                                 className="relative text-white"
@@ -93,6 +102,14 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                     {/* Hamburger for desktop */}
                     <div className="hidden sm:inline-flex items-center space-x-4 sm:space-x-6">
                         <Link
+                            href={route("manual.index")}
+                            className="text-white hover:text-primary transition-colors"
+                            title="Manual"
+                            aria-label="Manual"
+                        >
+                            <BookOpen className="w-6 h-6 sm:w-[30px] sm:h-[30px]" />
+                        </Link>
+                        <Link
                             href={route("notifications.index")}
                             className="relative text-white hover:text-primary transition-colors"
                         >
@@ -135,7 +152,7 @@ export default function AuthenticatedLayout({ user, children, news = true, bgCol
                 </div>
             </header>
 
-            <main>{children}</main>
+            <main className="overflow-x-clip">{children}</main>
 
             <br /><br />
         </div>

@@ -135,16 +135,16 @@ class FundingDocumentRequestService
         // Notify creator about the consolidated transition (RGPD Submetido → Documentos requisitados),
         // collapsing two stage notifications into one for inbox sanity.
         try {
-            $creator = $proposal->creator;
-            if ($creator) {
-                $creator->notify(new \App\Notifications\FundingStageChangedNotification([
-                    'old_stage'       => 'RGPD enviado',
-                    'new_stage'       => 'Documentos requisitados',
-                    'proposal_id'     => $proposal->id,
-                    'proposal_number' => $proposal->number ?? null,
-                    'client_name'     => $firstHolder->name,
-                ], $proposal));
-            }
+            // Encaminha pela gestão central de Definições de Email: o serviço
+            // resolve o criador (creator_id) e outros destinatários configurados
+            // e respeita o toggle is_enabled do tipo 'funding_stage_changed'.
+            EmailNotificationService::send('funding_stage_changed', [
+                'old_stage'       => 'RGPD enviado',
+                'new_stage'       => 'Documentos requisitados',
+                'proposal_id'     => $proposal->id,
+                'proposal_number' => $proposal->number ?? null,
+                'client_name'     => $firstHolder->name,
+            ], $proposal);
         } catch (\Throwable $e) {
             Log::warning('Failed to notify creator of Documentos requisitados stage', [
                 'proposal_id' => $proposal->id,
@@ -224,8 +224,14 @@ class FundingDocumentRequestService
         if ($summary['filled'] < 1) {
             return false; // nothing to validate yet
         }
+        // Re-submit with nothing new — no-op. This is NOT the LF-100088 case:
+        // there, the client answers a devolution, and reject() has already
+        // nulled docs_submitted_at, so $isResubmission is false and the run
+        // takes the main path below (stage back to validation, history line,
+        // GC notified). Reaching here means a submission is still on file and
+        // nothing was added, which the controller refuses before calling us.
         if ($isResubmission && $publishedCount === 0) {
-            return false; // re-submit with nothing new — no-op
+            return false;
         }
 
         DB::transaction(function () use ($proposal, $summary, $isResubmission) {
@@ -382,8 +388,20 @@ class FundingDocumentRequestService
             ]);
         }
 
-        // Notify client with the rejection note, and the responsible consultor
-        // via a separate notification type (with its own template + admin toggle).
+        self::notifyRejection($proposal, $note);
+
+        return true;
+    }
+
+    /**
+     * Send (or re-send) the "documentação devolvida" emails: the note to the
+     * client and an internal copy to the consultor. Split out of reject() so the
+     * credit team can put the same message back in the client's inbox without
+     * touching the proposal state — the client loses emails, and the notes are
+     * the only thing telling them what to fix.
+     */
+    public static function notifyRejection(Proposal $proposal, string $note): bool
+    {
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
         $firstHolder = $details?->accountHolders()->where('first_holder', true)->first()
@@ -398,6 +416,8 @@ class FundingDocumentRequestService
             'rejected_at_formatted' => $proposal->docs_last_rejection_at?->format('d-m-Y H:i'),
         ];
 
+        $sentToClient = false;
+
         try {
             if ($firstHolder && filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
                 EmailNotificationService::send(
@@ -409,6 +429,7 @@ class FundingDocumentRequestService
                     $proposal,
                     $firstHolder->email
                 );
+                $sentToClient = true;
             }
         } catch (\Throwable $e) {
             Log::warning('Failed to send funding_documents_rejected notification', [
@@ -434,7 +455,7 @@ class FundingDocumentRequestService
             ]);
         }
 
-        return true;
+        return $sentToClient;
     }
 
     private static function generateUniqueToken(): string

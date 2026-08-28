@@ -5,7 +5,7 @@ export default function TitleSection({ title, subtitle, showSupport = true }) {
         <section className="flex justify-center">
             <div className="w-full flex justify-between items-center">
                 <div className="flex flex-col gap-y-2">
-                    <span className="uppercase font-black text-5xl text-primary">
+                    <span className="uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-5xl text-primary break-words">
                         {title}
                     </span>
                     {subtitle ? (

@@ -14,13 +14,15 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('personal_accidents_proposals', function (Blueprint $table) {
-            $table->id();
-            $table->foreignIdFor(InsuranceProposal::class)->nullable()->constrained()->onDelete('cascade');
-            $table->foreignIdFor(InsurancePlan::class)->nullable()->constrained()->onDelete('cascade');
-            $table->foreignIdFor(InsuranceRisk::class)->nullable()->constrained()->onDelete('cascade');
-            $table->timestamps();
-        });
+        if (! Schema::hasTable('personal_accidents_proposals')) {
+            Schema::create('personal_accidents_proposals', function (Blueprint $table) {
+                $table->id();
+                $table->foreignIdFor(InsuranceProposal::class)->nullable()->constrained()->onDelete('cascade');
+                $table->foreignIdFor(InsurancePlan::class)->nullable()->constrained()->onDelete('cascade');
+                $table->foreignIdFor(InsuranceRisk::class)->nullable()->constrained()->onDelete('cascade');
+                $table->timestamps();
+            });
+        }
     }
 
     /**

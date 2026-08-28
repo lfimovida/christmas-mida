@@ -1,5 +1,6 @@
 import InsuranceProposalsLayout from "@/Layouts/InsuranceProposalsLayout";
 import CCUploader from "@/Components/Proposals/CCUploader";
+import ImportantDocumentUploader from "@/Components/Proposals/ImportantDocumentUploader";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
@@ -8,7 +9,7 @@ import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraft, isLocalStorageAvailable } from "@/Utils/draftStorage";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, importantDocument = null }) {
     const [uploadedFiles, setUploadedFiles] = useState({});
     const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -161,9 +162,12 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                             />
                         ))
                     )}
+
+                    {/* LF-249 — secção exclusiva para anexar um documento importante. */}
+                    <ImportantDocumentUploader existingDocument={importantDocument} />
                 </div>
 
-                <div className="inline-flex mt-8 gap-2">
+                <div className="flex flex-wrap mt-8 gap-2">
                     <BackButton previousRoute={previousRoute} />
                     <SecondaryButton type="button" onClick={handleSaveDraft} disabled={isSubmitting}>
                         Guardar Rascunho

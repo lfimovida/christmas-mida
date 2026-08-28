@@ -241,6 +241,56 @@ class WalletThresholdTest extends TestCase
         $this->assertTrue((bool) $target->fresh()->wallet_force_unlocked);
     }
 
+    // -------------------------------------------------------
+    // POST api/wallet/unlock — role-gated (only CEO + FinancialDirector)
+    // -------------------------------------------------------
+
+    public function test_consultant_cannot_call_wallet_unlock_endpoint(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole('Consultant');
+
+        $target = $this->makeTargetConsultant();
+
+        $this->actingAs($actor)->postJson(route('verify-wallet-unlock'), [
+            'month' => 1,
+            'year' => 2026,
+            'user_id' => $target->id,
+        ])->assertForbidden();
+
+        $this->assertFalse((bool) $target->fresh()->wallet_unlocked);
+    }
+
+    public function test_operations_director_cannot_call_wallet_unlock_endpoint(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole('OperationsDirector');
+
+        $target = $this->makeTargetConsultant();
+
+        $this->actingAs($actor)->postJson(route('verify-wallet-unlock'), [
+            'month' => 1,
+            'year' => 2026,
+            'user_id' => $target->id,
+        ])->assertForbidden();
+
+        $this->assertFalse((bool) $target->fresh()->wallet_unlocked);
+    }
+
+    public function test_financial_director_can_call_wallet_unlock_endpoint(): void
+    {
+        $actor = User::factory()->create();
+        $actor->assignRole('FinancialDirector');
+
+        $target = $this->makeTargetConsultant();
+
+        $this->actingAs($actor)->postJson(route('verify-wallet-unlock'), [
+            'month' => 1,
+            'year' => 2026,
+            'user_id' => $target->id,
+        ])->assertOk();
+    }
+
     public function test_operations_director_cannot_edit_threshold_history(): void
     {
         $actor = User::factory()->create();

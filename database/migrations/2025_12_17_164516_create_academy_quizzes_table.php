@@ -11,19 +11,21 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('academy_quizzes', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('module_id')->constrained('academy_modules')->onDelete('cascade');
-            $table->foreignId('formador_id')->constrained('academy_trainers')->onDelete('cascade');
-            $table->string('titulo');
-            $table->text('descricao')->nullable();
-            $table->integer('tempo_limite')->nullable(); // in minutes
-            $table->decimal('pontuacao_maxima', 5, 2)->default(100);
-            $table->boolean('is_active')->default(true);
-            $table->timestamps();
+        if (! Schema::hasTable('academy_quizzes')) {
+            Schema::create('academy_quizzes', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('module_id')->constrained('academy_modules')->onDelete('cascade');
+                $table->foreignId('formador_id')->constrained('academy_trainers')->onDelete('cascade');
+                $table->string('titulo');
+                $table->text('descricao')->nullable();
+                $table->integer('tempo_limite')->nullable(); // in minutes
+                $table->decimal('pontuacao_maxima', 5, 2)->default(100);
+                $table->boolean('is_active')->default(true);
+                $table->timestamps();
             
-            $table->index('module_id');
-        });
+                $table->index('module_id');
+            });
+        }
     }
 
     /**

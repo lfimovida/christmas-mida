@@ -34,7 +34,7 @@ export default function ProposalsLayout({
         >
             <Head title="Propostas" />
 
-            <div className="pt-12 px-40">
+            <div className="pt-6 sm:pt-8 md:pt-12 px-4 sm:px-6 md:px-8 lg:px-16 xl:px-40">
                 {/* Mock Mode Banner */}
                 {isMockMode && (
                     <div className="mb-6 bg-orange-100 border-2 border-orange-400 rounded-lg p-4">
@@ -57,7 +57,7 @@ export default function ProposalsLayout({
 
                 {formTitle ? (
                     <section className="mt-10 pt-5 flex flex-col bg-primary rounded-3xl">
-                        <div className="ml-10 mr-10 flex items-center justify-between">
+                        <div className="mx-4 sm:mx-6 lg:mx-10 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
                             <div className="flex flex-col gap-1">
                                 <span className="text-white uppercase font-bold text-xl">
                                     {formTitle}
@@ -73,12 +73,12 @@ export default function ProposalsLayout({
                                 <TestFillButton onClick={onFillTestData} />
                             )}
                         </div>
-                        <section className="mt-5 p-10 flex-col bg-white rounded-3xl">
+                        <section className="mt-5 p-4 sm:p-6 lg:p-10 flex-col bg-white rounded-3xl">
                             {children}
                         </section>
                     </section>
                 ) : (
-                    <section className="mt-10 p-10 flex-col bg-white rounded-3xl">
+                    <section className="mt-10 p-4 sm:p-6 lg:p-10 flex-col bg-white rounded-3xl">
                         {children}
                     </section>
                 )}

@@ -11,17 +11,19 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('document_user', function (Blueprint $table) {
-            $table->id();
-            $table->foreignId('document_id')->constrained('documents')->onDelete('cascade');
-            $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
-            $table->timestamps();
+        if (! Schema::hasTable('document_user')) {
+            Schema::create('document_user', function (Blueprint $table) {
+                $table->id();
+                $table->foreignId('document_id')->constrained('documents')->onDelete('cascade');
+                $table->foreignId('user_id')->constrained('users')->onDelete('cascade');
+                $table->timestamps();
             
-            // Ensure unique combination
-            $table->unique(['document_id', 'user_id']);
-            $table->index('document_id');
-            $table->index('user_id');
-        });
+                // Ensure unique combination
+                $table->unique(['document_id', 'user_id']);
+                $table->index('document_id');
+                $table->index('user_id');
+            });
+        }
     }
 
     /**

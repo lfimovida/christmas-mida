@@ -13,6 +13,28 @@ abstract class BaseNotification extends Notification implements ShouldQueue
 {
     use Queueable, SerializesModels;
 
+    /**
+     * Emails de CLIENTE do processo de crédito (LF-100134): nestes — e só
+     * nestes — o rodapé e os blocos de contacto mostram os contactos da
+     * Gestor(a) de Crédito atribuída ao processo (fallback por campo para os
+     * contactos da empresa). Emails de staff, bancos, seguros, etc. (outras
+     * keys) mantêm sempre os contactos genéricos.
+     */
+    public const CLIENT_CREDIT_KEYS = [
+        'rgpd_consent_request',
+        'rgpd_consent_reminder',
+        'rgpd_consent_confirmed',
+        'rgpd_consent_rejected',
+        'funding_documents_request',
+        'funding_documents_reminder',
+        'funding_documents_expired',
+        'funding_documents_rejected',
+        'funding_documents_approved',
+        'funding_approved_client',
+        'funding_cancelled_client',
+        'funding_deeded_client',
+    ];
+
     protected $data;
     protected $relatedModel;
 
@@ -48,13 +70,28 @@ abstract class BaseNotification extends Notification implements ShouldQueue
      */
     public function toMail($notifiable): MailMessage
     {
+        $viewData = [
+            'data' => $this->data,
+            'relatedModel' => $this->relatedModel,
+            'notifiable' => $notifiable,
+        ];
+
+        // LF-100134: nos emails de cliente de um processo de crédito, o rodapé
+        // e os blocos de contacto mostram os contactos da GC atribuída
+        // (fallback por campo para os da empresa). A audiência é determinada
+        // pela KEY do tipo de notificação — as keys de staff/banco nunca estão
+        // na lista, por isso nunca recebem $footerContact e os partials caem
+        // nos defaults da empresa.
+        if (
+            in_array($this->getTypeKey(), self::CLIENT_CREDIT_KEYS, true)
+            && $this->relatedModel instanceof \App\Models\Proposal
+        ) {
+            $viewData['footerContact'] = $this->relatedModel->footerContact();
+        }
+
         return (new MailMessage)
             ->subject($this->getSubject())
-            ->view($this->getView(), [
-                'data' => $this->data,
-                'relatedModel' => $this->relatedModel,
-                'notifiable' => $notifiable,
-            ]);
+            ->view($this->getView(), $viewData);
     }
 
     /**
@@ -88,6 +125,43 @@ abstract class BaseNotification extends Notification implements ShouldQueue
      * Get the notification type key
      */
     abstract protected function getTypeKey(): string;
+
+    /**
+     * Nome do cliente (1º titular) de um processo de financiamento — usado para
+     * identificar a quem o email diz respeito. Prefere o valor já em $data;
+     * senão vai buscar o 1º titular ao processo. NULL quando não resolve.
+     *
+     * Usa queries explícitas (não acesso lazy) porque preventLazyLoading está
+     * ativo fora de produção e o construtor faz unsetRelations() antes da queue.
+     */
+    protected function resolveClientName(): ?string
+    {
+        if (!empty($this->data['client_name'])) {
+            return $this->data['client_name'];
+        }
+
+        $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
+        $details = $proposal?->proposalDetails()?->first();
+        if (!$details || !method_exists($details, 'accountHolders')) {
+            return null;
+        }
+
+        $holder = $details->accountHolders()->where('first_holder', true)->first()
+            ?? $details->accountHolders()->first();
+
+        return $holder?->name;
+    }
+
+    /**
+     * Nome do consultor responsável (atribuído → criador) de um processo de
+     * seguro — usado para identificar quem o produziu. NULL quando não resolve.
+     */
+    protected function resolveConsultantName(): ?string
+    {
+        $proposal = $this->relatedModel instanceof \App\Models\Proposal ? $this->relatedModel : null;
+
+        return $proposal?->responsibleConsultant()?->name;
+    }
 
     /**
      * Public accessors used by the NotificationSent listener that writes the

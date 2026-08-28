@@ -125,6 +125,118 @@ class ProposalRgpdConsent extends Model
     }
 
     /**
+     * Whether this consent belongs to a titular who joined a process that was
+     * already under way (LF-100084), rather than one registered with it.
+     *
+     * Two things hang off this: such a consent is exempt from the 7-day
+     * auto-refusal, and refusing it does not close the process. The deadline
+     * exists to stop a brand-new process from sitting unsigned forever;
+     * applying it to a titular added halfway would kill a process already deep
+     * in the funnel — possibly with the 1st titular's documentation approved —
+     * because the newcomer took a week to click. His consent is parked instead
+     * and the gestor(a) chases him, or removes him.
+     *
+     * The question is about the TITULAR, so it is answered from
+     * account_holders.added_at. Comparing consent timestamps against the
+     * documents request — the first shape of this check — also matched the 1st
+     * titular whenever his consent was recreated after an email correction,
+     * quietly exempting an ordinary process from the deadline.
+     *
+     * relationLoaded/explicit query because preventLazyLoading is on outside
+     * production.
+     */
+    public function isLateAddition(): bool
+    {
+        $holder = $this->relationLoaded('accountHolder')
+            ? $this->accountHolder
+            : $this->accountHolder()->first();
+
+        return $holder?->added_at !== null;
+    }
+
+    /**
+     * Create (or refresh) the active consent for ONE holder and put the RGPD
+     * request in their inbox. Returns the consent row; `sent_at` is null when
+     * the email did not leave the system, which is what the detail page reads
+     * to offer "Enviar novo pedido".
+     *
+     * Superseded consents (the holder's email was corrected) are left alone
+     * for audit and a fresh row is created instead. A consent already signed
+     * or refused is returned untouched and nothing is emailed: re-asking a
+     * holder who has decided would both re-open a settled record and put a
+     * confusing message in his inbox.
+     */
+    public static function dispatchForHolder(
+        \App\Models\Proposal $proposal,
+        AccountHolder $holder,
+        ?int $consultantId = null
+    ): self {
+        $active = self::where('proposal_id', $proposal->id)
+            ->where('account_holder_id', $holder->id)
+            ->whereNull('superseded_at')
+            ->latest('id')
+            ->first();
+
+        if ($active && ($active->signed_at !== null || $active->rejected_at !== null)) {
+            return $active;
+        }
+
+        if ($active) {
+            $active->update([
+                'sent_at'      => now(),
+                'client_email' => $holder->email,
+                'client_name'  => $holder->name,
+            ]);
+            $consent = $active->fresh();
+        } else {
+            $consent = self::create([
+                'proposal_id'       => $proposal->id,
+                'account_holder_id' => $holder->id,
+                'consultant_id'     => $consultantId ?? $proposal->creator_id,
+                'client_email'      => $holder->email,
+                'client_name'       => $holder->name,
+                'sent_at'           => now(),
+            ]);
+        }
+
+        if (!filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
+            $consent->update(['sent_at' => null]);
+            \Illuminate\Support\Facades\Log::warning('RGPD consent NOT sent — invalid email for holder', [
+                'proposal_id' => $proposal->id,
+                'holder_id'   => $holder->id,
+            ]);
+
+            return $consent->fresh();
+        }
+
+        $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
+        $emailSent = \App\Services\EmailNotificationService::send(
+            'rgpd_consent_request',
+            [
+                'client_name'        => $consent->client_name,
+                'consultant_name'    => $proposal->creator?->name,
+                'financing_type'     => $proposal->proposalDetails?->financing_type,
+                'signing_url'        => $signingUrl,
+                'rgpd_withdraw_url'  => $signingUrl,
+                'proposal_id'        => $proposal->id,
+            ],
+            $proposal,
+            $consent->client_email
+        );
+
+        if (!$emailSent) {
+            $consent->update(['sent_at' => null]);
+            \Illuminate\Support\Facades\Log::warning('RGPD consent email NOT sent for holder', [
+                'proposal_id' => $proposal->id,
+                'consent_id'  => $consent->id,
+                'holder_id'   => $holder->id,
+            ]);
+        }
+
+        return $consent->fresh();
+    }
+
+    /**
      * Generate one consent record per account holder of the given proposal
      * and dispatch the RGPD consent request email to each. If at least one
      * email leaves the system, the proposal stage is promoted to
@@ -152,54 +264,14 @@ class ProposalRgpdConsent extends Model
         $firstHolderRecord = null;
 
         foreach ($holders as $holder) {
-            $hasValidEmail = filter_var($holder->email, FILTER_VALIDATE_EMAIL);
-
-            $consent = self::create([
-                'proposal_id'       => $proposal->id,
-                'account_holder_id' => $holder->id,
-                'consultant_id'     => $proposal->creator_id,
-                'client_email'      => $holder->email,
-                'client_name'       => $holder->name,
-                'sent_at'           => $hasValidEmail ? now() : null,
-            ]);
-
             if ($holder->first_holder) {
                 $firstHolderRecord = $holder;
             }
 
-            if (!$hasValidEmail) {
-                \Illuminate\Support\Facades\Log::warning('RGPD consent NOT sent — invalid email for holder', [
-                    'proposal_id' => $proposal->id,
-                    'holder_id'   => $holder->id,
-                    'email'       => $holder->email,
-                ]);
-                continue;
-            }
+            $consent = self::dispatchForHolder($proposal, $holder, $proposal->creator_id);
 
-            $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
-            $emailSent = \App\Services\EmailNotificationService::send(
-                'rgpd_consent_request',
-                [
-                    'client_name'        => $consent->client_name,
-                    'consultant_name'    => $proposal->creator?->name,
-                    'financing_type'     => $details?->financing_type,
-                    'signing_url'        => $signingUrl,
-                    'rgpd_withdraw_url'  => $signingUrl,
-                    'proposal_id'        => $proposal->id,
-                ],
-                $proposal,
-                $consent->client_email
-            );
-
-            if ($emailSent) {
+            if ($consent->sent_at !== null) {
                 $anyEmailSent = true;
-            } else {
-                $consent->update(['sent_at' => null]);
-                \Illuminate\Support\Facades\Log::warning('RGPD consent email NOT sent for holder', [
-                    'proposal_id' => $proposal->id,
-                    'consent_id'  => $consent->id,
-                    'holder_id'   => $holder->id,
-                ]);
             }
 
             // Also send via WhatsApp when the channel is enabled + the holder
@@ -234,16 +306,16 @@ class ProposalRgpdConsent extends Model
             $proposal->save();
 
             try {
-                $creator = $proposal->creator;
-                if ($creator) {
-                    $creator->notify(new \App\Notifications\FundingStageChangedNotification([
-                        'old_stage'       => 'Novo',
-                        'new_stage'       => 'RGPD enviado',
-                        'proposal_id'     => $proposal->id,
-                        'proposal_number' => $proposal->number,
-                        'client_name'     => $firstHolderRecord?->name,
-                    ], $proposal));
-                }
+                // Encaminha pela gestão central de Definições de Email: o serviço
+                // resolve o criador (creator_id) e outros destinatários configurados
+                // e respeita o toggle is_enabled do tipo 'funding_stage_changed'.
+                \App\Services\EmailNotificationService::send('funding_stage_changed', [
+                    'old_stage'       => 'Novo',
+                    'new_stage'       => 'RGPD enviado',
+                    'proposal_id'     => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'client_name'     => $firstHolderRecord?->name,
+                ], $proposal);
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to notify creator of RGPD enviado stage', [
                     'proposal_id' => $proposal->id,

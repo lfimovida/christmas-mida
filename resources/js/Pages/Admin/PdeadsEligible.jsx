@@ -29,6 +29,7 @@ export default function PdeadsEligible({ auth, consultants }) {
                         <div className="bg-white rounded-lg shadow-sm overflow-hidden">
                             {items.length > 0 ? (
                                 <>
+                                    <div className="overflow-x-auto">
                                     <table className="min-w-full divide-y divide-gray-200">
                                         <thead className="bg-gray-50">
                                             <tr>
@@ -67,6 +68,7 @@ export default function PdeadsEligible({ auth, consultants }) {
                                             ))}
                                         </tbody>
                                     </table>
+                                    </div>
 
                                     {consultants.links && consultants.links.length > 3 && (
                                         <div className="px-6 py-4 border-t border-gray-100 flex justify-center flex-wrap gap-1">

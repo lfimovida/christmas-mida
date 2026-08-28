@@ -8,6 +8,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        VITE_APP_NAME: ${VITE_APP_NAME}
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN}
+        VITE_SENTRY_ENVIRONMENT: ${VITE_SENTRY_ENVIRONMENT}
+        VITE_SENTRY_TRACES_SAMPLE_RATE: ${VITE_SENTRY_TRACES_SAMPLE_RATE}
     restart: unless-stopped
     environment:
       # App
@@ -81,6 +86,11 @@ services:
       MIDA_AZURE_API_KEY: ${MIDA_AZURE_API_KEY}
       MIDA_AZURE_DEPLOYMENT: ${MIDA_AZURE_DEPLOYMENT}
       MIDA_AZURE_API_VERSION: ${MIDA_AZURE_API_VERSION}
+      # FINE auto-analysis — reuses the Mida Azure OpenAI config above. Inert
+      # unless FINE_EXTRACTION_ENABLED is on AND the Azure endpoint/key are set.
+      FINE_EXTRACTION_ENABLED: ${FINE_EXTRACTION_ENABLED}
+      FINE_LOW_CONFIDENCE_THRESHOLD: ${FINE_LOW_CONFIDENCE_THRESHOLD}
+      FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
@@ -91,6 +101,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        VITE_APP_NAME: ${VITE_APP_NAME}
+        VITE_SENTRY_DSN: ${VITE_SENTRY_DSN}
+        VITE_SENTRY_ENVIRONMENT: ${VITE_SENTRY_ENVIRONMENT}
+        VITE_SENTRY_TRACES_SAMPLE_RATE: ${VITE_SENTRY_TRACES_SAMPLE_RATE}
     restart: unless-stopped
     command: php artisan schedule:work
     environment:

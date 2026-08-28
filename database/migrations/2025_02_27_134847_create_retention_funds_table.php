@@ -12,11 +12,13 @@ return new class extends Migration
      */
     public function up(): void
     {
-        Schema::create('retention_funds', function (Blueprint $table) {
-            $table->id();
-            $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
-            $table->decimal('amount',  10, 4);
-        });
+        if (! Schema::hasTable('retention_funds')) {
+            Schema::create('retention_funds', function (Blueprint $table) {
+                $table->id();
+                $table->foreignIdFor(User::class)->constrained()->onDelete('cascade');
+                $table->decimal('amount',  10, 4);
+            });
+        }
     }
 
     /**
