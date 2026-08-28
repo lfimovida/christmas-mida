@@ -330,7 +330,9 @@ class FineReportWriterTest extends TestCase
     public function test_draft_never_carries_a_recommendation_and_always_gets_the_fixed_closing(): void
     {
         $p = $this->makeProposal();
-        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        // O seguro calculado pelo NOSSO simulador é o que faz o fecho prometer
+        // a simulação do Seguro de Vida em anexo (LF-1099).
+        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '30,34', 'seguro_vida_fonte' => 'simulador_lf']);
         $this->bank($p, ['bank_name' => 'BPI', 'despesas_totais' => '750,00']);
 
         $writer = new FineReportWriter($this->fakeProvider('Resumo factual por banco.'));
@@ -346,6 +348,35 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString('Seguro Multirriscos, será efetuado junto da Instituição', $result['draft']);
         $this->assertStringContainsString('meras simulações; para aprovação é necessário ter o imóvel', $result['draft']);
         $this->assertStringContainsString('validade de 30 dias', $result['draft']);
+    }
+
+    /**
+     * LF-1099 — o fecho só promete "a simulação do Seguro de Vida" em anexo
+     * quando o cenário tem pelo menos um seguro calculado pelo NOSSO simulador
+     * (o mesmo sinal que faz o envio anexar o PDF). Prometer um anexo que não
+     * existe é pior do que omiti-lo.
+     */
+    public function test_the_insurance_attachment_sentence_is_gated_on_our_simulated_insurance(): void
+    {
+        // Sem seguro nosso: a frase não entra (o resto do fecho mantém-se).
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        $result = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p, 0);
+        $this->assertStringNotContainsString('simulação do Seguro de Vida', $result['draft']);
+        $this->assertStringContainsString('validade de 30 dias', $result['draft']);
+
+        // Um seguro com valor mas SEM proveniência do nosso simulador (valor à
+        // mão / legado) também não promete o anexo.
+        $p2 = $this->makeProposal();
+        $this->bank($p2, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '25,00']);
+        $result2 = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p2, 0);
+        $this->assertStringNotContainsString('simulação do Seguro de Vida', $result2['draft']);
+
+        // Com o nosso simulador: a frase entra.
+        $p3 = $this->makeProposal();
+        $this->bank($p3, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '25,00', 'seguro_vida_fonte' => 'simulador_lf']);
+        $result3 = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p3, 0);
+        $this->assertStringContainsString('Enviamos, ainda, em anexo a simulação do Seguro de Vida, que será efetuado connosco.', $result3['draft']);
     }
 
     public function test_aquisicao_prompt_carries_the_calibrated_structure_data(): void

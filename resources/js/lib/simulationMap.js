@@ -315,7 +315,7 @@ export const SIM_BANK_ALIASES = {
     BPI: ['bpi', 'banco bpi', 'bpi banco', 'banco bpi sa'],
     SANTANDER: ['santander', 'banco santander', 'santander totta', 'banco santander totta', 'banco santander consumer'],
     UCI: ['uci', 'union de creditos inmobiliarios', 'uci portugal'],
-    CA: ['ca', 'credito agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo'],
+    CA: ['ca', 'credito agricola', 'caixa agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo'],
     BANKINTER: ['bankinter', 'banco bankinter', 'bankinter portugal'],
     NOVOBANCO: ['novobanco', 'novo banco', 'nb'],
     MILLENNIUM: ['millennium', 'millennium bcp', 'bcp', 'banco comercial portugues'],
@@ -379,11 +379,34 @@ export function simBankMatches(a, b) {
     return ca !== '' && ca === simBankCanonical(b);
 }
 
-/** Índice da coluna desse banco no cenário, ou -1 se ainda não existir lá. */
+/**
+ * O cabeçalho designa a coluna do empréstimo ATUAL do cliente (a baseline de
+ * uma Transferência) e não uma oferta de banco?
+ *
+ * Espelho JS de BankNameMatcher::isCurrentLoan() (PHP): «ATUAL» exato via o
+ * pseudo-banco canónico, e ainda QUALQUER cabeçalho cujo normalizado contenha
+ * o token "atual" (revisão 28/08: uma GC renomeia a coluna para "BCP ATUAL"
+ * para anotar o banco do empréstimo — sem esta regra, "BCP ATUAL" canonicaliza
+ * para MILLENNIUM e uma FINE do BCP era escrita por cima da situação atual).
+ * SimBankMatchParityTest fixa o token nos dois lados.
+ */
+export function simBankIsCurrentLoan(name) {
+    if (simBankCanonical(name) === 'ATUAL') return true;
+    return /\batual\b/.test(simBankNormalize(name));
+}
+
+/**
+ * Índice da coluna desse banco no cenário, ou -1 se ainda não existir lá.
+ * A coluna do empréstimo ATUAL nunca responde por um banco (nem o contrário):
+ * "BCP ATUAL" é a baseline do cliente, não a coluna onde uma oferta do BCP
+ * pode ser escrita.
+ */
 export function simBankColumnIndex(scenario, bankName) {
     const target = simBankCanonical(bankName);
     if (!scenario || target === '') return -1;
-    return (scenario.banks || []).findIndex(b => simBankCanonical(b) === target);
+    const targetIsCurrent = simBankIsCurrentLoan(bankName);
+    return (scenario.banks || []).findIndex(b =>
+        simBankCanonical(b) === target && simBankIsCurrentLoan(b) === targetIsCurrent);
 }
 
 /**
