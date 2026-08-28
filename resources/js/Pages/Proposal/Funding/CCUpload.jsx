@@ -1,5 +1,6 @@
 import FundingProposalsLayout from "@/Layouts/FundingProposalsLayout";
 import CCUploader from "@/Components/Proposals/CCUploader";
+import ImportantDocumentUploader from "@/Components/Proposals/ImportantDocumentUploader";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
 import BackButton from "@/Components/BackButton";
@@ -8,7 +9,7 @@ import { router } from "@inertiajs/react";
 import { handleToast } from "@/Components/toast";
 import { saveDraftFromSession, isLocalStorageAvailable } from "@/Utils/draftStorage";
 
-export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [] }) {
+export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadMandatory = true, existingDocuments = [], importantDocument = null }) {
     const [uploadedFiles, setUploadedFiles] = useState(() => {
         const initial = {};
         existingDocuments.forEach(doc => {
@@ -188,6 +189,9 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                             );
                         })
                     )}
+
+                    {/* LF-249 — secção exclusiva para anexar um documento importante. */}
+                    <ImportantDocumentUploader existingDocument={importantDocument} />
                 </div>
 
                 <div className="flex flex-wrap mt-8 gap-2">

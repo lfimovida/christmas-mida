@@ -8,6 +8,7 @@ use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
+use App\Services\DocumentStorageService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -82,6 +83,9 @@ class RgpdConsentWithdrawalService
         DB::transaction(function () use ($consent, $request, $proposal) {
             self::markConsentRejected($consent, $request);
             self::anonymiseAllConsents($proposal);
+            // Before anonymiseAccountHolders(), which is what it reads to tell
+            // a row addressed to the client from one addressed to a bank.
+            self::anonymiseEmailLogs($proposal);
             self::anonymiseAccountHolders($proposal);
             self::purgeDocuments($proposal);
             self::anonymiseProcessNotes($proposal);
@@ -175,7 +179,10 @@ class RgpdConsentWithdrawalService
             ->each(function ($doc) {
                 if ($doc->path) {
                     try {
-                        Storage::disk('private')->delete($doc->path);
+                        // Both disks: an erasure that left the pre-LF-100089
+                        // public copy in place would keep serving the document
+                        // at /storage/... after the client withdrew consent.
+                        DocumentStorageService::deleteFile($doc->path);
                     } catch (Throwable $e) {
                         Log::warning('RGPD withdraw: failed to delete document file', [
                             'document_id' => $doc->id,
@@ -190,6 +197,96 @@ class RgpdConsentWithdrawalService
                     'url'       => null,
                     'purged_at' => now(),
                 ]);
+            });
+
+        // Files the Gestora de Crédito attached by hand to an email for a bank
+        // live outside the `documents` table, so walking that table alone left
+        // client paperwork on disk after a withdrawal. They carry no row to
+        // flag, so the whole directory goes.
+        \App\Http\Controllers\ProcessManagementController::purgeBankEmailAttachments($proposal);
+
+        // Nothing may still be queued to go out to a bank from a process whose
+        // consent was withdrawn.
+        \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            ->where('status', 'pending')
+            ->update(['status' => 'cancelled', 'attachments' => null, 'error' => 'Consentimento RGPD retirado.']);
+    }
+
+    /**
+     * The email history is a record of what was SENT, and since LF-100095 the
+     * subject of every email to a bank deliberately carries the holders' full
+     * name and NIF, so a bank's reply can be matched back to a process. That
+     * put personal data in a table that never held any: before, the logged
+     * subject was "Processo de crédito {n} — Documentação". `purgeDocuments()`
+     * walks the `documents` table and the attachment directory — neither
+     * contains a subject line — so without this the withdrawal reported a
+     * complete erasure while both holders' names and NIFs stayed in clear,
+     * one row per bank per send, and were read straight back onto the process
+     * detail page.
+     *
+     * What is removed: the subject, the body preview (LF-1085 stores the first
+     * 160 characters of whatever the GC wrote) and the attachment filenames,
+     * which are the client's own documents.
+     *
+     * What stays, on purpose: which bank was written to and when, and whether
+     * the email carried documents. That is the audit trail of something that
+     * really happened, and for a bank row the recipient is a business contact
+     * at that bank, not the data subject. Rows addressed to the CLIENT lose
+     * their recipient too.
+     *
+     * MUST run before anonymiseAccountHolders(): it needs the holders' real
+     * addresses to tell those two cases apart.
+     */
+    private static function anonymiseEmailLogs(?Proposal $proposal): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        // Structural facts worth keeping; everything else in `context` is or
+        // may be about the client.
+        //
+        // `document_categories` holds "1º Titular · Cartão de Cidadão" — the
+        // TYPE of paper each bank received, which is a fact about the process,
+        // not about the person. Its sibling `document_labels` carries the
+        // filenames (which do reach for the client's name) and is deliberately
+        // absent from this list, so it is dropped like body_preview and
+        // attachment_names already are.
+        $keepContextKeys = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories'];
+
+        $proposal->loadProposalDetails();
+        $holderEmails = collect($proposal->proposalDetails?->accountHolders ?? [])
+            ->pluck('email')
+            ->filter()
+            ->map(fn ($e) => mb_strtolower(trim((string) $e)))
+            ->all();
+
+        DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->orderBy('id')
+            ->each(function ($row) use ($keepContextKeys, $holderEmails) {
+                $context = [];
+                if ($row->context) {
+                    $decoded = json_decode((string) $row->context, true);
+                    if (is_array($decoded)) {
+                        $context = array_intersect_key($decoded, array_flip($keepContextKeys));
+                    }
+                }
+
+                $update = [
+                    'subject'    => self::PURGED_PLACEHOLDER,
+                    'context'    => $context ? json_encode($context) : null,
+                    'updated_at' => now(),
+                ];
+
+                // A row whose recipient IS the client loses the recipient as
+                // well; a row addressed to a bank keeps it.
+                if (in_array(mb_strtolower(trim((string) $row->recipient_email)), $holderEmails, true)) {
+                    $update['recipient_email'] = self::PURGED_PLACEHOLDER;
+                    $update['recipient_name']  = self::PURGED_PLACEHOLDER;
+                }
+
+                DB::table('proposal_email_logs')->where('id', $row->id)->update($update);
             });
     }
 
