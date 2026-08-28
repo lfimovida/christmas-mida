@@ -66,6 +66,13 @@ use RuntimeException;
  *    formula fields are spelled out as "(em falta)" instead of silently
  *    skipped, and assertNumericProvenance rejects any draft quoting a €-amount
  *    that was not in the data sent to the model.
+ *  - LF-1126 (Francisco 28/08): the real reports quote ONE per-bank escritura
+ *    number, but the map stores the parts (Custos Contratuais + DPA), so the
+ *    model summed them (202,80 + 915 = 1.117,80€) — arithmetic the provenance
+ *    guard rejects, and it rewrote the same sum on every regeneration, wedging
+ *    the GC in a rejection loop. The per-column subtotal is now PRE-COMPUTED in
+ *    PHP and sent as its own labelled line (escrituraTotal), and the prompt
+ *    forbids ALL arithmetic with that exact failure as the negative example.
  */
 class FineReportWriter
 {
@@ -338,6 +345,15 @@ REGRAS OBRIGATÓRIAS (não as podes violar):
    correspondente e reformula a frase para ficar gramaticalmente completa —
    NUNCA deixes uma cláusula pendurada (ex.: "com uma prestação mensal,") nem
    preenchas o vazio com um número de outra linha.
+7. NADA DE ARITMÉTICA — NUNCA. Não somes, subtraias, multipliques nem dividas
+   valores do mapa; cada número que escreves tem de ser um número que
+   recebeste, copiado tal e qual. Qualquer total ou subtotal de que precises
+   JÁ vem calculado pelo sistema numa linha própria. Exemplo de ERRO real que
+   é sempre rejeitado: com "Custos Contratuais: 202,80€" e "DPA: 915,00€",
+   escrever "1.117,80€" (a soma das duas células) — mesmo sendo a soma da
+   mesma coluna, é um número que NÃO recebeste; a linha "Valor aproximado a
+   pagar de Escritura" já traz esse total feito. Um rascunho com um número que
+   não consta dos dados é rejeitado e tens de o escrever de novo.
 
 ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
 1. Enquadramento, uma frase, LOGO NO INÍCIO: em aquisição, "No seguimento da sua
@@ -356,8 +372,12 @@ ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
    spread de 0,75%").
 4. Só em AQUISIÇÃO: os custos de escritura por banco, em lista curta ("O valor
    aproximado a pagar de Escritura é o seguinte:" seguido de "- Banco X: N€"),
-   apenas para os bancos com valor no mapa; e, se constar do mapa, uma nota dos
-   impostos (IMT e Imposto do Selo) sobre o valor de aquisição.
+   apenas para os bancos com valor no mapa. O N€ de cada banco é EXATAMENTE o
+   valor da linha "Valor aproximado a pagar de Escritura" desse banco — já vem
+   somado pelo sistema; NUNCA o calcules tu a partir das parcelas (regra 7).
+   Se essa linha não existir para um banco, omite esse banco da lista. E, se
+   constar do mapa, uma nota dos impostos (IMT e Imposto do Selo) sobre o
+   valor de aquisição.
 5. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
    junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2). Se o
    valor diferir entre bancos, indica cada valor.
@@ -507,6 +527,18 @@ PROMPT;
             $rows += [
                 'Custos Contratuais (custo único, na escritura)' => $bank['outras_obrigacoes'] ?? null,
                 'DPA (custo único)' => $bank['custos_operacao'] ?? null,
+                // LF-1126: the real GC reports quote ONE per-bank escritura number
+                // ("O valor aproximado a pagar de Escritura é o seguinte: - Banco
+                // X: N€"), but the map stores it as TWO cells (Custos Contratuais
+                // + DPA). Asked for a single number while holding only the parts,
+                // the model summed them (202,80 + 915 = 1.117,80) — arithmetic
+                // the provenance guard rightly rejects, and it repeated the same
+                // sum on every regeneration, wedging the GC in a rejection loop.
+                // The subtotal is therefore PRE-COMPUTED HERE and sent as its own
+                // labelled input: the model quotes a provided number (rule 7),
+                // and — because the guard's allowed-set is exactly the numbers in
+                // this prompt — the draft passes.
+                self::ESCRITURA_TOTAL_LABEL => $this->escrituraTotal($bank),
                 'Impostos IMT + Imposto do Selo (sobre o valor de aquisição)' => $bank['impostos_escritura'] ?? null,
             ];
         }
@@ -514,6 +546,53 @@ PROMPT;
         $rows['Despesas mensais totais (recorrentes)'] = $bank['despesas_totais'] ?? null;
 
         return $rows;
+    }
+
+    /**
+     * The one per-bank escritura number the real reports quote (LF-1126). Label
+     * says "calculada pelo sistema" so the model treats it like the pre-computed
+     * poupança: a number to quote, never to derive.
+     */
+    public const ESCRITURA_TOTAL_LABEL =
+        'Valor aproximado a pagar de Escritura (custo único — Custos Contratuais + DPA, JÁ SOMADO pelo sistema)';
+
+    /**
+     * Pre-computed per-column escritura subtotal: Custos Contratuais
+     * (outras_obrigacoes) + DPA (custos_operacao). Both are one-off costs paid
+     * at the escritura; the IMT/Selo taxes stay on their own line because they
+     * do not depend on the bank. Null when neither cell has a value OR when the
+     * cells sum to zero, so the line is simply omitted — a "0,00€ de Escritura"
+     * claim would be as fabricated as an invented number.
+     */
+    private function escrituraTotal(array $bank): ?string
+    {
+        $custos = $this->escrituraCell($bank['outras_obrigacoes'] ?? null);
+        $dpa = $this->escrituraCell($bank['custos_operacao'] ?? null);
+
+        if ($custos === null && $dpa === null) {
+            return null;
+        }
+
+        $total = ($custos ?? 0.0) + ($dpa ?? 0.0);
+
+        return $total > 0.0 ? $this->money($total) : null;
+    }
+
+    /**
+     * Parse one escritura cell for the subtotal. parseNumber alone reads a
+     * dot-only-grouped hand-typed cell ("1.500") as the EN decimal 1.5 — a
+     * wrong subtotal the provenance guard would then bless while rejecting the
+     * true total. Mirror numberCandidates' thousands heuristic: a dot-only
+     * separator matching the grouping pattern (optionally with a trailing €)
+     * is PT grouped thousands, never a decimal.
+     */
+    private function escrituraCell($raw): ?float
+    {
+        if (is_string($raw) && preg_match('/^\s*(\d{1,3}(?:\.\d{3})+)\s*€?\s*$/u', $raw, $m)) {
+            return (float) str_replace('.', '', $m[1]);
+        }
+
+        return FineFieldMapper::parseNumber($raw);
     }
 
     /**
