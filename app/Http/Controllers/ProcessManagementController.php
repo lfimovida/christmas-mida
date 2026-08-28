@@ -3667,13 +3667,20 @@ class ProcessManagementController extends Controller
             // scheduled_at is formatted here on purpose: Eloquent's JSON
             // serialization converts datetimes to UTC ISO strings, so a reminder
             // scheduled for 09:00 Lisbon rendered as 08:00 in the box.
+            // Failed rows travel too (LF-1119): a scheduled send that was
+            // blocked — dossier incompleto, processo sem documentos — fires
+            // with nobody looking, and its only trace was the `error` column
+            // nothing rendered. The box shows them; pending rows keep exactly
+            // the shape and behaviour they had.
             'scheduledBankSends' => \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
-                ->where('status', 'pending')
+                ->whereIn('status', ['pending', 'failed'])
                 ->orderBy('scheduled_at')
                 ->get()
                 ->map(fn ($s) => [
                     'id' => $s->id,
                     'status' => $s->status,
+                    'error' => $s->status === 'failed' ? $s->error : null,
+                    'created_at' => $s->created_at?->format('Y-m-d H:i:s'),
                     'scheduled_at' => $s->scheduled_at?->format('Y-m-d H:i:s'),
                     // Which of the two schedulers made this. Both the documents
                     // modal ("Agendar Envio") and the box's "Personalizar Email"

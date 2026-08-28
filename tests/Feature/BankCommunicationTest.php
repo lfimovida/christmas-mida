@@ -2712,4 +2712,57 @@ class BankCommunicationTest extends TestCase
 
         Mail::assertNothingSent();
     }
+
+    public function test_a_failed_scheduled_send_reaches_the_page_with_its_error(): void
+    {
+        $proposal = $this->makeProcess();
+
+        // A blocked schedule (dossier incompleto) that already fired, and a
+        // pending one: the page must show BOTH — before, the failed row was
+        // filtered out and the block vanished without a trace.
+        $failed = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Documentação em anexo.',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [1],
+            'scheduled_at' => now()->subHour(),
+            'status'       => 'failed',
+            'error'        => \App\Exceptions\BankDossierIncompleteException::messageFor(['Recibos de vencimento.pdf']),
+            'created_by'   => $this->creditManager->id,
+        ]);
+        $pending = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Lembrete',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->addDay(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        $response = $this->actingAs($this->creditManager)
+            ->withHeaders([
+                'X-Inertia'                   => 'true',
+                'X-Inertia-Version'           => \Inertia\Inertia::getVersion(),
+                'X-Inertia-Partial-Component' => 'ProcessManagement/Detail',
+                'X-Inertia-Partial-Data'      => 'scheduledBankSends',
+            ])
+            ->get("/processos/detalhe/{$proposal->id}");
+        $response->assertOk();
+
+        $rows = collect($response->json('props.scheduledBankSends'));
+        $this->assertCount(2, $rows);
+
+        $failedRow = $rows->firstWhere('id', $failed->id);
+        $this->assertSame('failed', $failedRow['status']);
+        $this->assertStringContainsString('Envio bloqueado', $failedRow['error']);
+        $this->assertStringContainsString('Recibos de vencimento.pdf', $failedRow['error']);
+        $this->assertNotNull($failedRow['created_at']);
+
+        // The pending row keeps its shape (and no error leaks onto it).
+        $pendingRow = $rows->firstWhere('id', $pending->id);
+        $this->assertSame('pending', $pendingRow['status']);
+        $this->assertNull($pendingRow['error']);
+    }
+
 }

@@ -163,6 +163,15 @@ export default function BanksCommunicationCard({
         return pend.length ? pend[0] : null;
     }, [scheduledBankSends]);
 
+    // Envios agendados que FALHARAM (LF-1119). Um agendamento dispara sem
+    // ninguém a olhar — se falhar (dossier incompleto, ficheiros perdidos)
+    // o único rasto era a coluna `error`, que nada mostrava, e a GC ficava
+    // convencida de que o envio tinha saído. Mais recentes primeiro.
+    const failedScheduled = useMemo(
+        () => (scheduledBankSends || []).filter((s) => s.status === 'failed').slice().reverse(),
+        [scheduledBankSends]
+    );
+
     // Banks this process actually emailed, and which of them already replied.
     const contactedBankNames = useMemo(
         () => new Set((bankEmailLogs || []).map((l) => l.bank_name)),
@@ -1052,6 +1061,31 @@ export default function BanksCommunicationCard({
                                     )}
                                 </div>
                             )}
+
+                            {/* Envios agendados que falharam (LF-1119): sem isto
+                                um agendamento bloqueado desaparecia — a linha
+                                ficava 'failed' na base de dados e nada a
+                                mostrava, e a GC assumia que o envio tinha saído. */}
+                            {failedScheduled.map((s) => (
+                                <div key={`failed-${s.id}`} className="flex flex-wrap items-start gap-2 bg-red-50 border border-red-200 text-red-800 rounded-xl px-4 py-3 mb-4">
+                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700 shrink-0">
+                                        {String(s.error || '').startsWith('Envio bloqueado')
+                                            ? 'Falhou — dossier incompleto'
+                                            : 'Falhou — não enviado'}
+                                    </span>
+                                    <p className="text-sm flex-1 min-w-[12rem]">
+                                        O <strong>{s.has_documents ? 'envio de documentação' : 'email personalizado'}</strong>{' '}
+                                        agendado para{' '}
+                                        <strong>{String(s.scheduled_at).slice(0, 10).split('-').reverse().join('-')}</strong>{' '}
+                                        às <strong>{String(s.scheduled_at).slice(11, 16)}</strong>
+                                        {s.bank_names?.length
+                                            ? <> (para <strong>{s.bank_names.join(', ')}</strong>)</>
+                                            : null}{' '}
+                                        não saiu.
+                                        {s.error && <> {s.error}</>}
+                                    </p>
+                                </div>
+                            ))}
 
                             {hasContactedBanks && (
                                 <p className="text-sm text-gray-600 mb-3">
