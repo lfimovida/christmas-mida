@@ -6422,6 +6422,10 @@ class ProcessManagementController extends Controller
 
         $request->validate([
             'map_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:20480'],
+            // LF-1099 — o PDF da simulação do Seguro de Vida (gerado no browser,
+            // como o do mapa) segue anexado quando o cenário ativo tem células
+            // calculadas pelo nosso simulador; sem elas o frontend não o envia.
+            'insurance_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:20480'],
             'scenario_index' => ['nullable', 'integer', 'min:0'],
         ]);
 
@@ -6479,6 +6483,29 @@ class ProcessManagementController extends Controller
                 'name' => 'Mapa de Simulacoes.pdf',
                 'mime' => 'application/pdf',
             ];
+        }
+        // PDF da simulação do Seguro de Vida (LF-1099). O nome vem do frontend
+        // (cliente + cenário + capital, como os que as GCs anexavam à mão —
+        // "…_TxMista3Anos_100000.pdf"), saneado aqui porque é um nome de
+        // ficheiro fornecido pelo browser.
+        $tempInsurancePath = null;
+        $withInsurancePdf = false;
+        if ($request->hasFile('insurance_pdf')) {
+            $tempInsurancePath = $request->file('insurance_pdf')->store('temp');
+            $insuranceBase = pathinfo($request->file('insurance_pdf')->getClientOriginalName() ?: '', PATHINFO_FILENAME);
+            $insuranceBase = trim(
+                preg_replace('/[^A-Za-z0-9._-]+/', '_', \Illuminate\Support\Str::ascii($insuranceBase)),
+                '._-'
+            );
+            $insuranceName = preg_match('/[A-Za-z0-9]/', $insuranceBase)
+                ? $insuranceBase . '.pdf'
+                : 'Simulacao Seguro de Vida.pdf';
+            $attachments[] = [
+                'path' => Storage::disk('local')->path($tempInsurancePath),
+                'name' => $insuranceName,
+                'mime' => 'application/pdf',
+            ];
+            $withInsurancePdf = true;
         }
         foreach (\App\Models\BankFine::where('proposal_id', $proposal->id)->get() as $fine) {
             // Private disk since LF-100074; 'public' stays as a fallback for rows
@@ -6586,11 +6613,17 @@ class ProcessManagementController extends Controller
                     // must not carry the client's action link.
                     choiceUrl: $r['audience'] === 'client' ? $choiceUrl : null,
                     footerContact: $r['audience'] === 'client' ? $clientFooterContact : null,
+                    // A caixa "Em anexo" do email só menciona a simulação do
+                    // Seguro de Vida quando ela segue mesmo anexada.
+                    withInsurancePdf: $withInsurancePdf,
                 ));
             }
         } catch (\Throwable $e) {
             if ($tempMapPath) {
                 Storage::disk('local')->delete($tempMapPath);
+            }
+            if ($tempInsurancePath) {
+                Storage::disk('local')->delete($tempInsurancePath);
             }
             Log::error('Falha ao enviar relatório ao cliente', [
                 'proposal_id' => $proposal->id,
@@ -6601,6 +6634,9 @@ class ProcessManagementController extends Controller
 
         if ($tempMapPath) {
             Storage::disk('local')->delete($tempMapPath);
+        }
+        if ($tempInsurancePath) {
+            Storage::disk('local')->delete($tempInsurancePath);
         }
 
         $report->status = 'sent';
@@ -7232,6 +7268,11 @@ class ProcessManagementController extends Controller
             // Same linkage as uploadFine: when the analysed column maps to a known
             // BankContact the frontend sends its id; free-text bank columns send none.
             'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+            // LF-1108 — upload único, sem coluna de destino: o frontend manda as
+            // colunas do mapa e a resposta devolve a MAIS PROVÁVEL (mutuante da
+            // FINE × BankNameMatcher) para pré-selecionar no dropdown de revisão.
+            'bank_options' => ['nullable', 'array', 'max:50'],
+            'bank_options.*' => ['nullable', 'string', 'max:255'],
         ], [
             // Without these the generic message surfaces the raw field name
             // ("O campo "fine" deve ser…"). uploadFine already words its own.
@@ -7290,7 +7331,8 @@ class ProcessManagementController extends Controller
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
-            ] + $this->fineBankMismatch($result['extracted'] ?? [], $validated['bank_name'] ?? null));
+            ] + $this->fineBankMismatch($result['extracted'] ?? [], $validated['bank_name'] ?? null)
+              + $this->fineBankSuggestion($result['extracted'] ?? [], $validated['bank_options'] ?? []));
         } catch (\Throwable $e) {
             Log::error('FINE extraction failed', [
                 'proposal_id' => $proposal->id,
@@ -7354,6 +7396,47 @@ class ProcessManagementController extends Controller
             'fine_bank_name' => $fineBank !== '' ? $fineBank : null,
             'bank_mismatch' => BankNameMatcher::conflicts($fineBank, $columnBankName),
         ];
+    }
+
+    /**
+     * LF-1108 — o banco MAIS PROVÁVEL para a FINE, escolhido entre as colunas do
+     * Mapa de Simulações que o frontend enviou (upload único, sem coluna de
+     * destino). O mutuante extraído (Secção 1) é comparado canonicamente
+     * (BankNameMatcher) com cada coluna; a primeira que designa o MESMO banco é
+     * a sugestão. A pseudo-coluna «ATUAL» nunca é sugerida — é o empréstimo
+     * atual do cliente numa Transferência, não um banco.
+     *
+     * suggested_bank = null é o sinal de baixa confiança: mutuante ilegível, ou
+     * um banco sem coluna no mapa. O dropdown de revisão fica então sem
+     * pré-seleção e a GC escolhe à mão — a decisão é sempre dela.
+     *
+     * @param  array  $extracted  o bloco 'extracted' da extração
+     * @param  array<int, ?string>  $options  as colunas do mapa
+     * @return array{suggested_bank: ?string}
+     */
+    private function fineBankSuggestion(array $extracted, array $options): array
+    {
+        $fineBank = $extracted['mutuante_nome'] ?? null;
+        if (is_array($fineBank)) {
+            $fineBank = $fineBank['value'] ?? null;
+        }
+        $fineBank = is_scalar($fineBank) ? trim((string) $fineBank) : '';
+
+        if ($fineBank === '') {
+            return ['suggested_bank' => null];
+        }
+
+        foreach ($options as $option) {
+            $option = is_scalar($option) ? trim((string) $option) : '';
+            if ($option === '' || BankNameMatcher::canonical($option) === BankNameMatcher::PSEUDO_BANK) {
+                continue;
+            }
+            if (BankNameMatcher::matches($fineBank, $option)) {
+                return ['suggested_bank' => $option];
+            }
+        }
+
+        return ['suggested_bank' => null];
     }
 
     /**

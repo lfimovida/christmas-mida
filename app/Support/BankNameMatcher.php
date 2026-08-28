@@ -38,7 +38,10 @@ class BankNameMatcher
         'BPI' => ['bpi', 'banco bpi', 'bpi banco', 'banco bpi sa'],
         'SANTANDER' => ['santander', 'banco santander', 'santander totta', 'banco santander totta', 'banco santander consumer'],
         'UCI' => ['uci', 'union de creditos inmobiliarios', 'uci portugal'],
-        'CA' => ['ca', 'credito agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo'],
+        // "caixa agricola" é como as FINEs (e as GCs) tratam o Crédito Agrícola
+        // no dia a dia (LF-100132/LF-1108). Não é ambíguo: a CGD é "caixa
+        // geral…" e o Montepio "caixa economica…" — nenhum outro banco começa assim.
+        'CA' => ['ca', 'credito agricola', 'caixa agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo'],
         'BANKINTER' => ['bankinter', 'banco bankinter', 'bankinter portugal'],
         'NOVOBANCO' => ['novobanco', 'novo banco', 'nb'],
         'MILLENNIUM' => ['millennium', 'millennium bcp', 'bcp', 'banco comercial portugues'],
@@ -61,11 +64,15 @@ class BankNameMatcher
             return '';
         }
 
-        // Strip accents — iconv keeps the base letters ("agrícola" -> "agricola").
-        $ascii = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s);
-        if ($ascii !== false) {
-            $s = $ascii;
-        }
+        // Strip accents — Str::ascii keeps the base letters ("agrícola" ->
+        // "agricola") and, unlike iconv//TRANSLIT, does NOT depend on LC_CTYPE:
+        // sob LC_CTYPE=C (qualquer CLI/cron/queue worker sem locale) o iconv
+        // transliterava "í" para "?" ou falhava, "agrícola" deixava de bater
+        // com "agricola" e o matcher inteiro ficava ao sabor do ambiente
+        // (resíduo da LF-100132). Str::ascii (voku/portable-ascii) é uma tabela
+        // multibyte pura, igual em todos os ambientes — o espelho do
+        // normalize('NFD') + strip de diacríticos do lado JS.
+        $s = \Illuminate\Support\Str::ascii($s);
         $s = preg_replace('/[^a-z0-9]+/i', ' ', $s);
         $s = preg_replace('/\b(banco|bank|s\.?a\.?|sa|lda|portugal)\b/i', ' ', $s);
 

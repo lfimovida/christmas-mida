@@ -167,7 +167,7 @@ class FineReportWriter
         // The fixed closing (anexos, Multirriscos, "meras simulações", 30 days —
         // and the transferência process costs) is bound deterministically in
         // PHP, not trusted to the model.
-        $draft = $modelDraft . $this->closingBlock($isTransfer, count($banks));
+        $draft = $modelDraft . $this->closingBlock($isTransfer, count($banks), $this->hasOurInsurance($banks));
 
         return [
             'draft' => $draft,
@@ -616,7 +616,27 @@ PROMPT;
      * Instituição, "meras simulações", validade de 30 dias — and, in a
      * transferência, the two process costs the GCs always quote.
      */
-    private function closingBlock(bool $isTransfer, int $bankCount): string
+    /**
+     * O cenário tem pelo menos um Seguro de Vida calculado pelo NOSSO simulador?
+     * É o mesmo sinal que faz o envio do relatório anexar o PDF da simulação do
+     * Seguro de Vida (LF-1099) — a frase "enviamos em anexo a simulação do
+     * Seguro de Vida" só entra no fecho quando o anexo vai mesmo existir.
+     */
+    private function hasOurInsurance(array $banks): bool
+    {
+        foreach ($banks as $bank) {
+            if (
+                $this->sanitize($bank['seguro_vida_fonte'] ?? '', 40) === self::SEGURO_VIDA_OURS
+                && trim((string) ($bank['seguro_vida'] ?? '')) !== ''
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function closingBlock(bool $isTransfer, int $bankCount, bool $hasOurInsurance = false): string
     {
         $paragraphs = [];
 
@@ -632,7 +652,11 @@ PROMPT;
                     : 'Em anexo segue a FINE da simulação, para que possa verificar todos os pormenores')
                 . ' e, ainda, os valores necessários para a aquisição; quanto a emolumentos e impostos, '
                 . 'queira sempre confirmar os valores junto das entidades competentes.';
-            $paragraphs[] = 'Enviamos, ainda, em anexo a simulação do Seguro de Vida, que será efetuado connosco.';
+            // Só quando a simulação do Seguro de Vida segue mesmo em anexo
+            // (LF-1099): prometer um anexo que não existe é pior do que omiti-lo.
+            if ($hasOurInsurance) {
+                $paragraphs[] = 'Enviamos, ainda, em anexo a simulação do Seguro de Vida, que será efetuado connosco.';
+            }
         }
 
         $paragraphs[] = 'Quanto ao Seguro Multirriscos, será efetuado junto da Instituição. '

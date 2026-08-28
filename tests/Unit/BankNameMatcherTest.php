@@ -30,6 +30,11 @@ class BankNameMatcherTest extends TestCase
             'BPI with banco' => ['Banco BPI', 'BPI'],
             'Santander Totta' => ['Banco Santander Totta', 'SANTANDER'],
             'Crédito Agrícola' => ['Crédito Agrícola', 'CA'],
+            // LF-1108/LF-100132: é assim que as FINEs (e as GCs) tratam o CA no
+            // dia a dia — não pode gerar falso mismatch nem ficar sem sugestão.
+            'Caixa Agrícola colloquial' => ['Caixa Agrícola', 'CA'],
+            'Caixa Agrícola lowercase unaccented' => ['caixa agricola', 'CA'],
+            'Caixa Agrícola with suffix' => ['Caixa Agrícola, S.A.', 'CA'],
             'CA with caixa' => ['Caixa de Crédito Agrícola', 'CA'],
             'Bankinter with suffix' => ['Bankinter Portugal, S.A.', 'BANKINTER'],
             'UCI' => ['UCI - Union de Créditos Inmobiliarios', 'UCI'],
@@ -226,5 +231,34 @@ class BankNameMatcherTest extends TestCase
     {
         $this->assertSame('BPI', BankNameMatcher::canonical('Banco BPI, S.A.'));
         $this->assertSame('PRIMUS S A', BankNameMatcher::canonical('Banco Primus, S.A.'));
+    }
+
+    /**
+     * LF-1108 — a normalização NÃO pode depender do locale do processo. A
+     * versão anterior usava iconv//TRANSLIT, cuja transliteração depende de
+     * LC_CTYPE: sob "C" (qualquer CLI/cron/queue worker sem locale) "agrícola"
+     * deixava de virar "agricola" e todos os nomes acentuados paravam de bater.
+     * Str::ascii é uma tabela multibyte pura — o resultado é o mesmo em
+     * qualquer ambiente.
+     */
+    public function test_normalization_is_locale_independent(): void
+    {
+        $previous = setlocale(LC_CTYPE, '0');
+
+        try {
+            setlocale(LC_CTYPE, 'C');
+
+            $this->assertSame('caixa agricola', BankNameMatcher::normalize('Caixa Agrícola'));
+            $this->assertSame('credito agricola', BankNameMatcher::normalize('Crédito Agrícola'));
+            $this->assertSame('CA', BankNameMatcher::canonical('Caixa Agrícola'));
+            $this->assertSame('CA', BankNameMatcher::canonical('CRÉDITO  AGRÍCOLA,'));
+            $this->assertSame('CGD', BankNameMatcher::canonical('Caixa Geral de Depósitos'));
+            $this->assertTrue(BankNameMatcher::matches('Caixa Agrícola', 'CA'));
+            $this->assertFalse(BankNameMatcher::conflicts('Crédito Agrícola', 'CA'));
+        } finally {
+            if ($previous !== false) {
+                setlocale(LC_CTYPE, $previous);
+            }
+        }
     }
 }
