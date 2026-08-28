@@ -3673,13 +3673,20 @@ class ProcessManagementController extends Controller
             // scheduled_at is formatted here on purpose: Eloquent's JSON
             // serialization converts datetimes to UTC ISO strings, so a reminder
             // scheduled for 09:00 Lisbon rendered as 08:00 in the box.
+            // Failed rows travel too (LF-1119): a scheduled send that was
+            // blocked — dossier incompleto, processo sem documentos — fires
+            // with nobody looking, and its only trace was the `error` column
+            // nothing rendered. The box shows them; pending rows keep exactly
+            // the shape and behaviour they had.
             'scheduledBankSends' => \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
-                ->where('status', 'pending')
+                ->whereIn('status', ['pending', 'failed'])
                 ->orderBy('scheduled_at')
                 ->get()
                 ->map(fn ($s) => [
                     'id' => $s->id,
                     'status' => $s->status,
+                    'error' => $s->status === 'failed' ? $s->error : null,
+                    'created_at' => $s->created_at?->format('Y-m-d H:i:s'),
                     'scheduled_at' => $s->scheduled_at?->format('Y-m-d H:i:s'),
                     // Which of the two schedulers made this. Both the documents
                     // modal ("Agendar Envio") and the box's "Personalizar Email"
@@ -5128,14 +5135,21 @@ class ProcessManagementController extends Controller
 
         $attachments = $this->storeBankEmailAttachments($proposal, $request->file('attachments', []));
 
-        [$sent, $failed, $noDocs, $blocked, $failureReasons] = $this->dispatchBankDocuments(
-            $proposal,
-            $validated['note'],
-            $validated['recipients'],
-            $validated['document_ids'] ?? [],
-            $attachments,
-            $validated['subject'] ?? null
-        );
+        try {
+            [$sent, $failed, $noDocs, $blocked, $failureReasons] = $this->dispatchBankDocuments(
+                $proposal,
+                $validated['note'],
+                $validated['recipients'],
+                $validated['document_ids'] ?? [],
+                $attachments,
+                $validated['subject'] ?? null
+            );
+        } catch (\App\Exceptions\BankDossierIncompleteException $e) {
+            // Some of the selected files are unavailable on the server: the
+            // send was blocked before anything left (LF-1119). The message
+            // names the files and tells the GC what to do.
+            return redirect()->back()->withErrors(['recipients' => $e->getMessage()]);
+        }
 
         if ($blocked) {
             return redirect()->back()->withErrors([
@@ -5144,7 +5158,14 @@ class ProcessManagementController extends Controller
         }
 
         if ($noDocs) {
-            return redirect()->back()->withErrors(['recipients' => 'Não há documentos selecionados para enviar.']);
+            // Truthful wording (LF-1119): this branch fires when the selected
+            // ids match no documents on the process any more (or the ZIP could
+            // not be created at all) — NOT when the GC forgot to select. Files
+            // that exist in the DB but are gone from disk take the blocking
+            // path above, which names them.
+            return redirect()->back()->withErrors([
+                'recipients' => 'Não foi possível preparar os documentos selecionados — já não existem no processo ou não puderam ser lidos. Atualiza a página e volta a escolher os documentos.',
+            ]);
         }
 
         if (!empty($failed)) {
@@ -5370,6 +5391,29 @@ class ProcessManagementController extends Controller
         $wantsDocuments = !empty($documentIds);
         $zip = $wantsDocuments ? $this->zipProcessDocuments($proposal, $documentIds) : null;
         if ($wantsDocuments && !$zip) {
+            self::deleteBankEmailAttachments($attachments);
+
+            return [[], [], true, false, []];
+        }
+
+        // The bank must never receive a silently incomplete dossier (LF-1119):
+        // if ANY selected file could not go into the ZIP — gone from disk, or
+        // undecryptable — the whole send is blocked and the GC is told exactly
+        // which ones, instead of the bank getting 7 of 19 papers with a
+        // warning only the server log ever saw (process 240). She can then
+        // re-upload the files, or deliberately unselect them.
+        if ($wantsDocuments && !empty($zip['missing'])) {
+            if (!empty($zip['path']) && is_file($zip['path'])) {
+                @unlink($zip['path']);
+            }
+            self::deleteBankEmailAttachments($attachments);
+
+            throw new \App\Exceptions\BankDossierIncompleteException($zip['missing']);
+        }
+
+        if ($zip && $zip['path'] === null) {
+            // Defensive: an all-missing zip with no missing list cannot happen,
+            // but a null path must never reach the Mailable as an attachment.
             self::deleteBankEmailAttachments($attachments);
 
             return [[], [], true, false, []];
@@ -6830,8 +6874,17 @@ class ProcessManagementController extends Controller
 
     /**
      * Build a ZIP of all the process documents (same gathering as the
-     * "Descarregar todos" download). Returns ['path' => tempFile, 'name' => zip]
-     * or null when there is nothing to send. Caller must unlink the temp file.
+     * "Descarregar todos" download). Returns ['path' => tempFile, 'name' => zip,
+     * 'manifest' => rows, 'missing' => names] or null when there is nothing to
+     * send. Caller must unlink the temp file.
+     *
+     * 'missing' lists the presentation names of every selected document whose
+     * file could NOT go in (gone from disk, or undecryptable). It used to be a
+     * server-side warning only, and on process 240 the bank would have received
+     * 7 of 19 papers with nobody told (LF-1119) — the caller now blocks the
+     * send on it. When ALL files are missing the array shape still comes back
+     * (with 'path' => null), so that case is distinguishable from "nothing was
+     * selected at all".
      */
     private function zipProcessDocuments(Proposal $proposal, ?array $onlyIds = null): ?array
     {
@@ -6878,6 +6931,7 @@ class ProcessManagementController extends Controller
         // Cidadão" alone would not say whose.
         $holderLabels = self::documentHolderLabels($proposal);
         $manifest = [];
+        $missing = [];
 
         $addedNames = [];
         foreach ($documents as $document) {
@@ -6898,8 +6952,9 @@ class ProcessManagementController extends Controller
                     $addedNames[] = $name;
                     $manifest[] = self::bankDocumentLabel($document, $name, $holderLabels);
                 } catch (\Throwable $e) {
-                    // Skip it. Falling through to the raw file would send the
+                    // Do not fall through to the raw file — that would send the
                     // bank the ciphertext under the document's own name.
+                    $missing[] = $name;
                     \Log::warning('ZIP para bancos: falha ao desencriptar', [
                         'document_id' => $document->id,
                         'error'       => $e->getMessage(),
@@ -6916,6 +6971,7 @@ class ProcessManagementController extends Controller
                 continue;
             }
 
+            $missing[] = $name;
             \Log::warning('ZIP para bancos: ficheiro não encontrado', [
                 'document_id' => $document->id,
                 'path'        => $document->path,
@@ -6927,7 +6983,17 @@ class ProcessManagementController extends Controller
             if (file_exists($zipTempPath)) {
                 @unlink($zipTempPath);
             }
-            return null;
+
+            // Every selected file is unavailable. Coming back null here made
+            // this case indistinguishable from "nothing selected", and the GC
+            // was told «Não há documentos selecionados para enviar» — she HAD
+            // selected them; the server lost them (LF-1119).
+            return empty($missing) ? null : [
+                'path'     => null,
+                'name'     => null,
+                'manifest' => [],
+                'missing'  => $missing,
+            ];
         }
 
         $zip->close();
@@ -6940,6 +7006,7 @@ class ProcessManagementController extends Controller
             // out of the ZIP, so claiming it reached the bank would be a lie
             // in the very record meant to prove what was sent.
             'manifest' => $manifest,
+            'missing'  => $missing,
         ];
     }
 

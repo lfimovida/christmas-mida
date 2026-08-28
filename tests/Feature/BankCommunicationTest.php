@@ -2586,6 +2586,191 @@ class BankCommunicationTest extends TestCase
         Mail::assertNothingSent();
     }
 
+    // -- LF-1119: the bank must never receive a silently incomplete dossier --
+
+    public function test_a_missing_file_blocks_the_send_and_names_it(): void
+    {
+        $proposal = $this->makeProcess();
+        $ok = $this->makeDocument($proposal);
+        $gone = $this->makeDocument($proposal);
+        Storage::disk('private')->delete($gone->path);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$ok->id, $gone->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringContainsString('Envio bloqueado', $error);
+        $this->assertStringContainsString('Recibos de vencimento', $error, 'the unavailable file must be NAMED to the GC');
+
+        // Blocked means blocked: nothing left, for ANY bank, and no history row
+        // claims otherwise.
+        Mail::assertNothingSent();
+        $this->assertSame(0, DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->count());
+    }
+
+    public function test_all_files_missing_blocks_with_the_named_list_not_the_old_lie(): void
+    {
+        $proposal = $this->makeProcess();
+        $gone1 = $this->makeDocument($proposal);
+        $gone2 = $this->makeDocument($proposal);
+        Storage::disk('private')->delete($gone1->path);
+        Storage::disk('private')->delete($gone2->path);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$gone1->id, $gone2->id],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        // The old message claimed she had selected nothing — she had; the
+        // server lost the files.
+        $this->assertStringNotContainsString('Não há documentos selecionados', $error);
+        $this->assertStringContainsString('Envio bloqueado: 2', $error);
+        $this->assertStringContainsString('Recibos de vencimento', $error);
+
+        Mail::assertNothingSent();
+    }
+
+    public function test_ids_matching_no_documents_get_a_truthful_message(): void
+    {
+        $proposal = $this->makeProcess();
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [999999],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringNotContainsString('Não há documentos selecionados', $error);
+        $this->assertStringContainsString('já não existem no processo', $error);
+
+        Mail::assertNothingSent();
+    }
+
+    public function test_an_all_present_selection_still_sends_normally(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertRedirect()
+            ->assertSessionHas('success');
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+    }
+
+    public function test_a_scheduled_send_with_missing_files_is_blocked_and_records_them(): void
+    {
+        $proposal = $this->makeProcess();
+        $ok = $this->makeDocument($proposal);
+        $gone = $this->makeDocument($proposal);
+        Storage::disk('private')->delete($gone->path);
+
+        $send = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Documentação em anexo.',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [$ok->id, $gone->id],
+            'scheduled_at' => now()->subMinute(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        Mail::fake();
+
+        $this->artisan('banks:send-scheduled')->assertSuccessful();
+
+        $fresh = $send->fresh();
+        $this->assertSame('failed', $fresh->status);
+        $this->assertStringContainsString('Envio bloqueado', $fresh->error);
+        $this->assertStringContainsString('Recibos de vencimento', $fresh->error);
+
+        Mail::assertNothingSent();
+    }
+
+    public function test_a_failed_scheduled_send_reaches_the_page_with_its_error(): void
+    {
+        $proposal = $this->makeProcess();
+
+        // A blocked schedule (dossier incompleto) that already fired, and a
+        // pending one: the page must show BOTH — before, the failed row was
+        // filtered out and the block vanished without a trace.
+        $failed = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Documentação em anexo.',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [1],
+            'scheduled_at' => now()->subHour(),
+            'status'       => 'failed',
+            'error'        => \App\Exceptions\BankDossierIncompleteException::messageFor(['Recibos de vencimento.pdf']),
+            'created_by'   => $this->creditManager->id,
+        ]);
+        $pending = ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Lembrete',
+            'recipients'   => $this->recipients(),
+            'document_ids' => [],
+            'scheduled_at' => now()->addDay(),
+            'status'       => 'pending',
+            'created_by'   => $this->creditManager->id,
+        ]);
+
+        // The version is asked of the middleware directly: Inertia::getVersion()
+        // only knows it after a first request has run the middleware, and this
+        // test makes no other request before this one.
+        $version = (new \App\Http\Middleware\HandleInertiaRequests())
+            ->version(\Illuminate\Http\Request::create('/'));
+
+        $response = $this->actingAs($this->creditManager)
+            ->withHeaders([
+                'X-Inertia'                   => 'true',
+                'X-Inertia-Version'           => $version,
+                'X-Inertia-Partial-Component' => 'ProcessManagement/Detail',
+                'X-Inertia-Partial-Data'      => 'scheduledBankSends',
+            ])
+            ->get("/processos/detalhe/{$proposal->id}");
+        $response->assertOk();
+
+        $rows = collect($response->json('props.scheduledBankSends'));
+        $this->assertCount(2, $rows);
+
+        $failedRow = $rows->firstWhere('id', $failed->id);
+        $this->assertSame('failed', $failedRow['status']);
+        $this->assertStringContainsString('Envio bloqueado', $failedRow['error']);
+        $this->assertStringContainsString('Recibos de vencimento.pdf', $failedRow['error']);
+        $this->assertNotNull($failedRow['created_at']);
+
+        // The pending row keeps its shape (and no error leaks onto it).
+        $pendingRow = $rows->firstWhere('id', $pending->id);
+        $this->assertSame('pending', $pendingRow['status']);
+        $this->assertNull($pendingRow['error']);
+    }
+
     // -- LF-1118: a sender rejected by the relay must be named to the GC ----
 
     /** Every bank email goes out From: this GC (decision 18/08, kept 28/08). */

@@ -199,11 +199,33 @@ class RgpdConsentWithdrawalService
         // flag, so the whole directory goes.
         \App\Http\Controllers\ProcessManagementController::purgeBankEmailAttachments($proposal);
 
+        // Rows that already ran (or were cancelled before) keep their audit
+        // skeleton — status, when — but not their text: the note is whatever
+        // the GC wrote about the client, the subject carries the holders' full
+        // name and NIF (LF-100095), and a failure `error` can name the
+        // client's own files — the dossier-incompleto message lists them
+        // (LF-1119). None of it may survive a withdrawal. This runs BEFORE the
+        // pending-rows cancellation so it cannot blank the RGPD marker that
+        // cancellation is about to write.
+        \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            ->where('status', '!=', 'pending')
+            ->update([
+                'note'    => self::PURGED_PLACEHOLDER,
+                'subject' => self::PURGED_PLACEHOLDER,
+                'error'   => null,
+            ]);
+
         // Nothing may still be queued to go out to a bank from a process whose
-        // consent was withdrawn.
+        // consent was withdrawn — and the queued text goes with it.
         \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
             ->where('status', 'pending')
-            ->update(['status' => 'cancelled', 'attachments' => null, 'error' => 'Consentimento RGPD retirado.']);
+            ->update([
+                'status'      => 'cancelled',
+                'attachments' => null,
+                'error'       => 'Consentimento RGPD retirado.',
+                'note'        => self::PURGED_PLACEHOLDER,
+                'subject'     => self::PURGED_PLACEHOLDER,
+            ]);
     }
 
     /**
