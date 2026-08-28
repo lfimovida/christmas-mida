@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Document;
 use App\Models\User;
+use App\Services\DocumentStorageService;
 use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -58,7 +59,7 @@ class DocumentsController extends Controller
                 'name' => $doc->name,
                 'path' => $doc->path,
                 'size' => $doc->size,
-                'url' => $doc->url,
+                'url' => $doc->viewUrl(),
                 'is_public' => $doc->is_public,
                 'created_at' => $doc->created_at->format('Y-m-d H:i:s'),
                 'updated_at' => $doc->updated_at->format('Y-m-d H:i:s'),
@@ -113,6 +114,24 @@ class DocumentsController extends Controller
 
         if ($document->assignedUsers->contains('id', $user->id)) return true;
 
+        // A house's own documents (caderneta, certidões) belong to whoever
+        // manages imóveis — the same roles HousingManagementAccess lets into
+        // /admin/imoveis, where Houses/Edit.jsx already links at this route.
+        // Until now they reached those files through /storage/; with the public
+        // disk gone this branch is the only way in.
+        if ($document->house_id && $user->hasAnyRole([
+            'RealEstateManager', 'RealEstateAgent', 'MarketingDirector',
+            'CEO', 'SuperAdmin', 'AdministrativeCoordinator', 'OperationsDirector',
+        ])) return true;
+
+        // A candidate's file (CC, certidão de registo criminal, comprovativo de
+        // IBAN) belongs to whoever manages the academy — the same roles
+        // routes/academy.php gates candidate management to, and Candidates/Show.jsx
+        // links at this route.
+        if ($document->candidate_id && $user->hasAnyRole([
+            'AcademyDirector', 'CEO', 'SuperAdmin',
+        ])) return true;
+
         // Documents attached to a Proposal (insurance or funding) — anyone who
         // can see the proposal can see its docs.
         $proposal = $document->proposal_id ? \App\Models\Proposal::find($document->proposal_id) : null;
@@ -129,20 +148,69 @@ class DocumentsController extends Controller
         return false;
     }
 
+    /**
+     * Companion to ProcessManagementController::canViewProposalDocuments (LF-253),
+     * and deliberately STRICTER than it: that one ends in a bare
+     * `return (bool) $user->is_interno`, so any internal user sees any process's
+     * documents. This one additionally demands creator/assigned/team-member. The
+     * consequence to know about: an internal user who can open a process page but
+     * has no relationship to it sees the document list render and gets 403 on
+     * every link. That is the more correct behaviour of the two — closing the gap
+     * means moving canViewProposalDocuments here, not loosening this.
+     *
+     * The two have to agree, because this endpoint is now the single chokepoint
+     * for every process document. The process page hides the documentation from
+     * an EXTERNAL consultant — but this route granted it to any creator, so the
+     * same consultant could still read every document of a process of theirs by
+     * asking for /documentos/{id}/ver directly. `is_interno` is therefore a
+     * necessary condition here too.
+     */
     private function userCanSeeProposal(\App\Models\Proposal $proposal, \App\Models\User $user): bool
     {
-        // Mirrors ProcessManagementController::getFilteredProposalsQuery:
-        // these roles see every proposal in the system, so they can see the
-        // documents attached to them too.
-        if ($user->hasAnyRole(['CreditManager', 'CEO', 'OperationsDirector', 'FinancialDirector'])) {
+        // These two see every credit process in the system.
+        if ($user->hasAnyRole(['CreditManager', 'CEO'])) {
             return true;
         }
+
+        // Gestor(a) de Crédito, strictly on a process of hers.
+        if ($user->hasRole('CreditTeamManager') && $this->proposalAssignedToGc($proposal, $user)) {
+            return true;
+        }
+
+        // Ahead of the is_interno gate on purpose (#191 review, MEDIUM-1).
+        // `is_interno` was added with ->default(false) and never backfilled, so
+        // an OD/FD whose box was never ticked would lose every process document
+        // on deploy — including the commission-receipt flow. These two roles are
+        // internal by definition; don't make their access depend on a column
+        // nobody has maintained. (An is_interno audit is still worth running.)
+        if ($user->hasAnyRole(['OperationsDirector', 'FinancialDirector'])) {
+            return true;
+        }
+
+        // LF-253: client documentation is internal-only.
+        if (!$user->is_interno) {
+            return false;
+        }
+
+        // Internal still needs a relationship to this process — being internal
+        // on its own was never enough on this endpoint.
         if ($proposal->creator_id === $user->id || $proposal->assigned_id === $user->id) {
             return true;
         }
         $teamMemberIds = $user->getTeamMembers()->pluck('id')->toArray();
         return in_array($proposal->creator_id, $teamMemberIds, true)
             || in_array($proposal->assigned_id, $teamMemberIds, true);
+    }
+
+    /**
+     * Same assignment rule as ProcessManagementController::proposalAssignedToGc
+     * (LF-148): assigned to her as case manager, or one of her own.
+     */
+    private function proposalAssignedToGc(\App\Models\Proposal $proposal, \App\Models\User $gc): bool
+    {
+        return (int) $proposal->credit_manager_id === (int) $gc->id
+            || (int) $proposal->creator_id === (int) $gc->id
+            || ($proposal->assigned_id && (int) $proposal->assigned_id === (int) $gc->id);
     }
 
     /**
@@ -158,30 +226,30 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para visualizar este documento.');
             }
 
-            // Plaintext documents live on the public disk.
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                $filePath = Storage::disk('public')->path($document->path);
-                $mimeType = Storage::disk('public')->mimeType($document->path);
-
-                // Return inline response for preview. Filename includes the
-                // extension so a "Save As" from the browser preview keeps it,
-                // and the UTF-8 fallback covers accented names.
-                return response()->file($filePath, [
-                    'Content-Type' => $mimeType,
-                    'Content-Disposition' => $this->inlineDisposition($document),
-                ]);
-            }
-
             // Sensitive documents (identity docs + client-submitted required
-            // documents) live encrypted on the private disk — decrypt and stream
-            // them inline.
-            if ($document->path && Storage::disk('private')->exists($document->path)) {
-                $fileData = \App\Services\DocumentStorageService::getFileStream($document);
+            // documents) are encrypted — decrypt and stream them inline.
+            if ($document->encrypted && DocumentStorageService::diskFor($document->path)) {
+                $fileData = DocumentStorageService::getFileStream($document);
                 return response()->stream(function () use ($fileData) {
                     echo $fileData['contents'];
                 }, 200, [
                     'Content-Type' => $fileData['mime_type'],
                     'Content-Length' => strlen($fileData['contents']),
+                    'Content-Disposition' => $this->inlineDisposition($document),
+                    'X-Content-Type-Options' => 'nosniff',
+                    'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
+                ]);
+            }
+
+            // Everything else is stored as-is on the private disk (public for
+            // rows predating documents:move-to-private) and served from the
+            // filesystem — the authorization above is what gates it.
+            // Filename includes the extension so a "Save As" from the browser
+            // preview keeps it, and the UTF-8 fallback covers accented names.
+            $filePath = DocumentStorageService::absolutePath($document);
+            if ($filePath) {
+                return response()->file($filePath, [
+                    'Content-Type' => DocumentStorageService::mimeFor($document),
                     'Content-Disposition' => $this->inlineDisposition($document),
                     'X-Content-Type-Options' => 'nosniff',
                     'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
@@ -215,20 +283,21 @@ class DocumentsController extends Controller
                 abort(403, 'Não tem permissão para descarregar este documento.');
             }
 
-            // Plaintext documents live on the public disk.
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
-            }
-
-            // Sensitive documents live encrypted on the private disk — decrypt
-            // and stream them as a download.
-            if ($document->path && Storage::disk('private')->exists($document->path)) {
-                $fileData = \App\Services\DocumentStorageService::getFileStream($document);
+            // Sensitive documents are encrypted — decrypt and stream them as a
+            // download.
+            if ($document->encrypted && DocumentStorageService::diskFor($document->path)) {
+                $fileData = DocumentStorageService::getFileStream($document);
                 return response()->streamDownload(function () use ($fileData) {
                     echo $fileData['contents'];
                 }, $this->friendlyDownloadName($document), [
                     'Content-Type' => $fileData['mime_type'],
                 ]);
+            }
+
+            // Everything else is served straight off whichever disk holds it.
+            $disk = DocumentStorageService::diskFor($document->path);
+            if ($disk) {
+                return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
             }
 
             abort(404, 'Ficheiro não encontrado.');
@@ -269,7 +338,7 @@ class DocumentsController extends Controller
                 'name' => $doc->name,
                 'path' => $doc->path,
                 'size' => $doc->size,
-                'url' => $doc->url,
+                'url' => $doc->viewUrl(),
                 'is_public' => $doc->is_public,
                 'assigned_role' => $doc->assigned_role,
                 'created_at' => $doc->created_at->format('Y-m-d H:i:s'),
@@ -364,14 +433,19 @@ class DocumentsController extends Controller
             }
         }
 
-        $path = $file->store('documents', 'public');
-        $url = asset('storage/' . $path);
+        // Private disk (LF-100089): the library holds client and staff documents,
+        // and on the public disk every one of them was readable at
+        // /storage/documents/{hash}.pdf with no login. Reads go through
+        // view()/download() below, which authorize first.
+        $path = DocumentStorageService::storePersonalFile($file, 'documents');
 
         $document = Document::create([
             'name' => $validated['name'] ?? $file->getClientOriginalName(),
             'path' => $path,
             'size' => $fileSize,
-            'url' => $url,
+            // No absolute URL is persisted any more: the file is not web-served,
+            // and payloads emit the authenticated route instead.
+            'url' => null,
             'is_public' => $validated['is_public'] ?? false,
             'assigned_role' => $validated['assigned_role'] ?? null,
             'created_by' => Auth::id(),
@@ -411,7 +485,7 @@ class DocumentsController extends Controller
                 'is_public' => $document->is_public,
                 'assigned_role' => $document->assigned_role,
                 'assigned_user_ids' => $document->assignedUsers->pluck('id')->toArray(),
-                'url' => $document->url,
+                'url' => $document->viewUrl(),
                 'path' => $document->path,
             ],
             'users' => $users,
@@ -437,10 +511,8 @@ class DocumentsController extends Controller
 
         // Update file if provided
         if ($request->hasFile('file')) {
-            // Delete old file
-            if ($document->path && Storage::disk('public')->exists($document->path)) {
-                Storage::disk('public')->delete($document->path);
-            }
+            // Delete old file (from either disk — pre-LF-100089 rows are public)
+            DocumentStorageService::deleteFile($document->path);
 
             $file = $request->file('file');
             $fileSize = $file->getSize();
@@ -456,11 +528,8 @@ class DocumentsController extends Controller
                 }
             }
 
-            $path = $file->store('documents', 'public');
-            $url = asset('storage/' . $path);
-
-            $document->path = $path;
-            $document->url = $url;
+            $document->path = DocumentStorageService::storePersonalFile($file, 'documents');
+            $document->url = null;
             $document->size = $fileSize;
         }
 
@@ -503,10 +572,8 @@ class DocumentsController extends Controller
     {
         $document = Document::findOrFail($id);
 
-        // Delete file
-        if ($document->path && Storage::disk('public')->exists($document->path)) {
-            Storage::disk('public')->delete($document->path);
-        }
+        // Delete file (from either disk — pre-LF-100089 rows are public)
+        DocumentStorageService::deleteFile($document->path);
 
         // Detach all user assignments
         $document->assignedUsers()->detach();
@@ -539,18 +606,20 @@ class DocumentsController extends Controller
      */
     public function publicView($id)
     {
-        $document = Document::findOrFail($id);
-        if (!$document->is_public) {
-            abort(404);
-        }
-        if (!$document->path || !Storage::disk('public')->exists($document->path)) {
+        $document = $this->findPubliclyServableDocument($id);
+        // is_public is the authorization; the file itself sits on the private
+        // disk (LF-100089) and is streamed from here, so an imóvel's public
+        // brochure keeps working while its non-public siblings in the same
+        // folder are no longer reachable by URL.
+        $filePath = DocumentStorageService::absolutePath($document);
+        if (!$filePath) {
             abort(404, 'Ficheiro não encontrado.');
         }
-        $filePath = Storage::disk('public')->path($document->path);
-        $mimeType = Storage::disk('public')->mimeType($document->path);
         return response()->file($filePath, [
-            'Content-Type' => $mimeType,
+            'Content-Type' => DocumentStorageService::mimeFor($document),
             'Content-Disposition' => $this->inlineDisposition($document),
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
         ]);
     }
 
@@ -559,26 +628,65 @@ class DocumentsController extends Controller
      */
     public function publicDownload($id)
     {
-        $document = Document::findOrFail($id);
-        if (!$document->is_public) {
-            abort(404);
-        }
-        if (!$document->path || !Storage::disk('public')->exists($document->path)) {
+        $document = $this->findPubliclyServableDocument($id);
+        $disk = DocumentStorageService::diskFor($document->path);
+        if (!$disk) {
             abort(404, 'Ficheiro não encontrado.');
         }
-        return Storage::disk('public')->download($document->path, $this->friendlyDownloadName($document));
+        return Storage::disk($disk)->download($document->path, $this->friendlyDownloadName($document));
     }
 
     /**
-     * Build an inline Content-Disposition header for previews. Uses the
-     * friendly name plus an ASCII fallback (so accented names don't blow up
-     * Symfony's strict ASCII check on the `filename=` parameter).
+     * The document behind a token-free public URL, or 404.
+     *
+     * `is_public` is a flag on a table that also holds cartões de cidadão,
+     * certidões de registo criminal, recibos de vencimento and commission
+     * receipts. One mis-set flag on any of those would publish it to the open
+     * internet, so the flag alone is not enough to earn a token-free route:
+     * only the kinds of document that are MEANT to be published this way — an
+     * imóvel's brochure — are servable here. Everything attached to a person or
+     * a process is refused whatever its flag says.
+     */
+    private function findPubliclyServableDocument($id): Document
+    {
+        $document = Document::findOrFail($id);
+
+        $publishable = $document->is_public
+            && $document->house_id                  // an imóvel's own document
+            && !$document->encrypted                // never a sensitive document
+            && !$document->is_sensitive
+            && !$document->proposal_id              // never tied to a process
+            && !$document->account_holder_id
+            && !$document->policyholder_id
+            && !$document->insured_person_id
+            && !$document->candidate_id             // never a candidate's file
+            && !$document->commission_id
+            && !$document->salary_payment_id
+            && !$document->academy_specific;
+
+        if (!$publishable) {
+            abort(404);
+        }
+
+        return $document;
+    }
+
+    /**
+     * Build the Content-Disposition header for a preview. Uses the friendly name
+     * plus an ASCII fallback (so accented names don't blow up Symfony's strict
+     * ASCII check on the `filename=` parameter).
+     *
+     * Only the previewable types are served `inline`. The library accepts any
+     * extension, and an .html or .svg rendered inline runs on our own origin
+     * with the viewer's session — so anything else is forced to `attachment`.
      */
     private function inlineDisposition(Document $document): string
     {
         $name = $this->friendlyDownloadName($document);
         return HeaderUtils::makeDisposition(
-            HeaderUtils::DISPOSITION_INLINE,
+            DocumentStorageService::isInlineSafe($document->path)
+                ? HeaderUtils::DISPOSITION_INLINE
+                : HeaderUtils::DISPOSITION_ATTACHMENT,
             $name,
             str_replace('%', '', Str::ascii($name))
         );

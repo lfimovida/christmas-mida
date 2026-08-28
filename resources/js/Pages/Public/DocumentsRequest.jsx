@@ -303,6 +303,8 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
 export default function DocumentsRequest({
     token,
     financingType,
+    awaitingRgpd = false,
+    awaitingRgpdHolders = [],
     isSubmitted,
     isApproved,
     rejectionPending,
@@ -353,7 +355,16 @@ export default function DocumentsRequest({
     // Lifecycle: the link stays editable until the staff approves. Partial
     // submissions don't lock it — the client can keep adding documents and
     // re-submit. Only approval makes the page final (read-only).
-    const inEditMode = !isApproved;
+    //
+    // A titular without RGPD also freezes it: we may not process his documents
+    // before he consents, and the backend refuses uploads and submissions
+    // while that is true, so the page must not offer them.
+    const inEditMode = !isApproved && !awaitingRgpd;
+
+    // "Maria Santos" / "Maria Santos e João Silva"
+    const awaitingNames = (awaitingRgpdHolders || []).length > 1
+        ? `${awaitingRgpdHolders.slice(0, -1).join(', ')} e ${awaitingRgpdHolders[awaitingRgpdHolders.length - 1]}`
+        : (awaitingRgpdHolders || [])[0];
 
     return (
         <div className="min-h-screen bg-[#E6E6E6] flex flex-col font-sans">
@@ -432,6 +443,30 @@ export default function DocumentsRequest({
                     )
                 )}
 
+                {/* Waiting on a titular's RGPD — the page accepts nothing until
+                    then, so say so plainly instead of showing dead buttons.
+                    Sits above the approved banner because it can only happen
+                    on a process that is NOT approved. */}
+                {awaitingRgpd && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-8 text-center my-8">
+                        <p className="text-3xl mb-4">✍️</p>
+                        <h3 className="text-xl font-bold text-blue-800 mb-2">
+                            Falta a autorização de tratamento de dados
+                        </h3>
+                        <p className="text-blue-700 leading-relaxed">
+                            {awaitingNames ? (
+                                <>Estamos à espera que <strong>{awaitingNames}</strong> assine a autorização de tratamento de dados (RGPD), enviada por email.</>
+                            ) : (
+                                <>Estamos à espera que todos os titulares assinem a autorização de tratamento de dados (RGPD), enviada por email.</>
+                            )}
+                            {' '}Só depois disso podemos receber e tratar os documentos.
+                        </p>
+                        <p className="text-blue-700 text-sm mt-3">
+                            Os documentos que já nos enviaste estão guardados — não precisas de os voltar a carregar.
+                        </p>
+                    </div>
+                )}
+
                 {/* Approved — terminal positive state */}
                 {isApproved && (
                     <div className="bg-green-50 border border-green-200 rounded-2xl p-8 text-center my-8">
@@ -450,7 +485,7 @@ export default function DocumentsRequest({
                     editable, so this is a non-terminal banner above the upload
                     list (not a read-only end state). Turns amber when the client
                     has uploaded documents that haven't been submitted yet. */}
-                {!isApproved && isSubmitted && (
+                {!isApproved && !awaitingRgpd && isSubmitted && (
                     <div className={`rounded-2xl p-6 text-center my-6 border ${hasPending ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'}`}>
                         <p className="text-2xl mb-2">{hasPending ? '🕒' : '✅'}</p>
                         <h3 className={`text-lg font-bold mb-1 ${hasPending ? 'text-amber-900' : 'text-blue-800'}`}>

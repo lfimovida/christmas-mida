@@ -265,7 +265,12 @@ class EmailNotificationService
     }
 
     /**
-     * Check if a notification type is enabled
+     * Check if a notification type is enabled.
+     *
+     * send() asks this on its way to resolving recipients. Emails that cannot
+     * go through send() — the ones addressed to an address chosen inside a
+     * process, such as the banks a Gestora de Crédito picks, rather than to a
+     * role — call it directly so they still obey the admin's switch.
      *
      * @param string $typeKey
      * @return bool

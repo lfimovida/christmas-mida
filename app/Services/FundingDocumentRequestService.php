@@ -198,8 +198,14 @@ class FundingDocumentRequestService
         if ($summary['filled'] < 1) {
             return false; // nothing to validate yet
         }
+        // Re-submit with nothing new — no-op. This is NOT the LF-100088 case:
+        // there, the client answers a devolution, and reject() has already
+        // nulled docs_submitted_at, so $isResubmission is false and the run
+        // takes the main path below (stage back to validation, history line,
+        // GC notified). Reaching here means a submission is still on file and
+        // nothing was added, which the controller refuses before calling us.
         if ($isResubmission && $publishedCount === 0) {
-            return false; // re-submit with nothing new — no-op
+            return false;
         }
 
         DB::transaction(function () use ($proposal, $summary, $isResubmission) {

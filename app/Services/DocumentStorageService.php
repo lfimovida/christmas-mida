@@ -18,6 +18,82 @@ use Exception;
 class DocumentStorageService
 {
     /**
+     * The only disk that may hold a client/personal document (LF-100089).
+     *
+     * `public` is symlinked to public/storage and served by the web server with
+     * no authentication at all, so a document there is readable by anyone who
+     * knows (or guesses) its URL. Every document read goes through a controller
+     * that authorizes first and then streams the bytes from here.
+     */
+    public const DISK = 'private';
+
+    /**
+     * The only content types a document is ever served under. Everything else
+     * becomes application/octet-stream, so the browser saves it instead of
+     * rendering it on our origin. Keyed by extension on purpose: an encrypted
+     * document's bytes on disk are ciphertext and cannot be sniffed anyway.
+     */
+    private const INLINE_SAFE_TYPES = [
+        'pdf'  => 'application/pdf',
+        'jpg'  => 'image/jpeg',
+        'jpeg' => 'image/jpeg',
+        'png'  => 'image/png',
+        'gif'  => 'image/gif',
+        'webp' => 'image/webp',
+    ];
+
+    /** Whether this document may be rendered inline rather than downloaded. */
+    public static function isInlineSafe(?string $path): bool
+    {
+        return isset(self::INLINE_SAFE_TYPES[strtolower(pathinfo($path ?? '', PATHINFO_EXTENSION))]);
+    }
+
+    /**
+     * Which disk actually holds this path: the private one for everything
+     * stored since LF-100089, the public one for rows whose file has not been
+     * relocated yet (`documents:move-to-private`). Null when neither has it.
+     *
+     * Read paths call this instead of hardcoding a disk so an installation
+     * mid-migration keeps serving both.
+     */
+    public static function diskFor(?string $path): ?string
+    {
+        if (!$path) {
+            return null;
+        }
+
+        foreach ([self::DISK, 'public'] as $disk) {
+            if (Storage::disk($disk)->exists($path)) {
+                return $disk;
+            }
+        }
+
+        return null;
+    }
+
+    /**
+     * Store an uploaded personal document, unencrypted, on the private disk.
+     *
+     * The encrypting helpers below are for the documents that carry an explicit
+     * `encrypted` flag (identity documents, receipts). This is the plain
+     * counterpart for everything that used to call
+     * `$file->store($directory, 'public')` — same layout, same returned
+     * relative path, just off the web-served root.
+     */
+    public static function storePersonalFile(UploadedFile $file, string $directory): string
+    {
+        $path = $file->store($directory, self::DISK);
+
+        if ($path === false) {
+            throw new Exception("Failed to store file under {$directory}");
+        }
+
+        @chmod(Storage::disk(self::DISK)->path($path), 0600);
+
+        return $path;
+    }
+
+    /**
      * Compress a PDF file before encryption if applicable.
      *
      * @param UploadedFile $file
@@ -131,11 +207,12 @@ class DocumentStorageService
      */
     public static function getDecryptedContents(Document $document): string
     {
-        if (!Storage::disk('private')->exists($document->path)) {
+        $disk = self::diskFor($document->path);
+        if (!$disk) {
             throw new Exception("File not found: {$document->path}");
         }
 
-        $encryptedContents = Storage::disk('private')->get($document->path);
+        $encryptedContents = Storage::disk($disk)->get($document->path);
 
         if ($document->encrypted) {
             try {
@@ -174,16 +251,52 @@ class DocumentStorageService
      */
     private static function getMimeType(string $path): string
     {
-        $extension = strtolower(pathinfo($path, PATHINFO_EXTENSION));
+        return self::INLINE_SAFE_TYPES[strtolower(pathinfo($path, PATHINFO_EXTENSION))]
+            // Anything outside the allow-list is served as an opaque download,
+            // never under a type the browser will execute. The document library
+            // accepts any extension, so asking the disk to sniff the type would
+            // let an uploaded .html or .svg come back as text/html INLINE on our
+            // own origin — stored XSS with a valid session behind it. nosniff
+            // does not help when the DECLARED type is the executable one.
+            ?? 'application/octet-stream';
+    }
 
-        $mimeTypes = [
-            'pdf' => 'application/pdf',
-            'jpg' => 'image/jpeg',
-            'jpeg' => 'image/jpeg',
-            'png' => 'image/png',
-        ];
+    /**
+     * Delete a stored file from BOTH disks. Deleting only the private one would
+     * leave a pre-LF-100089 public copy serving at /storage/... forever.
+     */
+    public static function deleteFile(?string $path): void
+    {
+        if (!$path) {
+            return;
+        }
 
-        return $mimeTypes[$extension] ?? 'application/octet-stream';
+        foreach ([self::DISK, 'public'] as $disk) {
+            if (Storage::disk($disk)->exists($path)) {
+                Storage::disk($disk)->delete($path);
+            }
+        }
+    }
+
+    /**
+     * Absolute filesystem path of an unencrypted document, for the callers that
+     * serve it with response()->file() (no need to read it into memory). Null
+     * when the file is missing — and never used for encrypted documents, whose
+     * on-disk bytes are ciphertext.
+     */
+    public static function absolutePath(Document $document): ?string
+    {
+        $disk = self::diskFor($document->path);
+
+        return $disk ? Storage::disk($disk)->path($document->path) : null;
+    }
+
+    /**
+     * MIME type to serve a document with, resolved from whichever disk holds it.
+     */
+    public static function mimeFor(Document $document): string
+    {
+        return self::getMimeType($document->path ?? '');
     }
 
     /**
@@ -194,10 +307,10 @@ class DocumentStorageService
      */
     public static function deleteDocument(Document $document): bool
     {
-        // Delete file if it exists
-        if (Storage::disk('private')->exists($document->path)) {
-            Storage::disk('private')->delete($document->path);
-        }
+        // Delete the file from wherever it is — a row predating LF-100089 may
+        // still have its only copy on the public disk, and leaving that behind
+        // would keep it readable at /storage/... after the record is gone.
+        self::deleteFile($document->path);
 
         // Delete document record
         return $document->delete();
@@ -214,9 +327,7 @@ class DocumentStorageService
     public static function replaceCCDocument(Document $existingDocument, UploadedFile $newFile): Document
     {
         // Delete old file
-        if (Storage::disk('private')->exists($existingDocument->path)) {
-            Storage::disk('private')->delete($existingDocument->path);
-        }
+        self::deleteFile($existingDocument->path);
 
         // Get proposal and titular from existing document
         $proposal = $existingDocument->proposal;
@@ -458,9 +569,7 @@ class DocumentStorageService
     public static function replaceIdentityDocument(Document $existingDocument, UploadedFile $newFile): Document
     {
         // Delete old file
-        if (Storage::disk('private')->exists($existingDocument->path)) {
-            Storage::disk('private')->delete($existingDocument->path);
-        }
+        self::deleteFile($existingDocument->path);
 
         // Get proposal and titular from existing document
         $proposal = $existingDocument->proposal;
