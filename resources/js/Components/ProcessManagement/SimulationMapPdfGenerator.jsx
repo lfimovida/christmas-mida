@@ -139,6 +139,11 @@ const styles = StyleSheet.create({
     marginTop: 2,
     marginBottom: 3,
   },
+  tableCaveat: {
+    fontSize: 7,
+    color: '#555555',
+    marginTop: 5,
+  },
   tableHeader: {
     flexDirection: 'row',
     backgroundColor: GOLD,
@@ -442,6 +447,13 @@ const ViewPage = ({
             repeatHeader
           />
         )}
+
+        {/* Ressalva da vista "Até fim do empréstimo" (#190 review H-2): o
+            total assume a mensalidade do período inicial mantida até ao fim
+            do prazo. O PDF vai para o cliente, por isso o pressuposto viaja
+            com o número. Renderizada uma vez por vista (também no layout de
+            duas tabelas da Transferência). */}
+        {view.caveat ? <Text style={styles.tableCaveat}>{view.caveat}</Text> : null}
       </View>
 
       {/* Footer band + page number */}

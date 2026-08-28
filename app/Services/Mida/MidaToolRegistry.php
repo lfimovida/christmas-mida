@@ -170,7 +170,10 @@ class MidaToolRegistry
             'number' => $p->number,
             'stage' => $p->stage,
             'priority' => $p->priority,
-            'pending_side' => $p->pending_side,
+            // Derived (not the raw column) so Mida and the lateral card always
+            // report the same side even after a raw-SQL stage advance. See
+            // Proposal::effectivePendingSide().
+            'pending_side' => $p->effectivePendingSide(),
             'creator' => $userNames[$p->creator_id] ?? null,
             'assigned_to' => $userNames[$p->assigned_id] ?? null,
             'updated_at' => optional($p->updated_at)->toDateString(),
@@ -201,7 +204,10 @@ class MidaToolRegistry
             'number' => $proposal->number,
             'stage' => $proposal->stage,
             'priority' => $proposal->priority,
-            'pending_side' => $proposal->pending_side,
+            // Derived (not the raw column) so Mida and the lateral card always
+            // report the same side even after a raw-SQL stage advance. See
+            // Proposal::effectivePendingSide().
+            'pending_side' => $proposal->effectivePendingSide(),
             'creator' => $names[$proposal->creator_id] ?? null,
             'assigned_to' => $names[$proposal->assigned_id] ?? null,
             'created_at' => optional($proposal->created_at)->toDateTimeString(),

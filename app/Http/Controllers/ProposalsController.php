@@ -674,6 +674,9 @@ class ProposalsController extends Controller
                 'canEditCC' => false,
                 'ccDocuments' => $ccDocuments,
                 'titularsForCC' => [],
+                // LF-249 — mock proposals têm sempre zero (nunca passam pela
+                // emissão real, logo nunca têm Document(type=important)).
+                'importantDocuments' => [],
                 'isCoordinator' => false,
                 'isMock' => true,
             ]);
@@ -765,6 +768,17 @@ class ProposalsController extends Controller
             ])
             ->orderBy('created_at', 'desc')
             ->get();
+
+        // LF-249 — "Documento Importante" anexado na emissão (funding tem o
+        // equivalente em ProcessManagementController::showDetail; esta página é
+        // o único sítio de gestão que uma proposta de Seguros alcança, por isso
+        // é aqui que tem de aparecer, ou fica persistido mas nunca mais visível).
+        $importantDocuments = \App\Models\Document::where('proposal_id', $proposal->id)
+            ->where('document_type', 'important')
+            ->orderByDesc('created_at')
+            ->get(['id', 'name', 'size'])
+            ->map(fn ($d) => ['id' => $d->id, 'name' => $d->name, 'size' => $d->size])
+            ->all();
 
         // Load CC documents
         $ccDocuments = [];
@@ -1060,6 +1074,9 @@ class ProposalsController extends Controller
             'isMock' => false, // Real proposal
             'canReassign' => $canReassign,
             'assignableUsers' => $assignableUsers,
+            // LF-249 — mesma regra de privacidade que os cartões de cidadão:
+            // escondido do Coordenador.
+            'importantDocuments' => $isCoordinator ? [] : $importantDocuments,
         ]);
     }
 
@@ -1172,7 +1189,7 @@ class ProposalsController extends Controller
                 'payment_splitting_id' => $proposal->proposalDetails->payment_splitting_id,
                 'user_id' => $proposal->creator_id,
                 'proposal_id'  => $proposal->id,
-                'taxpayer_number' => $proposal->proposalDetails->policyholder->taxpayer_number
+                'taxpayer_number' => $proposal->proposalDetails->policyHolder->taxpayer_number
             ]);
 
             // Send policy created notification
@@ -1186,6 +1203,25 @@ class ProposalsController extends Controller
                 ], $policy);
             } catch (\Exception $e) {
                 \Illuminate\Support\Facades\Log::warning('Failed to send policy created notification: ' . $e->getMessage());
+            }
+
+            // Pedido de feedback ao cliente (LF-100078). O equivalente nos
+            // créditos é o funding_deeded_client, enviado na escritura; nos
+            // seguros o "negócio fechado" é a emissão da apólice, que é este
+            // ramo. O guard !$existingPolicy acima garante um envio por apólice.
+            try {
+                $policyholder = $proposal->proposalDetails?->policyHolder;
+                $clientEmail = $policyholder?->email;
+
+                if ($clientEmail && filter_var($clientEmail, FILTER_VALIDATE_EMAIL)) {
+                    \App\Services\EmailNotificationService::send('policy_created_client', [
+                        'policy_number' => $policyNumber,
+                        'client_name' => $policyholder->name ?? null,
+                        'proposal_id' => $proposal->id,
+                    ], $policy, $clientEmail);
+                }
+            } catch (\Exception $e) {
+                \Illuminate\Support\Facades\Log::warning('Failed to send policy created client notification: ' . $e->getMessage());
             }
 
             // Check if consultant reached 5 active policies (PDEADS eligibility - LF-030)
@@ -1572,8 +1608,16 @@ class ProposalsController extends Controller
 
         $oldStatus = $proposal->status;
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
-        if (!empty($validatedData['number'])) {
-            $proposal->number = $validatedData['number'];
+        // LF-349: the number is assigned once and never changes. The form posts
+        // it back on every submit (the field is read-only and pre-filled), and a
+        // process that already carries a number has had it quoted to the client,
+        // to the bank and on its documents — so an already-numbered process keeps
+        // what it has, whatever the request says. Only a process that somehow
+        // reached this screen without one is numbered here.
+        if (!$proposal->number) {
+            $proposal->number = !empty($validatedData['number'])
+                ? $validatedData['number']
+                : Proposal::generateNumber();
         }
         $proposal->proposal_status_id = $newStatus->id;
         $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
@@ -1586,7 +1630,9 @@ class ProposalsController extends Controller
         $funding = null;
         if ($newStatus->slug == 'funding-deeded') {
             $funding = Funding::create([
-                'number' => $validatedData['number'],
+                // The process's own number, not the posted one: the financiamento
+                // and the processo must answer to the same reference (LF-349).
+                'number' => $proposal->number,
                 // Responsável → Criador, both gated on being able to earn. No
                 // confirmation dialog on this path (it is a single status change,
                 // not the financeira's bulk screen), so an unattributable process
@@ -1651,13 +1697,6 @@ class ProposalsController extends Controller
         return redirect()->intended(route('proposal.review'));
     }
 
-
-    public function generateProposalNumber(Request $request)
-    {
-        return response()->json([
-            'number' => Proposal::generateNumber()
-        ]);
-    }
 
     /**
      * Delete insurance proposal (CEO only)

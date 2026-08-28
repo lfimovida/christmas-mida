@@ -248,6 +248,154 @@ class CCDocumentController extends Controller
     }
 
     /**
+     * LF-249 — "Documento Importante" na emissão (session-based, single slot).
+     *
+     * Secção exclusiva na emissão de todos os produtos: um campo dedicado para
+     * anexar UM documento importante ao processo. É um único slot — carregar de
+     * novo substitui o anterior. Fica em sessão durante o wizard e é persistido
+     * como Document (document_type='important') na submissão da proposta.
+     */
+    public function uploadImportantDuringCreation(Request $request)
+    {
+        $validated = $request->validate([
+            'file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:16384'],
+        ], [
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+        ]);
+
+        try {
+            $proposal = session()->get('proposal');
+            if (!$proposal) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['file' => 'Sessão de proposta não encontrada. Por favor, recarregue a página.']);
+                }
+                return response()->json(['success' => false, 'message' => 'No proposal session found'], 400);
+            }
+
+            $file = $request->file('file');
+            $user = Auth::user();
+            $isTrainee = $user->getRoleNames()->first() == 'Trainee' && MockModeService::isMockModeEnabled();
+
+            // Single slot: replacing drops the previous temp file first.
+            if (!empty($proposal['important_document']['temp_path'])) {
+                Storage::disk('local')->delete($proposal['important_document']['temp_path']);
+            }
+
+            $tempPath = $isTrainee ? null : $file->store('temp/important-documents', 'local');
+
+            $proposal['important_document'] = [
+                'temp_path' => $tempPath,
+                'original_name' => $file->getClientOriginalName(),
+                'size' => $file->getSize(),
+                'mime_type' => $file->getMimeType(),
+                'is_mock' => $isTrainee,
+            ];
+            session()->put('proposal', $proposal);
+
+            if ($request->header('X-Inertia')) {
+                return redirect()->back();
+            }
+            return response()->json([
+                'success' => true,
+                'message' => 'Documento importante carregado com sucesso',
+                'file' => ['name' => $file->getClientOriginalName(), 'size' => $file->getSize()],
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Important document upload error: ' . $e->getMessage());
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['file' => 'Erro ao carregar documento: ' . $e->getMessage()]);
+            }
+            return response()->json(['success' => false, 'message' => 'Failed to upload important document: ' . $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * LF-249 — remover o "Documento Importante" da sessão (idempotente).
+     */
+    public function deleteImportantDuringCreation(Request $request)
+    {
+        try {
+            $proposal = session()->get('proposal');
+            if (!$proposal) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['file' => 'Sessão de proposta não encontrada.']);
+                }
+                return response()->json(['success' => false, 'message' => 'No proposal session found'], 400);
+            }
+
+            if (!empty($proposal['important_document']['temp_path'])) {
+                Storage::disk('local')->delete($proposal['important_document']['temp_path']);
+            }
+            unset($proposal['important_document']);
+            session()->put('proposal', $proposal);
+
+            if ($request->header('X-Inertia')) {
+                return redirect()->back();
+            }
+            return response()->json(['success' => true, 'message' => 'Documento importante removido']);
+        } catch (\Exception $e) {
+            Log::error('Important document deletion error: ' . $e->getMessage());
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['file' => 'Erro ao eliminar documento: ' . $e->getMessage()]);
+            }
+            return response()->json(['success' => false, 'message' => 'Failed to delete important document: ' . $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * LF-249 — persistir o "Documento Importante" da sessão como Document do
+     * processo (document_type='important'). Chamado na submissão de qualquer
+     * produto (funding/insurance). Best-effort: nunca faz falhar a emissão.
+     */
+    public static function persistImportantDocumentFromSession(Proposal $proposal, array $proposalSession): void
+    {
+        if (MockModeService::isMockModeEnabled()) {
+            return;
+        }
+        $data = $proposalSession['important_document'] ?? null;
+        if (!$data || empty($data['temp_path'])) {
+            return;
+        }
+        if (!Storage::disk('local')->exists($data['temp_path'])) {
+            return;
+        }
+
+        try {
+            // Guardado CIFRADO no disco PRIVADO (como os restantes documentos do
+            // processo) — nunca no disco público, para não ficar acessível por URL
+            // sem autenticação. É servido via documents.view/documents.download
+            // (ramo do disco privado, que desencripta), com controlo de acesso.
+            $tempFullPath = Storage::disk('local')->path($data['temp_path']);
+            $contents = file_get_contents($tempFullPath);
+            $ext = strtolower(pathinfo($data['original_name'] ?? 'documento', PATHINFO_EXTENSION)) ?: 'dat';
+            $path = "proposals/{$proposal->id}/important/" . now()->format('YmdHis') . '_' . \Illuminate\Support\Str::random(8) . '.' . $ext;
+
+            Storage::disk('private')->put($path, \Illuminate\Support\Facades\Crypt::encrypt($contents));
+            @chmod(Storage::disk('private')->path($path), 0600);
+
+            Document::create([
+                'name' => $data['original_name'] ?? 'Documento Importante',
+                'path' => $path,
+                'size' => $data['size'] ?? strlen($contents),
+                'url' => null, // documento privado — sem URL pública
+                'proposal_id' => $proposal->id,
+                'created_by' => Auth::id(),
+                // Marca-o como o documento importante do processo — secção
+                // exclusiva pedida na emissão (LF-249).
+                'document_type' => 'important',
+                'encrypted' => true,
+            ]);
+
+            Storage::disk('local')->delete($data['temp_path']);
+        } catch (\Throwable $e) {
+            Log::error('Failed to persist important document: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Upload identity document for existing proposal
      */
     public function uploadForExistingProposal(Request $request, $proposalId)
@@ -365,16 +513,21 @@ class CCDocumentController extends Controller
                 ]
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Deixa passar 403/404 genuínos (ex.: checkCreditDocumentsAccess) em
+            // vez de os mascarar como 500 (e evita ruído no GlitchTip). Mesmo
+            // padrão do DocumentsController::view.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document upload error: ' . $e->getMessage());
-            
+
             // Return Inertia-compatible response
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors([
                     'file' => 'Erro ao carregar documento: ' . $e->getMessage()
                 ]);
             }
-            
+
             return response()->json([
                 'success' => false,
                 'message' => 'Falha ao carregar documento de identidade: ' . $e->getMessage()
