@@ -109,6 +109,19 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
                             Solicite o seu Financiamento
                         </h2>
 
+                        {/* LF-264 — atalho para o simulador de crédito */}
+                        <div className="mb-8 p-4 sm:p-5 bg-secondary rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3">
+                            <p className="text-sm sm:text-base text-neutral-700 text-center sm:text-left">
+                                Quer já uma estimativa de prestação, impostos e seguro de vida?
+                            </p>
+                            <Link
+                                href={route("credit-simulator.public")}
+                                className="inline-flex items-center whitespace-nowrap bg-accent hover:bg-accent-dark text-white px-5 py-2.5 rounded-full font-bold transition-colors text-sm"
+                            >
+                                Simular crédito
+                            </Link>
+                        </div>
+
                         {/* Success Message */}
                         {flash?.success && (
                             <div className="mb-6 p-4 bg-green-100 border border-green-400 text-green-700 rounded-lg">

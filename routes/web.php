@@ -76,6 +76,14 @@ Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('fi
 
 Route::post('/financiamento', [FinanciamentoController::class, 'store'])->name('financiamento.store');
 
+// LF-264 — simulador de crédito público: lead ANTES dos resultados (o POST
+// guarda o lead e só então a página de resultados calcula os cenários).
+Route::get('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicShow'])->name('credit-simulator.public');
+Route::post('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicStore'])
+    ->middleware('throttle:10,1')
+    ->name('credit-simulator.public.store');
+Route::get('/simular-credito/resultados', [\App\Http\Controllers\CreditSimulatorController::class, 'publicResults'])->name('credit-simulator.public.results');
+
 Route::get('/recrutamento', function () {
     return Inertia::render('Recrutamento');
 })->name('recrutamento');
@@ -712,6 +720,13 @@ Route::middleware('auth')->group(function () {
     Route::middleware('verified')->group(function () {
         Route::get('/manual', [\App\Http\Controllers\ManualController::class, 'index'])->name('manual.index');
         Route::get('/manual/{slug}', [\App\Http\Controllers\ManualController::class, 'show'])->name('manual.show');
+    });
+
+    // LF-264 — simulador de crédito interno: todos os perfis autenticados
+    // (como o manual), sem captura de lead.
+    Route::middleware('verified')->group(function () {
+        Route::get('/simulador-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'internalShow'])->name('credit-simulator.internal');
+        Route::post('/simulador-credito/simular', [\App\Http\Controllers\CreditSimulatorController::class, 'internalSimulate'])->name('credit-simulator.internal.simulate');
     });
 
     // Manual management (content owners only)
