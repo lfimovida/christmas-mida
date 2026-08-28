@@ -11,7 +11,6 @@ import { useState } from "react";
 import StatusHistoryModal from "@/Components/Proposals/Review/Modal/StatusHistoryModal";
 import DateInput from "@/Components/DateInput";
 import FundingDetailsProposal from "@/Components/Proposals/Review/FundingDetails";
-import PrimaryButton from "@/Components/PrimaryButton";
 import MonetaryInput from "@/Components/MonetaryInput";
 import CCDocumentDisplay from "@/Components/Proposals/CCDocumentDisplay";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
@@ -79,20 +78,6 @@ export default function ReviewFundingProposal({
 
     const onStatusChanged = (value) => {
         setData("new_status", value);
-    };
-
-    const getProposalNumber = async () => {
-        try {
-            const response = await fetch(route("generate-proposal-number"));
-            if (!response.ok) {
-                throw new Error(`Error: ${response.statusText}`);
-            }
-
-            const result = await response.json();
-            setData("number", result.number);
-        } catch (error) {
-            console.error('Error generating proposal number:', error);
-        }
     };
 
     const handleDelete = () => {
@@ -245,16 +230,16 @@ export default function ReviewFundingProposal({
                                         }
                                     />
                                     <div className="w-full">
+                                        {/* Every credit process is numbered on creation and the
+                                            backfill closed the historic gaps (LF-349), so the
+                                            number is always there to show — there is no
+                                            "Atribuir" state and nothing left to generate. */}
                                         <TitleWithErrorInput
-                                            title={`${
-                                                !proposal.number
-                                                    ? "Atribuir "
-                                                    : ""
-                                            }Número do Processo`}
+                                            title="Número do Processo"
                                             optional={!statusIsApproved()}
                                             errorMessage={
                                                 errors.number &&
-                                                "Gere o número do processo"
+                                                "Este processo está sem número. Contacta a gestão de crédito."
                                             }
                                         />
                                         <div className="flex space-x-2 w-full">
@@ -270,16 +255,6 @@ export default function ReviewFundingProposal({
                                         </div>
                                     </div>
                                 </div>
-                                {!proposal.number && !isReadOnly && (
-                                    <div
-                                        className="flex justify-end mt-2"
-                                        onClick={getProposalNumber}
-                                    >
-                                        <PrimaryButton type="button">
-                                            Gerar número
-                                        </PrimaryButton>
-                                    </div>
-                                )}
 
                                 <span className="mt-10 underline font-bold text-primary mb-5 uppercase">
                                     Preencher em caso de escriturado

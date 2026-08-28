@@ -336,6 +336,12 @@ Route::middleware('auth')->group(function () {
         Route::get('/detalhe/{processId}', [\App\Http\Controllers\ProcessManagementController::class, 'showDetail'])
             ->name('process.detail');
 
+        // Sentinela do detalhe (LF-1087): assinatura do estado do processo, para
+        // a página aberta perceber que algo mudou do lado do servidor (o cliente
+        // submeteu documentos, a etapa avançou sozinha) e se recarregar sozinha.
+        Route::get('/detalhe/{processId}/estado', [\App\Http\Controllers\ProcessManagementController::class, 'detailState'])
+            ->name('process.detail.state');
+
         // API endpoints for drag-and-drop
         Route::patch('/{id}/priority', [\App\Http\Controllers\ProcessManagementController::class, 'updatePriority'])
             ->name('process.update-priority');
@@ -349,6 +355,14 @@ Route::middleware('auth')->group(function () {
         // Detail page updates
         Route::patch('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateAccountHolder'])
             ->name('process.update-holder');
+
+        // Add a 2.º titular to a process already running (LF-100084)
+        Route::post('/{proposalId}/holder', [\App\Http\Controllers\ProcessManagementController::class, 'addAccountHolder'])
+            ->name('process.add-holder');
+
+        // Undo that addition — only for a titular carrying added_at
+        Route::delete('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'removeAccountHolder'])
+            ->name('process.remove-holder');
 
         // DEV-ONLY reminder-day simulator (404s in production; see controller)
         Route::post('/{proposalId}/dev/simulate-reminder-day', [\App\Http\Controllers\DevReminderDebugController::class, 'simulateReminderDay'])
@@ -411,8 +425,12 @@ Route::middleware('auth')->group(function () {
             ->name('process.mark-banks-responded');
         Route::post('/{id}/banco-respondeu', [\App\Http\Controllers\ProcessManagementController::class, 'markBankResponded'])
             ->name('process.bank-responded');
+        Route::post('/{id}/banco-lembretes', [\App\Http\Controllers\ProcessManagementController::class, 'muteBankReminders'])
+            ->name('process.bank-reminders-mute');
         Route::post('/{id}/lembrete-diario-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'setBanksDailyReminder'])
             ->name('process.banks-daily-reminder');
+        Route::post('/{id}/cancelar-envio-agendado', [\App\Http\Controllers\ProcessManagementController::class, 'cancelScheduledBankSend'])
+            ->name('process.cancel-scheduled-bank-send');
         Route::post('/{id}/escolha-banco/reabrir', [\App\Http\Controllers\ProcessManagementController::class, 'reopenBankChoice'])
             ->name('process.bank-choice.reopen');
 
@@ -423,8 +441,19 @@ Route::middleware('auth')->group(function () {
         // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
         Route::post('/{id}/fines', [\App\Http\Controllers\ProcessManagementController::class, 'uploadFine'])
             ->name('process.fines.upload');
+        // Authenticated FINE stream (LF-100074). FINEs are on the private disk,
+        // so this route — not a /storage URL — is how an internal user opens one.
+        Route::get('/{id}/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'viewFine'])
+            ->whereNumber('fineId')
+            ->name('process.fines.view');
         Route::delete('/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteFine'])
             ->name('process.fines.delete');
+        // Associar/corrigir o banco de uma FINE já submetida (LF-1092): sem
+        // banco, a FINE nunca aparece na página de escolha do cliente. O id do
+        // processo faz parte da rota para a FINE ficar sempre no seu processo
+        // (process.fines.delete tem a mesma lacuna — corrigida no PR #191).
+        Route::patch('/{id}/fines/{fineId}/banco', [\App\Http\Controllers\ProcessManagementController::class, 'assignFineBank'])
+            ->name('process.fines.assign-bank');
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
             ->name('process.client-report.save');
 
@@ -434,10 +463,26 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map');
 
+        // POST alias for the on-unload beacon (HIGH-3): navigator.sendBeacon can
+        // only issue POST and cannot set headers, so the last-second flush of the
+        // Mapa de Simulações hits the same controller through this route with the
+        // CSRF token carried in the JSON body.
+        Route::post('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
+            ->name('process.update-simulation-map.beacon');
+
         // FINE auto-analysis (Phase 1) — upload a FINE PDF for a bank row and get
         // back a prefill suggestion. Feature-flag gated (404 when disabled).
         Route::post('/{id}/analyze-fine', [\App\Http\Controllers\ProcessManagementController::class, 'analyzeFine'])
             ->name('process.analyze-fine');
+        // Explicit SUBMIT of an analysed FINE (#187 review, HIGH-1). Analysing only
+        // previews; this is the confirm step that publishes the FINE as a BankFine.
+        Route::post('/{id}/analyze-fine/submit', [\App\Http\Controllers\ProcessManagementController::class, 'submitAnalysedFine'])
+            ->name('process.fines.submit-analysed');
+
+        // Seguro de vida do mapa: SEMPRE simulado por nós (Real Vida), nunca o
+        // valor da FINE do banco (Excel linha 340).
+        Route::post('/{id}/simular-seguro-vida', [\App\Http\Controllers\ProcessManagementController::class, 'quoteLifeInsurance'])
+            ->name('process.simulate-life-insurance');
 
         Route::patch('/{id}/pending-side', [\App\Http\Controllers\ProcessManagementController::class, 'updatePendingSide'])
             ->name('process.update-pending-side');
@@ -454,9 +499,12 @@ Route::middleware('auth')->group(function () {
             ->name('process.update-credit-manager');
 
         // Associar/alterar/remover o Parceiro(a) de Negócio de um processo de
-        // crédito. Equipa de crédito (permissão validada no controller).
+        // crédito. Equipa de crédito em qualquer processo; o Consultor apenas no
+        // seu (LF-100085). O middleware não vê a proposta, por isso o scope do
+        // consultor é validado no controller — mesmo padrão da rota
+        // process.update-credit-manager acima.
         Route::post('/{id}/parceiro-negocio', [\App\Http\Controllers\ProcessManagementController::class, 'updateBusinessPartner'])
-            ->middleware('role:CreditManager,CEO,CreditTeamManager')
+            ->middleware('role:CreditManager,CEO,CreditTeamManager,Consultant')
             ->name('process.update-business-partner');
 
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])
