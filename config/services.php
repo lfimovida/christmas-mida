@@ -81,15 +81,34 @@ return [
         'timeout_seconds' => (int) env('MIDA_TIMEOUT_SECONDS', 90),
     ],
 
+    // Correlação dos emails com os bancos (LF-100095 / LF-1094 / LF-1095).
+    'bank_email' => [
+        // A auto-resposta a emails sem assunto/ID ainda NÃO existe: a rejeição
+        // ao nível do servidor descrita na linha 1094 não pode correr no
+        // alojamento partilhado onde vive o MX do lfimovida.pt, e a alternativa
+        // (auto-resposta da aplicação) depende da caixa bancos@. Enquanto isto
+        // estiver desligado, o aviso aos bancos não promete uma devolução
+        // automática que ninguém faz.
+        'auto_reply_enabled' => env('BANK_EMAIL_AUTO_REPLY_ENABLED', false),
+    ],
+
     // FINE (Ficha de Informação Normalizada Europeia) auto-analysis. Reuses the
     // Mida Azure OpenAI deployment for extraction — no separate AI stack. Inert
     // until FINE_EXTRACTION_ENABLED is on AND Mida's Azure endpoint/key are set.
     'fine' => [
         'enabled' => env('FINE_EXTRACTION_ENABLED', false),
         // Confidence below this threshold flags a field for GC review in the UI.
-        'low_confidence_threshold' => (float) env('FINE_LOW_CONFIDENCE_THRESHOLD', 0.7),
+        // `?:` (not the env default) so a present-but-empty env — docker-compose
+        // passing `FINE_LOW_CONFIDENCE_THRESHOLD: ${...}` when unset expands to
+        // "" and `(float) "" === 0.0`, which would silently flag NOTHING (0 is
+        // not nullish, so the controller/Detail.jsx fallbacks never rescue it).
+        'low_confidence_threshold' => (float) (env('FINE_LOW_CONFIDENCE_THRESHOLD') ?: 0.7),
         // Path to the pdftotext binary (poppler-utils). Text extraction step.
-        'pdftotext_bin' => env('FINE_PDFTOTEXT_BIN', 'pdftotext'),
+        // `?:` (not the env default) so an env that is present-but-empty — e.g.
+        // docker-compose passing `FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}`
+        // when the var is unset, which expands to "" — still falls back to the
+        // binary on PATH instead of trying to run an empty command.
+        'pdftotext_bin' => trim((string) env('FINE_PDFTOTEXT_BIN')) ?: 'pdftotext',
         // Max characters of extracted FINE text sent to the model. Real bank
         // FINEs run 18–29 pages / ~50k–125k chars (the offer table, seguros and
         // reembolso antecipado sit deep, past page 10), so the whole document

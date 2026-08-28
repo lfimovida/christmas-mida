@@ -409,6 +409,9 @@ class FundingProposalEmissionController extends Controller
             // Process CC documents from session
             $this->processCCDocumentsFromSession($proposalDB, $proposal);
 
+            // LF-249 — anexar o "Documento Importante" da emissão ao processo.
+            CCDocumentController::persistImportantDocumentFromSession($proposalDB, $proposal);
+
             DB::commit();
 
             // Dispatch notification (best-effort — never block the flow)
@@ -490,12 +493,21 @@ class FundingProposalEmissionController extends Controller
             // Rollback the transaction on failure
             DB::rollBack();
 
-            \Log::error('Funding proposal submission error: ' . $e->getMessage());
+            $message = $e->getMessage();
+
+            \Log::error('Funding proposal submission error: ' . $message, ['exception' => $e]);
+
+            // The raw driver message carries the SQL and its bound values, so it
+            // never goes to the user — only a message they can act on.
+            $userMessage = 'Ocorreu um erro ao submeter a proposta. Por favor, tente novamente.';
+            if (str_contains($message, 'Out of range') || str_contains($message, 'out of range') || str_contains($message, '22003')) {
+                $userMessage = 'Um dos valores monetários excede o limite permitido. Utilize valores até 999.999.999.999,99 €.';
+            }
 
             // Handle the exception with proper error response
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors([
-                    'general' => 'Erro ao submeter proposta: ' . $e->getMessage()
+                    'general' => $userMessage
                 ]);
             }
 
@@ -640,11 +652,17 @@ class FundingProposalEmissionController extends Controller
             'size' => $doc['size'],
         ])->values()->toArray();
 
+        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot).
+        $importantDocument = isset($proposal['important_document'])
+            ? ['name' => $proposal['important_document']['original_name'] ?? 'Documento', 'size' => $proposal['important_document']['size'] ?? null]
+            : null;
+
         return Inertia::render('Proposal/Funding/CCUpload', [
             'previousRoute' => $proposal['previous_route'],
             'titulars' => $titulars,
             'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatoryFunding(),
             'existingDocuments' => $existingDocuments,
+            'importantDocument' => $importantDocument,
         ]);
     }
 

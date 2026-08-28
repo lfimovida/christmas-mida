@@ -169,14 +169,18 @@ class BusinessPartnerTest extends TestCase
         $this->assertFalse(Role::where('name', 'BusinessPartner')->exists());
 
         // E um utilizador sem papel da equipa de crédito não consegue associar
-        // parceiros (o middleware de role redireciona para a homepage).
-        $consultant = $this->makeUser('Consultant');
-        $proposal = $this->makeCreditProposal($consultant);
+        // parceiros em processos que não são dele. Desde LF-100085 o Consultor
+        // PODE associar no seu próprio processo — por isso o caso aqui é o de um
+        // consultor sobre o processo de outro (ver BusinessPartnerConsultantTest
+        // para o caminho permitido).
+        $owner = $this->makeUser('Consultant');
+        $outsider = $this->makeUser('Consultant');
+        $proposal = $this->makeCreditProposal($owner);
         $partner = BusinessPartner::create(['name' => 'P', 'email' => 'p@p.pt']);
 
-        $this->actingAs($consultant)->post($this->partnerUrl($proposal), [
+        $this->actingAs($outsider)->post($this->partnerUrl($proposal), [
             'business_partner_id' => $partner->id,
-        ])->assertRedirect();
+        ])->assertForbidden();
         $this->assertNull($proposal->fresh()->business_partner_id);
     }
 }
