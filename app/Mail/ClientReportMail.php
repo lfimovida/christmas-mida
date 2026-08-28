@@ -23,6 +23,8 @@ class ClientReportMail extends Mailable
     /**
      * @param array<int, array{path: string, name?: string, mime?: string}> $attachmentFiles
      * @param string $audience 'client' (o titular) ou 'internal' (consultor/superior/CEO)
+     * @param array{phone: string, email: string}|null $footerContact Contactos da GC
+     *        atribuída (LF-100134) — só na cópia do CLIENTE; null = contactos da empresa.
      */
     public function __construct(
         public string $bodyText,
@@ -32,6 +34,7 @@ class ClientReportMail extends Mailable
         public ?string $recipientName = null,
         public string $audience = 'client',
         public ?string $choiceUrl = null,
+        public ?array $footerContact = null,
     ) {}
 
     public function envelope(): Envelope
@@ -54,6 +57,7 @@ class ClientReportMail extends Mailable
                 'recipientName' => $this->recipientName,
                 'audience' => $this->audience,
                 'choiceUrl' => $this->choiceUrl,
+                'footerContact' => $this->footerContact,
             ],
         );
     }

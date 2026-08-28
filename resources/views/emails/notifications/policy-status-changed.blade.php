@@ -1,48 +1,73 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Estado da Apólice Alterado</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo.png') }}" alt="Logo" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #333; font-weight: bold;">Estado da Apólice Alterado</h2>
+@section('title', 'Estado da Apólice Alterado')
+@section('preheader', 'O estado de uma apólice foi alterado.')
 
-        <p>O estado de uma apólice foi alterado.</p>
+@section('content')
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Apólices</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Estado da Apólice Alterado</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">{{ $data['new_status'] ?? 'Atualizado' }}</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
-            <h3 style="color: #333; margin-top: 0;">Detalhes:</h3>
-            @if(!empty($data['policy_number']))
-            <p style="margin: 10px 0;"><strong>Número da Apólice:</strong> {{ $data['policy_number'] }}</p>
-            @endif
-            @if(!empty($data['proposal_number']))
-            <p style="margin: 10px 0;"><strong>Número da Proposta:</strong> {{ $data['proposal_number'] }}</p>
-            @endif
-            @if(!empty($data['client_name']))
-            <p style="margin: 10px 0;"><strong>Cliente:</strong> {{ $data['client_name'] }}</p>
-            @endif
-            @if(!empty($data['agent_name']))
-            <p style="margin: 10px 0;"><strong>Consultor:</strong> {{ $data['agent_name'] }}</p>
-            @endif
-            @if(!empty($data['old_status']))
-            <p style="margin: 10px 0;"><strong>Estado Anterior:</strong> {{ $data['old_status'] }}</p>
-            @endif
-            <p style="margin: 10px 0;"><strong>Novo Estado:</strong> <span style="color: #00A4DF; font-weight: bold;">{{ $data['new_status'] ?? 'N/A' }}</span></p>
-            @if(!empty($data['notes']))
-            <p style="margin: 10px 0;"><strong>Notas:</strong></p>
-            <p style="margin: 10px 0; padding: 10px; background-color: #fff; border-left: 3px solid #00A4DF; white-space: pre-wrap;">{{ $data['notes'] }}</p>
-            @endif
-        </div>
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">O estado de uma apólice foi alterado.</p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;">
+    {{-- ============ DETALHES ============ --}}
+    <tr>
+        <td style="padding: 18px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
+                        <p style="margin: 0 0 8px; font-size: 12px; font-weight: 900; color: #E2A90C; text-transform: uppercase;">Detalhes</p>
+                        @if(!empty($data['policy_number']))
+                        <strong>Número da Apólice:</strong> {{ $data['policy_number'] }}<br>
+                        @endif
+                        @if(!empty($data['proposal_number']))
+                        <strong>Número da Proposta:</strong> {{ $data['proposal_number'] }}<br>
+                        @endif
+                        @if(!empty($data['client_name']))
+                        <strong>Cliente:</strong> {{ $data['client_name'] }}<br>
+                        @endif
+                        @if(!empty($data['agent_name']))
+                        <strong>Consultor:</strong> {{ $data['agent_name'] }}<br>
+                        @endif
+                        @if(!empty($data['old_status']))
+                        <strong>Estado Anterior:</strong> {{ $data['old_status'] }}<br>
+                        @endif
+                        <strong>Novo Estado:</strong> <span style="color: #E2A90C; font-weight: bold;">{{ $data['new_status'] ?? 'N/A' }}</span>
+                        @if(!empty($data['notes']))
+                        <br><strong>Notas:</strong>
+                        <p style="margin: 8px 0 0; padding: 10px; background-color: #FFFFFF; border-left: 3px solid #E2A90C; white-space: pre-wrap;">{{ $data['notes'] }}</p>
+                        @endif
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
-            Esta mensagem foi gerada automaticamente pelo sistema de apólices.
-        </p>
-    </div>
-</body>
-</html>
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Esta mensagem foi gerada automaticamente pelo sistema de apólices.</p>
+        </td>
+    </tr>
+@endsection
