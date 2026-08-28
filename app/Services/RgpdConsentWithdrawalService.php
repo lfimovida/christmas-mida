@@ -268,7 +268,10 @@ class RgpdConsentWithdrawalService
         // filenames (which do reach for the client's name) and is deliberately
         // absent from this list, so it is dropped like body_preview and
         // attachment_names already are.
-        $keepContextKeys = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories'];
+        // `failed` marks an attempt that never left (LF-1118) — a fact about
+        // the process's own plumbing, not about the person. Its sibling
+        // `failure_reason` can quote the raw SMTP dialogue, so it is dropped.
+        $keepContextKeys = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed'];
 
         $proposal->loadProposalDetails();
         $holderEmails = collect($proposal->proposalDetails?->accountHolders ?? [])
