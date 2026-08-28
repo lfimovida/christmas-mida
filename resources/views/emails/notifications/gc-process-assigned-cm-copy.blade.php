@@ -1,46 +1,81 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Gestor(a) de Crédito atribuída a processo</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo.png') }}" alt="Logo" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #333; font-weight: bold;">Gestor(a) de Crédito atribuída</h2>
+@section('title', 'Gestor(a) de Crédito atribuída a processo')
+@section('preheader', 'Foi atribuída uma Gestor(a) de Crédito a um processo de crédito.')
 
-        <p>Foi atribuída uma Gestor(a) de Crédito a um processo de crédito (cópia informativa para a gestão de crédito).</p>
+@section('content')
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Crédito</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 20px; font-weight: 900;">Gestor(a) de Crédito atribuída</p>
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px; padding: 12px 36px;">
+                        <span style="color: #000000; font-size: 22px; font-weight: 900;">Gestor(a) de Crédito</span>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <div style="background-color: #f5f5f5; padding: 20px; border-radius: 5px; margin: 20px 0;">
-            <h3 style="color: #333; margin-top: 0;">Detalhes:</h3>
-            @if(!empty($data['proposal_number']))
-            <p style="margin: 10px 0;"><strong>Número:</strong> {{ $data['proposal_number'] }}</p>
-            @endif
-            @if(!empty($data['client_name']))
-            <p style="margin: 10px 0;"><strong>Cliente:</strong> {{ $data['client_name'] }}</p>
-            @endif
-            <p style="margin: 10px 0;"><strong>Gestor(a) de Crédito:</strong> <span style="color: #00A4DF; font-weight: bold;">{{ $data['gc_name'] ?? 'N/A' }}</span></p>
-            @if(!empty($data['previous_gc_name']))
-            <p style="margin: 10px 0;"><strong>Anterior Gestor(a) de Crédito:</strong> {{ $data['previous_gc_name'] }}</p>
-            @endif
-            @if(!empty($data['assigned_by_name']))
-            <p style="margin: 10px 0;"><strong>Atribuído por:</strong> {{ $data['assigned_by_name'] }}</p>
-            @endif
-            @if(!empty($data['detail_url']))
-            <p style="margin: 20px 0 0;">
-                <a href="{{ $data['detail_url'] }}" style="background-color: #00A4DF; color: #fff; padding: 10px 18px; border-radius: 6px; text-decoration: none; font-weight: bold;">Abrir processo</a>
-            </p>
-            @endif
-        </div>
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 28px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">Foi atribuída uma Gestor(a) de Crédito a um processo de crédito (cópia informativa para a gestão de crédito).</p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;">
+    {{-- ============ DETALHES ============ --}}
+    <tr>
+        <td style="padding: 18px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
+                        <p style="margin: 0 0 8px; font-size: 12px; font-weight: 900; color: #E2A90C; text-transform: uppercase;">Detalhes</p>
+                        @if(!empty($data['proposal_number']))
+                        <strong>Número:</strong> {{ $data['proposal_number'] }}<br>
+                        @endif
+                        @if(!empty($data['client_name']))
+                        <strong>Cliente:</strong> {{ $data['client_name'] }}<br>
+                        @endif
+                        <strong>Gestor(a) de Crédito:</strong> <span style="color: #E2A90C; font-weight: bold;">{{ $data['gc_name'] ?? 'N/A' }}</span><br>
+                        @if(!empty($data['previous_gc_name']))
+                        <strong>Anterior Gestor(a) de Crédito:</strong> {{ $data['previous_gc_name'] }}<br>
+                        @endif
+                        @if(!empty($data['assigned_by_name']))
+                        <strong>Atribuído por:</strong> {{ $data['assigned_by_name'] }}
+                        @endif
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
-            Esta mensagem foi gerada automaticamente pelo sistema de processos.
-        </p>
-    </div>
-</body>
-</html>
+    @if(!empty($data['detail_url']))
+    {{-- ============ BOTÃO ============ --}}
+    <tr>
+        <td align="center" style="padding: 22px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px;">
+                        <a href="{{ $data['detail_url'] }}" style="display: inline-block; padding: 14px 32px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Abrir processo</a>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+    @endif
+
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.5;">Esta mensagem foi gerada automaticamente pelo sistema de processos.</p>
+        </td>
+    </tr>
+@endsection
