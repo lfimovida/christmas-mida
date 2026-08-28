@@ -2740,10 +2740,16 @@ class BankCommunicationTest extends TestCase
             'created_by'   => $this->creditManager->id,
         ]);
 
+        // The version is asked of the middleware directly: Inertia::getVersion()
+        // only knows it after a first request has run the middleware, and this
+        // test makes no other request before this one.
+        $version = (new \App\Http\Middleware\HandleInertiaRequests())
+            ->version(\Illuminate\Http\Request::create('/'));
+
         $response = $this->actingAs($this->creditManager)
             ->withHeaders([
                 'X-Inertia'                   => 'true',
-                'X-Inertia-Version'           => \Inertia\Inertia::getVersion(),
+                'X-Inertia-Version'           => $version,
                 'X-Inertia-Partial-Component' => 'ProcessManagement/Detail',
                 'X-Inertia-Partial-Data'      => 'scheduledBankSends',
             ])
