@@ -338,15 +338,37 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     </div>
 
                     {/* 4. Declaração de Vinculação */}
+                    {/* CGU = the existing public page /condicoes-gerais (route
+                        'terms-of-use') — L&F hold-closing decision, Francisco 28/08.
+                        The public signing page (RgpdConsent.jsx) links both the
+                        Política de Privacidade and the CGU, so this declaration is
+                        collected at signing time. */}
                     <h4 className="mt-6 text-base font-bold">
                         4. Declaração de Vinculação à Política de Privacidade
                     </h4>
                     <p className="mt-2 text-sm text-gray-700 leading-relaxed">
                         O titular acima identificado declara que tomou conhecimento, leu e aceitou
-                        expressamente a Política de Privacidade do Grupo L&F vigente. Mais se declara
-                        que o consentimento para o tratamento dos dados foi obtido de forma livre,
-                        específica e informada no momento da submissão digital do pedido, de acordo com
-                        o Artigo 7.º, n.º 1 do RGPD.
+                        expressamente as{' '}
+                        <a
+                            href={route('terms-of-use')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-bold text-accent-hover underline"
+                        >
+                            Condições Gerais de Utilização
+                        </a>{' '}
+                        e a{' '}
+                        <a
+                            href={route('privacy-policy')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-bold text-accent-hover underline"
+                        >
+                            Política de Privacidade
+                        </a>{' '}
+                        do Grupo L&F vigentes. Mais se declara que o consentimento para o tratamento
+                        dos dados foi obtido de forma livre, específica e informada no momento da
+                        submissão digital do pedido, de acordo com o Artigo 7.º, n.º 1 do RGPD.
                     </p>
 
                     <ProofFooter pageNum={1} totalPages={2} />
@@ -390,13 +412,28 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     )}
 
                     {/* 6. Salvaguarda Legal e Direitos */}
+                    {/* Retention is stated as POLICY (per the Política de
+                        Privacidade), never as an operational guarantee — automated
+                        enforcement of the retention schedule does not exist yet and
+                        is tracked as LF-100135 (L&F hold-closing decision,
+                        Francisco 28/08). Do not reword this into an assertion that
+                        deletion happens. */}
                     <h4 className="mt-6 text-base font-bold">6. Salvaguarda Legal e Direitos</h4>
                     <p className="mt-3 text-sm text-gray-700 leading-relaxed">
                         <span className="font-bold">Prazo de Conservação:</span> Os dados recolhidos para
-                        efeitos de intermediação são conservados apenas durante o período necessário às
-                        finalidades para que foram recolhidos e pelos prazos legais aplicáveis, sendo
-                        eliminados quando deixarem de ser necessários ou caso o consentimento seja
-                        revogado pelo titular, nos termos da Política de Privacidade do Grupo L&F.
+                        efeitos de intermediação estão sujeitos aos prazos de conservação previstos na{' '}
+                        <a
+                            href={route('privacy-policy')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-bold text-accent-hover underline"
+                        >
+                            Política de Privacidade
+                        </a>{' '}
+                        do Grupo L&F (secção «Conservação dos Dados»): o período necessário às
+                        finalidades para que foram recolhidos e os prazos legais aplicáveis. A
+                        eliminação dos dados e os efeitos da revogação do consentimento pelo titular
+                        regem-se pela mesma política.
                     </p>
                     <p className="mt-3 text-sm text-gray-700 leading-relaxed">
                         <span className="font-bold">Exercício de Direitos:</span> É garantido ao titular o
