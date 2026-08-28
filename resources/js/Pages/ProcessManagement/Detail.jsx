@@ -652,13 +652,35 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
     // it can be reused on other processes.
     const [isNew, setIsNew] = useState(false);
     const [newPartner, setNewPartner] = useState({ name: "", email: "", phone: "", nif: "" });
+    // Pesquisa client-side na memória de contactos (LF-1105) — a lista vem
+    // completa do controller (sem paginação), por isso filtramos aqui por
+    // nome/email/telefone, sem sensibilidade a acentos.
+    const [partnerSearch, setPartnerSearch] = useState("");
 
     const startEditing = () => {
         setSelectedId(partner?.id ? String(partner.id) : "");
         setIsNew(false);
         setNewPartner({ name: "", email: "", phone: "", nif: "" });
+        setPartnerSearch("");
         setIsEditing(true);
     };
+
+    const normalizeSearch = (s) =>
+        (s == null ? "" : String(s))
+            .toLowerCase()
+            .normalize("NFD")
+            .replace(/[̀-ͯ]/g, "")
+            .trim();
+    const partnerQuery = normalizeSearch(partnerSearch);
+    // O contacto atualmente selecionado nunca é escondido pela pesquisa, para
+    // o <select> não ficar com um valor sem opção correspondente.
+    const filteredPartnerOptions = partnerQuery
+        ? partnerOptions.filter(
+              (p) =>
+                  String(p.id) === selectedId ||
+                  [p.name, p.email, p.phone].some((field) => normalizeSearch(field).includes(partnerQuery))
+          )
+        : partnerOptions;
 
     const handleSave = () => {
         if (!proposalId) return;
@@ -744,13 +766,24 @@ function BusinessPartnerCard({ partner, canAssign = false, partnerOptions = [], 
                         </>
                     ) : (
                         <>
+                            <input
+                                type="search"
+                                value={partnerSearch}
+                                onChange={(e) => setPartnerSearch(e.target.value)}
+                                placeholder="Pesquisar nome, email ou telefone"
+                                aria-label="Pesquisar Parceiro de Negócio"
+                                className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
+                            />
+                            {partnerQuery && filteredPartnerOptions.length === 0 && (
+                                <p className="text-xs text-gray-500">Nenhum parceiro corresponde à pesquisa.</p>
+                            )}
                             <select
                                 value={selectedId}
                                 onChange={(e) => setSelectedId(e.target.value)}
                                 className="w-full px-3 py-2 border border-gray-300 rounded-lg text-sm focus:outline-none focus:ring-2 focus:ring-primary bg-white"
                             >
                                 <option value="">Sem parceiro</option>
-                                {partnerOptions.map((p) => (
+                                {filteredPartnerOptions.map((p) => (
                                     <option key={p.id} value={String(p.id)}>{p.name}{p.email ? ` — ${p.email}` : ''}</option>
                                 ))}
                             </select>
