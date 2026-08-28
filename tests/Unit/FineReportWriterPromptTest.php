@@ -113,6 +113,30 @@ class FineReportWriterPromptTest extends TestCase
     }
 
     /**
+     * Staging 28/08 (proposal 131): the draft relabelled a misfiled instalment
+     * as the loan amount and left the prestação clause dangling. The prompt now
+     * binds every number to its OWN label, names the exact source line of each
+     * formula field, and explains the "(em falta)" marker — omit the clause
+     * completely, never back-fill it with another line's number.
+     */
+    public function test_prompt_binds_each_number_to_its_own_label(): void
+    {
+        $prompt = $this->writer()->systemPrompt();
+
+        $this->assertStringContainsString('RÓTULOS', $prompt);
+        $this->assertStringContainsString('significado EXATO desse rótulo', $prompt);
+        $this->assertStringContainsString('uma prestação nunca é o montante do empréstimo', $prompt);
+        // The formula fields name their exact source lines.
+        $this->assertStringContainsString('SÓ da linha "Valor do empréstimo (deste banco)"', $prompt);
+        $this->assertStringContainsString('SÓ da linha "Prestação mensal (valor atual do mapa)"', $prompt);
+        $this->assertStringContainsString('linha "Prazo / duração"', $prompt);
+        // The "(em falta)" marker: omit the whole clause, keep the sentence whole.
+        $this->assertStringContainsString('(em falta no mapa', $prompt);
+        $this->assertStringContainsString('gramaticalmente completa', $prompt);
+        $this->assertStringContainsString('preenchas o vazio com um número de outra linha', $prompt);
+    }
+
+    /**
      * Row-340, behavioural: the seguro-de-vida line is labelled "nosso — Real
      * Vida" ONLY when the map's provenance confirms it. Any other provenance
      * (including the null of a pre-#190 map) must NOT claim it is ours — that

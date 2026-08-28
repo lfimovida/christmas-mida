@@ -266,7 +266,9 @@ class FineReportWriterTest extends TestCase
      * (/root/Shared, calibration 28/08) must all pass the document-level check
      * — including the phrases nearest the keyword list ("para a sua melhor
      * análise", "prestação mensal de 951,59€", "poupança mensal de 99,92€",
-     * "mais o SPREAD de 0,75%", "mais ou menos").
+     * "mais o SPREAD de 0,75%", "mais ou menos"). Each body's map carries the
+     * €-amounts the prose quotes (in the GCs' own mixed formats), so this also
+     * proves the numeric-provenance guard accepts a faithful draft.
      */
     public function test_factual_real_report_prose_is_never_rejected(): void
     {
@@ -291,9 +293,32 @@ class FineReportWriterTest extends TestCase
             . 'Em anexo seguem as FINEs das simulações todas, para que possa verificar todos os pormenores e, ainda, os valores necessários para a aquisição, que terá de proceder ao pagamento de emolumentos e os impostos queira sempre confirmar junto das entidades competentes.',
         ];
 
+        // Per-body map fixtures whose cells carry every €-amount the prose
+        // quotes (15,00€/50,00€ are the deterministic closing constants and
+        // always allowed). Body 0 is the transferência: ATUAL 1.051,51 vs CGD
+        // 951,59 makes the system-computed saving exactly the quoted 99,92€.
+        $fixtures = [
+            0 => function () {
+                $p = $this->makeTransferProposal();
+                $this->bank($p, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51', 'euribor' => '3,504']);
+                $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '254.588,58', 'prestacao' => '951,59', 'seguro_vida' => '30,34', 'despesas_totais' => '981,93']);
+                return $p;
+            },
+            1 => function () {
+                $p = $this->makeProposal();
+                $this->bank($p, ['bank_name' => 'CGD', 'valor_aquisicao' => '135.000,00', 'loan_amount' => '135.000,00', 'prestacao' => '488,60', 'seguro_vida' => '7,22', 'outras_obrigacoes' => '915,00', 'despesas_totais' => '600,00']);
+                $this->bank($p, ['bank_name' => 'BPI', 'outras_obrigacoes' => '1.023,55', 'despesas_totais' => '650,00']);
+                return $p;
+            },
+            2 => function () {
+                $p = $this->makeProposal();
+                $this->bank($p, ['bank_name' => 'STD', 'valor_aquisicao' => '350.000,00', 'loan_amount' => '100.000,00', 'prestacao' => '681,00', 'impostos_escritura' => '110.000,00', 'despesas_totais' => '700,00']);
+                return $p;
+            },
+        ];
+
         foreach ($realBodies as $i => $body) {
-            $p = $this->makeProposal();
-            $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+            $p = $fixtures[$i]();
 
             $writer = new FineReportWriter($this->fakeProvider($body));
             $result = $writer->writeFor($p, 0);
@@ -366,6 +391,132 @@ class FineReportWriterTest extends TestCase
 
         $this->assertStringNotContainsString('IMT', $captured->user);
         $this->assertStringNotContainsString('Valor de aquisição:', $captured->user);
+    }
+
+    /**
+     * Staging 28/08, proposal 131 (the real regression): the CGD row had
+     * loan_amount NULL, prestacao NULL and the monthly INSTALMENT (495.09€)
+     * misfiled in the legacy `mensalidade` column (projected as valor_credito),
+     * while four sibling rows carried the LOAN AMOUNT (140000.00) in that same
+     * column. The generated draft then said "O montante de empréstimo simulado
+     * pelo Banco CGD é de 495,09€" — the instalment relabelled as the loan.
+     *
+     * Guarantees now: the ambiguous valor_credito cell is NEVER forwarded to
+     * the model under any label; a missing montante is an explicit "(em falta)"
+     * line; and a draft echoing the misfiled value is rejected by the
+     * numeric-provenance guard.
+     */
+    public function test_legacy_valor_credito_cell_is_never_forwarded_and_missing_montante_is_explicit(): void
+    {
+        $p = $this->makeProposal();
+        // Verbatim proposal-131 CGD row (mensalidade = the misfiled instalment).
+        $this->bank($p, ['bank_name' => 'CGD', 'mensalidade' => '495.09€', 'duracao' => '37 anos', 'seguro_vida' => '9.43€', 'multirriscos' => '9.44€', 'custos_operacao' => '915€']);
+        // …and a sibling row where the SAME column holds the loan amount.
+        $this->bank($p, ['bank_name' => 'BPI', 'mensalidade' => '140000.00']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('Resumo sem montantes.', $captured));
+        $writer->writeFor($p, 0);
+
+        // The ambiguous legacy cell reaches the model under NO label at all.
+        $this->assertStringNotContainsString('495', $captured->user);
+        $this->assertStringNotContainsString('140000', $captured->user);
+        $this->assertStringNotContainsString('Valor do crédito', $captured->user);
+        // The missing formula fields are spelled out, not silently skipped.
+        $this->assertStringContainsString('Valor do empréstimo (deste banco): ' . FineReportWriter::EM_FALTA, $captured->user);
+        $this->assertStringContainsString('Prestação mensal (valor atual do mapa): ' . FineReportWriter::EM_FALTA, $captured->user);
+        // Present fields keep their own labels (9.43 is the REAL seguro cell —
+        // never invented; its provenance is unconfirmed on this map).
+        $this->assertStringContainsString('Prazo / duração: 37 anos', $captured->user);
+        $this->assertStringContainsString('proveniência não confirmada, mensal): 9.43€', $captured->user);
+
+        // And the exact staging draft is now rejected: 495,09€ was never sent.
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O montante de empréstimo simulado pelo Banco CGD é de 495,09€, com uma prestação mensal, pelo prazo de 37 anos.'
+        ));
+        try {
+            $writer->writeFor($p, 0);
+            $this->fail('the misfiled instalment relabelled as montante must be rejected');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('495,09€', $e->getMessage());
+            $this->assertStringContainsString('não consta do cenário aprovado', $e->getMessage());
+        }
+    }
+
+    /**
+     * Task case (1): loan_amount missing + a value in the legacy mensalidade
+     * column + prestacao present → the montante line is "(em falta)" while the
+     * prestação keeps its own label and value, and a draft quoting the
+     * prestação under its own label passes both guards.
+     */
+    public function test_missing_loan_amount_keeps_prestacao_correctly_labelled(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'mensalidade' => '140000.00', 'prestacao' => '495,09', 'duracao' => '37 anos', 'despesas_totais' => '510,00']);
+
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O Banco CGD simulou uma prestação mensal de 495,09€, pelo prazo de 37 anos.',
+            $captured
+        ));
+        $result = $writer->writeFor($p, 0);
+
+        $this->assertStringContainsString('Valor do empréstimo (deste banco): ' . FineReportWriter::EM_FALTA, $captured->user);
+        $this->assertStringContainsString('Prestação mensal (valor atual do mapa): 495,09', $captured->user);
+        $this->assertStringNotContainsString('140000', $captured->user);
+        // The correctly-labelled prestação value is provenance-approved.
+        $this->assertStringContainsString('prestação mensal de 495,09€', $result['draft']);
+    }
+
+    /**
+     * Task case (2): the numeric-provenance guard rejects any €-amount absent
+     * from the inputs, while every reformatting of a REAL input value passes.
+     */
+    public function test_numeric_provenance_guard_rejects_amounts_absent_from_the_inputs(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            $this->bank($p, ['bank_name' => 'CGD', 'loan_amount' => '140000.00', 'prestacao' => '600,00', 'despesas_totais' => '635,00']);
+            return $p;
+        };
+
+        // Reformatted real values pass (140000.00 → "140.000,00€"/"140.000€").
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O montante de empréstimo simulado pelo Banco CGD é de 140.000,00€ (ou seja, 140.000€), com uma prestação mensal de 600€.'
+        ));
+        $result = $writer->writeFor($makeMap(), 0);
+        $this->assertStringContainsString('140.000,00€', $result['draft']);
+
+        // An amount that exists nowhere in the inputs is rejected on the same
+        // RuntimeException path the recommendation guard uses (422 upstream).
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O seguro de vida fica em 9,43€/mês.'
+        ));
+        try {
+            $writer->writeFor($makeMap(), 0);
+            $this->fail('an invented €-amount must be rejected');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('9,43€', $e->getMessage());
+        }
+    }
+
+    /** The endpoint turns a provenance rejection into a 422 for the GC. */
+    public function test_endpoint_returns_422_when_draft_quotes_an_unknown_amount(): void
+    {
+        config(['services.fine.enabled' => true]);
+
+        $gc = $this->userWithRole('CEO');
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '635,00']);
+
+        $this->app->instance(MidaProvider::class, $this->fakeProvider('O montante do empréstimo é de 495,09€.'));
+
+        $this->actingAs($gc)
+            ->postJson(route('process.client-report.ai-draft', ['id' => $p->id]), ['scenario_index' => 0])
+            ->assertStatus(422)
+            ->assertJson(['success' => false]);
+
+        $this->assertNull(ProposalClientReport::where('proposal_id', $p->id)->value('ai_draft'));
     }
 
     public function test_transferencia_separates_the_atual_column_and_precomputes_the_saving(): void

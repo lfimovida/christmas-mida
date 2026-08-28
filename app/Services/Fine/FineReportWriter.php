@@ -61,6 +61,11 @@ use RuntimeException;
  *    bank (assertNoRecommendation). The deterministic lowest-monthly-cost
  *    computation is still returned as AUDIT METADATA (ai_draft_recommendation)
  *    for the blocked LF-100104 work — it is never part of the draft text.
+ *  - Staging 28/08 (proposal 131): a number may only ever appear under its OWN
+ *    label. The ambiguous legacy valor_credito cell is never forwarded, missing
+ *    formula fields are spelled out as "(em falta)" instead of silently
+ *    skipped, and assertNumericProvenance rejects any draft quoting a €-amount
+ *    that was not in the data sent to the model.
  */
 class FineReportWriter
 {
@@ -130,9 +135,11 @@ class FineReportWriter
         // draft (calibration 28/08: real reports never recommend a bank).
         $recommendation = $this->ruleBasedRecommendation($scenario, $banks);
 
+        $userPrompt = $this->userPrompt($scenario, $banks, $current, $isTransfer);
+
         $response = $this->provider->chat([
             ['role' => 'system', 'content' => $this->systemPrompt()],
-            ['role' => 'user', 'content' => $this->userPrompt($scenario, $banks, $current, $isTransfer)],
+            ['role' => 'user', 'content' => $userPrompt],
         ]);
 
         $modelDraft = trim((string) ($response['content'] ?? ''));
@@ -143,6 +150,12 @@ class FineReportWriter
         // Reject a draft with ANY recommendation/ranking phrasing — the real
         // reports are strictly factual; the choice is the client's.
         $this->assertNoRecommendation($modelDraft);
+
+        // Staging bug 28/08 (proposal 131): every €-amount in the draft must be
+        // a number we actually sent the model — a draft quoting any other value
+        // (invented, summed, or lifted from a cell we deliberately withheld) is
+        // rejected on the same 422 path as the recommendation guard.
+        $this->assertNumericProvenance($modelDraft, $userPrompt);
 
         // The fixed closing (anexos, Multirriscos, "meras simulações", 30 days —
         // and the transferência process costs) is bound deterministically in
@@ -314,6 +327,17 @@ REGRAS OBRIGATÓRIAS (não as podes violar):
    apresentados como mensais.
 5. Em transferência, usa APENAS a poupança mensal CALCULADA PELO SISTEMA que
    recebes nos dados — nunca faças tu a subtração nem outra aritmética.
+6. RÓTULOS: cada valor chega numa linha com o seu rótulo e SÓ pode ser usado
+   com o significado EXATO desse rótulo — NUNCA apresentes o número de uma
+   linha sob outro conceito (uma prestação nunca é o montante do empréstimo,
+   um seguro nunca é a prestação, e vice-versa). O montante de empréstimo de
+   um banco vem SÓ da linha "Valor do empréstimo (deste banco)"; a prestação
+   vem SÓ da linha "Prestação mensal (valor atual do mapa)"; o prazo vem SÓ da
+   linha "Prazo / duração". Uma linha marcada "(em falta no mapa…)" significa
+   que esse dado NÃO existe: OMITE por completo a parte da frase
+   correspondente e reformula a frase para ficar gramaticalmente completa —
+   NUNCA deixes uma cláusula pendurada (ex.: "com uma prestação mensal,") nem
+   preenchas o vazio com um número de outra linha.
 
 ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
 1. Enquadramento, uma frase, LOGO NO INÍCIO: em aquisição, "No seguimento da sua
@@ -374,10 +398,8 @@ PROMPT;
 
         if ($isTransfer && $current !== null) {
             $lines[] = 'SITUAÇÃO ATUAL DO CLIENTE (coluna «ATUAL» do mapa — o empréstimo que o cliente tem hoje, NÃO é uma proposta):';
-            foreach ($this->rowsFor($current, includeAcquisition: false) as $field => $value) {
-                if ($value !== null && $value !== '') {
-                    $lines[] = "    {$field}: " . $this->sanitize($value, 120);
-                }
+            foreach ($this->rowLines($this->rowsFor($current, includeAcquisition: false)) as $line) {
+                $lines[] = $line;
             }
             $lines[] = '';
         }
@@ -385,10 +407,8 @@ PROMPT;
         $lines[] = 'BANCOS PROPOSTOS:';
         foreach ($banks as $bank) {
             $lines[] = '- Banco: ' . $this->sanitize($bank['bank_name'] ?? 's/ nome', 60);
-            foreach ($this->rowsFor($bank, includeAcquisition: ! $isTransfer) as $field => $value) {
-                if ($value !== null && $value !== '') {
-                    $lines[] = "    {$field}: " . $this->sanitize($value, 120);
-                }
+            foreach ($this->rowLines($this->rowsFor($bank, includeAcquisition: ! $isTransfer)) as $line) {
+                $lines[] = $line;
             }
 
             // Pre-computed savings vs the current instalment (rule 5): the model
@@ -410,6 +430,45 @@ PROMPT;
     }
 
     /**
+     * The FIXED-FORMULA fields of the per-bank paragraph (montante, prestação,
+     * prazo). These are the fields whose ABSENCE the model must see spelled
+     * out: staging 28/08 (proposal 131) proved that silently skipping a missing
+     * montante makes the model absorb the nearest loan-ish number under the
+     * montante label and leave the prestação clause dangling. A missing
+     * formula field is emitted as an explicit "(em falta)" line instead.
+     */
+    private const FORMULA_LABELS = [
+        'Valor do empréstimo (deste banco)',
+        'Prestação mensal (valor atual do mapa)',
+        'Prazo / duração',
+    ];
+
+    /** The explicit marker for a formula field with no value in the map. */
+    public const EM_FALTA = '(em falta no mapa — OMITE por completo a parte correspondente da frase)';
+
+    /**
+     * Render labelled rows as prompt lines: filled values are sanitized;
+     * empty FORMULA fields become explicit "(em falta)" lines (never silently
+     * skipped — see FORMULA_LABELS); other empty rows are omitted.
+     *
+     * @param  array<string, mixed>  $rows
+     * @return list<string>
+     */
+    private function rowLines(array $rows): array
+    {
+        $lines = [];
+        foreach ($rows as $field => $value) {
+            if ($value !== null && $value !== '') {
+                $lines[] = "    {$field}: " . $this->sanitize($value, 120);
+            } elseif (in_array($field, self::FORMULA_LABELS, true)) {
+                $lines[] = "    {$field}: " . self::EM_FALTA;
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
      * The labelled rows of one map column, in the order the report uses them.
      * Acquisition-only rows (valor de aquisição, escritura, IMT/Selo) are left
      * out of transferência prompts.
@@ -427,7 +486,14 @@ PROMPT;
         $rows += [
             // Per-bank loan amount (LF-303 made it per-bank), not scenario-level.
             'Valor do empréstimo (deste banco)' => $bank['loan_amount'] ?? null,
-            'Valor do crédito' => $bank['valor_credito'] ?? null,
+            // The legacy "valor_credito" projection (DB column `mensalidade`) is
+            // DELIBERATELY not forwarded: in the wild that column holds MIXED
+            // semantics — proposal 131 (staging 28/08) carried the loan amount
+            // (140000.00) in four rows and the monthly INSTALMENT (495.09€) in
+            // two others of the SAME map — so no label for it can be truthful.
+            // The current editor cannot even write the column (no such row in
+            // SIM_EXPENSE_ROWS). The montante comes ONLY from loan_amount; when
+            // that is empty the montante clause is omitted, never back-filled.
             'Prestação mensal (valor atual do mapa)' => $bank['prestacao'] ?? null,
             'Prazo / duração' => $bank['duracao'] ?? null,
             'Spread' => $bank['spread'] ?? null,
@@ -553,6 +619,104 @@ PROMPT;
                 throw new RuntimeException('A Mida escreveu uma recomendação de banco — o relatório tem de ser factual. Gera o rascunho de novo.');
             }
         }
+    }
+
+    /**
+     * Numeric-provenance guard (staging bug 28/08, proposal 131): every
+     * €-amount in the model's draft must be a number we actually SENT it — a
+     * value from the forwarded scenario lines (the user prompt is exactly that
+     * set) or one of the deterministic closing constants the real reports also
+     * quote mid-body. Anything else — invented, model-summed, or lifted from a
+     * cell we deliberately withheld (the ambiguous legacy valor_credito) — is
+     * rejected, reaching the GC as the same 422 the recommendation guard uses.
+     *
+     * Matching is numeric, not textual: the model reformats ("140000.00" →
+     * "140.000,00€"), so each token is parsed into its plausible PT/EN
+     * interpretations (numberCandidates) on BOTH sides and compared with a
+     * cent tolerance.
+     */
+    private function assertNumericProvenance(string $modelDraft, string $userPrompt): void
+    {
+        $allowed = [];
+        preg_match_all('/\d[\d.,]*/u', $userPrompt, $promptTokens);
+        foreach ($promptTokens[0] as $token) {
+            foreach ($this->numberCandidates($token) as $n) {
+                $allowed[] = $n;
+            }
+        }
+        foreach ([self::CUSTO_CERTIDAO_PERMANENTE, self::CUSTO_LEVANTAMENTO_HIPOTECA] as $constant) {
+            foreach ($this->numberCandidates($constant) as $n) {
+                $allowed[] = $n;
+            }
+        }
+
+        // €-amounts in the draft: digits (with PT separators / NBSP thousands,
+        // but no plain spaces, so unrelated numbers never merge) followed by €.
+        preg_match_all('/(\d[\d.,\x{00A0}\x{202F}]*)\s*€/u', $modelDraft, $draftTokens);
+
+        foreach ($draftTokens[1] as $raw) {
+            $ok = false;
+            foreach ($this->numberCandidates($raw) as $candidate) {
+                foreach ($allowed as $a) {
+                    if (abs($a - $candidate) < 0.005) {
+                        $ok = true;
+                        break 2;
+                    }
+                }
+            }
+            if (! $ok) {
+                throw new RuntimeException(
+                    'A Mida escreveu um valor (' . trim($raw, " .,") . '€) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
+                );
+            }
+        }
+    }
+
+    /**
+     * Plausible numeric readings of one formatted token. Unambiguous forms give
+     * one candidate; a dot-only or comma-only separator that LOOKS like a
+     * thousands grouping ("135.000") additionally yields the grouped reading,
+     * because the GCs' hand-typed cells and the model's prose use both
+     * conventions. Used on both sides of the provenance comparison.
+     *
+     * @return list<float>
+     */
+    private function numberCandidates(string $raw): array
+    {
+        $s = preg_replace('/[€%\s\x{00A0}\x{202F}]+/u', '', $raw);
+        $s = trim((string) $s, '.,');
+        if ($s === '' || ! preg_match('/^\d[\d.,]*$/', $s)) {
+            return [];
+        }
+
+        $hasComma = str_contains($s, ',');
+        $hasDot = str_contains($s, '.');
+        $out = [];
+
+        if ($hasComma && $hasDot) {
+            // The LAST separator is the decimal one ("1.051,51" PT / "1,051.51" EN).
+            if (strrpos($s, ',') > strrpos($s, '.')) {
+                $out[] = (float) str_replace(',', '.', str_replace('.', '', $s));
+            } else {
+                $out[] = (float) str_replace(',', '', $s);
+            }
+        } elseif ($hasComma) {
+            if (preg_match('/^\d{1,3}(,\d{3})+$/', $s)) {
+                $out[] = (float) str_replace(',', '', $s); // EN thousands
+            }
+            $out[] = (float) str_replace(',', '.', $s);    // PT decimal
+        } elseif ($hasDot) {
+            if (preg_match('/^\d{1,3}(\.\d{3})+$/', $s)) {
+                $out[] = (float) str_replace('.', '', $s); // PT thousands
+            }
+            if (substr_count($s, '.') === 1) {
+                $out[] = (float) $s;                       // EN decimal
+            }
+        } else {
+            $out[] = (float) $s;
+        }
+
+        return $out;
     }
 
     /**
