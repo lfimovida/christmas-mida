@@ -8,8 +8,10 @@ use PHPUnit\Framework\TestCase;
 
 /**
  * LF-100091 — the FineReportWriter system prompt must restate the exact rules
- * Mida currently violates. This locks the prompt so a refactor cannot silently
- * drop them. No DB, no AI call: a pure assertion on the instructions we send.
+ * Mida currently violates AND the structure of the real manual reports the GCs
+ * write today (calibration 28/08 against the three /root/Shared examples).
+ * This locks the prompt so a refactor cannot silently drop them. No DB, no AI
+ * call: a pure assertion on the instructions we send.
  */
 class FineReportWriterPromptTest extends TestCase
 {
@@ -38,6 +40,8 @@ class FineReportWriterPromptTest extends TestCase
         $this->assertStringContainsString('MAPA DE SIMULAÇÕES JÁ APROVADO', $prompt);
         // The model is told the PDF is not a source of numbers.
         $this->assertStringContainsString('Não tens acesso à FINE em PDF', $prompt);
+        // Missing values mean the sentence is omitted — never invented.
+        $this->assertStringContainsString('OMITE a frase correspondente', $prompt);
     }
 
     public function test_prompt_forbids_future_variable_rate_projections_D2(): void
@@ -57,19 +61,49 @@ class FineReportWriterPromptTest extends TestCase
         $this->assertStringContainsString('(Linha 340)', $prompt);
         $this->assertStringContainsString('seguro de vida da FINE do banco é IGNORADO', $prompt);
         $this->assertStringContainsString('NOSSO', $prompt);
+        // Calibration: one monthly value, never the bank's.
+        $this->assertStringContainsString('UM valor mensal, nunca o do banco', $prompt);
     }
 
-    public function test_recommendation_is_rule_based_and_never_invents_client_type_criteria(): void
+    /**
+     * Calibration 28/08: the real reports NEVER recommend or rank banks — the
+     * draft is a factual presentation and the choice is the client's. The old
+     * system-appended recommendation block is gone.
+     */
+    public function test_prompt_forbids_any_bank_recommendation_or_ranking(): void
     {
         $prompt = $this->writer()->systemPrompt();
 
-        // The model is told NOT to pick the best bank — the rule appends it…
-        $this->assertStringContainsString('NÃO escolhas o melhor banco', $prompt);
+        $this->assertStringContainsString('NUNCA recomendes', $prompt);
+        $this->assertStringContainsString('apresentação FACTUAL', $prompt);
         // …and explicitly told NOT to invent client-type criteria (LF-100104 blocked).
         $this->assertStringContainsString('NÃO inventes critérios por tipo de cliente', $prompt);
+    }
 
-        // The public label constant advertises the rule-based nature too.
-        $this->assertStringContainsString('regra de menor custo', FineReportWriter::RULE_LABEL);
+    /**
+     * Calibration 28/08: the prompt prescribes the structure of the real
+     * manual reports — saudação, enquadramento, valor de aquisição (aquisição
+     * only), fixed per-bank formula, escritura costs + IMT/Selo note, one
+     * Seguro de Vida sentence, transferência comparison, and no model-written
+     * closing (the boilerplate is appended in PHP).
+     */
+    public function test_prompt_prescribes_the_real_report_structure(): void
+    {
+        $prompt = $this->writer()->systemPrompt();
+
+        $this->assertStringContainsString('Caro(a) Cliente', $prompt);
+        $this->assertStringContainsString('No seguimento da sua solicitação', $prompt);
+        $this->assertStringContainsString('Valor de Aquisição', $prompt);
+        $this->assertStringContainsString('UM parágrafo por banco', $prompt);
+        $this->assertStringContainsString('Escritura', $prompt);
+        $this->assertStringContainsString('IMT e Imposto do Selo', $prompt);
+        $this->assertStringContainsString('Seguro de Vida', $prompt);
+        $this->assertStringContainsString('PROSA CORRIDA', $prompt);
+        // Transferência: only the system-computed saving, no model arithmetic.
+        $this->assertStringContainsString('CALCULADA PELO SISTEMA', $prompt);
+        $this->assertStringContainsString('nunca faças tu a subtração', $prompt);
+        // The closing boilerplate is bound in PHP, not written by the model.
+        $this->assertStringContainsString('NÃO escrevas fecho', $prompt);
     }
 
     /**

@@ -5,58 +5,71 @@ namespace App\Services\Fine;
 use App\Models\Proposal;
 use App\Services\Mida\Contracts\MidaProvider;
 use App\Services\SimulationMapService;
+use App\Support\BankNameMatcher;
 use RuntimeException;
 
 /**
  * LF-100091 — Mida WRITES the FINE report (successor to LF-232, which shipped
  * only the container in PR #149).
  *
- * Produces a short per-bank summary + a recommendation for the credit process's
- * client report. The Gestora de Crédito reviews and edits it before it ever
- * reaches the client: the output lands in `proposal_client_reports.ai_draft`,
- * NEVER over `body`, and nothing is sent from here — the existing draft/"Enviar"
- * pair stays the sole human approval gate (requirement F2 of the 20/08 meeting).
+ * Produces the draft of the client report email for a credit process. The
+ * Gestora de Crédito reviews and edits it before it ever reaches the client:
+ * the output lands in `proposal_client_reports.ai_draft`, NEVER over `body`,
+ * and nothing is sent from here — the existing draft/"Enviar" pair stays the
+ * sole human approval gate (requirement F2 of the 20/08 meeting).
+ *
+ * CALIBRATED against the three REAL manual reports the GCs write today
+ * (/root/Shared "Fwd_ Simulação Financiamento - GC …" examples, 28/08 —
+ * checklist in LF-100091 «Calibração»). The draft follows their structure:
+ *   saudação + enquadramento ("No seguimento… FINEs… pelos Bancos: X, Y, Z");
+ *   valor de aquisição (só em aquisição); um parágrafo por banco com fórmula
+ *   fixa (montante simulado, prestação mensal, prazo, estrutura de taxa POR
+ *   EXTENSO); custos de escritura por banco + nota IMT/Selo; Seguro de Vida
+ *   sempre o da L&F/Real Vida (um valor mensal, nunca o do banco); em
+ *   transferência, comparação com a situação atual (poupança mensal calculada
+ *   AQUI, não pelo modelo) + custos do processo (certidão permanente ~15€,
+ *   levantamento de hipoteca ~50€); fecho boilerplate determinístico (anexos,
+ *   Multirriscos junto da Instituição, "meras simulações", validade 30 dias).
+ *   E NUNCA uma recomendação ou ranking de bancos — apresentação factual.
  *
  * CRUCIAL SOURCE OF TRUTH: this reads the GC-APPROVED simulation map
- * (SimulationMapService::scenariosFor), NOT the FINE PDF. The numbers that go to
- * the client are the ones the GC validated in the map, not what the extraction
- * guessed from the document.
+ * (SimulationMapService::scenariosFor), NOT the FINE PDF. The numbers that go
+ * to the client are the ones the GC validated in the map, not what the
+ * extraction guessed from the document. A value missing from the map means the
+ * corresponding sentence is OMITTED — never invented.
  *
  * SCENARIO-SCOPED: the report is written for ONE scenario — the one the client
- * will actually be shown on the bank-choice page — and the recommendation is
- * computed WITHIN that scenario. Comparing a fixed-rate bank against a
- * variable-rate bank on this month's instalment (which crossing scenarios would
- * do) is itself the D2 error in rule form, so we never cross scenario lines.
+ * will actually be shown on the bank-choice page.
  *
- * The prompt restates the two rules Mida currently violates (L1 of the 20/08
+ * The prompt restates the rules Mida historically violates (L1 of the 20/08
  * meeting — she gives excessive or incorrect information):
  *  - D2: NO projected future variable-rate instalment; describe the spread and
- *    the rate STRUCTURE only. The rate line is labelled TAN (the map column),
- *    never "Euribor + spread", which would invite the model to sum them.
+ *    the rate STRUCTURE only, in words. The rate line is labelled TAN (the map
+ *    column), never "Euribor + spread", which would invite the model to sum
+ *    them.
  *  - Excel row 340 / LF-100079: the FINE's own life-insurance is IGNORED; OUR
  *    life insurance (Real Vida) is what applies. The seguro de vida is labelled
  *    "nosso — Real Vida" ONLY when the map's provenance confirms it
  *    (seguro_vida_fonte === 'simulador_lf'); otherwise it is flagged as
  *    unconfirmed rather than mislabelled as ours.
- *
- * The recommendation-by-CLIENT-TYPE half is blocked on LF-100104 (Liliana's
- * written criteria). Until that lands, the recommendation is RULE-BASED — a
- * deterministic "lowest recurring monthly cost" pick computed here in PHP,
- * BOUND to the draft in PHP after generation (not left to the model), and
- * LABELLED as such. A draft in which the model recommends a DIFFERENT bank is
- * rejected.
+ *  - Calibration 28/08: the real reports NEVER recommend a bank. The draft
+ *    contains NO recommendation; a model output with recommendation-flavoured
+ *    prose naming any bank is rejected. The deterministic lowest-monthly-cost
+ *    computation is still returned as AUDIT METADATA (ai_draft_recommendation)
+ *    for the blocked LF-100104 work — it is never part of the draft text.
  */
 class FineReportWriter
 {
-    /** Human-readable label the bound recommendation carries. */
-    public const RULE_LABEL = 'Recomendação automática (regra de menor custo mensal total — a validar pela Gestora de Crédito)';
-
     /**
      * Provenance value that means the seguro de vida came from OUR Real Vida
      * simulator (RealVidaHabitacaoSimulator::SOURCE, introduced by #190). Kept
      * as a literal so this composes on main where that class does not yet exist.
      */
     private const SEGURO_VIDA_OURS = 'simulador_lf';
+
+    /** Boilerplate process costs of a transferência (real-report constants). */
+    private const CUSTO_CERTIDAO_PERMANENTE = '15,00€';
+    private const CUSTO_LEVANTAMENTO_HIPOTECA = '50,00€';
 
     public function __construct(
         private readonly MidaProvider $provider,
@@ -97,14 +110,26 @@ class FineReportWriter
             $scenario = $scenarios[0];
         }
 
-        // Deterministic, rule-based recommendation computed WITHIN this scenario,
-        // before the model is called.
-        $recommendation = $this->ruleBasedRecommendation($scenario);
-        $bankNames = array_map(fn ($b) => (string) ($b['bank_name'] ?? ''), $scenario['banks'] ?? []);
+        // Split the «ATUAL» pseudo-column (the client's CURRENT loan in a
+        // Transferência map, LF-303) away from the proposed banks: it is a
+        // comparison baseline, never a bank offer.
+        [$current, $banks] = $this->splitCurrentLoan($scenario);
+
+        if (empty($banks)) {
+            throw new RuntimeException('O cenário só tem a coluna «ATUAL» preenchida — não há bancos propostos para o relatório.');
+        }
+
+        $isTransfer = $this->isTransfer($proposal, $current !== null);
+
+        // Deterministic lowest-recurring-monthly-cost pick, computed WITHIN this
+        // scenario over the PROPOSED banks only. Audit metadata — NEVER in the
+        // draft (calibration 28/08: real reports never recommend a bank).
+        $recommendation = $this->ruleBasedRecommendation($scenario, $banks);
+        $bankNames = array_map(fn ($b) => (string) ($b['bank_name'] ?? ''), $banks);
 
         $response = $this->provider->chat([
             ['role' => 'system', 'content' => $this->systemPrompt()],
-            ['role' => 'user', 'content' => $this->userPrompt($scenario, $recommendation)],
+            ['role' => 'user', 'content' => $this->userPrompt($scenario, $banks, $current, $isTransfer)],
         ]);
 
         $modelDraft = trim((string) ($response['content'] ?? ''));
@@ -112,13 +137,14 @@ class FineReportWriter
             throw new RuntimeException('A Mida não devolveu texto para o relatório. Tenta novamente.');
         }
 
-        // Reject a draft in which the model picked a bank other than the computed
-        // one — the recommendation must never be the model's invention.
-        $this->assertNoConflictingRecommendation($modelDraft, $recommendation['bank_name'] ?? null, $bankNames);
+        // Reject a draft in which the model recommends/ranks ANY bank — the
+        // real reports are strictly factual; the choice is the client's.
+        $this->assertNoRecommendation($modelDraft, $bankNames);
 
-        // Bind the recommendation in PHP: the label + bank + computed total are
-        // appended deterministically, not trusted to the model.
-        $draft = $modelDraft . $this->recommendationBlock($recommendation, $scenario);
+        // The fixed closing (anexos, Multirriscos, "meras simulações", 30 days —
+        // and the transferência process costs) is bound deterministically in
+        // PHP, not trusted to the model.
+        $draft = $modelDraft . $this->closingBlock($isTransfer, count($banks));
 
         return [
             'draft' => $draft,
@@ -129,16 +155,51 @@ class FineReportWriter
     }
 
     /**
-     * Lowest recurring monthly cost wins, WITHIN one scenario. Returns null when
-     * no bank has a comparable number.
+     * Separate the Transferência «ATUAL» pseudo-column (the client's current
+     * loan) from the proposed bank columns.
+     *
+     * @return array{0: ?array, 1: array} [currentLoanRow|null, proposedBanks]
+     */
+    private function splitCurrentLoan(array $scenario): array
+    {
+        $current = null;
+        $banks = [];
+
+        foreach ($scenario['banks'] ?? [] as $bank) {
+            if (BankNameMatcher::canonical($bank['bank_name'] ?? null) === BankNameMatcher::PSEUDO_BANK) {
+                $current = $current ?? $bank;
+                continue;
+            }
+            $banks[] = $bank;
+        }
+
+        return [$current, $banks];
+    }
+
+    /**
+     * Transferência vs aquisição variant. The process's own financing_type is
+     * authoritative; the presence of the «ATUAL» column (which only Transferência
+     * maps have) covers processes where the type was never filled in.
+     */
+    private function isTransfer(Proposal $proposal, bool $hasCurrentColumn): bool
+    {
+        $type = (string) ($proposal->proposalDetails?->financing_type ?? '');
+
+        return $type === 'Transferência' || $hasCurrentColumn;
+    }
+
+    /**
+     * Lowest recurring monthly cost among the PROPOSED banks, WITHIN one
+     * scenario. Audit metadata only (never written into the draft). Returns
+     * null when no bank has a comparable number.
      *
      * @return array{bank_name: string, scenario_index: int, scenario_label: ?string, monthly_total: float}|null
      */
-    private function ruleBasedRecommendation(array $scenario): ?array
+    private function ruleBasedRecommendation(array $scenario, array $banks): ?array
     {
         $best = null;
 
-        foreach ($scenario['banks'] ?? [] as $bank) {
+        foreach ($banks as $bank) {
             $total = $this->monthlyTotal($bank);
             if ($total === null) {
                 continue;
@@ -186,24 +247,28 @@ class FineReportWriter
     }
 
     /**
-     * The strict system prompt. Restates the hard rules so a drifting model
-     * cannot reintroduce the forbidden output, and tells the model NOT to pick a
-     * best bank — the recommendation is appended by the system.
+     * The strict system prompt: the structure of the REAL manual reports
+     * (calibration 28/08) plus the hard rules, so a drifting model cannot
+     * reintroduce the forbidden output.
      */
     public function systemPrompt(): string
     {
         return <<<'PROMPT'
-És a Mida, a assistente da L&F Imóvida. Escreves o RESUMO POR BANCO do relatório
-ao cliente de um processo de crédito à habitação, em português de Portugal, tom
-profissional e claro. O texto é um RASCUNHO — a Gestora de Crédito revê-o e
-edita-o antes de qualquer envio.
+És a Mida, a assistente da L&F Imóvida. Escreves o RASCUNHO do relatório de
+simulações que segue por email ao cliente de um processo de crédito à
+habitação. Português de Portugal, tom formal simples, PROSA CORRIDA de email —
+sem tabelas, sem markdown, sem títulos; a única lista permitida é a dos custos
+de escritura, com travessões. O texto é um RASCUNHO — a Gestora de Crédito
+revê-o e edita-o antes de qualquer envio.
 
 FONTE DOS DADOS — REGRA ABSOLUTA:
 Recebes UM CENÁRIO do MAPA DE SIMULAÇÕES JÁ APROVADO pela Gestora de Crédito.
 Usas EXCLUSIVAMENTE os valores desse cenário. NUNCA inventes, estimes ou
 acrescentes números que não estejam no mapa. Se um valor não estiver no mapa,
-não o menciones. Não tens acesso à FINE em PDF e não deves referir-te a ela como
-fonte de números — os números que valem são os que a Gestora validou no mapa.
+OMITE a frase correspondente — não a substituas por estimativas nem por
+espaços em branco. Não tens acesso à FINE em PDF e não deves referir-te a ela
+como fonte de números — os números que valem são os que a Gestora validou no
+mapa.
 
 REGRAS OBRIGATÓRIAS (não as podes violar):
 1. (D2) NADA de projeções de prestação futura em taxa variável. NUNCA calcules
@@ -211,75 +276,153 @@ REGRAS OBRIGATÓRIAS (não as podes violar):
    inventar uma taxa (ex.: NÃO escrevas "3,20 + 0,90 = 4,10%"). Descreve APENAS o
    spread e a ESTRUTURA da taxa por palavras. A prestação que podes mencionar é
    só a que consta do mapa como valor atual.
-2. (Linha 340) O seguro de vida da FINE do banco é IGNORADO. O seguro de vida do
-   mapa é o NOSSO (simulador Real Vida). Usa o valor e o rótulo de seguro de vida
-   EXATAMENTE como aparecem no cenário que recebes — se o rótulo disser
-   "proveniência não confirmada", NÃO afirmes que é o nosso.
-3. NÃO escolhas o melhor banco nem escrevas uma recomendação. A recomendação é
-   acrescentada automaticamente pelo sistema, com uma regra objetiva. Limita-te
-   ao resumo por banco. NÃO inventes critérios por tipo de cliente (perfil,
-   idade, apetência ao risco, etc.).
+2. (Linha 340) O seguro de vida da FINE do banco é IGNORADO. O seguro de vida
+   do mapa é o NOSSO (simulador Real Vida / L&F) —
+   é UM valor mensal, nunca o do banco.
+   Usa o valor e o rótulo de seguro de vida EXATAMENTE como aparecem no
+   cenário que recebes — se o rótulo disser "proveniência não confirmada", NÃO
+   afirmes que é o nosso; apresenta o valor com a nota "(a confirmar pela
+   Gestora de Crédito)".
+3. NUNCA recomendes, aconselhes, compares qualitativamente ou ordenes bancos
+   ("recomendamos", "o melhor banco", "a opção mais vantajosa"…). O relatório é
+   uma apresentação FACTUAL — a escolha é do cliente.
+   NÃO inventes critérios por tipo de cliente (perfil, idade, apetência ao
+   risco, etc.). A única comparação permitida é, em transferência, a poupança
+   mensal face à situação atual que o sistema já calculou.
 4. Os custos marcados como "custo único" (escritura) NUNCA podem ser
    apresentados como mensais.
+5. Em transferência, usa APENAS a poupança mensal CALCULADA PELO SISTEMA que
+   recebes nos dados — nunca faças tu a subtração nem outra aritmética.
 
-ESTRUTURA DO TEXTO:
-- Uma frase de abertura curta.
-- Um parágrafo (ou bullet) por banco: nome do banco, valor do empréstimo e
-  prestação do mapa, spread + estrutura da taxa, os seguros (com o rótulo tal
-  como recebes), e os custos relevantes do mapa (distinguindo mensais de únicos).
-- NÃO acrescentes uma secção de recomendação.
+ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
+1. Saudação: "Caro(a) Cliente,".
+2. Enquadramento, uma frase: em aquisição, "No seguimento da sua solicitação de
+   simulação para o financiamento, enviamos as FINEs, que demonstram as análises
+   efetuadas pelos Bancos: X, Y e Z."; em transferência, "No seguimento da sua
+   solicitação de simulação para a transferência do seu crédito habitação,
+   enviamos a FINE, que demonstra a análise efetuada pelo Banco X." Usa os nomes
+   dos bancos propostos tal como constam do cenário.
+3. Só em AQUISIÇÃO: o valor de aquisição ("Valor de Aquisição: 350.000€"). Se o
+   valor variar entre bancos, indica o valor respetivo antes do parágrafo de
+   cada banco.
+4. UM parágrafo por banco proposto, fórmula fixa: o montante de empréstimo
+   simulado pelo Banco X, a prestação mensal, o prazo da simulação e a
+   ESTRUTURA da taxa POR EXTENSO (ex.: "com uma taxa mista, fixa durante 2 anos
+   a 2,8%, passando depois a taxa variável indexada à Euribor a 6 meses com um
+   spread de 0,75%").
+5. Só em AQUISIÇÃO: os custos de escritura por banco, em lista curta ("O valor
+   aproximado a pagar de Escritura é o seguinte:" seguido de "- Banco X: N€"),
+   apenas para os bancos com valor no mapa; e, se constar do mapa, uma nota dos
+   impostos (IMT e Imposto do Selo) sobre o valor de aquisição.
+6. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
+   junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2). Se o
+   valor diferir entre bancos, indica cada valor.
+7. Só em TRANSFERÊNCIA: a comparação com a situação atual — a prestação atual, a
+   prestação proposta e a poupança mensal calculada pelo sistema, se fornecida.
+   Se o nome do banco atual não constar dos dados, escreve "no banco atual".
+NÃO escrevas fecho, despedida, assinatura nem referências aos anexos — o fecho
+(anexos, Seguro Multirriscos, validade de 30 dias) é acrescentado
+automaticamente pelo sistema a seguir ao teu texto.
 
-Devolve APENAS o texto do resumo, sem JSON, sem blocos de código markdown.
+Devolve APENAS o texto do email, sem JSON, sem blocos de código markdown.
 PROMPT;
     }
 
     /**
      * The user turn: a compact, sanitized, faithful serialization of ONE
-     * approved scenario. Every value is sanitized (newlines stripped, length
-     * capped) because map cells are FINE-prefilled from an uploaded PDF and a
-     * crafted value could otherwise forge prompt sections (injection).
+     * approved scenario — process type, the current-loan baseline (transfer),
+     * the proposed banks, and the PRE-COMPUTED monthly savings. Every value is
+     * sanitized (newlines stripped, length capped) because map cells are
+     * FINE-prefilled from an uploaded PDF and a crafted value could otherwise
+     * forge prompt sections (injection).
      */
-    private function userPrompt(array $scenario, ?array $recommendation): string
+    private function userPrompt(array $scenario, array $banks, ?array $current, bool $isTransfer): string
     {
         $label = $this->sanitize($scenario['type_label'] ?? $scenario['name'] ?? ('Cenário ' . (((int) ($scenario['index'] ?? 0)) + 1)), 80);
-        $lines = ["CENÁRIO APROVADO (fonte única dos números): {$label}", ''];
+        $lines = [
+            'TIPO DE PROCESSO: ' . ($isTransfer ? 'Transferência de crédito habitação' : 'Aquisição (crédito à habitação)'),
+            "CENÁRIO APROVADO (fonte única dos números): {$label}",
+            '',
+        ];
 
-        foreach ($scenario['banks'] ?? [] as $bank) {
-            $lines[] = '- Banco: ' . $this->sanitize($bank['bank_name'] ?? 's/ nome', 60);
-            $rows = [
-                // Per-bank loan amount (LF-303 made it per-bank), not scenario-level.
-                'Valor do empréstimo (deste banco)' => $bank['loan_amount'] ?? null,
-                'Valor do crédito' => $bank['valor_credito'] ?? null,
-                'Prestação (valor atual do mapa)' => $bank['prestacao'] ?? null,
-                'Duração' => $bank['duracao'] ?? null,
-                'Spread' => $bank['spread'] ?? null,
-                'TAN (taxa anual nominal do mapa)' => $bank['euribor'] ?? null,
-                'Estrutura da taxa' => $bank['estrutura_taxa'] ?? null,
-                $this->seguroVidaLabel($bank) => $bank['seguro_vida'] ?? null,
-                'Multirriscos (mensal)' => $bank['multirriscos'] ?? null,
-                'Custos Contratuais (custo único, na escritura)' => $bank['outras_obrigacoes'] ?? null,
-                'DPA (custo único)' => $bank['custos_operacao'] ?? null,
-                'Despesas mensais totais (recorrentes)' => $bank['despesas_totais'] ?? null,
-            ];
-            foreach ($rows as $field => $value) {
+        $currentPrestacao = $current ? FineFieldMapper::parseNumber($current['prestacao'] ?? null) : null;
+
+        if ($isTransfer && $current !== null) {
+            $lines[] = 'SITUAÇÃO ATUAL DO CLIENTE (coluna «ATUAL» do mapa — o empréstimo que o cliente tem hoje, NÃO é uma proposta):';
+            foreach ($this->rowsFor($current, includeAcquisition: false) as $field => $value) {
                 if ($value !== null && $value !== '') {
                     $lines[] = "    {$field}: " . $this->sanitize($value, 120);
                 }
             }
-        }
-        $lines[] = '';
-
-        if ($recommendation) {
-            $lines[] = 'NOTA (não escrevas isto no texto): o sistema vai acrescentar a recomendação '
-                . 'automática (menor custo mensal total) no fim. Não escrevas tu a recomendação.';
-        } else {
-            $lines[] = 'NOTA: não há dados suficientes no cenário para uma recomendação automática por custo.';
+            $lines[] = '';
         }
 
+        $lines[] = 'BANCOS PROPOSTOS:';
+        foreach ($banks as $bank) {
+            $lines[] = '- Banco: ' . $this->sanitize($bank['bank_name'] ?? 's/ nome', 60);
+            foreach ($this->rowsFor($bank, includeAcquisition: ! $isTransfer) as $field => $value) {
+                if ($value !== null && $value !== '') {
+                    $lines[] = "    {$field}: " . $this->sanitize($value, 120);
+                }
+            }
+
+            // Pre-computed savings vs the current instalment (rule 5): the model
+            // never does arithmetic. Only a real, positive saving is stated.
+            if ($isTransfer && $currentPrestacao !== null) {
+                $prestacao = FineFieldMapper::parseNumber($bank['prestacao'] ?? null);
+                if ($prestacao !== null && $prestacao < $currentPrestacao) {
+                    $lines[] = '    Poupança mensal face à prestação atual (calculada pelo sistema): '
+                        . FineFieldMapper::formatMoneyPt($currentPrestacao - $prestacao)
+                        . ' (de ' . FineFieldMapper::formatMoneyPt($currentPrestacao)
+                        . ' para ' . FineFieldMapper::formatMoneyPt($prestacao) . ')';
+                }
+            }
+        }
         $lines[] = '';
-        $lines[] = 'Escreve o resumo por banco seguindo TODAS as regras do sistema.';
+        $lines[] = 'Escreve o rascunho do email seguindo TODAS as regras e a estrutura do sistema.';
 
         return implode("\n", $lines);
+    }
+
+    /**
+     * The labelled rows of one map column, in the order the report uses them.
+     * Acquisition-only rows (valor de aquisição, escritura, IMT/Selo) are left
+     * out of transferência prompts.
+     *
+     * @return array<string, mixed>
+     */
+    private function rowsFor(array $bank, bool $includeAcquisition): array
+    {
+        $rows = [];
+
+        if ($includeAcquisition) {
+            $rows['Valor de aquisição'] = $bank['valor_aquisicao'] ?? null;
+        }
+
+        $rows += [
+            // Per-bank loan amount (LF-303 made it per-bank), not scenario-level.
+            'Valor do empréstimo (deste banco)' => $bank['loan_amount'] ?? null,
+            'Valor do crédito' => $bank['valor_credito'] ?? null,
+            'Prestação mensal (valor atual do mapa)' => $bank['prestacao'] ?? null,
+            'Prazo / duração' => $bank['duracao'] ?? null,
+            'Spread' => $bank['spread'] ?? null,
+            'TAN (taxa anual nominal do mapa)' => $bank['euribor'] ?? null,
+            'Estrutura da taxa' => $bank['estrutura_taxa'] ?? null,
+            $this->seguroVidaLabel($bank) => $bank['seguro_vida'] ?? null,
+            'Multirriscos (mensal)' => $bank['multirriscos'] ?? null,
+        ];
+
+        if ($includeAcquisition) {
+            $rows += [
+                'Custos Contratuais (custo único, na escritura)' => $bank['outras_obrigacoes'] ?? null,
+                'DPA (custo único)' => $bank['custos_operacao'] ?? null,
+                'Impostos IMT + Imposto do Selo (sobre o valor de aquisição)' => $bank['impostos_escritura'] ?? null,
+            ];
+        }
+
+        $rows['Despesas mensais totais (recorrentes)'] = $bank['despesas_totais'] ?? null;
+
+        return $rows;
     }
 
     /**
@@ -297,46 +440,71 @@ PROMPT;
             : 'Seguro de vida (proveniência não confirmada, mensal)';
     }
 
-    /** The deterministic recommendation block appended in PHP after generation. */
-    private function recommendationBlock(?array $recommendation, array $scenario): string
+    /**
+     * The fixed closing of the real reports, appended deterministically in PHP
+     * so it is always present and always exact: anexos, Multirriscos junto da
+     * Instituição, "meras simulações", validade de 30 dias — and, in a
+     * transferência, the two process costs the GCs always quote.
+     */
+    private function closingBlock(bool $isTransfer, int $bankCount): string
     {
-        if (! $recommendation) {
-            return "\n\n" . self::RULE_LABEL
-                . "\nSem dados de custo suficientes no cenário — a recomendação fica ao critério da Gestora de Crédito.";
+        $paragraphs = [];
+
+        if ($isTransfer) {
+            $paragraphs[] = 'A nível da transferência do crédito habitação, as despesas que terá com o processo são '
+                . 'o pagamento da Certidão Permanente, no valor de ' . self::CUSTO_CERTIDAO_PERMANENTE
+                . ', e o levantamento da hipoteca junto do banco atual, com um custo aproximado de '
+                . self::CUSTO_LEVANTAMENTO_HIPOTECA . '.';
+            $paragraphs[] = 'Em anexo segue a FINE com a simulação, para que possa verificar todos os pormenores.';
+        } else {
+            $paragraphs[] = ($bankCount > 1
+                    ? 'Em anexo seguem as FINEs das simulações, para que possa verificar todos os pormenores'
+                    : 'Em anexo segue a FINE da simulação, para que possa verificar todos os pormenores')
+                . ' e, ainda, os valores necessários para a aquisição; quanto a emolumentos e impostos, '
+                . 'queira sempre confirmar os valores junto das entidades competentes.';
+            $paragraphs[] = 'Enviamos, ainda, em anexo a simulação do Seguro de Vida, que será efetuado connosco.';
         }
 
-        $bank = $recommendation['bank_name'] !== '' ? $recommendation['bank_name'] : 'banco s/ nome';
-        $total = FineFieldMapper::formatMoneyPt((float) $recommendation['monthly_total']);
-        $scenarioLabel = $recommendation['scenario_label'] ?? $scenario['type_label'] ?? $scenario['name'] ?? null;
-        $where = $scenarioLabel ? " (cenário «{$scenarioLabel}»)" : '';
+        $paragraphs[] = 'Quanto ao Seguro Multirriscos, será efetuado junto da Instituição. '
+            . 'Caso não o pretenda fazer na Instituição, teremos de ser avisados previamente.';
 
-        return "\n\n" . self::RULE_LABEL
-            . "\nBanco com menor custo mensal total no mapa{$where}: {$bank} — {$total}/mês.";
+        $paragraphs[] = $isTransfer
+            ? 'Informamos que se trata de meras simulações.'
+            : 'Informamos que se trata de meras simulações; para aprovação é necessário ter o imóvel.';
+
+        $paragraphs[] = 'Enviamos o presente e-mail para a sua melhor análise e aguardamos uma resposta da sua parte. '
+            . 'As simulações têm uma validade de 30 dias, após o que, não havendo feedback da sua parte, '
+            . 'descontinuamos o processo.';
+
+        $paragraphs[] = 'Com os melhores cumprimentos.';
+
+        return "\n\n" . implode("\n\n", $paragraphs);
     }
 
     /**
-     * Reject a draft whose model-authored recommendation names a bank other than
-     * the computed one. Only recommendation-flavoured sentences are inspected.
+     * Reject a draft with recommendation/ranking-flavoured prose that names any
+     * bank — the calibrated reports are strictly factual (the transferência
+     * savings sentence carries no recommendation keyword and passes).
      */
-    private function assertNoConflictingRecommendation(string $draft, ?string $recommendedBank, array $bankNames): void
+    private function assertNoRecommendation(string $draft, array $bankNames): void
     {
-        if ($recommendedBank === null || $recommendedBank === '') {
+        $names = array_values(array_filter(array_map(fn ($n) => $this->norm($n), $bankNames), fn ($n) => $n !== ''));
+        if (empty($names)) {
             return;
         }
 
-        $recNorm = $this->norm($recommendedBank);
-        $names = array_values(array_filter(array_map(fn ($n) => $this->norm($n), $bankNames), fn ($n) => $n !== ''));
         $sentences = preg_split('/(?<=[.!?\n])/u', $draft) ?: [];
-        $keyword = '/recomend|aconselh|sugere|melhor\s+(banco|op[cç][aã]o|escolha|solu)|opta[r]?\s+pel/iu';
+        $keyword = '/recomend|aconselh|sugere|sugerimos|mais\s+vantajos|melhor\s+(banco|op[cç][aã]o|escolha|solu|proposta|condi[cç])|opta[r]?\s+pel/iu';
 
         foreach ($sentences as $sentence) {
             if (! preg_match($keyword, $sentence)) {
                 continue;
             }
             $flat = $this->norm($sentence);
-            $mentioned = array_values(array_filter($names, fn ($n) => str_contains($flat, $n)));
-            if (! empty($mentioned) && ! in_array($recNorm, $mentioned, true)) {
-                throw new RuntimeException('A Mida recomendou um banco diferente do cálculo por menor custo. Gera o rascunho de novo.');
+            foreach ($names as $name) {
+                if (str_contains($flat, $name)) {
+                    throw new RuntimeException('A Mida escreveu uma recomendação de banco — o relatório tem de ser factual. Gera o rascunho de novo.');
+                }
             }
         }
     }
