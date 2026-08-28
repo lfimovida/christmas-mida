@@ -2656,6 +2656,32 @@ class BankCommunicationTest extends TestCase
         $this->assertStringNotContainsString('rejeitou o remetente', $error);
     }
 
+    public function test_a_rejection_naming_the_recipient_is_not_blamed_on_the_gc(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $this->assignGc($proposal, 'gc2@lfimovida.pt');
+
+        // Same relay wording, but about the RECIPIENT's mailbox — the GC's
+        // address is fine and must not be blamed.
+        $this->failEverySendWith(new \RuntimeException(
+            'Expected response code "250" but got code "550", with message '
+            . '"550-Verification failed for <gestor@bpi.pt> 550 Sender verify failed".'
+        ));
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->fresh()->id]), [
+                'note'         => 'Documentação em anexo.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])
+            ->assertSessionHasErrors('recipients');
+
+        $error = session('errors')->get('recipients')[0];
+        $this->assertStringContainsString('Falha no envio para: BPI', $error);
+        $this->assertStringNotContainsString('rejeitou o remetente', $error);
+    }
+
     public function test_a_failed_send_writes_a_visible_failure_row_not_a_contact(): void
     {
         $proposal = $this->makeProcess();

@@ -3703,6 +3703,13 @@ function EmailLogCard({ logs = [] }) {
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
                                 </div>
+                                {/* Um envio que não saiu (LF-1118) não pode
+                                    ler-se como mais um email enviado. */}
+                                {log.failed && (
+                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700">
+                                        Falhou
+                                    </span>
+                                )}
                                 {/* Um lembrete disparado pela equipa não tem
                                     calendário, por isso só sai o dia. */}
                                 {(log.is_manual || log.reminder_day != null) && (

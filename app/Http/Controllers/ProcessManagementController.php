@@ -3473,6 +3473,7 @@ class ProcessManagementController extends Controller
                 $fallbackNames = [
                     'documents_sent_to_bank' => 'Documentação enviada ao banco',
                     'client_report_sent'     => 'Relatório enviado ao cliente',
+                    self::BANK_EMAIL_FAILED_TYPE => 'Envio ao banco falhou',
                 ];
                 return $logs->map(fn ($log) => [
                     'id'                => $log->id,
@@ -3492,6 +3493,11 @@ class ProcessManagementController extends Controller
                     'days_left'         => $log->context['days_left'] ?? null,
                     'is_final_day'      => (bool) ($log->context['is_final_day'] ?? false),
                     'is_manual'         => (bool) ($log->context['is_manual'] ?? false),
+                    // Um envio que NÃO saiu (LF-1118) tem de se distinguir no
+                    // registo geral — sem isto a linha lia-se como mais um
+                    // email enviado.
+                    'failed'            => $log->email_type_key === self::BANK_EMAIL_FAILED_TYPE
+                        || (bool) ($log->context['failed'] ?? false),
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
@@ -5625,6 +5631,14 @@ class ProcessManagementController extends Controller
         }
 
         $message = $e->getMessage();
+
+        // The transport message must name the GC's OWN address. A relay can
+        // produce the same wording about the RECIPIENT («Verification failed
+        // for <gestor@bpi.pt>») — blaming that on the Gestora's mailbox would
+        // send her to fix an address that is fine.
+        if (stripos($message, $senderEmail) === false) {
+            return null;
+        }
 
         $looksLikeSenderRejection =
             stripos($message, 'verification failed') !== false
