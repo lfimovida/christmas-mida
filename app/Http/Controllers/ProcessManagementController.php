@@ -3798,7 +3798,9 @@ class ProcessManagementController extends Controller
                 ])->values(),
             'clientReport' => (function () use ($proposal) {
                 $r = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
-                return $r ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at] : ['body' => '', 'status' => null, 'sent_at' => null];
+                return $r
+                    ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at, 'ai_draft' => $r->ai_draft, 'ai_draft_generated_at' => $r->ai_draft_generated_at]
+                    : ['body' => '', 'status' => null, 'sent_at' => null, 'ai_draft' => null, 'ai_draft_generated_at' => null];
             })(),
             // Public bank choice (LF-100065): what the client picked on the
             // "Simulações e Comparações" page, plus the link the report email
@@ -4965,7 +4967,10 @@ class ProcessManagementController extends Controller
                     $holders = $proposal->proposalDetails?->accountHolders;
                     $holder = $holders?->firstWhere('first_holder', true) ?? $holders?->first();
                     if ($holder && filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
-                        $recipients[] = ['email' => $holder->email, 'name' => $holder->name];
+                        // is_client: só a cópia do CLIENTE mostra os contactos da
+                        // GC atribuída no rodapé (LF-100134); internos/parceiro
+                        // mantêm os contactos genéricos da empresa.
+                        $recipients[] = ['email' => $holder->email, 'name' => $holder->name, 'is_client' => true];
                     }
                 }
                 if (in_array('parceiro', $targets, true)) {
@@ -4975,6 +4980,7 @@ class ProcessManagementController extends Controller
                     }
                 }
 
+                $clientFooterContact = $proposal->footerContact();
                 foreach ($recipients as $r) {
                     \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ProcessNoteAlertMail(
                         noteText: $processNote->note,
@@ -4982,6 +4988,7 @@ class ProcessManagementController extends Controller
                         recipientName: $r['name'],
                         authorLabel: $authorLabel,
                         authorPreposition: $authorPreposition,
+                        footerContact: !empty($r['is_client']) ? $clientFooterContact : null,
                     ));
                 }
             } catch (\Throwable $e) {
@@ -6582,6 +6589,9 @@ class ProcessManagementController extends Controller
         ));
 
         try {
+            // LF-100134: a cópia do CLIENTE mostra os contactos da GC atribuída
+            // no rodapé; as cópias internas mantêm os contactos da empresa.
+            $clientFooterContact = $proposal->footerContact();
             foreach ($recipients as $r) {
                 \Illuminate\Support\Facades\Mail::to($r['email'])->send(new \App\Mail\ClientReportMail(
                     bodyText: $report->body,
@@ -6593,6 +6603,7 @@ class ProcessManagementController extends Controller
                     // Only the client gets the choice button — internal copies
                     // must not carry the client's action link.
                     choiceUrl: $r['audience'] === 'client' ? $choiceUrl : null,
+                    footerContact: $r['audience'] === 'client' ? $clientFooterContact : null,
                 ));
             }
         } catch (\Throwable $e) {
@@ -6654,6 +6665,83 @@ class ProcessManagementController extends Controller
         }
 
         return redirect()->back()->with('success', 'Relatório enviado ao cliente.');
+    }
+
+    /**
+     * LF-100091 — Mida writes the FINE report. Generate a suggested report from
+     * the GC-APPROVED simulation map (never the FINE PDF) and store it in the
+     * SEPARATE `ai_draft` column — NEVER over `body`. Sends nothing: the GC still
+     * reviews, edits and presses "Enviar" (saveClientReport) to reach the client.
+     *
+     * Same feature flag as FINE extraction (404 when off) and the same bank-
+     * manager access as the rest of Fase 3.
+     */
+    public function generateClientReportDraft(Request $request, $id)
+    {
+        if (! config('services.fine.enabled')) {
+            abort(404);
+        }
+
+        $this->checkBankManagerAccess();
+
+        $data = $request->validate([
+            // The scenario the client will be shown on the bank-choice page —
+            // the report is written for THAT scenario (the UI posts the active
+            // one). Null falls back to the first filled scenario in the writer.
+            'scenario_index' => ['nullable', 'integer', 'min:0'],
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        // Same per-process scope as saveClientReport and the FINE endpoints.
+        // Without it the role gate alone let any Gestora de Crédito generate
+        // (and read back) the AI draft of ANY process in the system.
+        $this->assertBankManagerProcessScope($proposal);
+
+        try {
+            $writer = app(\App\Services\Fine\FineReportWriter::class);
+            $result = $writer->writeFor($proposal, $data['scenario_index'] ?? null);
+
+            // Write ONLY the separate ai_draft column — the human `body` is never
+            // touched here. firstOrNew keeps any existing draft/body intact. Kept
+            // inside the try/catch so an oversized draft is a 422, not a 500.
+            $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
+            if (! $report->status) {
+                $report->status = 'draft';
+            }
+            $report->ai_draft = $result['draft'];
+            $report->ai_draft_generated_at = now();
+            $report->ai_draft_model = $result['model'] ?? null;
+            $report->ai_draft_recommendation = $result['recommendation'] ?? null;
+            $report->updated_by = Auth::id();
+            $report->save();
+        } catch (\RuntimeException $e) {
+            // Domain errors carry a message meant for the GC (empty map, model
+            // recommended a different bank, etc.).
+            Log::info('FINE report writing rejected', [
+                'proposal_id' => $proposal->id,
+                'reason'      => $e->getMessage(),
+            ]);
+
+            return response()->json(['success' => false, 'message' => $e->getMessage()], 422);
+        } catch (\Throwable $e) {
+            // Anything else (DB, oversized column, provider) must NOT leak
+            // internals to the GC.
+            Log::error('FINE report writing failed', [
+                'proposal_id' => $proposal->id,
+                'error'       => $e->getMessage(),
+            ]);
+
+            return response()->json([
+                'success' => false,
+                'message' => 'Não foi possível gerar o rascunho da Mida. Tenta novamente.',
+            ], 422);
+        }
+
+        return response()->json([
+            'success'      => true,
+            'ai_draft'     => $report->ai_draft,
+            'generated_at' => $report->ai_draft_generated_at?->toIso8601String(),
+        ]);
     }
 
     /**

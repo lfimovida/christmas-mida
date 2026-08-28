@@ -4191,10 +4191,16 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
     );
 }
 
-function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null }) {
+function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false }) {
     const [showReport, setShowReport] = useState(false);
     const [body, setBody] = useState(clientReport?.body || "");
     const [busy, setBusy] = useState(false);
+    // LF-100091 — Mida escreve o relatório. O rascunho da IA vive numa coluna
+    // SEPARADA (ai_draft); nunca sobrescreve o body. A GC lê-o e decide se e o
+    // que insere no relatório dela.
+    const [aiDraft, setAiDraft] = useState(clientReport?.ai_draft || "");
+    const [aiBusy, setAiBusy] = useState(false);
+    const [aiError, setAiError] = useState("");
     const [uploading, setUploading] = useState(false);
     const [collapsed, setCollapsed] = useCollapseMemory('banks-process');
     // FINE escolhida no picker, à espera que a GC diga a que banco pertence.
@@ -4269,6 +4275,48 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             onSuccess: () => handleToast({ message: 'Escolha do banco reaberta.', type: 'success' }),
             onError: (e) => handleToast({ message: 'Não foi possível reabrir', description: Object.values(e)[0], type: 'error' }),
         });
+    };
+
+    // Pede à Mida um rascunho gerado a partir do mapa de simulações APROVADO
+    // (não do PDF da FINE). Escreve só a coluna ai_draft no servidor; aqui
+    // apenas mostramos o texto para a GC comparar e, se quiser, inserir.
+    const generateAiDraft = async () => {
+        setAiBusy(true);
+        setAiError("");
+        try {
+            // O cenário ativo é o que o cliente vai ver na página de escolha do
+            // banco — o relatório é escrito para ESSE cenário (como o "Enviar").
+            const scenarioIndex = getActiveScenarioIndex ? (getActiveScenarioIndex() ?? 0) : 0;
+            const res = await fetch(route('process.client-report.ai-draft', { id: proposalId }), {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                },
+                body: JSON.stringify({ scenario_index: scenarioIndex }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.success) {
+                setAiDraft(data.ai_draft || "");
+                handleToast({ message: 'Rascunho da Mida gerado.', type: 'success' });
+            } else {
+                setAiError(data.message || 'Não foi possível gerar o rascunho.');
+            }
+        } catch (e) {
+            setAiError('Falha ao contactar a Mida. Tenta novamente.');
+        } finally {
+            setAiBusy(false);
+        }
+    };
+
+    // Insere o rascunho da Mida no corpo do relatório da GC. É SEMPRE um ato
+    // explícito da GC — nunca substituímos o body automaticamente.
+    const insertAiDraft = () => {
+        if (!aiDraft) return;
+        setBody((prev) => (prev && prev.trim() ? prev.trimEnd() + "\n\n" + aiDraft : aiDraft));
+        handleToast({ message: 'Rascunho inserido no relatório. Revê antes de enviar.', type: 'success' });
     };
 
     const saveReport = async (action) => {
@@ -4521,6 +4569,40 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             placeholder="Insere aqui as tuas observações…"
                             className="w-full rounded-lg border border-gray-300 text-sm p-3 focus:outline-none focus:ring-2 focus:ring-accent mb-4"
                         />
+
+                        {/* LF-100091 — a Mida escreve um rascunho a partir do mapa APROVADO.
+                            Nunca sobrescreve o teu texto: aparece separado e só entra no
+                            relatório quando carregas em "Inserir no relatório". */}
+                        {aiEnabled && (
+                            <div className="mb-4 rounded-lg border border-accent/30 bg-accent/5 p-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                    <span className="text-sm font-bold text-primary">Rascunho da Mida</span>
+                                    <button type="button" onClick={generateAiDraft} disabled={aiBusy}
+                                        className="px-3 py-1.5 rounded-lg border border-accent text-accent text-xs font-bold hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-2">
+                                        {aiBusy ? (<><FaSpinner className="animate-spin" /> A gerar…</>) : (aiDraft ? 'Gerar de novo' : 'Gerar rascunho com a Mida')}
+                                    </button>
+                                </div>
+                                <p className="text-[11px] text-gray-500 mb-2">
+                                    Gerado a partir do <strong>mapa de simulações aprovado</strong> (não da FINE), seguindo a
+                                    estrutura dos relatórios das Gestoras de Crédito. <strong>Não contém recomendação de
+                                    banco</strong> — a escolha é do cliente. Revê e edita antes de usar.
+                                </p>
+                                {aiError && <p className="text-xs text-red-600 mb-2">{aiError}</p>}
+                                {aiDraft && (
+                                    <>
+                                        <textarea readOnly value={aiDraft} rows={6}
+                                            className="w-full rounded-lg border border-gray-200 bg-white text-sm p-3 text-gray-700 mb-2" />
+                                        <div className="flex justify-end">
+                                            <button type="button" onClick={insertAiDraft}
+                                                className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-bold hover:bg-accent/90">
+                                                Inserir no relatório
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                        )}
+
                         <div className="flex flex-wrap justify-end gap-2">
                             <button type="button" onClick={() => setShowReport(false)} disabled={busy} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">Cancelar</button>
                             <button type="button" onClick={() => saveReport('draft')} disabled={busy} className="px-5 py-2 rounded-lg border border-accent text-accent font-bold hover:bg-accent/10 disabled:opacity-50">Guardar Rascunho</button>
@@ -6485,6 +6567,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         getActiveScenarioIndex={() => mapScenarioIdxRef.current ?? 0}
                                         bankChoice={bankChoice}
                                         canManage={effectivePermissions.canSendToBanks}
+                                        aiEnabled={fineExtractionEnabled}
                                     />
                                 )}
                             </div>
