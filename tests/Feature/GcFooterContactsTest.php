@@ -118,7 +118,6 @@ class GcFooterContactsTest extends TestCase
 
         $this->assertSame(self::GC_PHONE, $contact['phone']);
         $this->assertSame(self::GC_EMAIL, $contact['email']);
-        $this->assertTrue($contact['is_gc']);
     }
 
     public function test_footer_contact_falls_back_per_field(): void
@@ -140,7 +139,24 @@ class GcFooterContactsTest extends TestCase
 
         $this->assertSame(self::COMPANY_PHONE, $contact['phone']);
         $this->assertSame(self::COMPANY_EMAIL, $contact['email']);
-        $this->assertFalse($contact['is_gc']);
+    }
+
+    public function test_footer_contact_defaults_when_gc_no_longer_holds_the_role(): void
+    {
+        // A GC foi atribuída e depois desativada (papel trocado para
+        // Inactive): credit_manager_id continua preenchido, mas os contactos
+        // dela já não valem — caem os genéricos da empresa (re-verificação no
+        // momento do uso, como em creditManagerOnCreate).
+        Role::findOrCreate('Inactive', 'web');
+        $gc = $this->makeGc();
+        $proposal = $this->makeCreditProposal($gc);
+
+        $gc->syncRoles(['Inactive']);
+
+        $contact = $proposal->footerContact();
+
+        $this->assertSame(self::COMPANY_PHONE, $contact['phone']);
+        $this->assertSame(self::COMPANY_EMAIL, $contact['email']);
     }
 
     // ---------------------------------------------------------------

@@ -382,7 +382,7 @@ class Proposal extends Model
      * Query explícita (não acesso lazy) porque preventLazyLoading está ativo
      * fora de produção e o BaseNotification faz unsetRelations() antes da queue.
      *
-     * @return array{phone: string, email: string, is_gc: bool}
+     * @return array{phone: string, email: string}
      */
     public function footerContact(): array
     {
@@ -392,13 +392,20 @@ class Proposal extends Model
             ? $this->creditManager()->first()
             : null;
 
+        // Re-verificação no momento do uso (mesmo padrão de
+        // creditManagerOnCreate): se a GC atribuída entretanto perdeu o papel
+        // de GC — p.ex. trocado para Inactive na desativação —, os contactos
+        // dela deixam de valer e caímos nos genéricos da empresa.
+        if ($gc && !ProcessAssignmentService::isValidCreditManagerTarget($gc)) {
+            $gc = null;
+        }
+
         $phone = trim((string) ($gc?->phone_number ?? ''));
         $email = trim((string) ($gc?->email ?? ''));
 
         return [
             'phone' => $phone !== '' ? $phone : $defaults['phone'],
             'email' => $email !== '' ? $email : $defaults['email'],
-            'is_gc' => (bool) $gc,
         ];
     }
 
