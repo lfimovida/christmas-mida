@@ -18,6 +18,13 @@ class WhatsAppMessage extends Model
 {
     use HasFactory;
 
+    /**
+     * Explicit: Eloquent would derive "whats_app_messages" from the class name
+     * (Str::snake splits the acronym), but the migration creates
+     * "whatsapp_messages". Without this every query on the ledger 500s.
+     */
+    protected $table = 'whatsapp_messages';
+
     protected $guarded = [];
 
     protected $casts = [

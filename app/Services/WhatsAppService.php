@@ -155,6 +155,168 @@ class WhatsAppService
         }
     }
 
+    // ------------------------------------------------------------------
+    // Phase 2 (LF-152) — two-way conversation
+    // ------------------------------------------------------------------
+
+    /**
+     * Type key recorded on manual free-text replies sent from the process
+     * detail (as opposed to the template sends mapped to notification types).
+     */
+    public const MANUAL_REPLY_TYPE = 'manual_reply';
+
+    /**
+     * Meta's 24h customer-service-window rule: free-text messages may only be
+     * sent within 24 hours of the client's LAST inbound message; outside that
+     * window only pre-approved templates are accepted. Pure and unit-testable.
+     */
+    public static function windowOpen(?\DateTimeInterface $lastInboundAt): bool
+    {
+        return $lastInboundAt !== null
+            && \Illuminate\Support\Carbon::parse($lastInboundAt)->gt(now()->subHours(24));
+    }
+
+    /** Latest inbound message of a process — the anchor of the 24h window. */
+    public static function lastInboundFor(Proposal $proposal): ?WhatsAppMessage
+    {
+        return WhatsAppMessage::where('proposal_id', $proposal->id)
+            ->where('direction', 'inbound')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->first();
+    }
+
+    /**
+     * Configured Meta template names (the stub "template management": templates
+     * are approved in Meta's console, we only list what's mapped in config).
+     *
+     * @return array<int, string>
+     */
+    public static function templateNames(): array
+    {
+        return array_values(array_filter(config('services.whatsapp.templates', [])));
+    }
+
+    /**
+     * Can the staff reply with free text right now, and if not, why not?
+     * Returns ['state' => ..., 'window_expires_at' => ?Carbon]. States:
+     *   ok | disabled | not_configured | no_conversation | window_closed | no_opt_in
+     */
+    public static function replyStateFor(Proposal $proposal): array
+    {
+        if (! self::enabled()) {
+            return ['state' => 'disabled', 'window_expires_at' => null];
+        }
+        if (! self::configured()) {
+            return ['state' => 'not_configured', 'window_expires_at' => null];
+        }
+
+        $lastInbound = self::lastInboundFor($proposal);
+        if (! $lastInbound) {
+            return ['state' => 'no_conversation', 'window_expires_at' => null];
+        }
+
+        $expiresAt = $lastInbound->created_at?->copy()->addHours(24);
+        if (! self::windowOpen($lastInbound->created_at)) {
+            return ['state' => 'window_closed', 'window_expires_at' => $expiresAt];
+        }
+
+        // The RGPD opt-in gate applies to replies exactly as to template sends.
+        $holder = $lastInbound->account_holder_id
+            ? \App\Models\AccountHolder::find($lastInbound->account_holder_id)
+            : null;
+        if (! $holder || ! self::optInSatisfied((bool) $holder->whatsapp_opt_in, $lastInbound->phone)) {
+            return ['state' => 'no_opt_in', 'window_expires_at' => $expiresAt];
+        }
+
+        return ['state' => 'ok', 'window_expires_at' => $expiresAt];
+    }
+
+    /**
+     * Send a free-text message (staff reply inside the 24h window). Same gates
+     * as the template path — feature flag, RGPD opt-in, credentials — except
+     * the admin channel toggle (a manual reply is not a notification type) and
+     * the template mapping (free text needs none). The 24h-window rule is the
+     * CALLER's gate (replyStateFor) because only the caller knows the process
+     * context; this method stays a dumb, fully-gated transport.
+     *
+     * Returns the ledger row (sent/failed) or null when a gate refused.
+     */
+    public static function sendText(
+        ?bool $optIn,
+        ?string $rawPhone,
+        string $body,
+        ?Proposal $proposal = null,
+        ?int $accountHolderId = null,
+        ?int $userId = null
+    ): ?WhatsAppMessage {
+        try {
+            if (! self::enabled()) {
+                return null;
+            }
+
+            if (! self::optInSatisfied($optIn, $rawPhone)) {
+                Log::debug('WhatsApp free-text not sent — opt-in/phone gate not satisfied');
+
+                return null;
+            }
+
+            if (! self::configured()) {
+                Log::warning('WhatsApp enabled but credentials missing — free-text not sent');
+
+                return null;
+            }
+
+            $phone = PhoneNumber::toE164($rawPhone);
+
+            $message = WhatsAppMessage::create([
+                'direction'         => 'outbound',
+                'phone'             => $phone,
+                'type_key'          => self::MANUAL_REPLY_TYPE,
+                'template_name'     => null,
+                'body'              => $body,
+                'status'            => 'queued',
+                'proposal_id'       => $proposal?->id,
+                'account_holder_id' => $accountHolderId,
+                'user_id'           => $userId,
+            ]);
+
+            $version = config('services.whatsapp.api_version', 'v21.0');
+            $phoneNumberId = config('services.whatsapp.phone_number_id');
+
+            $response = Http::withToken(config('services.whatsapp.token'))
+                ->timeout(15)
+                ->post("https://graph.facebook.com/{$version}/{$phoneNumberId}/messages", [
+                    'messaging_product' => 'whatsapp',
+                    'to'                => $phone,
+                    'type'              => 'text',
+                    'text'              => ['preview_url' => false, 'body' => $body],
+                ]);
+
+            if ($response->successful()) {
+                $message->update([
+                    'wa_message_id' => data_get($response->json(), 'messages.0.id'),
+                    'status'        => 'sent',
+                ]);
+            } else {
+                $message->update([
+                    'status' => 'failed',
+                    'error'  => substr($response->body(), 0, 2000),
+                ]);
+                Log::warning('WhatsApp free-text send failed', [
+                    'status' => $response->status(),
+                    'body'   => $response->body(),
+                ]);
+            }
+
+            return $message;
+        } catch (\Throwable $e) {
+            Log::warning('Error sending WhatsApp free-text: ' . $e->getMessage());
+
+            return null;
+        }
+    }
+
     /**
      * Build the Cloud API template payload. Body variables map positionally from
      * $params into a single body component.

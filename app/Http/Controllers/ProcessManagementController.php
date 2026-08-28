@@ -3497,25 +3497,41 @@ class ProcessManagementController extends Controller
                     'sent_at_formatted' => $log->sent_at?->format('d-m-Y H:i'),
                 ])->values()->all();
             })(),
-            // Registry of every WhatsApp message sent for this process (LF-152),
-            // with the per-message delivery/read status reconciled from Meta's
-            // status webhooks. Rendered as the "WhatsApp enviados" panel.
+            // The two-way WhatsApp conversation of this process (LF-152 Phase 2):
+            // outbound sends (with delivery/read status reconciled from Meta's
+            // status webhooks) AND inbound client replies, oldest→newest so the
+            // panel reads as a chat thread. Capped at the latest 200 messages.
             'whatsappLogs' => (function () use ($proposal) {
                 $messages = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
-                    ->where('direction', 'outbound')
                     ->orderByDesc('created_at')
+                    ->orderByDesc('id')
                     ->limit(200)
-                    ->get();
-                $typeNames = \App\Models\EmailNotificationType::whereIn('key', $messages->pluck('type_key')->unique())
+                    ->get()
+                    ->reverse();
+                $typeNames = \App\Models\EmailNotificationType::whereIn('key', $messages->pluck('type_key')->filter()->unique())
                     ->pluck('name', 'key');
                 return $messages->map(fn ($m) => [
                     'id'                => $m->id,
+                    'direction'         => $m->direction,
                     'type_key'          => $m->type_key,
-                    'type_name'         => $typeNames[$m->type_key] ?? $m->type_key,
+                    'type_name'         => $m->type_key ? ($typeNames[$m->type_key] ?? $m->type_key) : null,
                     'phone'             => $m->phone,
+                    'body'              => $m->body,
                     'status'            => $m->status,
                     'sent_at_formatted' => $m->created_at?->format('d-m-Y H:i'),
                 ])->values()->all();
+            })(),
+            // Reply-box state for the WhatsApp panel: whether free text may be
+            // sent right now (Meta's 24h customer-service window anchored on the
+            // client's last inbound message) and, when it may not, why — so the
+            // UI can hint that only approved templates remain available.
+            'whatsappMeta' => (function () use ($proposal) {
+                $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+                return [
+                    'reply_state'                 => $state['state'],
+                    'window_expires_at_formatted' => $state['window_expires_at']?->format('d-m-Y H:i'),
+                    'template_names'              => \App\Services\WhatsAppService::templateNames(),
+                ];
             })(),
             // Grouped by scenario ("multiopções") — shared with the public
             // bank-choice page via SimulationMapService so both render the
@@ -4383,6 +4399,66 @@ class ProcessManagementController extends Controller
         }
 
         return redirect()->back()->with('success', 'Account holder updated successfully');
+    }
+
+    /**
+     * Staff free-text reply in the process's WhatsApp conversation (LF-152
+     * Phase 2). Same audience gate as the other client-communication actions
+     * on the detail page (RGPD resend / holder edits); the send itself re-runs
+     * every Phase-1 gate inside WhatsAppService (feature flag, RGPD opt-in,
+     * credentials) plus Meta's 24h customer-service-window rule — free text is
+     * only allowed within 24h of the client's last inbound message.
+     */
+    public function sendWhatsAppReply(Request $request, $proposalId)
+    {
+        $this->checkAccess();
+
+        $proposal = Proposal::findOrFail($proposalId);
+        if (!$this->canEditProposal($proposal, 'edit_holder')) {
+            abort(403, 'Não tens permissão para esta acção nesta proposta.');
+        }
+
+        $validated = $request->validate([
+            'message' => 'required|string|max:4096',
+        ], [
+            'message.required' => 'Escreve a mensagem antes de enviar.',
+            'message.max'      => 'A mensagem é demasiado longa (máx. 4096 caracteres).',
+        ]);
+
+        $state = \App\Services\WhatsAppService::replyStateFor($proposal);
+        if ($state['state'] !== 'ok') {
+            $templates = implode(', ', \App\Services\WhatsAppService::templateNames());
+
+            return back()->withErrors(['whatsapp_reply' => match ($state['state']) {
+                'disabled'        => 'A integração WhatsApp não está ativa neste ambiente.',
+                'not_configured'  => 'A integração WhatsApp está ativa mas faltam as credenciais Meta.',
+                'no_conversation' => 'Ainda não há mensagens recebidas deste cliente — sem uma mensagem do cliente nas últimas 24 horas, a Meta só permite modelos aprovados' . ($templates ? " ({$templates})" : '') . '.',
+                'window_closed'   => 'A janela de 24 horas fechou — a Meta só permite agora modelos aprovados' . ($templates ? " ({$templates})" : '') . '.',
+                'no_opt_in'       => 'O titular desta conversa não tem o consentimento WhatsApp (RGPD) ativo.',
+                default           => 'Não é possível enviar a mensagem neste momento.',
+            }]);
+        }
+
+        $lastInbound = \App\Services\WhatsAppService::lastInboundFor($proposal);
+        $holder = \App\Models\AccountHolder::find($lastInbound->account_holder_id);
+
+        $message = \App\Services\WhatsAppService::sendText(
+            (bool) $holder?->whatsapp_opt_in,
+            $lastInbound->phone,
+            $validated['message'],
+            $proposal,
+            $holder?->id,
+            Auth::id(),
+        );
+
+        if (!$message) {
+            return back()->withErrors(['whatsapp_reply' => 'Não foi possível enviar a mensagem — verifica o consentimento e a configuração do canal.']);
+        }
+        if ($message->status === 'failed') {
+            return back()->withErrors(['whatsapp_reply' => 'O envio falhou do lado da Meta. Tenta novamente ou verifica o registo da mensagem.']);
+        }
+
+        return redirect()->back()->with('success', 'Mensagem WhatsApp enviada.');
     }
 
     /**

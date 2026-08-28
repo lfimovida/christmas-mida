@@ -372,6 +372,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/{proposalId}/holder/{holderId}/rgpd/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendRgpdForHolder'])
             ->name('process.holder.rgpd-resend');
 
+        // Staff free-text reply in the process's WhatsApp conversation (LF-152
+        // Phase 2) — only within Meta's 24h window after the client's last
+        // inbound message; every Phase-1 gate re-applies inside the service.
+        Route::post('/{proposalId}/whatsapp/resposta', [\App\Http\Controllers\ProcessManagementController::class, 'sendWhatsAppReply'])
+            ->name('process.whatsapp.reply');
+
         // Resend the docs-request email (used when the auto-dispatch failed)
         Route::post('/{proposalId}/docs-request/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRequest'])
             ->name('process.docs-request.resend');

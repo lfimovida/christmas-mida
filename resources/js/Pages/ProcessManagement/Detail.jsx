@@ -3753,9 +3753,12 @@ function EmailLogCard({ logs = [] }) {
     );
 }
 
-// "WhatsApp enviados" — mirrors EmailLogCard but for the WhatsApp channel
-// (LF-152). Unlike email, each row carries a per-message delivery/read status
-// reconciled from Meta's status webhooks.
+// "Conversa WhatsApp" — the two-way thread of the process (LF-152 Phase 2):
+// outbound sends carry a per-message delivery/read status reconciled from
+// Meta's status webhooks; inbound client replies arrive via the webhook and
+// render on the left, chat-style. The reply box only accepts free text inside
+// Meta's 24h customer-service window (anchored on the client's last message) —
+// outside it, only pre-approved templates are allowed, and the hint says so.
 const WHATSAPP_STATUS_STYLES = {
     queued:    { label: 'Em fila',   className: 'bg-gray-100 text-gray-600' },
     sent:      { label: 'Enviado',   className: 'bg-blue-100 text-blue-700' },
@@ -3764,49 +3767,138 @@ const WHATSAPP_STATUS_STYLES = {
     failed:    { label: 'Falhou',    className: 'bg-red-100 text-red-700' },
 };
 
-function WhatsAppLogCard({ logs = [] }) {
+// Hints for every reply_state except 'ok' (server-computed; the server is the
+// gate — this is only the explanation shown instead of the reply box).
+function whatsappReplyHint(meta) {
+    const templates = (meta?.template_names || []).join(', ');
+    const templateSuffix = templates ? ` Modelos aprovados disponíveis: ${templates}.` : '';
+    switch (meta?.reply_state) {
+        case 'disabled':
+            return 'A integração WhatsApp não está ativa neste ambiente.';
+        case 'not_configured':
+            return 'A integração WhatsApp está ativa mas ainda faltam as credenciais Meta.';
+        case 'no_conversation':
+            return `Só é possível escrever texto livre nas 24 horas seguintes a uma mensagem do cliente (regra da Meta). Ainda não há mensagens recebidas neste processo — fora da janela, apenas modelos aprovados podem ser enviados.${templateSuffix}`;
+        case 'window_closed':
+            return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} — a Meta só permite agora o envio de modelos aprovados.${templateSuffix}`;
+        case 'no_opt_in':
+            return 'O titular desta conversa não tem o consentimento WhatsApp (RGPD) ativo. Ativa-o no cartão do titular para poderes responder.';
+        default:
+            return null;
+    }
+}
+
+function WhatsAppLogCard({ logs = [], meta = null, proposalId = null }) {
     const [expanded, setExpanded] = useState(false);
-    const visibleLogs = expanded ? logs : logs.slice(0, 5);
+    const [reply, setReply] = useState('');
+    const [sending, setSending] = useState(false);
+    const [replyError, setReplyError] = useState(null);
+    // Thread is oldest→newest; when collapsed show the most recent 10.
+    const visibleLogs = expanded ? logs : logs.slice(-10);
+    const canReply = meta?.reply_state === 'ok';
+    const hint = whatsappReplyHint(meta);
+
+    const sendReply = () => {
+        const message = reply.trim();
+        if (!message || sending || !proposalId) return;
+        setSending(true);
+        setReplyError(null);
+        router.post(route('process.whatsapp.reply', { proposalId }), { message }, {
+            preserveScroll: true,
+            onSuccess: () => setReply(''),
+            onError: (errors) => setReplyError(errors?.whatsapp_reply || errors?.message || 'Não foi possível enviar a mensagem.'),
+            onFinish: () => setSending(false),
+        });
+    };
 
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             <h3 className="text-primary font-extrabold text-base sm:text-lg mb-4">
-                WhatsApp enviados
+                Conversa WhatsApp
             </h3>
             {logs.length === 0 ? (
                 <p className="text-sm text-gray-500">
-                    Ainda não foi registado o envio de mensagens WhatsApp neste processo. (Requer a integração ativa e o consentimento do cliente.)
+                    Ainda não há mensagens WhatsApp neste processo. (Requer a integração ativa e o consentimento do cliente.)
                 </p>
             ) : (
                 <>
+                    {logs.length > 10 && (
+                        <button
+                            type="button"
+                            onClick={() => setExpanded((v) => !v)}
+                            className="mb-3 text-sm font-semibold text-primary hover:underline"
+                        >
+                            {expanded ? 'Mostrar menos' : `Mostrar conversa completa (${logs.length})`}
+                        </button>
+                    )}
                     <div className="space-y-2">
                         {visibleLogs.map((log) => {
+                            const isInbound = log.direction === 'inbound';
                             const status = WHATSAPP_STATUS_STYLES[log.status] || WHATSAPP_STATUS_STYLES.queued;
+                            const heading = isInbound
+                                ? 'Cliente'
+                                : (log.type_key === 'manual_reply' ? 'Resposta manual' : log.type_name);
                             return (
-                                <div key={log.id} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 bg-gray-50 rounded-lg px-3 py-2">
-                                    <span className="text-xs text-gray-500 whitespace-nowrap sm:w-28">{log.sent_at_formatted}</span>
-                                    <div className="flex-1 min-w-0">
-                                        <p className="text-sm font-semibold text-gray-800 truncate">{log.type_name}</p>
-                                        <p className="text-xs text-gray-500 truncate">Para: {log.phone}</p>
+                                <div key={log.id} className={`flex ${isInbound ? 'justify-start' : 'justify-end'}`}>
+                                    <div className={`max-w-[85%] sm:max-w-[70%] rounded-xl px-3 py-2 ${isInbound ? 'bg-gray-100' : 'bg-emerald-50'}`}>
+                                        <p className="text-[11px] font-bold text-gray-500 mb-0.5">
+                                            {heading}
+                                            <span className="font-normal"> · {log.phone}</span>
+                                        </p>
+                                        {log.body ? (
+                                            <p className="text-sm text-gray-800 whitespace-pre-wrap break-words">{log.body}</p>
+                                        ) : (
+                                            <p className="text-sm text-gray-500 italic">{isInbound ? 'Mensagem sem texto' : `Modelo: ${log.type_name || log.type_key}`}</p>
+                                        )}
+                                        <p className="text-[11px] text-gray-500 mt-1 flex items-center gap-2 justify-end">
+                                            <span>{log.sent_at_formatted}</span>
+                                            {!isInbound && (
+                                                <span className={`font-bold px-1.5 py-0.5 rounded-full ${status.className}`}>
+                                                    {status.label}
+                                                </span>
+                                            )}
+                                        </p>
                                     </div>
-                                    <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${status.className}`}>
-                                        {status.label}
-                                    </span>
                                 </div>
                             );
                         })}
                     </div>
-                    {logs.length > 5 && (
-                        <button
-                            type="button"
-                            onClick={() => setExpanded((v) => !v)}
-                            className="mt-3 text-sm font-semibold text-primary hover:underline"
-                        >
-                            {expanded ? 'Mostrar menos' : `Mostrar todos (${logs.length})`}
-                        </button>
-                    )}
                 </>
             )}
+
+            {/* Reply box — server-gated (24h window + RGPD opt-in + credentials). */}
+            {canReply ? (
+                <div className="mt-4 border-t border-gray-100 pt-4">
+                    {meta?.window_expires_at_formatted && (
+                        <p className="text-xs text-gray-500 mb-2">
+                            Janela de 24 horas aberta até {meta.window_expires_at_formatted}.
+                        </p>
+                    )}
+                    <div className="flex items-end gap-2">
+                        <textarea
+                            value={reply}
+                            onChange={(e) => setReply(e.target.value)}
+                            rows={2}
+                            maxLength={4096}
+                            placeholder="Escreve uma resposta para o cliente..."
+                            className="flex-1 rounded-lg border-gray-300 text-sm focus:border-primary focus:ring-primary resize-y"
+                        />
+                        <button
+                            type="button"
+                            onClick={sendReply}
+                            disabled={sending || !reply.trim()}
+                            className="px-4 py-2 rounded-lg bg-primary text-white text-sm font-bold disabled:opacity-50 whitespace-nowrap"
+                        >
+                            {sending ? 'A enviar...' : 'Enviar'}
+                        </button>
+                    </div>
+                    {replyError && (
+                        <p className="mt-2 text-xs text-red-600">{replyError}</p>
+                    )}
+                </div>
+            ) : hint ? (
+                <p className="mt-4 border-t border-gray-100 pt-4 text-xs text-gray-500">{hint}</p>
+            ) : null}
         </div>
     );
 }
@@ -6486,10 +6578,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </section>
                         )}
 
-                        {/* Sent WhatsApp Registry (LF-152) */}
+                        {/* WhatsApp conversation — two-way thread + reply box (LF-152) */}
                         {!proposal?.is_mock && (
                             <section className={devDebug?.remindersEnabled ? "mb-6 sm:mb-8" : ""}>
-                                <WhatsAppLogCard logs={proposal?.whatsappLogs || []} />
+                                <WhatsAppLogCard
+                                    logs={proposal?.whatsappLogs || []}
+                                    meta={proposal?.whatsappMeta || null}
+                                    proposalId={proposal?.id}
+                                />
                             </section>
                         )}
 
