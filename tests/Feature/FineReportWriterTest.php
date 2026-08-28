@@ -577,6 +577,41 @@ class FineReportWriterTest extends TestCase
     }
 
     /**
+     * Review F1 (PR #233): a dot-only-grouped hand-typed cell ("1.500") must be
+     * read as PT thousands (1500), not the EN decimal 1.5 — otherwise the
+     * subtotal line carries a wrong number the guard then blesses, while the
+     * true total keeps getting rejected.
+     */
+    public function test_lf1126_escritura_subtotal_reads_dot_grouped_thousands_correctly(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, [
+            'bank_name'         => 'CGD',
+            'outras_obrigacoes' => '1.500',
+            'custos_operacao'   => '915,00€',
+            'despesas_totais'   => '600,00',
+        ]);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+        $this->assertStringContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL . ': 2.415,00€', $captured->user);
+    }
+
+    /**
+     * Review F3 (PR #233): explicit-zero cells are treated as absence — no
+     * "…: 0,00€" subtotal line is ever sent to the model.
+     */
+    public function test_lf1126_escritura_subtotal_omits_explicit_zero(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'outras_obrigacoes' => '0,00€', 'despesas_totais' => '600,00']);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+        $this->assertStringNotContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL, $captured->user);
+    }
+
+    /**
      * LF-1126 flip side: the guard keeps rejecting foreign values — a sum that
      * is NOT this column's system-computed subtotal is still refused.
      */

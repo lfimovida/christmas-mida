@@ -560,19 +560,39 @@ PROMPT;
      * Pre-computed per-column escritura subtotal: Custos Contratuais
      * (outras_obrigacoes) + DPA (custos_operacao). Both are one-off costs paid
      * at the escritura; the IMT/Selo taxes stay on their own line because they
-     * do not depend on the bank. Null when neither cell has a value, so the
-     * line is simply omitted (never a fabricated 0,00€).
+     * do not depend on the bank. Null when neither cell has a value OR when the
+     * cells sum to zero, so the line is simply omitted — a "0,00€ de Escritura"
+     * claim would be as fabricated as an invented number.
      */
     private function escrituraTotal(array $bank): ?string
     {
-        $custos = FineFieldMapper::parseNumber($bank['outras_obrigacoes'] ?? null);
-        $dpa = FineFieldMapper::parseNumber($bank['custos_operacao'] ?? null);
+        $custos = $this->escrituraCell($bank['outras_obrigacoes'] ?? null);
+        $dpa = $this->escrituraCell($bank['custos_operacao'] ?? null);
 
         if ($custos === null && $dpa === null) {
             return null;
         }
 
-        return $this->money(($custos ?? 0.0) + ($dpa ?? 0.0));
+        $total = ($custos ?? 0.0) + ($dpa ?? 0.0);
+
+        return $total > 0.0 ? $this->money($total) : null;
+    }
+
+    /**
+     * Parse one escritura cell for the subtotal. parseNumber alone reads a
+     * dot-only-grouped hand-typed cell ("1.500") as the EN decimal 1.5 — a
+     * wrong subtotal the provenance guard would then bless while rejecting the
+     * true total. Mirror numberCandidates' thousands heuristic: a dot-only
+     * separator matching the grouping pattern (optionally with a trailing €)
+     * is PT grouped thousands, never a decimal.
+     */
+    private function escrituraCell($raw): ?float
+    {
+        if (is_string($raw) && preg_match('/^\s*(\d{1,3}(?:\.\d{3})+)\s*€?\s*$/u', $raw, $m)) {
+            return (float) str_replace('.', '', $m[1]);
+        }
+
+        return FineFieldMapper::parseNumber($raw);
     }
 
     /**
