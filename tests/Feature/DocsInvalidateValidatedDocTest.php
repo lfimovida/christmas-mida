@@ -313,4 +313,156 @@ class DocsInvalidateValidatedDocTest extends TestCase
         $this->assertSame('approved', $doc->fresh()->review_status);
         $this->assertSame('Documentos em validação', $proposal->fresh()->stage);
     }
+
+    // ——— A etapa descartada (LF-1097, revisão) ———
+
+    /**
+     * A probe da revisão: um processo cujo crédito o BANCO já aprovou não pode
+     * ser cancelado pelo cron por causa de uma correção documental pedida pela
+     * própria GC. Antes da correção, a invalidação repunha o processo na pista
+     * do docs:check-expired e ao dia 31 o cliente recebia um "Processo
+     * Cancelado — Documentos não recebidos".
+     */
+    public function test_a_bank_approved_process_is_never_auto_cancelled_after_an_invalidation(): void
+    {
+        $proposal = $this->makeApprovedProcess('Crédito Aprovado');
+        $this->invalidate($proposal, $this->anyApprovedDoc($proposal))->assertSessionHasNoErrors();
+
+        $proposal = $proposal->fresh();
+        $this->assertSame('Documentos requisitados', $proposal->stage);
+        // A etapa descartada fica registada na coluna — é o que tira o processo
+        // da pista do cancelamento e o que approve() vai repor.
+        $this->assertSame('Crédito Aprovado', $proposal->docs_stage_before_invalidation);
+
+        // Dia 31 da janela reaberta: o cron corre exatamente como em produção.
+        $this->travel(31)->days();
+        $this->artisan('docs:check-expired')->assertExitCode(0);
+
+        $proposal = $proposal->fresh();
+        $this->assertSame('Documentos requisitados', $proposal->stage, 'O cron não pode cancelar um processo com crédito aprovado.');
+        $this->assertSame(
+            0,
+            ProposalEmailLog::where('proposal_id', $proposal->id)
+                ->where('email_type_key', 'funding_documents_expired')->count(),
+            'O cliente não pode receber "Processo Cancelado" com o crédito aprovado pelo banco.'
+        );
+
+        $this->travelBack();
+    }
+
+    /**
+     * O reverso da mesma moeda: a invalidação a partir de "Documentos
+     * Aprovados" NÃO desliga o cancelamento automático. O processo continua
+     * legitimamente dentro da fase documental e nada foi ganho ao funil.
+     */
+    public function test_an_invalidation_from_the_docs_phase_still_expires_normally(): void
+    {
+        $proposal = $this->makeApprovedProcess('Documentos Aprovados');
+        $this->invalidate($proposal, $this->anyApprovedDoc($proposal))->assertSessionHasNoErrors();
+
+        $proposal = $proposal->fresh();
+        $this->assertNull($proposal->docs_stage_before_invalidation);
+
+        $this->travel(31)->days();
+        $this->artisan('docs:check-expired')->assertExitCode(0);
+
+        $this->assertSame('Cancelado', $proposal->fresh()->stage);
+
+        $this->travelBack();
+    }
+
+    /** A etapa descartada é reposta quando a documentação corrigida é aprovada. */
+    public function test_reapproval_restores_the_stage_the_process_was_at(): void
+    {
+        $proposal = $this->makeApprovedProcess('Crédito Aprovado');
+        $this->invalidate($proposal, $this->anyApprovedDoc($proposal))->assertSessionHasNoErrors();
+
+        // O cliente corrige e ressubmete.
+        $proposal = $proposal->fresh();
+        $proposal->forceFill(['docs_submitted_at' => now()])->save();
+        Document::where('proposal_id', $proposal->id)
+            ->update(['review_status' => 'approved', 'submitted_at' => now()]);
+
+        $this->assertTrue(FundingDocumentRequestService::approve($proposal->fresh(), $this->creditManager));
+
+        $proposal = $proposal->fresh();
+        $this->assertSame('Crédito Aprovado', $proposal->stage, 'A posição no funil tem de voltar.');
+        $this->assertNotNull($proposal->docs_approved_at);
+        $this->assertNull($proposal->docs_stage_before_invalidation, 'A memória é consumida na reaprovação.');
+
+        $this->assertTrue(
+            ProposalStatusHistory::where('proposal_id', $proposal->id)
+                ->where('description', 'like', '%Etapa reposta em «Crédito Aprovado»%')
+                ->exists(),
+            'A reposição da etapa tem de ficar no histórico.'
+        );
+    }
+
+    /**
+     * A reposição só vale enquanto o processo estiver onde a invalidação o
+     * deixou. Se alguém o moveu à mão entretanto, essa é a decisão mais
+     * recente: a memória é descartada e approve() segue o caminho normal, em
+     * vez de ressuscitar uma etapa que já não corresponde a nada.
+     */
+    public function test_a_manual_stage_change_after_the_invalidation_discards_the_restore(): void
+    {
+        $proposal = $this->makeApprovedProcess('Crédito Aprovado');
+        $this->invalidate($proposal, $this->anyApprovedDoc($proposal))->assertSessionHasNoErrors();
+
+        $proposal = $proposal->fresh();
+        $proposal->forceFill(['stage' => 'Descontinuado', 'docs_submitted_at' => now()])->save();
+        Document::where('proposal_id', $proposal->id)
+            ->update(['review_status' => 'approved', 'submitted_at' => now()]);
+
+        FundingDocumentRequestService::approve($proposal->fresh(), $this->creditManager);
+
+        $proposal = $proposal->fresh();
+        $this->assertNotSame('Crédito Aprovado', $proposal->stage, 'A etapa antiga não pode voltar por cima de uma decisão manual.');
+        $this->assertSame('Documentos Aprovados', $proposal->stage, 'Sem reposição, approve() segue o caminho normal de sempre.');
+        $this->assertNull($proposal->docs_stage_before_invalidation);
+    }
+
+    /** O histórico nomeia a etapa perdida — sem isso não há prova do funil. */
+    public function test_the_history_names_the_discarded_stage(): void
+    {
+        $proposal = $this->makeApprovedProcess('Crédito Aprovado');
+        $this->invalidate($proposal, $this->anyApprovedDoc($proposal))->assertSessionHasNoErrors();
+
+        $this->assertTrue(
+            ProposalStatusHistory::where('proposal_id', $proposal->id)
+                ->where('description', 'like', '%Etapa no momento da invalidação: «Crédito Aprovado»%')
+                ->exists(),
+            'O histórico tem de dizer de que etapa o processo caiu.'
+        );
+    }
+
+    // ——— A mensagem de confirmação ———
+
+    public function test_the_flash_promises_a_notification_only_when_one_was_sent(): void
+    {
+        $proposal = $this->makeApprovedProcess('Crédito Aprovado');
+
+        $this->invalidate($proposal, $this->anyApprovedDoc($proposal))
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'cliente foi notificado')
+                && str_contains($m, '«Crédito Aprovado» será reposta'));
+    }
+
+    public function test_the_flash_warns_when_the_client_could_not_be_emailed(): void
+    {
+        // A coluna email é NOT NULL — lixo lá dentro é realista, e é
+        // exatamente o caso em que a GC não pode ficar à espera de resposta.
+        $proposal = $this->makeApprovedProcess();
+        $proposal->loadProposalDetails();
+        $proposal->proposalDetails->accountHolders()->first()
+            ->forceFill(['email' => 'sem-email'])->save();
+
+        $this->invalidate($proposal, $this->anyApprovedDoc($proposal))
+            ->assertSessionHas('success', fn ($m) => str_contains($m, 'não foi possível notificar o cliente'));
+
+        $this->assertSame(
+            0,
+            ProposalEmailLog::where('proposal_id', $proposal->id)
+                ->where('email_type_key', 'funding_documents_rejected')->count()
+        );
+    }
 }

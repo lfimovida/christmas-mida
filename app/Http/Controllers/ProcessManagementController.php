@@ -1000,6 +1000,12 @@ class ProcessManagementController extends Controller
      * email agregado de devolução (gated por funding_documents_rejected). As
      * etapas de docs são AUTO_MANAGED — este é o caminho sancionado interno.
      * Disponível até às etapas terminais, exclusive.
+     *
+     * A etapa descartada é guardada (docs_stage_before_invalidation): tira o
+     * processo da pista do cancelamento automático — sem isso o cron
+     * docs:check-expired cancelava ao dia 31 um crédito que o banco já tinha
+     * aprovado — e é reposta por approve() quando a documentação corrigida
+     * voltar a ser validada.
      */
     public function invalidateValidatedDoc(Request $request, $proposalId)
     {
@@ -1018,83 +1024,137 @@ class ProcessManagementController extends Controller
             'note.max'      => 'A justificação não pode exceder 1000 caracteres.',
         ]);
 
-        // Antes da aprovação o caminho normal é "Rejeitar Seleção" + finalizar.
-        if (!$proposal->docs_approved_at) {
-            return back()->withErrors(['docs_invalidate' => 'A documentação ainda não está aprovada — usa «Rejeitar Seleção» e «Devolver ao cliente».']);
-        }
-        // Num processo terminado já não há ciclo documental para reabrir.
-        if (in_array($proposal->stage, self::COMPLETED_STAGES, true)) {
-            return back()->withErrors(['docs_invalidate' => 'O processo está concluído — já não é possível invalidar documentos.']);
-        }
-
-        $document = Document::where('proposal_id', $proposal->id)
-            ->where('id', $data['document_id'])
-            ->whereNull('purged_at')
-            ->first();
-        if (!$document) {
-            return back()->withErrors(['docs_invalidate' => 'Documento não encontrado neste processo.']);
-        }
-        if ($document->review_status !== 'approved') {
-            return back()->withErrors(['docs_invalidate' => 'Só um documento validado pode ser invalidado.']);
-        }
-
         $note = trim($data['note']);
+        $actor = Auth::user();
 
-        // Veredicto por documento, com autor e nota — o mesmo rasto que a
-        // rejeição normal deixa.
-        $document->forceFill([
-            'review_status' => 'rejected',
-            'reviewed_at'   => now(),
-            'reviewed_by'   => Auth::id(),
-            'review_note'   => $note,
-        ])->save();
+        // Tudo o que decide E muda estado corre sob o mesmo lock de linha: dois
+        // POSTs concorrentes (duplo clique, dois separadores) liam ambos
+        // docs_approved_at preenchido e mandavam DOIS emails de devolução ao
+        // cliente. Com o lockForUpdate o segundo só entra depois do commit do
+        // primeiro, já com docs_approved_at a null, e sai pela recusa.
+        //
+        // O email de devolução sai de dentro da transação (reject() envia-o).
+        // Nada falível corre depois dele — o registo de histórico está em
+        // try/catch —, por isso não há caminho em que o cliente receba o email
+        // de um estado que acabe por reverter.
+        $outcome = DB::transaction(function () use ($proposal, $data, $note, $actor) {
+            $locked = Proposal::where('business_sector_id', 2)
+                ->lockForUpdate()
+                ->find($proposal->id);
 
-        // O documento agora rejeitado é o único item rejeitado do processo
-        // (a aprovação exigiu zero rejeições), por isso a nota agregada sai
-        // exatamente como na devolução normal.
-        $proposal->loadProposalDetails();
-        $summary = $proposal->fundingValidationSummary();
-        $aggregatedNote = count($summary['rejected_items']) > 0
-            ? $this->buildRejectionNote($summary['rejected_items'])
-            : $note;
-        $invalidatedLabels = count($summary['rejected_items']) > 0
-            ? implode(', ', array_unique(array_column($summary['rejected_items'], 'label')))
-            : $document->name;
+            // Antes da aprovação o caminho normal é "Rejeitar Seleção" + finalizar.
+            if (!$locked || !$locked->docs_approved_at) {
+                return ['error' => 'A documentação ainda não está aprovada — usa «Rejeitar Seleção» e «Devolver ao cliente».'];
+            }
+            // Num processo terminado já não há ciclo documental para reabrir.
+            if (in_array($locked->stage, self::COMPLETED_STAGES, true)) {
+                return ['error' => 'O processo está concluído — já não é possível invalidar documentos.'];
+            }
 
-        $ok = \App\Services\FundingDocumentRequestService::invalidateApproved(
-            $proposal,
-            Auth::user(),
-            $aggregatedNote
-        );
+            $document = Document::where('proposal_id', $locked->id)
+                ->where('id', $data['document_id'])
+                ->whereNull('purged_at')
+                ->lockForUpdate()
+                ->first();
+            if (!$document) {
+                return ['error' => 'Documento não encontrado neste processo.'];
+            }
+            if ($document->review_status !== 'approved') {
+                return ['error' => 'Só um documento validado pode ser invalidado.'];
+            }
 
-        if (!$ok) {
-            // Repor o veredicto: nada mudou no processo.
+            // A etapa que a reabertura vai descartar — é isto que o histórico
+            // tem de nomear e que approve() vai repor.
+            $stageBefore = $locked->stage;
+
+            // Veredicto por documento, com autor e nota — o mesmo rasto que a
+            // rejeição normal deixa.
             $document->forceFill([
-                'review_status' => 'approved',
-                'review_note'   => null,
+                'review_status' => 'rejected',
+                'reviewed_at'   => now(),
+                'reviewed_by'   => $actor->id,
+                'review_note'   => $note,
             ])->save();
 
-            return back()->withErrors(['docs_invalidate' => 'Não foi possível invalidar o documento.']);
+            // O documento agora rejeitado é o único item rejeitado do processo
+            // (a aprovação exigiu zero rejeições), por isso a nota agregada sai
+            // exatamente como na devolução normal.
+            $locked->loadProposalDetails();
+            $summary = $locked->fundingValidationSummary();
+            $aggregatedNote = count($summary['rejected_items']) > 0
+                ? $this->buildRejectionNote($summary['rejected_items'])
+                : $note;
+            $invalidatedLabels = count($summary['rejected_items']) > 0
+                ? implode(', ', array_unique(array_column($summary['rejected_items'], 'label')))
+                : $document->name;
+
+            $clientNotified = false;
+            $ok = \App\Services\FundingDocumentRequestService::invalidateApproved(
+                $locked,
+                $actor,
+                $aggregatedNote,
+                $clientNotified
+            );
+
+            if (!$ok) {
+                // Repor o veredicto: nada mudou no processo.
+                $document->forceFill([
+                    'review_status' => 'approved',
+                    'review_note'   => null,
+                ])->save();
+
+                return ['error' => 'Não foi possível invalidar o documento.'];
+            }
+
+            $restoredStage = $locked->docs_stage_before_invalidation;
+
+            // Auditoria dedicada: quem invalidou, quando, que documento — e de
+            // que etapa o processo caiu. Sem a etapa, depois da reaprovação
+            // ninguém consegue provar que o processo estava em «Crédito
+            // Aprovado». A linha de reject() ("Documentação rejeitada…")
+            // alimenta o histórico de devoluções; esta identifica o ato de
+            // invalidação pós-aprovação.
+            try {
+                ProposalStatusHistory::create([
+                    'proposal_id'        => $locked->id,
+                    'proposal_status_id' => $locked->proposal_status_id,
+                    'user_id'            => $actor->id,
+                    'description'        => 'Documento validado invalidado após aprovação: ' . $invalidatedLabels
+                        . '. Etapa no momento da invalidação: «' . $stageBefore . '»'
+                        . ($restoredStage ? ' — será reposta quando a documentação voltar a ser aprovada' : '')
+                        . '. Nota: ' . $note,
+                ]);
+            } catch (\Throwable $e) {
+                Log::warning('Failed to write doc invalidation history', [
+                    'proposal_id' => $locked->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
+
+            return [
+                'stage_before'    => $stageBefore,
+                'restored_stage'  => $restoredStage,
+                'client_notified' => $clientNotified,
+            ];
+        });
+
+        if (isset($outcome['error'])) {
+            return back()->withErrors(['docs_invalidate' => $outcome['error']]);
         }
 
-        // Auditoria dedicada: quem invalidou, quando e que documento — a linha
-        // de reject() ("Documentação rejeitada…") alimenta o histórico de
-        // devoluções; esta identifica o ato de invalidação pós-aprovação.
-        try {
-            ProposalStatusHistory::create([
-                'proposal_id'        => $proposal->id,
-                'proposal_status_id' => $proposal->proposal_status_id,
-                'user_id'            => Auth::id(),
-                'description'        => 'Documento validado invalidado após aprovação: ' . $invalidatedLabels . '. Nota: ' . $note,
-            ]);
-        } catch (\Throwable $e) {
-            Log::warning('Failed to write doc invalidation history', [
-                'proposal_id' => $proposal->id,
-                'error'       => $e->getMessage(),
-            ]);
+        // Mensagem honesta: o email pode não ter saído (titular sem email, ou
+        // com um endereço inválido — a coluna é NOT NULL, lixo lá dentro é
+        // realista), e prometer "o cliente foi notificado" nesse caso faria a
+        // GC deixar o processo à espera de uma resposta que nunca vem.
+        $message = 'Documento invalidado. O processo regressou a «Documentos requisitados»';
+        if ($outcome['restored_stage']) {
+            $message .= ' — a etapa «' . $outcome['restored_stage'] . '» será reposta quando a documentação voltar a ser aprovada';
         }
+        $message .= $outcome['client_notified']
+            ? ' e o cliente foi notificado por email.'
+            : '. ATENÇÃO: não foi possível notificar o cliente por email — confirma o endereço do titular e avisa-o por outra via.';
 
-        return back()->with('success', 'Documento invalidado. O processo regressou a «Documentos requisitados» e o cliente foi notificado.');
+        return back()->with('success', $message);
     }
 
     /**
