@@ -4,6 +4,7 @@
         "name": "",
         "tan": 3.65,
         "prestacao": 686.19,
+        "taeg": 4.13,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",
@@ -28,6 +29,7 @@
         "name": "",
         "tan": 3.85,
         "prestacao": 703.21,
+        "taeg": 4.34,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",
@@ -52,6 +54,7 @@
         "name": "",
         "tan": 3.1,
         "prestacao": 640.52,
+        "taeg": 3.57,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",
@@ -76,6 +79,7 @@
         "name": "",
         "tan": 3.3,
         "prestacao": 656.93,
+        "taeg": 3.77,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",

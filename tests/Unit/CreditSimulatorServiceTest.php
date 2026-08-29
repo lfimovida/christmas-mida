@@ -42,6 +42,16 @@ class CreditSimulatorServiceTest extends TestCase
             'custos_contratuais' => 1000.0,
             'dpa' => 700.0,
         ]);
+        // A TAEG do fixture depende de QUE encargos entram no cálculo, e isso
+        // passou a ser configurável no backoffice (LF-264 A3). Fixado aqui nos
+        // defaults, para o fixture não depender do que estiver na base de dados.
+        config()->set('credit_simulator.taeg_charges', [
+            'seguro_vida' => true,
+            'custos_contratuais' => true,
+            'dpa' => false,
+            'imposto_selo_credito' => true,
+            'impostos_aquisicao' => false,
+        ]);
     }
 
     // ---------------------------------------------------------------- anuidade
@@ -383,5 +393,127 @@ class CreditSimulatorServiceTest extends TestCase
 
         $this->assertSame('23,45', $bank['seguro_vida']);
         $this->assertSame('simulador_lf', $bank['seguro_vida_fonte']);
+    }
+
+    // -------------------------------------------------------------------- TAEG
+
+    /**
+     * A3 — a TAEG é CALCULADA, e este é o exemplo trabalhado à mão que está no
+     * corpo do PR. Não reimplementa o método: fixa o resultado de uma conta
+     * feita fora do código.
+     *
+     *   Capital .............. 100.000,00 €
+     *   Prazo ................ 30 anos = 360 prestações
+     *   TAN .................. 4,20 % → i_TAN = 0,0035/mês
+     *
+     *   Prestação = 100.000 × 0,0035 / (1 − 1,0035^−360) = 489,02 €
+     *
+     *   Encargos incluídos (defaults):
+     *     custos contratuais ......... 1.000,00 €  (inicial)
+     *     Selo do crédito (0,6 %) ...... 600,00 €  (inicial)
+     *     seguro de vida ............... 20,00 €/mês
+     *   Encargos excluídos: DPA (custos notariais), IMT e Selo da aquisição.
+     *
+     *   Líquido recebido = 100.000 − 1.600 = 98.400,00 €
+     *   Pagamento mensal = 489,02 + 20,00 = 509,02 €
+     *
+     *   Resolver 98.400 = 509,02 × [1 − (1+i)^−360] / i  →  i = 0,3898062 %/mês
+     *   (verificação: 509,02 × [1 − 1,0038981^−360] / 0,0038981 = 98.400,00 ✔)
+     *
+     *   TAEG = (1 + 0,0038981)^12 − 1 = 4,7793 % → 4,78 %
+     *
+     * Confere com a intuição: a TAN efetiva anual é 4,28 %, e os 1.600 € de
+     * encargos iniciais mais 20 €/mês de seguro empurram-na para 4,78 %.
+     */
+    public function test_taeg_matches_the_hand_worked_example(): void
+    {
+        $prestacao = CreditSimulatorService::annuityPayment(100000, 4.20, 360);
+        $this->assertSame(489.02, $prestacao);
+
+        $taeg = CreditSimulatorService::taeg(
+            loanAmount: 100000,
+            monthlyPayment: $prestacao,
+            months: 360,
+            upfrontCharges: 1000 + 600,
+            monthlyCharges: 20.0
+        );
+
+        $this->assertSame(4.78, $taeg);
+    }
+
+    /** Sem encargos nenhuns a TAEG é a TAN convertida em taxa anual efetiva. */
+    public function test_taeg_without_charges_equals_the_effective_annual_tan(): void
+    {
+        $prestacao = CreditSimulatorService::annuityPayment(100000, 4.20, 360);
+
+        $this->assertSame(
+            round(((1 + 0.042 / 12) ** 12 - 1) * 100, 2),
+            CreditSimulatorService::taeg(100000, $prestacao, 360)
+        );
+    }
+
+    public function test_taeg_grows_with_the_charges(): void
+    {
+        $prestacao = CreditSimulatorService::annuityPayment(150000, 3.65, 360);
+
+        $bare = CreditSimulatorService::taeg(150000, $prestacao, 360);
+        $withUpfront = CreditSimulatorService::taeg(150000, $prestacao, 360, 1900.0);
+        $withEverything = CreditSimulatorService::taeg(150000, $prestacao, 360, 1900.0, 25.50);
+
+        $this->assertGreaterThan($bare, $withUpfront);
+        $this->assertGreaterThan($withUpfront, $withEverything);
+    }
+
+    public function test_taeg_is_null_when_there_is_nothing_to_solve(): void
+    {
+        // Prazo/prestação degenerados e um crédito sem custo nenhum: não há
+        // taxa a apresentar, e a página deixa a linha de fora.
+        $this->assertNull(CreditSimulatorService::taeg(100000, 0.0, 360));
+        $this->assertNull(CreditSimulatorService::taeg(100000, 500.0, 0));
+        $this->assertNull(CreditSimulatorService::taeg(100000, 100.0, 360));
+        // Encargos iniciais maiores do que o próprio capital.
+        $this->assertNull(CreditSimulatorService::taeg(1000, 50.0, 360, 2000.0));
+    }
+
+    /**
+     * Que encargos entram é configurável (A3) — e mexer nos vistos muda mesmo
+     * a TAEG que os cenários transportam.
+     */
+    public function test_the_configured_charges_change_the_scenario_taeg(): void
+    {
+        $this->pinFixtureConfig();
+
+        $withDefaults = (new CreditSimulatorService)->buildScenarios(150000, 200000, 30, 25.50);
+
+        config()->set('credit_simulator.taeg_charges', [
+            'seguro_vida' => false,
+            'custos_contratuais' => false,
+            'dpa' => false,
+            'imposto_selo_credito' => false,
+            'impostos_aquisicao' => false,
+        ]);
+        $bare = (new CreditSimulatorService)->buildScenarios(150000, 200000, 30, 25.50);
+
+        $this->assertGreaterThan($bare[0]['taeg'], $withDefaults[0]['taeg']);
+        // Sem encargos nenhuns sobra a TAN em taxa anual efetiva.
+        $this->assertSame(round(((1 + 0.0365 / 12) ** 12 - 1) * 100, 2), $bare[0]['taeg']);
+    }
+
+    /**
+     * A decomposição dos impostos existe para a TAEG (a lei separa encargos do
+     * crédito de custos da aquisição) e NÃO pode mudar o total que a linha
+     * "Impostos de escritura" mostra.
+     */
+    public function test_the_tax_breakdown_still_sums_to_the_deed_taxes(): void
+    {
+        $parts = CreditSimulatorService::deedTaxesBreakdown(180000, 200000, 30);
+
+        $this->assertEqualsWithDelta(
+            CreditSimulatorService::deedTaxes(180000, 200000, 30),
+            round(array_sum($parts), 2),
+            0.005
+        );
+        $this->assertSame(CreditSimulatorService::imt(200000), $parts['imt']);
+        $this->assertEqualsWithDelta(180000 * 0.6 / 100, $parts['selo_credito'], 0.005);
     }
 }

@@ -14,6 +14,7 @@ export default function SimularCreditoResultados({
     scenarios = [],
     insuranceUnavailable = false,
     creditDisclosure = {},
+    display = {},
 }) {
     return (
         <>
@@ -52,7 +53,11 @@ export default function SimularCreditoResultados({
                         </p>
 
                         <div className="bg-white border border-neutral-200 rounded-2xl p-6 sm:p-8 shadow-sm">
-                            <SimulationResults scenarios={scenarios} insuranceUnavailable={insuranceUnavailable} />
+                            <SimulationResults
+                                scenarios={scenarios}
+                                insuranceUnavailable={insuranceUnavailable}
+                                display={display}
+                            />
                         </div>
 
                         {/* CTA */}

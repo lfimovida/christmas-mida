@@ -12,7 +12,16 @@ import { FaUser, FaSpinner } from "react-icons/fa";
 // LF-264 — simulador de crédito público. Lead PRIMEIRO: os dados de contacto e
 // os consentimentos seguem no mesmo submit que os inputs da simulação, e os
 // resultados só existem na página seguinte, depois de o lead ficar guardado.
-export default function SimularCredito({ flash, creditDisclosure = {}, limits = {} }) {
+// A4 — `marketingConsentText` vem do servidor
+// (CreditSimulatorController::MARKETING_CONSENT_TEXT). A redação mostrada e a
+// redação gravada no registo de consentimentos são a MESMA string: a prova do
+// que a pessoa leu não pode depender de manter dois ficheiros sincronizados.
+export default function SimularCredito({
+    flash,
+    creditDisclosure = {},
+    limits = {},
+    marketingConsentText = "",
+}) {
     const [consentError, setConsentError] = useState("");
 
     const { data, setData, post, processing, errors } = useForm({
@@ -214,7 +223,7 @@ export default function SimularCredito({ flash, creditDisclosure = {}, limits = 
                                         className="mt-1 h-4 w-4 rounded border-gray-300 text-accent focus:ring-accent cursor-pointer"
                                     />
                                     <label htmlFor="marketing_consent" className="text-sm text-neutral-700 leading-relaxed cursor-pointer">
-                                        Aceito receber comunicações comerciais da Liberdade Financeira (opcional).
+                                        {marketingConsentText}
                                     </label>
                                 </div>
 

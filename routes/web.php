@@ -792,6 +792,13 @@ Route::middleware('auth')->group(function () {
         Route::get('/historico', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'history'])->name('admin.commission-settings.history');
     });
 
+    // LF-264 (A1/A2/A3) — valores regulatórios do simulador de crédito
+    // (escalões de IMT, Imposto do Selo, apresentação da TAEG). CEO/SuperAdmin.
+    Route::group(['prefix' => 'admin/definicoes-simulador-credito', 'middleware' => [\App\Http\Middleware\CreditSimulatorSettingsAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'index'])->name('admin.credit-simulator-settings.index');
+        Route::match(['put', 'post'], '/', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'update'])->name('admin.credit-simulator-settings.update');
+    });
+
     // Homepage content routes (CEO and MarketingDirector)
     Route::group(['prefix' => 'admin/conteudo-homepage'], function () {
         Route::get('/', [\App\Http\Controllers\Admin\HomepageContentController::class, 'index'])->name('admin.homepage-content.index');
