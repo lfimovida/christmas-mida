@@ -30,6 +30,11 @@ class BankNameMatcherTest extends TestCase
             'BPI with banco' => ['Banco BPI', 'BPI'],
             'Santander Totta' => ['Banco Santander Totta', 'SANTANDER'],
             'Crédito Agrícola' => ['Crédito Agrícola', 'CA'],
+            // LF-1108/LF-100132: é assim que as FINEs (e as GCs) tratam o CA no
+            // dia a dia — não pode gerar falso mismatch nem ficar sem sugestão.
+            'Caixa Agrícola colloquial' => ['Caixa Agrícola', 'CA'],
+            'Caixa Agrícola lowercase unaccented' => ['caixa agricola', 'CA'],
+            'Caixa Agrícola with suffix' => ['Caixa Agrícola, S.A.', 'CA'],
             'CA with caixa' => ['Caixa de Crédito Agrícola', 'CA'],
             'Bankinter with suffix' => ['Bankinter Portugal, S.A.', 'BANKINTER'],
             'UCI' => ['UCI - Union de Créditos Inmobiliarios', 'UCI'],
@@ -226,5 +231,81 @@ class BankNameMatcherTest extends TestCase
     {
         $this->assertSame('BPI', BankNameMatcher::canonical('Banco BPI, S.A.'));
         $this->assertSame('PRIMUS S A', BankNameMatcher::canonical('Banco Primus, S.A.'));
+    }
+
+    /**
+     * LF-1108 — a normalização NÃO pode depender do locale do processo. A
+     * versão anterior usava iconv//TRANSLIT, cuja transliteração depende de
+     * LC_CTYPE: sob "C" (qualquer CLI/cron/queue worker sem locale) "agrícola"
+     * deixava de virar "agricola" e todos os nomes acentuados paravam de bater.
+     * Str::ascii é uma tabela multibyte pura — o resultado é o mesmo em
+     * qualquer ambiente.
+     */
+    public function test_normalization_is_locale_independent(): void
+    {
+        $previous = setlocale(LC_CTYPE, '0');
+
+        try {
+            setlocale(LC_CTYPE, 'C');
+
+            $this->assertSame('caixa agricola', BankNameMatcher::normalize('Caixa Agrícola'));
+            $this->assertSame('credito agricola', BankNameMatcher::normalize('Crédito Agrícola'));
+            $this->assertSame('CA', BankNameMatcher::canonical('Caixa Agrícola'));
+            $this->assertSame('CA', BankNameMatcher::canonical('CRÉDITO  AGRÍCOLA,'));
+            $this->assertSame('CGD', BankNameMatcher::canonical('Caixa Geral de Depósitos'));
+            $this->assertTrue(BankNameMatcher::matches('Caixa Agrícola', 'CA'));
+            $this->assertFalse(BankNameMatcher::conflicts('Crédito Agrícola', 'CA'));
+        } finally {
+            if ($previous !== false) {
+                setlocale(LC_CTYPE, $previous);
+            }
+        }
+    }
+
+    /**
+     * Revisão 28/08 (F3): a coluna do empréstimo ATUAL nunca é um alvo de
+     * banco — nem «ATUAL» exato, nem uma renomeada pela GC ("BCP ATUAL"), que
+     * canonicaliza para MILLENNIUM e punha uma FINE do BCP por cima da
+     * situação atual do cliente. A regra do token "atual" é a MESMA do
+     * FineReportWriter (que delega aqui).
+     *
+     * @dataProvider currentLoanHeaders
+     */
+    public function test_current_loan_column_headers_are_recognized(string $header): void
+    {
+        $this->assertTrue(
+            BankNameMatcher::isCurrentLoan($header),
+            "\"{$header}\" denotes the client's current loan"
+        );
+    }
+
+    public static function currentLoanHeaders(): array
+    {
+        return [
+            'canonical pseudo-column' => ['ATUAL'],
+            'lowercase' => ['atual'],
+            'GC-renamed with bank' => ['BCP ATUAL'],
+            'bank after the token' => ['Atual (BCP)'],
+            'accented word' => ['Situação Atual'],
+        ];
+    }
+
+    /** @dataProvider bankOfferHeaders */
+    public function test_plain_bank_columns_are_not_current_loan(string $header): void
+    {
+        $this->assertFalse(
+            BankNameMatcher::isCurrentLoan($header),
+            "\"{$header}\" is a bank offer column, not the current loan"
+        );
+    }
+
+    public static function bankOfferHeaders(): array
+    {
+        return [
+            'plain BCP' => ['BCP'],
+            'long registered name' => ['Caixa Geral de Depósitos'],
+            'token inside a word' => ['Atualizado'],
+            'empty header' => [''],
+        ];
     }
 }

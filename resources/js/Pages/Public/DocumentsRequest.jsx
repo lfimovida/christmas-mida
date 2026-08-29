@@ -579,27 +579,67 @@ export default function DocumentsRequest({
                                             <div className="grid sm:grid-cols-2 gap-3 mt-4">
                                                 {req.slots.map((slot, idx) => (
                                                     req.is_cc ? (
-                                                        // Cartão de Cidadão → two upload targets (frente/verso)
-                                                        // so they map straight to the staff identity section.
-                                                        ['front', 'back'].map((side) => (
-                                                            <DocumentUploadSlot
-                                                                key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
-                                                                token={token}
-                                                                requiredDocId={req.id}
-                                                                holderId={slot.holder_id}
-                                                                holderLabel={slot.holder_label}
-                                                                holderName={slot.holder_name}
-                                                                ccSide={side}
-                                                                sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
-                                                                singleFile={true}
-                                                                uploaded={(slot.uploaded || []).filter((u) =>
-                                                                    side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
+                                                        req.slots.length > 1 ? (
+                                                            // Dois titulares: uma COLUNA por titular — 1º à
+                                                            // esquerda, 2º à direita, como as secções
+                                                            // seguintes (Mapa BdP, Recibos) — com a frente e
+                                                            // o verso empilhados dentro da coluna do seu
+                                                            // titular (LF-1117). Antes, os quatro alvos
+                                                            // corriam em linha e os titulares ficavam
+                                                            // empilhados. Em ecrãs estreitos as colunas
+                                                            // empilham como as das outras secções.
+                                                            <div
+                                                                key={`${req.id}-${slot.holder_id || 'shared'}-${idx}`}
+                                                                className="flex flex-col gap-3"
+                                                            >
+                                                                {slot.holder_label && (
+                                                                    <p className="text-xs text-gray-500 font-medium">
+                                                                        {slot.holder_label}{slot.holder_name ? ` — ${slot.holder_name}` : ''}
+                                                                    </p>
                                                                 )}
-                                                                onFile={null}
-                                                                disabled={!inEditMode}
-                                                                showRejections={inEditMode && rejectionPending}
-                                                            />
-                                                        ))
+                                                                {['front', 'back'].map((side) => (
+                                                                    <DocumentUploadSlot
+                                                                        key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                        token={token}
+                                                                        requiredDocId={req.id}
+                                                                        holderId={slot.holder_id}
+                                                                        holderLabel={null}
+                                                                        holderName={null}
+                                                                        ccSide={side}
+                                                                        sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
+                                                                        singleFile={true}
+                                                                        uploaded={(slot.uploaded || []).filter((u) =>
+                                                                            side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
+                                                                        )}
+                                                                        onFile={null}
+                                                                        disabled={!inEditMode}
+                                                                        showRejections={inEditMode && rejectionPending}
+                                                                    />
+                                                                ))}
+                                                            </div>
+                                                        ) : (
+                                                            // Titular único: frente e verso lado a lado,
+                                                            // como sempre — não há segunda coluna a ganhar.
+                                                            ['front', 'back'].map((side) => (
+                                                                <DocumentUploadSlot
+                                                                    key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                    token={token}
+                                                                    requiredDocId={req.id}
+                                                                    holderId={slot.holder_id}
+                                                                    holderLabel={slot.holder_label}
+                                                                    holderName={slot.holder_name}
+                                                                    ccSide={side}
+                                                                    sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
+                                                                    singleFile={true}
+                                                                    uploaded={(slot.uploaded || []).filter((u) =>
+                                                                        side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
+                                                                    )}
+                                                                    onFile={null}
+                                                                    disabled={!inEditMode}
+                                                                    showRejections={inEditMode && rejectionPending}
+                                                                />
+                                                            ))
+                                                        )
                                                     ) : (
                                                         <DocumentUploadSlot
                                                             key={`${req.id}-${slot.holder_id || 'shared'}-${idx}`}

@@ -761,7 +761,7 @@ export default function ClientSubmittedDocsCard({
     // existe, por isso o botão é definido uma vez e rendido nos dois ramos.
     const hapiPortalLink = (
         <a
-            href="https://portal.hapi.pt/"
+            href="https://lfimovida.recolhadedocumentos.pt"
             target="_blank"
             rel="noopener noreferrer"
             title="Abre o portal Hapi num novo separador"
