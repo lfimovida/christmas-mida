@@ -41,11 +41,19 @@ class ProcessNoteAlertMail extends Mailable
     {
         $creditFrom = config('mail.credit_from');
 
+        // Reply-To = o contacto que ESTE email mostra no rodapé (a GC
+        // atribuída, LF-100134); sem ele o "Responder" ia para a caixa
+        // partilhada dos financiamentos e não para quem o email indica.
+        $replyTo = $this->forClient ? ($this->footerContact['email'] ?? null) : null;
+
         return new Envelope(
             subject: "Nova nota no seu processo de crédito {$this->processNumber}",
             from: $this->forClient && !empty($creditFrom['address'])
                 ? new Address($creditFrom['address'], $creditFrom['name'] ?? null)
                 : null,
+            replyTo: $replyTo && filter_var($replyTo, FILTER_VALIDATE_EMAIL)
+                ? [new Address($replyTo)]
+                : [],
         );
     }
 

@@ -156,11 +156,21 @@ return [
     | CLIENT_CREDIT_KEYS) e às pernas de cliente de ClientReportMail /
     | ProcessNoteAlertMail. Emails de staff, bancos e seguros mantêm o default.
     |
+    | Override por ambiente com MAIL_CREDIT_FROM_ADDRESS / MAIL_CREDIT_FROM_NAME
+    | (as duas estão enumeradas no docker-compose.yml, nos serviços `app` e
+    | `scheduler` — sem isso o override é letra morta e um staging manda emails
+    | do endereço real de produção).
+    |
+    | `?:` e não o segundo argumento de env(): o Coolify passa uma variável
+    | não definida ao compose como STRING VAZIA, não como ausente, e nesse caso
+    | env() devolve "" em vez do default — o remetente caía silenciosamente no
+    | noreply genérico. Com `?:` o vazio também cai no default.
+    |
     */
 
     'credit_from' => [
-        'address' => env('MAIL_CREDIT_FROM_ADDRESS', 'financiamento@lfimovida.pt'),
-        'name' => env('MAIL_CREDIT_FROM_NAME', 'L&F Financiamentos'),
+        'address' => env('MAIL_CREDIT_FROM_ADDRESS') ?: 'financiamento@lfimovida.pt',
+        'name' => env('MAIL_CREDIT_FROM_NAME') ?: 'L&F Financiamentos',
     ],
 
 ];

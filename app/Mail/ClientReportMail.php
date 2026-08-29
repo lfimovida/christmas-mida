@@ -47,12 +47,22 @@ class ClientReportMail extends Mailable
         // LF-308: a cópia do CLIENTE sai do endereço dos financiamentos; as
         // cópias internas (consultor/superior/CEO) mantêm o remetente default.
         $creditFrom = config('mail.credit_from');
+        $forClient = $this->audience === 'client';
+
+        // Reply-To = o contacto que ESTE email mostra no rodapé (a GC
+        // atribuída, LF-100134). Sem ele, "Responder" ia para a caixa
+        // partilhada dos financiamentos enquanto o rodapé mandava o cliente
+        // escrever à GC.
+        $replyTo = $forClient ? ($this->footerContact['email'] ?? null) : null;
 
         return new Envelope(
             subject: $subject,
-            from: $this->audience === 'client' && !empty($creditFrom['address'])
+            from: $forClient && !empty($creditFrom['address'])
                 ? new Address($creditFrom['address'], $creditFrom['name'] ?? null)
                 : null,
+            replyTo: $replyTo && filter_var($replyTo, FILTER_VALIDATE_EMAIL)
+                ? [new Address($replyTo)]
+                : [],
         );
     }
 
