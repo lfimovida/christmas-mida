@@ -6,6 +6,7 @@ use App\Models\AcademyModule;
 use App\Models\AcademyModuleSection;
 use App\Models\AcademyModuleVideo;
 use App\Support\UploadLimit;
+use App\Support\VideoDuration;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Storage;
@@ -77,9 +78,12 @@ class AcademyModulesController extends Controller
             'videos' => 'nullable|array',
             'videos.*.titulo' => 'nullable|string|max:255',
             'videos.*.section_key' => 'nullable|string|max:64',
-            // Duração autoritativa (segundos) — usada pelo servidor para decidir
-            // o "visto até ao fim" no no-skip (LF-271). Confirmada pelo staff.
-            'videos.*.duration' => 'nullable|numeric|min:1',
+            // Duração autoritativa (segundos) — é ela que o servidor usa para
+            // decidir o "visto até ao fim" no no-skip (LF-271). OBRIGATÓRIA: um
+            // vídeo sem duração não pode ser concluído por ninguém (falha
+            // fechada), por isso não o deixamos entrar sem ela. O formulário já
+            // a marca com "*" e preenche-a sozinho a partir do ficheiro.
+            'videos.*.duration' => 'required|numeric|min:1',
             'videos.*.file' => 'required|file|' . self::VIDEO_MIMES . '|max:' . ($maxMb * 1024),
         ], $this->videoValidationMessages($maxMb));
 
@@ -117,7 +121,7 @@ class AcademyModulesController extends Controller
 
         $maxMb = UploadLimit::effectiveVideoUploadMb();
 
-        $validated = $request->validate([
+        $rules = [
             'nome' => 'required|string|max:255',
             'tipo' => 'required|in:consultor,diretor_equipa,diretor_distrito',
             'descricao' => 'nullable|string',
@@ -131,11 +135,21 @@ class AcademyModulesController extends Controller
             'videos.*.id' => 'nullable|integer',
             'videos.*.titulo' => 'nullable|string|max:255',
             'videos.*.section_key' => 'nullable|string|max:64',
-            // Duração autoritativa (segundos) — ver store().
+            // Duração autoritativa (segundos) — ver store(). Nas linhas que já
+            // existem é opcional (deixar em branco não apaga o valor guardado);
+            // num vídeo NOVO é obrigatória, como no upload inicial.
             'videos.*.duration' => 'nullable|numeric|min:1',
             // A row keeps an existing file (has id) OR uploads a new one.
             'videos.*.file' => 'nullable|file|' . self::VIDEO_MIMES . '|max:' . ($maxMb * 1024),
-        ], $this->videoValidationMessages($maxMb));
+        ];
+
+        foreach (array_values($request->input('videos', [])) as $index => $video) {
+            if (empty($video['id'])) {
+                $rules["videos.$index.duration"] = 'required|numeric|min:1';
+            }
+        }
+
+        $validated = $request->validate($rules, $this->videoValidationMessages($maxMb));
 
         $module->update($validated);
 
@@ -184,12 +198,20 @@ class AcademyModulesController extends Controller
             'videos.*.file.file' => 'O vídeo não foi carregado corretamente.',
             'videos.*.file.mimetypes' => 'O ficheiro tem de ser um vídeo (MP4, MOV, AVI, MKV, WEBM).',
             'videos.*.file.max' => "O vídeo excede o limite de {$maxMb} MB.",
+            'videos.*.duration.required' => 'Indica a duração do vídeo em segundos (é o que permite validar que o formando o viu até ao fim).',
+            'videos.*.duration.numeric' => 'A duração do vídeo tem de ser um número de segundos.',
+            'videos.*.duration.min' => 'A duração do vídeo tem de ser de pelo menos 1 segundo.',
         ];
     }
 
     private function createVideo(AcademyModule $module, $file, ?string $titulo, int $ordem, ?int $sectionId = null, $duration = null): void
     {
         $path = $file->store('academy/module-videos', 'public');
+
+        $resolvedDuration = ($duration !== null && $duration !== '') ? (float) $duration : null;
+        if ($resolvedDuration === null || $resolvedDuration <= 0) {
+            $resolvedDuration = VideoDuration::fromFile(Storage::disk('public')->path($path));
+        }
 
         $module->videos()->create([
             'titulo' => $titulo !== null && trim($titulo) !== '' ? trim($titulo) : null,
@@ -199,9 +221,11 @@ class AcademyModulesController extends Controller
             'size' => $file->getSize(),
             'ordem' => $ordem,
             'section_id' => $sectionId,
-            // Duração autoritativa (segundos) confirmada pelo staff; null cai no
-            // fallback de "fixar no primeiro reporte" (LF-271 no-skip).
-            'duration' => ($duration !== null && $duration !== '') ? (float) $duration : null,
+            // Duração autoritativa (segundos) confirmada pelo staff. Se por
+            // alguma via não vier, tenta lê-la do próprio ficheiro — NUNCA do
+            // cliente do formando (LF-271 no-skip). Sem nenhuma das duas, o
+            // vídeo fica por concluir até a Academia a preencher (falha fechada).
+            'duration' => $resolvedDuration,
         ]);
     }
 

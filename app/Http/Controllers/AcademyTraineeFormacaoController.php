@@ -220,7 +220,13 @@ class AcademyTraineeFormacaoController extends Controller
 
     /**
      * Garante que o vídeo pertence à formação do formando autenticado (módulo
-     * ativo do seu tipo) antes de aceitar perguntas/notas/feedback.
+     * ativo do seu tipo) E que já está DESBLOQUEADO para ele, antes de aceitar
+     * perguntas/notas/feedback.
+     *
+     * O gate de desbloqueio é o mesmo do progresso/conclusão
+     * (AcademyTraineeModulesController::videoUnlockedForUser) — sem ele, um
+     * formando podia colocar perguntas ou deixar feedback sobre vídeos que a
+     * página nem sequer o deixa abrir.
      */
     private function videoForTraineeOrFail(int $userId, $videoId): AcademyModuleVideo
     {
@@ -238,6 +244,10 @@ class AcademyTraineeFormacaoController extends Controller
 
         if (!$moduleOk) {
             abort(403);
+        }
+
+        if (!AcademyTraineeModulesController::videoUnlockedForUser($video, $userId)) {
+            abort(403, 'Este vídeo ainda está bloqueado.');
         }
 
         return $video;

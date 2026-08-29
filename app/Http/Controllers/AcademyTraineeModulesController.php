@@ -6,8 +6,11 @@ use App\Models\AcademyModule;
 use App\Models\AcademyModuleVideo;
 use App\Models\AcademyTrainee;
 use App\Models\AcademyVideoProgress;
+use App\Support\VideoDuration;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
 
 /**
@@ -18,22 +21,39 @@ use Inertia\Inertia;
  * NO-SKIP (validado no servidor, não confiável apenas no cliente):
  *  - academy_video_progress.furthest_position guarda o ponto máximo (segundos)
  *    que o formando viu de facto;
- *  - o endpoint progress() só aceita uma posição que não salte para além de
- *    furthest_position + TOLERÂNCIA — um salto maior é rejeitado (422);
- *  - reached_end é decidido no servidor (furthest >= duration - EPS), nunca por
- *    um flag enviado pelo cliente;
+ *  - academy_video_progress.watch_seconds guarda o ORÇAMENTO CUMULATIVO de tempo
+ *    real já creditado a esta linha; a posição aceite nunca ultrapassa esse
+ *    orçamento + TOLERÂNCIA — um salto maior é rejeitado (422);
+ *  - reached_end é decidido no servidor (furthest >= FRAÇÃO * duração
+ *    autoritativa), nunca por um flag enviado pelo cliente;
+ *  - a duração autoritativa vem SEMPRE do servidor (staff, ou lida do próprio
+ *    ficheiro) — nunca do pedido. Sem duração, o vídeo NÃO pode ser concluído
+ *    (falha fechada);
  *  - complete() exige reached_end (servidor) e que o vídeo esteja desbloqueado.
+ *
+ * ÂMBITO (honestidade): o no-skip protege o REGISTO DE CONCLUSÃO, não o
+ * conteúdo. Os ficheiros dos vídeos de módulo vivem no disco PÚBLICO
+ * (AcademyModulesController::createVideo), pelo que o mp4 continua acessível por
+ * URL direto a quem souber o caminho. Mover os vídeos para o disco privado é
+ * uma decisão de produto/segurança em aberto — ver nota no PR.
  */
 class AcademyTraineeModulesController extends Controller
 {
     /**
-     * Tolerância (segundos) de avanço EXTRA por reporte, para além do tempo real
-     * decorrido desde o último reporte (buffering/jitter/latência). O teto de
-     * avanço por heartbeat é (agora - updated_at) + esta tolerância — não um
-     * valor fixo — de modo a que percorrer o vídeo custe tempo real (impede o
-     * "walk" de +Ns em loop e o truque do playbackRate elevado).
+     * Folga (segundos) ACIMA do orçamento de tempo real acumulado, para absorver
+     * buffering/jitter/latência. É uma folga ABSOLUTA sobre o orçamento, não um
+     * bónus por pedido: N reportes seguidos no mesmo segundo continuam limitados
+     * à mesma posição máxima (orçamento + folga).
      */
     private const FWD_TOLERANCE = 8.0;
+
+    /**
+     * Tempo real máximo (segundos) creditado ao orçamento por reporte. Impede
+     * que estar horas com a página aberta (ou uma pausa longa) acumule crédito
+     * suficiente para depois saltar o vídeo inteiro de uma vez. O player envia
+     * heartbeats a cada 4s (Formacao.jsx), muito abaixo deste teto.
+     */
+    private const MAX_CREDIT_PER_REPORT = 60.0;
 
     /**
      * Fração da duração (autoritativa) a partir da qual o vídeo é considerado
@@ -41,14 +61,6 @@ class AcademyTraineeModulesController extends Controller
      * duração minúscula/absurda não satisfaz reached_end trivialmente.
      */
     private const END_FRACTION = 0.98;
-
-    /**
-     * Duração mínima (segundos) que aceitamos FIXAR no primeiro reporte quando o
-     * staff não definiu a duração do vídeo. Evita que um pedido forjado com uma
-     * duração minúscula (ex.: duration=1) se torne "autoritativa" e conclua o
-     * vídeo de imediato.
-     */
-    private const MIN_PINNABLE_DURATION = 5.0;
 
     /**
      * Chave de ordenação global de um vídeo dentro do módulo: secção (ordem) e
@@ -275,7 +287,7 @@ class AcademyTraineeModulesController extends Controller
         }
 
         // O vídeo tem de estar desbloqueado para o formando (gate sequencial).
-        if (!$this->videoUnlockedForUser($video, $user->id)) {
+        if (!self::videoUnlockedForUser($video, $user->id)) {
             return response()->json([
                 'message' => 'Este vídeo ainda está bloqueado. Conclui o vídeo anterior primeiro.',
             ], 403);
@@ -286,13 +298,14 @@ class AcademyTraineeModulesController extends Controller
             'video_id' => $video->id,
         ]);
         $p->furthest_position ??= 0;
+        $p->watch_seconds ??= 0;
 
         $position = (float) $data['position'];
-        $reported = isset($data['duration']) ? (float) $data['duration'] : null;
 
-        // BLOCKER 1: a duração é AUTORITATIVA (vídeo), NUNCA a do pedido. O valor
-        // reportado só serve para o fallback de "fixar no primeiro reporte".
-        $authDuration = $this->authoritativeDuration($video, $reported);
+        // BLOCKER 1: a duração é AUTORITATIVA (servidor), NUNCA a do pedido. O
+        // campo `duration` do pedido é aceite pela validação por compatibilidade
+        // com o player, mas é deliberadamente IGNORADO aqui.
+        $authDuration = $this->authoritativeDuration($video);
         // Mantém a coluna do progresso alinhada (apenas informativa).
         if ($authDuration !== null) {
             $p->duration = $authDuration;
@@ -308,24 +321,30 @@ class AcademyTraineeModulesController extends Controller
             ]);
         }
 
-        // BLOCKER 2: o avanço por reporte está limitado pelo TEMPO REAL decorrido
-        // desde o último reporte (+ tolerância). Concluir uma hora de vídeo passa
-        // a custar ~uma hora — um "walk" de +Ns em loop (ou playbackRate=16) é
-        // rejeitado porque não há tempo real que o justifique. Numa linha nova
-        // (sem updated_at) o teto inicial é apenas a tolerância.
+        // BLOCKER 2: a posição aceite está limitada pelo ORÇAMENTO CUMULATIVO de
+        // tempo real desta linha de progresso, não por um delta por pedido. Cada
+        // reporte aceite credita ao orçamento o tempo real decorrido desde o
+        // último reporte aceite (no máximo MAX_CREDIT_PER_REPORT). Como o teto é
+        // absoluto (orçamento + folga) e não incremental, 40 reportes no mesmo
+        // segundo creditam ~0s e não avançam nada: percorrer uma hora de vídeo
+        // custa mesmo ~uma hora de tempo real. (Era esta a intenção do código
+        // anterior, mas o teto era `furthest + elapsed + folga` — incremental —
+        // e um "walk" de reportes ganhava +8s de graça em cada um.)
         $elapsed = ($p->exists && $p->updated_at)
-            ? max(0.0, now()->getTimestamp() - $p->updated_at->getTimestamp())
+            ? max(0.0, (float) (now()->getTimestamp() - $p->updated_at->getTimestamp()))
             : 0.0;
-        $maxForward = $elapsed + self::FWD_TOLERANCE;
+        $budget = (float) $p->watch_seconds + min($elapsed, self::MAX_CREDIT_PER_REPORT);
 
-        if ($position > $p->furthest_position + $maxForward) {
-            // Não guarda (não toca em updated_at) — o relógio de tempo real
-            // continua a contar a partir do último reporte aceite.
+        if ($position > $budget + self::FWD_TOLERANCE) {
+            // Não guarda (não toca em updated_at nem no orçamento) — o relógio de
+            // tempo real continua a contar a partir do último reporte aceite.
             return response()->json([
                 'message' => 'Não é possível avançar o vídeo. Continua a ver a partir do último ponto visto.',
                 'furthest_position' => (float) $p->furthest_position,
             ], 422);
         }
+
+        $p->watch_seconds = $budget;
 
         if ($position > $p->furthest_position) {
             $p->furthest_position = $position;
@@ -346,29 +365,52 @@ class AcademyTraineeModulesController extends Controller
     }
 
     /**
-     * Resolve a duração AUTORITATIVA de um vídeo (segundos), sem NUNCA confiar na
-     * duração de um único pedido para a decisão de reached_end:
+     * Resolve a duração AUTORITATIVA de um vídeo (segundos). Só o SERVIDOR pode
+     * ser fonte desta duração:
      *
-     *  1. Se o staff definiu (ou já foi fixada) uma duração no vídeo, é essa.
-     *  2. Caso contrário, "fixa no primeiro reporte": guarda a primeira duração
-     *     PLAUSÍVEL reportada (>= MIN_PINNABLE_DURATION) e trata-a a partir daí
-     *     como autoritativa. Uma duração minúscula/ausente não é fixada — o
-     *     reached_end fica simplesmente por atingir até o staff a definir.
+     *  1. A duração confirmada pelo staff no editor do módulo (obrigatória no
+     *     upload — AcademyModulesController).
+     *  2. Rede de segurança para vídeos antigos (a coluna `duration` foi
+     *     adicionada sem backfill): lê a duração do PRÓPRIO ficheiro e guarda-a.
+     *  3. Caso contrário null → o vídeo NÃO pode atingir reached_end nem ser
+     *     concluído. Falha FECHADA.
      *
-     * (Nota/futuro: adicionar ffprobe à imagem e extrair a duração no upload
-     *  em AcademyModulesController::createVideo eliminaria este passo manual.)
+     * Aqui NÃO existe qualquer "fixar a duração reportada pelo cliente": era esse
+     * fallback que permitia a um único POST forjado `{position:5, duration:5}`
+     * fixar 5s como duração autoritativa do vídeo — dentro da folga de avanço, e
+     * portanto imediatamente "visto até ao fim". Pior: a duração envenenada
+     * ficava gravada no vídeo e valia para TODOS os formandos.
+     *
+     * O resultado da leitura do ficheiro é cacheado (inclusive o falhanço) para
+     * não reabrir o ficheiro a cada heartbeat.
      */
-    private function authoritativeDuration(AcademyModuleVideo $video, ?float $reported): ?float
+    private function authoritativeDuration(AcademyModuleVideo $video): ?float
     {
         if ($video->duration !== null && $video->duration > 0) {
             return (float) $video->duration;
         }
 
-        if ($reported !== null && $reported >= self::MIN_PINNABLE_DURATION) {
-            $video->duration = $reported;
+        if (!$video->path) {
+            return null;
+        }
+
+        $probed = Cache::remember(
+            "academy.video.{$video->id}.duration_probe",
+            now()->addHours(6),
+            function () use ($video) {
+                $disk = Storage::disk('public');
+
+                return $disk->exists($video->path)
+                    ? (VideoDuration::fromFile($disk->path($video->path)) ?? 0.0)
+                    : 0.0;
+            }
+        );
+
+        if ($probed > 0) {
+            $video->duration = $probed;
             $video->save();
 
-            return $reported;
+            return (float) $probed;
         }
 
         return null;
@@ -413,8 +455,18 @@ class AcademyTraineeModulesController extends Controller
             return back()->withErrors(['video' => 'Este vídeo não faz parte da tua formação.']);
         }
 
-        if (!$this->videoUnlockedForUser($video, $user->id)) {
+        if (!self::videoUnlockedForUser($video, $user->id)) {
             return back()->withErrors(['video' => 'Este vídeo ainda está bloqueado.']);
+        }
+
+        // FALHA FECHADA: sem duração autoritativa (staff ou lida do ficheiro) o
+        // servidor não tem como saber o que é "ver até ao fim" — e não vai
+        // aceitar a palavra do cliente. O vídeo fica por concluir até a Academia
+        // preencher a duração no editor do módulo.
+        if ($this->authoritativeDuration($video) === null) {
+            return back()->withErrors([
+                'video' => 'Este vídeo ainda não tem a duração definida pela Academia, por isso não pode ser concluído. Fala com o teu formador.',
+            ]);
         }
 
         $p = AcademyVideoProgress::firstOrNew([
@@ -435,11 +487,19 @@ class AcademyTraineeModulesController extends Controller
     }
 
     /**
-     * O vídeo está desbloqueado para este formando? (gate sequencial: o vídeo
-     * anterior — na ordem secção→ordem — tem de estar concluído). Reutiliza a
-     * ordenação global do módulo para não divergir do frontend.
+     * O vídeo está desbloqueado para este formando?
+     *
+     * Gate sequencial CUMULATIVO: TODOS os vídeos anteriores (na ordem
+     * secção→ordem) têm de estar concluídos — a mesma regra que buildModulePayload
+     * usa para o `unlocked` que o frontend mostra. Antes, o lado da escrita só
+     * verificava o vídeo IMEDIATAMENTE anterior, pelo que era mais fraco do que
+     * o lado da leitura: bastava concluir o vídeo N-1 (ex.: um vídeo curto) para
+     * escrever progresso no N mesmo com buracos atrás.
+     *
+     * Público e estático para o AcademyTraineeFormacaoController aplicar o mesmo
+     * gate ao Q&A / observações / feedback, sem duplicar a regra.
      */
-    private function videoUnlockedForUser(AcademyModuleVideo $video, int $userId): bool
+    public static function videoUnlockedForUser(AcademyModuleVideo $video, int $userId): bool
     {
         $module = $video->module;
         if (!$module) {
@@ -456,11 +516,13 @@ class AcademyTraineeModulesController extends Controller
             return true;
         }
 
-        $previous = $orderedVideos->get($index - 1);
-        $prevProgress = AcademyVideoProgress::where('user_id', $userId)
-            ->where('video_id', $previous->id)
-            ->first();
+        $previousIds = $orderedVideos->take($index)->pluck('id')->all();
 
-        return $prevProgress?->completed_at !== null;
+        $completed = AcademyVideoProgress::where('user_id', $userId)
+            ->whereIn('video_id', $previousIds)
+            ->whereNotNull('completed_at')
+            ->count();
+
+        return $completed === count($previousIds);
     }
 }

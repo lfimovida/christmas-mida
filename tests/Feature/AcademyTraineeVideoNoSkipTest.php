@@ -13,6 +13,7 @@ use App\Models\AcademyVideoProgress;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Storage;
 use Inertia\Testing\AssertableInertia as Assert;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -24,11 +25,16 @@ use Tests\TestCase;
  * — o ponto crítico desta feature — que os BYPASS do lado do servidor estão
  * fechados:
  *
- *  - a duração é AUTORITATIVA (vídeo), nunca a do pedido → uma `duration`
- *    minúscula forjada não conclui o vídeo (nem sequer é fixada se implausível);
- *  - o avanço por reporte está limitado pelo TEMPO REAL decorrido → o "walk" de
- *    +Ns em loop não percorre uma hora de vídeo em segundos;
+ *  - a duração é AUTORITATIVA (staff, ou lida do próprio ficheiro), NUNCA a do
+ *    pedido → nenhuma `duration` forjada conclui o vídeo nem fica gravada nele;
+ *  - sem duração do servidor o vídeo não pode ser concluído de todo (falha
+ *    FECHADA) — não se acredita no cliente por falta de alternativa;
+ *  - o avanço está limitado pelo ORÇAMENTO CUMULATIVO de tempo real → nem o
+ *    "walk" de +Ns em loop nem o playbackRate elevado percorrem uma hora de
+ *    vídeo em segundos;
  *  - o flag reached_end do cliente é ignorado;
+ *  - o gate de desbloqueio é CUMULATIVO e aplica-se a progresso, conclusão e
+ *    também a Q&A / observações / feedback;
  *  - progresso/conclusão num módulo fora do currículo (outro tipo / arquivado)
  *    é rejeitado;
  *  - o fluxo honesto (duração real + tempo real) conclui na mesma.
@@ -74,9 +80,10 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
     }
 
     /**
-     * @param float|null $duration Duração autoritativa (staff). null = sem
-     *                             duração definida (exercita o fallback de
-     *                             "fixar no primeiro reporte").
+     * @param float|null $duration Duração autoritativa (staff). null = vídeo sem
+     *                             duração no servidor; como o `path` não existe
+     *                             em disco, também não há nada para ler dele —
+     *                             é o cenário de falha FECHADA.
      */
     private function makeVideo(AcademyModule $module, ?AcademyModuleSection $section, int $ordem, string $titulo, ?float $duration = 10.0): AcademyModuleVideo
     {
@@ -165,11 +172,14 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
         $module = $this->makeModule();
         $video = $this->makeVideo($module, null, 0, 'V1', 10.0);
 
-        // Avanço dentro da tolerância, mas ainda longe do fim.
+        // Avanço dentro da folga, mas ainda longe do fim.
         $this->progress($video, ['position' => 5, 'duration' => 10])
             ->assertOk()->assertJsonPath('reached_end', false);
 
-        // Chega ao fim (>= 0.98 * duração) → reached_end decidido no servidor.
+        // Chegar ao fim exige tempo real: o orçamento cumulativo só cresce com
+        // segundos realmente decorridos.
+        $this->travel(6)->seconds();
+
         $this->progress($video, ['position' => 10, 'duration' => 10])
             ->assertOk()->assertJsonPath('reached_end', true);
     }
@@ -226,16 +236,16 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
     public function test_implausibly_small_duration_is_not_pinned_and_does_not_complete(): void
     {
         $module = $this->makeModule();
-        // Sem duração do staff → cai no fallback de "fixar no primeiro reporte".
+        // Sem duração do staff (e sem ficheiro em disco de onde a ler).
         $video = $this->makeVideo($module, null, 0, 'V1', null);
 
-        // Uma duração forjada minúscula (1s) NÃO é plausível → não é fixada.
+        // Uma duração forjada minúscula (1s) não é aceite como autoritativa.
         $this->progress($video, ['position' => 0.5, 'duration' => 1])
             ->assertOk()
             ->assertJsonPath('reached_end', false);
 
         $video->refresh();
-        $this->assertNull($video->duration, 'Duração implausível não deve ser fixada.');
+        $this->assertNull($video->duration, 'A duração do pedido nunca pode ficar gravada no vídeo.');
 
         $p = AcademyVideoProgress::where('video_id', $video->id)->first();
         $this->assertFalse((bool) $p->reached_end);
@@ -246,21 +256,149 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
             ->assertSessionHasErrors('video');
     }
 
-    public function test_pins_first_plausible_duration_then_treats_it_as_authoritative(): void
+    /**
+     * REGRESSÃO (HIGH, herdada do #219): um único pedido forjado concluía
+     * QUALQUER vídeo sem duração definida pelo staff — e envenenava-o para todos.
+     *
+     * O buraco: MIN_PINNABLE_DURATION (5.0) estava ABAIXO da folga de avanço
+     * (8.0). Numa linha de progresso nova o teto era 0 + 8, por isso um POST
+     * {position: 5, duration: 5} passava a validação de salto, fixava 5.0 como
+     * duração AUTORITATIVA do vídeo e satisfazia logo `furthest >= 0.98 * 5`.
+     * Toda a banda [5, 8.16] era concluível num só pedido, e como
+     * authoritativeDuration() devolvia a duração fixada para sempre, o valor
+     * envenenado passava a valer para TODOS os formandos.
+     *
+     * Hoje a duração do pedido é ignorada: só o staff (ou o próprio ficheiro) a
+     * define.
+     */
+    public function test_forged_duration_inside_tolerance_band_cannot_complete_a_video(): void
+    {
+        // A banda exata do exploit [posição, duração forjada]: duração >= antigo
+        // MIN_PINNABLE (5.0) e <= folga/0.98 (8.16), com a posição dentro da
+        // folga de avanço (<= 8.0) para o pedido ser aceite.
+        foreach ([[5.0, 5.0], [6.0, 6.0], [8.0, 8.0], [8.0, 8.16]] as [$position, $forged]) {
+            $module = $this->makeModule();
+            $video = $this->makeVideo($module, null, 0, "V{$position}-{$forged}", null);
+
+            $this->progress($video, ['position' => $position, 'duration' => $forged])
+                ->assertOk()
+                ->assertJsonPath('reached_end', false);
+
+            $video->refresh();
+            $this->assertNull(
+                $video->duration,
+                "Uma duração forjada de {$forged}s não pode tornar-se a duração autoritativa do vídeo."
+            );
+
+            $this->actingAs($this->trainee)
+                ->from(route('academy.trainee.formacao'))
+                ->post(route('academy.trainee.modules.video-complete', $video->id))
+                ->assertSessionHasErrors('video');
+
+            $p = AcademyVideoProgress::where('video_id', $video->id)->first();
+            $this->assertFalse((bool) $p->reached_end);
+            $this->assertNull($p->completed_at);
+        }
+    }
+
+    /**
+     * REGRESSÃO (HIGH): a duração envenenada por um formando aplicava-se a
+     * TODOS. Aqui o segundo formando tem de encontrar o vídeo exatamente como
+     * estava — sem duração e por concluir.
+     */
+    public function test_forged_duration_does_not_leak_to_other_trainees(): void
     {
         $module = $this->makeModule();
         $video = $this->makeVideo($module, null, 0, 'V1', null);
 
-        // Primeiro reporte plausível fixa a duração autoritativa.
-        $this->progress($video, ['position' => 3, 'duration' => 60])->assertOk();
-        $video->refresh();
-        $this->assertEqualsWithDelta(60.0, (float) $video->duration, 0.01);
+        $this->progress($video, ['position' => 5, 'duration' => 5])->assertOk();
 
-        // Um reporte posterior com duração forjada NÃO altera a autoritativa.
-        $this->travel(70)->seconds();
-        $this->progress($video, ['position' => 3, 'duration' => 2])->assertOk();
+        $other = User::factory()->create();
+        $other->assignRole('Trainee');
+        $otherCandidate = AcademyCandidate::create([
+            'nome_completo' => 'Outra Formanda',
+            'email' => $other->email,
+            'contacto' => '910000001',
+            'cargo_pretendido' => 'Consultor',
+        ]);
+        AcademyTrainee::create([
+            'candidate_id' => $otherCandidate->id,
+            'user_id' => $other->id,
+            'registration_date' => now()->toDateString(),
+            'status' => 'in_training',
+        ]);
+
         $video->refresh();
-        $this->assertEqualsWithDelta(60.0, (float) $video->duration, 0.01);
+        $this->assertNull($video->duration);
+
+        $this->actingAs($other)
+            ->postJson(route('academy.trainee.modules.video-progress', $video->id), ['position' => 1, 'duration' => 5])
+            ->assertOk()
+            ->assertJsonPath('reached_end', false);
+
+        $this->actingAs($other)
+            ->from(route('academy.trainee.formacao'))
+            ->post(route('academy.trainee.modules.video-complete', $video->id))
+            ->assertSessionHasErrors('video');
+    }
+
+    /**
+     * REGRESSÃO (HIGH) — falha FECHADA: sem duração vinda do servidor, nem
+     * sequer ver o vídeo "honestamente" (com tempo real a passar) o conclui. É a
+     * diferença entre não saber e acreditar no cliente.
+     */
+    public function test_video_without_server_side_duration_can_never_be_completed(): void
+    {
+        $module = $this->makeModule();
+        $video = $this->makeVideo($module, null, 0, 'V1', null);
+
+        // Percurso honesto: 8 heartbeats de 4s, com 4s reais entre cada um.
+        for ($i = 1; $i <= 8; $i++) {
+            $this->travel(4)->seconds();
+            $this->progress($video, ['position' => $i * 4, 'duration' => 30])
+                ->assertOk()
+                ->assertJsonPath('reached_end', false);
+        }
+
+        $video->refresh();
+        $this->assertNull($video->duration);
+
+        $this->actingAs($this->trainee)
+            ->from(route('academy.trainee.formacao'))
+            ->post(route('academy.trainee.modules.video-complete', $video->id))
+            ->assertSessionHasErrors('video');
+
+        $p = AcademyVideoProgress::where('video_id', $video->id)->first();
+        $this->assertNull($p->completed_at);
+    }
+
+    /**
+     * Rede de segurança para os vídeos antigos (a migração que criou a coluna
+     * `duration` é aditiva e não tem backfill): quando o staff ainda não definiu
+     * a duração, o servidor lê-a do PRÓPRIO ficheiro. Continua a ser o servidor a
+     * decidir — repare-se que o pedido envia uma duração forjada de 5s e o vídeo
+     * fica com os 90s reais do ficheiro.
+     */
+    public function test_missing_duration_is_recovered_from_the_video_file_not_from_the_request(): void
+    {
+        Storage::fake('public');
+
+        $module = $this->makeModule();
+        $video = $this->makeVideo($module, null, 0, 'V1', null);
+
+        // mp4 mínimo com mvhd: timescale 1000, duration 90000 → 90s.
+        $mvhd = pack('N', 108) . 'mvhd' . pack('N', 0) . pack('N', 0) . pack('N', 0)
+            . pack('N', 1000) . pack('N', 90000) . str_repeat("\0", 80);
+        $mp4 = pack('N', 24) . 'ftyp' . 'isom' . pack('N', 512) . 'isomavc1'
+            . pack('N', strlen($mvhd) + 8) . 'moov' . $mvhd;
+        Storage::disk('public')->put($video->path, $mp4);
+
+        $this->progress($video, ['position' => 1, 'duration' => 5])
+            ->assertOk()
+            ->assertJsonPath('reached_end', false);
+
+        $video->refresh();
+        $this->assertEqualsWithDelta(90.0, (float) $video->duration, 0.01);
     }
 
     public function test_client_reached_end_flag_is_ignored(): void
@@ -301,10 +439,91 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
         $this->assertLessThan(600.0, (float) $p->furthest_position);
         $this->assertFalse((bool) $p->reached_end);
 
-        // Passa 700s reais → o mesmo avanço passa a ser permitido. Percorrer o
-        // vídeo custa tempo real.
+        // Nem sequer 700s de espera destapam o salto: o crédito por reporte está
+        // limitado (MAX_CREDIT_PER_REPORT), senão deixar a página aberta durante
+        // a duração do vídeo dava direito a saltá-lo todo de uma vez.
         $this->travel(700)->seconds();
-        $this->progress($video, ['position' => 600, 'duration' => 3600])->assertOk();
+        $this->progress($video, ['position' => 600, 'duration' => 3600])->assertStatus(422);
+
+        // Ver mesmo os 600s (heartbeats com tempo real a passar) chega lá.
+        for ($i = 1; $i <= 12; $i++) {
+            $this->travel(50)->seconds();
+            $this->progress($video, ['position' => $i * 50, 'duration' => 3600])->assertOk();
+        }
+
+        $p->refresh();
+        $this->assertGreaterThanOrEqual(600.0, (float) $p->furthest_position);
+    }
+
+    /**
+     * REGRESSÃO (MEDIUM, herdada do #219): o teto de avanço era INCREMENTAL —
+     * `furthest_position + (agora - updated_at) + folga` — pelo que cada reporte
+     * aceite ganhava os 8s de folga OUTRA VEZ, mesmo sem passar tempo nenhum.
+     * Medido no #219: 40 pedidos em 0s de relógio davam +316s de vídeo, ~5,3x
+     * mais depressa do que ver (uma hora de vídeo em ~11 min com o throttle
+     * 40/min). O comentário do código dizia que isto estava impedido; não estava.
+     *
+     * Hoje o teto é ABSOLUTO sobre o orçamento cumulativo de tempo real: N
+     * pedidos sem tempo real a passar não passam da folga.
+     */
+    public function test_incremental_walk_cannot_outpace_real_time(): void
+    {
+        $module = $this->makeModule();
+        $video = $this->makeVideo($module, null, 0, 'V1', 3600.0);
+
+        // 35 reportes "a subir 8s de cada vez" (o walk do exploit), sem que
+        // passe um único segundo de relógio. Abaixo do throttle de 40/min, para
+        // isolar a mecânica do orçamento do rate limit.
+        for ($i = 1; $i <= 35; $i++) {
+            $this->progress($video, ['position' => $i * 8, 'duration' => 3600]);
+        }
+
+        $p = AcademyVideoProgress::where('video_id', $video->id)->first();
+        $this->assertNotNull($p);
+        $this->assertLessThanOrEqual(
+            8.0,
+            (float) $p->furthest_position,
+            'Sem tempo real decorrido, nenhum número de reportes pode avançar para além da folga.'
+        );
+        $this->assertFalse((bool) $p->reached_end);
+
+        // E mesmo com tempo real a passar, o avanço não pode ir MAIS DEPRESSA do
+        // que ele: 10 reportes a 10s reais de intervalo, cada um a pedir 40s de
+        // vídeo (4x a velocidade real), não passam dos 100s decorridos (+ folga).
+        for ($i = 1; $i <= 10; $i++) {
+            $this->travel(10)->seconds();
+            $this->progress($video, ['position' => $i * 40, 'duration' => 3600]);
+        }
+
+        $p->refresh();
+        $this->assertLessThanOrEqual(
+            100.0 + 8.0,
+            (float) $p->furthest_position,
+            'O avanço aceite não pode ultrapassar o tempo real decorrido (+ folga).'
+        );
+    }
+
+    /**
+     * O contraponto honesto do teste anterior: o player real (heartbeats de 4s,
+     * posição a acompanhar o relógio) tem de continuar a ser aceite de ponta a
+     * ponta, incluindo o reached_end no fim.
+     */
+    public function test_honest_realtime_playback_is_accepted_end_to_end(): void
+    {
+        $module = $this->makeModule();
+        $video = $this->makeVideo($module, null, 0, 'V1', 60.0);
+
+        for ($i = 1; $i <= 15; $i++) {
+            $this->travel(4)->seconds();
+            $this->progress($video, ['position' => $i * 4, 'duration' => 60])->assertOk();
+        }
+
+        $p = AcademyVideoProgress::where('video_id', $video->id)->first();
+        $this->assertTrue((bool) $p->reached_end);
+
+        $this->actingAs($this->trainee)
+            ->post(route('academy.trainee.modules.video-complete', $video->id))
+            ->assertSessionHasNoErrors();
     }
 
     public function test_progress_endpoint_is_rate_limited(): void
@@ -435,6 +654,81 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
 
         // Agora já aceita progresso em V2.
         $this->progress($v2, ['position' => 1, 'duration' => 10])->assertOk();
+    }
+
+    /**
+     * REGRESSÃO (LOW, herdada do #219): o gate do lado da ESCRITA era mais fraco
+     * do que o da leitura. buildModulePayload() calcula `unlocked` de forma
+     * CUMULATIVA (todos os anteriores concluídos), mas videoUnlockedForUser() só
+     * olhava para o vídeo IMEDIATAMENTE anterior — bastava ter o N-1 concluído
+     * para escrever progresso no N com buracos atrás.
+     */
+    public function test_write_side_unlock_gate_is_cumulative_like_the_read_side(): void
+    {
+        $module = $this->makeModule();
+        $v1 = $this->makeVideo($module, null, 0, 'V1', 10.0);
+        $v2 = $this->makeVideo($module, null, 1, 'V2', 10.0);
+        $v3 = $this->makeVideo($module, null, 2, 'V3', 10.0);
+
+        // Buraco: V2 consta como concluído mas V1 não (linha antiga/forjada).
+        AcademyVideoProgress::create([
+            'user_id' => $this->trainee->id,
+            'video_id' => $v2->id,
+            'reached_end' => true,
+            'completed_at' => now(),
+        ]);
+
+        // A página já mostrava V3 bloqueado; o servidor tem de dizer o mesmo.
+        $this->actingAs($this->trainee)
+            ->get(route('academy.trainee.formacao'))
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('modules.0.sections.0.videos.2.unlocked', false)
+            );
+
+        $this->progress($v3, ['position' => 1, 'duration' => 10])->assertStatus(403);
+
+        $this->actingAs($this->trainee)
+            ->from(route('academy.trainee.formacao'))
+            ->post(route('academy.trainee.modules.video-complete', $v3->id))
+            ->assertSessionHasErrors('video');
+
+        // Fechado o buraco (V1 concluído), V3 desbloqueia.
+        $this->watchAndComplete($v1);
+        $this->progress($v3, ['position' => 1, 'duration' => 10])->assertOk();
+    }
+
+    /**
+     * REGRESSÃO (LOW, herdada do #219): perguntas, observações e feedback eram
+     * aceites em vídeos que o formando ainda não desbloqueou — a página nem
+     * sequer os deixa abrir. Passa a ser 403, como no progresso/conclusão.
+     */
+    public function test_qa_note_and_feedback_are_rejected_on_locked_videos(): void
+    {
+        $module = $this->makeModule();
+        $v1 = $this->makeVideo($module, null, 0, 'V1', 10.0);
+        $v2 = $this->makeVideo($module, null, 1, 'V2', 10.0);
+
+        $this->actingAs($this->trainee)
+            ->post(route('academy.trainee.formacao.question', $v2->id), ['body' => 'Pergunta num vídeo bloqueado'])
+            ->assertStatus(403);
+        $this->actingAs($this->trainee)
+            ->post(route('academy.trainee.formacao.note', $v2->id), ['body' => 'Nota num vídeo bloqueado'])
+            ->assertStatus(403);
+        $this->actingAs($this->trainee)
+            ->post(route('academy.trainee.formacao.feedback', $v2->id), ['rating' => 5])
+            ->assertStatus(403);
+
+        $this->assertDatabaseCount('academy_video_questions', 0);
+        $this->assertDatabaseCount('academy_video_notes', 0);
+        $this->assertDatabaseCount('academy_video_feedback', 0);
+
+        // Depois de desbloqueado, tudo volta a ser aceite.
+        $this->watchAndComplete($v1);
+
+        $this->actingAs($this->trainee)
+            ->post(route('academy.trainee.formacao.question', $v2->id), ['body' => 'Agora já posso perguntar'])
+            ->assertSessionHasNoErrors();
+        $this->assertDatabaseCount('academy_video_questions', 1);
     }
 
     public function test_module_test_is_locked_until_all_videos_completed(): void
