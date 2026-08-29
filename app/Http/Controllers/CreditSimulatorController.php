@@ -82,6 +82,13 @@ class CreditSimulatorController extends Controller
             $lead->fill($attributes)->save();
         } else {
             $lead = CreditSimulationLead::create($attributes);
+            // LF-1131 — só as leads NOVAS avisam. A atualização dentro da
+            // janela de dedupe é a mesma pessoa a corrigir a simulação: mandar
+            // outro email por cada carregar do botão treinava a equipa a
+            // ignorá-los. Mesmo padrão do new_funding_proposal
+            // (FinanciamentoController) — gated pelas Definições de Email e
+            // best effort: um email que falha nunca parte a submissão pública.
+            $this->notifyNewLead($lead);
         }
 
         session([self::SESSION_KEY => [
@@ -220,6 +227,33 @@ class CreditSimulatorController extends Controller
             ->where('created_at', '>=', now()->subMinutes($minutes))
             ->latest('id')
             ->first();
+    }
+
+    /**
+     * LF-1131 — aviso interno de lead nova, gated pelas Definições de Email
+     * (EmailNotificationSetting): com o tipo desligado, não sai nada.
+     *
+     * Best effort, como manda o EmailNotificationService: qualquer falha é
+     * registada e engolida — a pessoa do outro lado tem de ver os resultados
+     * dela, aconteça o que acontecer ao email.
+     */
+    private function notifyNewLead(CreditSimulationLead $lead): void
+    {
+        try {
+            \App\Services\EmailNotificationService::send('new_credit_simulation_lead', [
+                'lead_id' => $lead->id,
+                'lead_name' => $lead->name,
+                'lead_email' => $lead->email,
+                'lead_phone' => $lead->phone,
+                'loan_amount' => $lead->loan_amount,
+                'acquisition_value' => $lead->acquisition_value,
+                'term_years' => $lead->term_years,
+                'marketing_consent' => (bool) $lead->marketing_consent,
+                'detail_url' => url("/admin/leads-simulador/{$lead->id}"),
+            ], $lead);
+        } catch (\Exception $e) {
+            Log::warning('Failed to send new credit simulation lead notification: ' . $e->getMessage());
+        }
     }
 
     /**

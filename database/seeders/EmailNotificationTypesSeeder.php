@@ -74,6 +74,24 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-1131 — aviso de que entrou uma lead pelo simulador de
+                // crédito público. Destinatários por defeito: CEO (que vê a
+                // listagem) + CreditManager, que já recebe o
+                // new_funding_proposal das leads de crédito vindas do site.
+                'key' => 'new_credit_simulation_lead',
+                'name' => 'Nova Lead do Simulador de Crédito',
+                'description' => 'Quando alguém faz uma simulação no simulador de crédito público e deixa contacto.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'CreditManager'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
                 'key' => 'proposal_status_changed',
                 'name' => 'Estado da Proposta Alterado',
                 'description' => 'Quando o estado de uma proposta é alterado',

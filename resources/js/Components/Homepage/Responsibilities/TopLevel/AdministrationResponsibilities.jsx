@@ -8,6 +8,7 @@ import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
 import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
 import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
+import CreditLeadsCard from "../../ResponsibilityCards/CreditLeads";
 
 export default function AdministrationResponsibilities({ isOpen, user, userRole }) {
     const getAdministrationDashboardTile = () => (
@@ -46,6 +47,10 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
             {isCEO && <PostTrainingFollowupCard />}
+            {/* LF-1131 — mesma condição que o servidor impõe
+                (CreditLeadsManagementAccess: CEO/SuperAdmin). Se a lista de
+                papéis lá mudar, esta condição muda com ela. */}
+            {isCEO && <CreditLeadsCard />}
         </ResponsibilityContainer>
     );
 }

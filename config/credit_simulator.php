@@ -37,6 +37,21 @@ return [
     // telefone reaproveita o lead existente em vez de criar outra linha.
     'lead_dedupe_minutes' => (int) env('CREDIT_SIM_LEAD_DEDUPE_MINUTES', 30),
 
+    // ------------------------------------------------------------------ LF-1131
+    // GANCHO DE RETENÇÃO — deliberadamente DESLIGADO.
+    //
+    // A LF-100135 (§6 da política de privacidade) ainda não está aplicada: não
+    // existe prazo decidido para guardar leads do simulador, e por isso este
+    // código NÃO apaga nada sozinho. O que existe é a costura:
+    //   - esta chave (null = sem política de retenção definida);
+    //   - o scope CreditSimulationLead::retentionDue(), que devolve VAZIO
+    //     enquanto a chave for null.
+    // Quando a LF-100135 fixar o prazo, basta pôr aqui o número de meses e
+    // ligar-lhe um comando/agendamento — nada mais deste ficheiro muda.
+    'lead_retention_months' => env('CREDIT_SIM_LEAD_RETENTION_MONTHS') !== null
+        ? (int) env('CREDIT_SIM_LEAD_RETENTION_MONTHS')
+        : null,
+
     // Imposto do Selo. TAXAS POR CONFIRMAR PELA L&F (ver corpo do PR).
     'selo' => [
         // Verba 1.1 — 0,8% sobre o valor de aquisição.
