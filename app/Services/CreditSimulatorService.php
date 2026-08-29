@@ -39,9 +39,11 @@ class CreditSimulatorService
     }
 
     /**
-     * IMT — habitação própria e permanente, Continente (tabela em config,
-     * 2026 por defeito). Valores indicativos: outros regimes (secundária,
-     * IMT Jovem, ilhas) não são considerados aqui.
+     * IMT — habitação própria e permanente, Continente (tabela em config).
+     * ESTIMATIVA: a tabela de 2026 aguarda confirmação da L&F, e outros
+     * regimes (2.ª habitação, IMT Jovem, Açores/Madeira) não são considerados.
+     * O algoritmo (marginal por escalão com parcela a abater, taxa única no
+     * topo) está fixado por testes; os VALORES não.
      */
     public static function imt(float $acquisitionValue): float
     {
@@ -68,8 +70,11 @@ class CreditSimulatorService
      * Impostos de escritura (IMT + Imposto do Selo), como a linha
      * "impostosEscritura" do mapa de simulações:
      *  - IMT sobre o valor de aquisição (quando existe aquisição);
-     *  - Selo 0,8% sobre o valor de aquisição (quando existe aquisição);
-     *  - Selo 0,6% sobre o capital mutuado (crédito >= 5 anos).
+     *  - Selo verba 1.1 sobre o valor de aquisição (quando existe aquisição);
+     *  - Selo sobre o capital mutuado, SEMPRE que há crédito: verba 17.1.2 em
+     *    prazos inferiores a 5 anos, verba 17.1.3 de 5 anos em diante. Um
+     *    crédito curto paga selo — a versão anterior devolvia 0 € abaixo de 5
+     *    anos, o que subestimava a escritura.
      */
     public static function deedTaxes(float $loanAmount, ?float $acquisitionValue, int $years): float
     {
@@ -79,11 +84,94 @@ class CreditSimulatorService
             $total += self::imt($acquisitionValue);
             $total += $acquisitionValue * $selo['aquisicao_pct'] / 100;
         }
-        if ($loanAmount > 0 && $years >= 5) {
-            $total += $loanAmount * $selo['credito_pct'] / 100;
+        if ($loanAmount > 0 && $years > 0) {
+            $creditPct = $years >= 5
+                ? $selo['credito_pct_5_ou_mais_anos']
+                : $selo['credito_pct_ate_5_anos'];
+            $total += $loanAmount * $creditPct / 100;
         }
 
         return round($total, 2);
+    }
+
+    /** Percentagem no formato PT do mapa ("3,65"). */
+    private static function fmtPct(float $p): string
+    {
+        return number_format($p, 2, ',', '.');
+    }
+
+    /**
+     * Os quatro cenários de taxa que o simulador produz, com a TAN e — o ponto
+     * importante — o spread e a TAN que vão ser ESCRITOS nas linhas "Spread" e
+     * "TAN" do mapa.
+     *
+     * Fonte única de verdade a dois clientes: buildScenarios() escreve estes
+     * valores nas células, e CreditSimulatorController cota o seguro de vida
+     * com EXATAMENTE os mesmos valores. É essa a correção do M-1: a cotação
+     * pública passava spread/euribor a zero e uma única cotação era reutilizada
+     * nos quatro cenários, pelo que o prémio divergia do que a GC obtém ao
+     * clicar em "simular seguro" no mapa dela para os mesmos inputs. Agora o
+     * par (spread, euribor) enviado ao segurador é o mesmo par que a GC enviaria
+     * a partir deste mapa — e é um par por cenário, porque as quatro TAN são
+     * diferentes.
+     *
+     * `spread` é null no cenário de taxa fixa (a célula "Spread" fica vazia,
+     * como no mapa), e `euribor` é sempre a TAN do cenário: é isso que a linha
+     * "TAN" do mapa transporta (SIM_RATE_ROWS: key "euribor", label "TAN").
+     *
+     * @return array<int, array{type:string, tan:float, spread:?float, euribor:float, estrutura:string}>
+     */
+    public static function scenarioDefinitions(): array
+    {
+        $rates = config('credit_simulator.rates');
+        $spread = (float) $rates['spread'];
+
+        $tanVar6 = $rates['euribor_6m'] + $spread;
+        $tanVar12 = $rates['euribor_12m'] + $spread;
+
+        return [
+            [
+                'type' => 'variavel_6m',
+                'tan' => $tanVar6,
+                'spread' => $spread,
+                'euribor' => $tanVar6,
+                'estrutura' => sprintf(
+                    'Euribor 6M (%s%%) + spread %s%% — a prestação é revista a cada 6 meses conforme a Euribor em vigor.',
+                    self::fmtPct($rates['euribor_6m']),
+                    self::fmtPct($spread)
+                ),
+            ],
+            [
+                'type' => 'variavel_12m',
+                'tan' => $tanVar12,
+                'spread' => $spread,
+                'euribor' => $tanVar12,
+                'estrutura' => sprintf(
+                    'Euribor 12M (%s%%) + spread %s%% — a prestação é revista a cada 12 meses conforme a Euribor em vigor.',
+                    self::fmtPct($rates['euribor_12m']),
+                    self::fmtPct($spread)
+                ),
+            ],
+            [
+                'type' => 'mista',
+                'tan' => (float) $rates['mista_tan_fixa'],
+                'spread' => $spread,
+                'euribor' => (float) $rates['mista_tan_fixa'],
+                'estrutura' => sprintf(
+                    'Fixa %s%% nos primeiros %d anos; depois Euribor 6M + spread %s%%, conforme a Euribor em vigor nessa data.',
+                    self::fmtPct($rates['mista_tan_fixa']),
+                    $rates['mista_anos_fixos'],
+                    self::fmtPct($spread)
+                ),
+            ],
+            [
+                'type' => 'fixa',
+                'tan' => (float) $rates['fixa_tan'],
+                'spread' => null,
+                'euribor' => (float) $rates['fixa_tan'],
+                'estrutura' => sprintf('Taxa fixa %s%% durante todo o prazo — a prestação não varia.', self::fmtPct($rates['fixa_tan'])),
+            ],
+        ];
     }
 
     /**
@@ -94,62 +182,24 @@ class CreditSimulatorService
      * @param float      $loanAmount       montante do empréstimo (€)
      * @param float|null $acquisitionValue valor de aquisição (€) — para IMT/Selo
      * @param int        $years            prazo (anos)
-     * @param float|null $lifeInsurance    prémio mensal do seguro de vida (€) ou
-     *                                     null quando a cotação não está disponível
+     * @param float|array<string, float|null>|null $lifeInsurance prémio mensal do
+     *   seguro de vida (€): um float aplica-se a todos os cenários, um array
+     *   traz o prémio POR TIPO de cenário (['fixa' => 24.10, ...]), e null (ou
+     *   a ausência da chave) deixa a linha vazia — nunca 0,00 €.
      * @return array<int, array<string, mixed>>
      */
-    public function buildScenarios(float $loanAmount, ?float $acquisitionValue, int $years, ?float $lifeInsurance): array
+    public function buildScenarios(float $loanAmount, ?float $acquisitionValue, int $years, float|array|null $lifeInsurance): array
     {
-        $rates = config('credit_simulator.rates');
         $onetime = config('credit_simulator.onetime');
         $months = $years * 12;
         $taxes = self::deedTaxes($loanAmount, $acquisitionValue, $years);
 
-        $fmtPct = fn (float $p) => number_format($p, 2, ',', '.');
-
-        $tanVar6 = $rates['euribor_6m'] + $rates['spread'];
-        $tanVar12 = $rates['euribor_12m'] + $rates['spread'];
-
-        $definitions = [
-            [
-                'type' => 'variavel_6m',
-                'tan' => $tanVar6,
-                'estrutura' => sprintf(
-                    'Euribor 6M (%s%%) + spread %s%% — a prestação é revista a cada 6 meses conforme a Euribor em vigor.',
-                    $fmtPct($rates['euribor_6m']),
-                    $fmtPct($rates['spread'])
-                ),
-            ],
-            [
-                'type' => 'variavel_12m',
-                'tan' => $tanVar12,
-                'estrutura' => sprintf(
-                    'Euribor 12M (%s%%) + spread %s%% — a prestação é revista a cada 12 meses conforme a Euribor em vigor.',
-                    $fmtPct($rates['euribor_12m']),
-                    $fmtPct($rates['spread'])
-                ),
-            ],
-            [
-                'type' => 'mista',
-                'tan' => $rates['mista_tan_fixa'],
-                'estrutura' => sprintf(
-                    'Fixa %s%% nos primeiros %d anos; depois Euribor 6M + spread %s%%, conforme a Euribor em vigor nessa data.',
-                    $fmtPct($rates['mista_tan_fixa']),
-                    $rates['mista_anos_fixos'],
-                    $fmtPct($rates['spread'])
-                ),
-            ],
-            [
-                'type' => 'fixa',
-                'tan' => $rates['fixa_tan'],
-                'estrutura' => sprintf('Taxa fixa %s%% durante todo o prazo — a prestação não varia.', $fmtPct($rates['fixa_tan'])),
-            ],
-        ];
-
         $money = fn (float $v) => number_format($v, 2, ',', '.');
 
-        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $rates, $money, $fmtPct) {
+        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money) {
             $prestacao = self::annuityPayment($loanAmount, $def['tan'], $months);
+            $life = is_array($lifeInsurance) ? ($lifeInsurance[$def['type']] ?? null) : $lifeInsurance;
+            $life = is_numeric($life) ? (float) $life : null;
 
             return [
                 'type' => $def['type'],
@@ -162,17 +212,17 @@ class CreditSimulatorService
                     'loan_amount' => $money($loanAmount),
                     'prestacao' => $money($prestacao),
                     'duracao' => (string) $years,
-                    'seguro_vida' => $lifeInsurance !== null ? $money($lifeInsurance) : '',
-                    'seguro_vida_fonte' => $lifeInsurance !== null ? 'simulador_lf' : '',
+                    'seguro_vida' => $life !== null ? $money($life) : '',
+                    'seguro_vida_fonte' => $life !== null ? 'simulador_lf' : '',
                     'multirriscos' => '',
                     'outras_obrigacoes' => $money($onetime['custos_contratuais']),
                     'custos_operacao' => $money($onetime['dpa']),
                     'impostos_escritura' => $money($taxes),
-                    'spread' => $def['type'] === 'fixa' ? '' : $fmtPct($rates['spread']).'%',
-                    'euribor' => $fmtPct($def['tan']).'%',
+                    'spread' => $def['spread'] === null ? '' : self::fmtPct($def['spread']).'%',
+                    'euribor' => self::fmtPct($def['euribor']).'%',
                     'estrutura_taxa' => $def['estrutura'],
                 ]],
             ];
-        }, $definitions);
+        }, self::scenarioDefinitions());
     }
 }

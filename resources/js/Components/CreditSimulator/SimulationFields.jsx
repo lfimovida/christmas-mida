@@ -5,10 +5,16 @@ import InputError from "@/Components/InputError";
 //
 // O valor de aquisição é opcional: sem ele não há IMT/Selo de aquisição
 // (transferências, construção...), e o simulador diz-lo em vez de inventar.
+//
+// Os limites (prazo máximo, datas de nascimento aceites) vêm do SERVIDOR, não
+// de constantes copiadas: o prazo máximo é o teto do segurador
+// (RealVidaHabitacaoSimulator::MAX_TERM_YEARS) e estava aqui em duplicado.
 const inputClass =
     "w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-accent transition-all";
 
-export default function SimulationFields({ data, setData, errors = {} }) {
+export default function SimulationFields({ data, setData, errors = {}, limits = {} }) {
+    const { maxTermYears, minBirthDate, maxBirthDate } = limits;
+
     return (
         <div className="space-y-4 sm:space-y-6">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-6">
@@ -59,7 +65,7 @@ export default function SimulationFields({ data, setData, errors = {} }) {
                         type="number"
                         id="term_years"
                         min="1"
-                        max="57"
+                        max={maxTermYears}
                         value={data.term_years}
                         onChange={(e) => setData("term_years", e.target.value)}
                         required
@@ -75,6 +81,8 @@ export default function SimulationFields({ data, setData, errors = {} }) {
                     <input
                         type="date"
                         id="birth_date_1"
+                        min={minBirthDate}
+                        max={maxBirthDate}
                         value={data.birth_date_1}
                         onChange={(e) => setData("birth_date_1", e.target.value)}
                         required
@@ -89,6 +97,8 @@ export default function SimulationFields({ data, setData, errors = {} }) {
                     <input
                         type="date"
                         id="birth_date_2"
+                        min={minBirthDate}
+                        max={maxBirthDate}
                         value={data.birth_date_2}
                         onChange={(e) => setData("birth_date_2", e.target.value)}
                         className={inputClass}

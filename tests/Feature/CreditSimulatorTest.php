@@ -56,12 +56,44 @@ class CreditSimulatorTest extends TestCase
         });
     }
 
-    private function mockInsurerFailure(): void
+    /**
+     * Um prémio diferente por cenário, para se poder ver que cada cenário leva
+     * o SEU (M-1) — a cotação depende do par (spread, TAN) que lhe é enviado.
+     */
+    private function mockInsurerQuotePerScenario(?int $times = null): void
     {
-        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
-            $mock->shouldReceive('quoteMonthly')
-                ->andThrow(new RuntimeException('SOAP em baixo'));
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) use ($times) {
+            $expectation = $mock->shouldReceive('quoteMonthly')
+                ->andReturnUsing(function (array $input) {
+                    // Prémio "sensível à taxa": 20 € + a TAN enviada, para o
+                    // teste distinguir cotações feitas com pares diferentes.
+                    return [
+                        'monthly' => round(20 + (float) $input['euribor'], 2),
+                        'annual' => null,
+                        'raw' => [],
+                    ];
+                });
+            if ($times !== null) {
+                $expectation->times($times);
+            }
         });
+    }
+
+    private function mockInsurerFailure(?int $times = null): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) use ($times) {
+            $expectation = $mock->shouldReceive('quoteMonthly')
+                ->andThrow(new RuntimeException('SOAP em baixo'));
+            if ($times !== null) {
+                $expectation->times($times);
+            }
+        });
+    }
+
+    /** Middleware efetivo de uma rota nomeada. */
+    private function middlewareOf(string $routeName): array
+    {
+        return app('router')->getRoutes()->getByName($routeName)->gatherMiddleware();
     }
 
     // ---------------------------------------------------------------- público
@@ -84,9 +116,10 @@ class CreditSimulatorTest extends TestCase
 
     public function test_the_public_flow_stores_the_lead_then_shows_the_results(): void
     {
-        // Uma única cotação SOAP por lead: o refresh dos resultados reutiliza
-        // o prémio guardado em sessão.
-        $this->mockInsurerQuote(23.45, times: 1);
+        // Uma cotação por cenário (M-1) e nada mais: os 4 cenários custam 4
+        // chamadas na primeira renderização e ZERO em cada refresh, porque o
+        // resultado de cada uma fica em sessão (B-1).
+        $this->mockInsurerQuote(23.45, times: 4);
 
         $this->post(route('credit-simulator.public.store'), $this->validPublicPayload())
             ->assertRedirect(route('credit-simulator.public.results'));
@@ -166,6 +199,173 @@ class CreditSimulatorTest extends TestCase
                 ->where('scenarios.0.banks.0.seguro_vida', '')
                 ->where('insuranceUnavailable', true)
             );
+    }
+
+    /**
+     * B-1 (BLOCKER) — com o segurador em baixo, N refreshes da página de
+     * resultados dão UMA chamada SOAP, não N.
+     *
+     * Duas coisas em conjunto: (a) a sessão guarda também a FALHA de cada
+     * cenário (sentinela "já tentámos e não há"), por isso um refresh não volta
+     * a cotar; (b) à primeira falha os cenários restantes são marcados
+     * indisponíveis sem serem chamados, por isso o custo de um segurador em
+     * baixo é 1 chamada e não 4. Antes desta correção eram 8 chamadas de 12 s
+     * síncronas em 8 refreshes — o suficiente para prender o pool de workers.
+     */
+    public function test_a_failing_quote_is_cached_so_refreshes_never_hit_the_insurer_again(): void
+    {
+        $this->mockInsurerFailure(times: 1);
+
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload())
+            ->assertRedirect(route('credit-simulator.public.results'));
+
+        for ($i = 0; $i < 8; $i++) {
+            $this->get(route('credit-simulator.public.results'))
+                ->assertOk()
+                ->assertInertia(fn (AssertableInertia $page) => $page
+                    ->where('insuranceUnavailable', true)
+                    ->where('scenarios.0.banks.0.seguro_vida', '')
+                );
+        }
+
+        // O `times(1)` do mock é a asserção: 1 POST + 8 refreshes = 1 SOAP.
+    }
+
+    /**
+     * M-1 — cada cenário é cotado com o SEU par (spread, TAN), o mesmo par que
+     * vai para as linhas "Spread"/"TAN" do mapa. Antes ia uma cotação única,
+     * com spread e euribor a '0', reutilizada nas quatro TAN — o prémio
+     * divergia do que a GC obtém no mapa dela para os mesmos inputs.
+     */
+    public function test_each_scenario_is_quoted_with_its_own_rate_pair(): void
+    {
+        $this->mockInsurerQuotePerScenario(times: 4);
+
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload());
+
+        $this->get(route('credit-simulator.public.results'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                // TAN 3,65 / 3,85 / 3,10 / 3,30 → prémios distintos.
+                ->where('scenarios.0.banks.0.seguro_vida', '23,65')
+                ->where('scenarios.1.banks.0.seguro_vida', '23,85')
+                ->where('scenarios.2.banks.0.seguro_vida', '23,10')
+                ->where('scenarios.3.banks.0.seguro_vida', '23,30')
+                ->where('insuranceUnavailable', false)
+            );
+    }
+
+    // ------------------------------------------------------------- anti-abuso
+
+    /**
+     * M-7 — o campo-armadilha. Invisível e fora do tab order: só um robô o
+     * preenche, e nada é escrito quando isso acontece.
+     */
+    public function test_a_filled_honeypot_stores_nothing(): void
+    {
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload([
+            'website' => 'http://spam.example',
+        ]))->assertSessionHasErrors('website');
+
+        $this->assertSame(0, CreditSimulationLead::count());
+        $this->get(route('credit-simulator.public.results'))
+            ->assertRedirect(route('credit-simulator.public'));
+    }
+
+    /**
+     * M-7 — dedupe: a mesma pessoa (email + telefone) dentro da janela
+     * reaproveita o lead e atualiza-o, em vez de criar linhas iguais.
+     */
+    public function test_repeat_submissions_reuse_the_lead_instead_of_duplicating_it(): void
+    {
+        $this->mockInsurerQuote();
+
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload());
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload(['term_years' => 25]));
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload(['term_years' => 20]));
+
+        $this->assertSame(1, CreditSimulationLead::count());
+        // Fica a simulação mais recente.
+        $this->assertSame(20, CreditSimulationLead::first()->term_years);
+    }
+
+    public function test_a_different_contact_is_a_different_lead(): void
+    {
+        $this->mockInsurerQuote();
+
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload());
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload([
+            'client_email' => 'joao@example.com',
+        ]));
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload([
+            'client_phone' => '939999999',
+        ]));
+
+        $this->assertSame(3, CreditSimulationLead::count());
+    }
+
+    /**
+     * B-1 / M-5 — os três caminhos que podem abrir SOAP têm limitador. Chave
+     * por sessão (público) e por utilizador (interno): enquanto os trusted
+     * proxies não estiverem corrigidos (LF-1128) um balde por IP seria um
+     * balde global — ver AppServiceProvider.
+     */
+    public function test_every_soap_capable_route_is_throttled(): void
+    {
+        $this->assertContains('throttle:credit-simulator-store', $this->middlewareOf('credit-simulator.public.store'));
+        $this->assertContains('throttle:credit-simulator-results', $this->middlewareOf('credit-simulator.public.results'));
+        $this->assertContains('throttle:credit-simulator-internal', $this->middlewareOf('credit-simulator.internal.simulate'));
+    }
+
+    public function test_the_internal_simulate_endpoint_is_rate_limited_per_user(): void
+    {
+        $this->mockInsurerQuote();
+        Role::findOrCreate('Consultant', 'web');
+        $user = User::factory()->create();
+        $user->assignRole('Consultant');
+
+        $payload = [
+            'loan_amount' => 150000,
+            'term_years' => 25,
+            'birth_date_1' => '1988-01-15',
+        ];
+
+        for ($i = 0; $i < 20; $i++) {
+            $this->actingAs($user)->postJson(route('credit-simulator.internal.simulate'), $payload)->assertOk();
+        }
+        $this->actingAs($user)->postJson(route('credit-simulator.internal.simulate'), $payload)->assertStatus(429);
+    }
+
+    // ------------------------------------------------------------- validações
+
+    public function test_the_loan_cannot_exceed_the_acquisition_value(): void
+    {
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload([
+            'loan_amount' => 250000,
+            'acquisition_value' => 200000,
+        ]))->assertSessionHasErrors('loan_amount');
+
+        $this->assertSame(0, CreditSimulationLead::count());
+
+        // Sem valor de aquisição (transferência) a regra não se aplica.
+        $this->mockInsurerQuote();
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload([
+            'loan_amount' => 250000,
+            'acquisition_value' => null,
+        ]))->assertSessionHasNoErrors();
+    }
+
+    public function test_absurd_birth_dates_are_rejected_before_any_soap_call(): void
+    {
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload([
+            'birth_date_1' => '1850-01-01',
+        ]))->assertSessionHasErrors('birth_date_1');
+
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload([
+            'birth_date_2' => '1850-01-01',
+        ]))->assertSessionHasErrors('birth_date_2');
+
+        $this->assertSame(0, CreditSimulationLead::count());
     }
 
     // ---------------------------------------------------------------- privado

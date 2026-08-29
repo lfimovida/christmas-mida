@@ -12,10 +12,13 @@ import { FaUser, FaSpinner } from "react-icons/fa";
 // LF-264 — simulador de crédito público. Lead PRIMEIRO: os dados de contacto e
 // os consentimentos seguem no mesmo submit que os inputs da simulação, e os
 // resultados só existem na página seguinte, depois de o lead ficar guardado.
-export default function SimularCredito({ flash, creditDisclosure = {} }) {
+export default function SimularCredito({ flash, creditDisclosure = {}, limits = {} }) {
     const [consentError, setConsentError] = useState("");
 
     const { data, setData, post, processing, errors } = useForm({
+        // Campo-armadilha (M-7): invisível e não focável, fica sempre vazio para
+        // uma pessoa. Preenchido = robô, e o servidor recusa a submissão.
+        website: "",
         loan_amount: "",
         acquisition_value: "",
         term_years: "",
@@ -89,10 +92,25 @@ export default function SimularCredito({ flash, creditDisclosure = {} }) {
                         )}
 
                         <form onSubmit={handleSubmit} className="space-y-6 sm:space-y-8">
+                            {/* Honeypot — fora do fluxo visual e do tab order, e
+                                escondido dos leitores de ecrã. */}
+                            <div aria-hidden="true" className="absolute w-px h-px -left-[9999px] overflow-hidden">
+                                <label htmlFor="website">Não preencher</label>
+                                <input
+                                    type="text"
+                                    id="website"
+                                    name="website"
+                                    tabIndex={-1}
+                                    autoComplete="off"
+                                    value={data.website}
+                                    onChange={(e) => setData("website", e.target.value)}
+                                />
+                            </div>
+
                             {/* Dados da simulação */}
                             <div className="bg-secondary rounded-2xl p-6 sm:p-8">
                                 <h3 className="text-primary font-bold text-xl mb-6">Dados da Simulação</h3>
-                                <SimulationFields data={data} setData={setData} errors={errors} />
+                                <SimulationFields data={data} setData={setData} errors={errors} limits={limits} />
                             </div>
 
                             {/* Dados de contacto */}

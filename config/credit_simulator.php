@@ -33,18 +33,31 @@ return [
         'dpa' => (float) env('CREDIT_SIM_DPA', 700.0),
     ],
 
-    // Imposto do Selo.
+    // Janela (minutos) em que uma nova submissão pública com o MESMO email e
+    // telefone reaproveita o lead existente em vez de criar outra linha.
+    'lead_dedupe_minutes' => (int) env('CREDIT_SIM_LEAD_DEDUPE_MINUTES', 30),
+
+    // Imposto do Selo. TAXAS POR CONFIRMAR PELA L&F (ver corpo do PR).
     'selo' => [
         // Verba 1.1 — 0,8% sobre o valor de aquisição.
         'aquisicao_pct' => 0.8,
-        // Verba 17.1.4 — 0,6% sobre o capital mutuado (prazo >= 5 anos).
-        'credito_pct' => 0.6,
+        // Crédito à habitação, sobre o capital mutuado (CIS, verba 17.1):
+        //  - verba 17.1.2 — prazo INFERIOR a 5 anos;
+        //  - verba 17.1.3 — prazo igual ou superior a 5 anos.
+        // Antes desta correção o selo do crédito era 0 € em prazos de 1 a 4
+        // anos (só existia a taxa dos >= 5 anos), o que subestimava os custos
+        // de escritura de qualquer crédito curto.
+        'credito_pct_ate_5_anos' => 0.5,
+        'credito_pct_5_ou_mais_anos' => 0.6,
     ],
 
-    // IMT — habitação própria e permanente, Continente, tabela 2026
-    // (Ofício Circulado n.º 40129/2026). Cada escalão: [limite superior,
-    // taxa marginal %, parcela a abater €]. 'null' = sem limite.
-    // Os dois últimos escalões são de TAXA ÚNICA (sem parcela a abater).
+    // IMT — habitação própria e permanente, Continente. ESTIMATIVA 2026 POR
+    // CONFIRMAR: os escalões abaixo são um pressuposto da casa e ainda NÃO
+    // foram validados contra a tabela oficial de 2026 (ver corpo do PR — a
+    // confirmação é da L&F). A página diz ao cliente que são estimativas.
+    // Cada escalão: [limite superior, taxa marginal %, parcela a abater €].
+    // 'null' = sem limite. Os dois últimos escalões são de TAXA ÚNICA (sem
+    // parcela a abater).
     'imt_hpp_continente' => [
         ['limit' => 106346.0, 'rate' => 0.0, 'abate' => 0.0],
         ['limit' => 145470.0, 'rate' => 2.0, 'abate' => 2126.92],

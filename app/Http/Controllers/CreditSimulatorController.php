@@ -25,12 +25,19 @@ class CreditSimulatorController extends Controller
 {
     private const SESSION_KEY = 'credit_simulator_public';
 
+    /** Idade máxima aceite numa data de nascimento (limite inferior sensato). */
+    private const MAX_AGE_YEARS = 100;
+
+    /** Campo-armadilha do formulário público (invisível para pessoas). */
+    private const HONEYPOT_FIELD = 'website';
+
     // ---------------------------------------------------------------- público
 
     public function publicShow()
     {
         return Inertia::render('Public/SimularCredito', [
             'creditDisclosure' => $this->creditDisclosure(),
+            'limits' => $this->simulationLimits(),
         ]);
     }
 
@@ -46,9 +53,13 @@ class CreditSimulatorController extends Controller
             'data_consent' => 'accepted',
             'privacy_consent' => 'accepted',
             'marketing_consent' => 'sometimes|boolean',
-        ] + $this->simulationRules());
+            // M-7 — honeypot. O campo é invisível e não focável no formulário;
+            // só um robô que preenche tudo lhe toca. "prohibited" falha assim
+            // que venha preenchido, antes de qualquer escrita.
+            self::HONEYPOT_FIELD => 'prohibited',
+        ] + $this->simulationRules($request));
 
-        $lead = CreditSimulationLead::create([
+        $attributes = [
             'name' => $validated['client_name'],
             'email' => $validated['client_email'],
             'phone' => $validated['client_phone'],
@@ -60,7 +71,18 @@ class CreditSimulatorController extends Controller
             'term_years' => $validated['term_years'],
             'birth_date_1' => $validated['birth_date_1'],
             'birth_date_2' => $validated['birth_date_2'] ?? null,
-        ]);
+        ];
+
+        // M-7 — dedupe. Quem carrega duas vezes no botão, ou volta atrás para
+        // corrigir o prazo, é a MESMA pessoa: dentro da janela reaproveitamos o
+        // lead (email + telefone) e atualizamo-lo com a simulação mais recente,
+        // em vez de encher a tabela de linhas iguais.
+        $lead = $this->recentLeadFor($validated['client_email'], $validated['client_phone']);
+        if ($lead) {
+            $lead->fill($attributes)->save();
+        } else {
+            $lead = CreditSimulationLead::create($attributes);
+        }
 
         session([self::SESSION_KEY => [
             'lead_id' => $lead->id,
@@ -78,11 +100,19 @@ class CreditSimulatorController extends Controller
             return redirect()->route('credit-simulator.public');
         }
 
-        // O prémio cotado fica em sessão: um refresh da página de resultados
-        // não deve voltar a bater no SOAP do segurador.
-        $result = $this->runSimulation($simulator, $insurer, $state['inputs'], $state['insurance_monthly'] ?? null);
-        if (! $result['insurance_unavailable'] && ! isset($state['insurance_monthly'])) {
-            $state['insurance_monthly'] = $result['insurance_monthly'];
+        // B-1 — a sessão guarda o RESULTADO de cada cotação, sucesso OU falha
+        // (false = "já tentámos e não há"). Antes só o sucesso ficava guardado,
+        // por isso cada refresh com o segurador em baixo voltava a abrir um
+        // SOAP síncrono de 12 s por cenário. Agora um refresh nunca chama o
+        // segurador, tenha a cotação corrido bem ou mal.
+        $quotesKey = $this->quotesKey($state['inputs']);
+        $cached = ($state['quotes_key'] ?? null) === $quotesKey ? ($state['quotes'] ?? []) : [];
+
+        $result = $this->runSimulation($simulator, $insurer, $state['inputs'], $cached);
+
+        if ($result['quotes'] !== $cached || ($state['quotes_key'] ?? null) !== $quotesKey) {
+            $state['quotes_key'] = $quotesKey;
+            $state['quotes'] = $result['quotes'];
             session([self::SESSION_KEY => $state]);
         }
 
@@ -106,12 +136,13 @@ class CreditSimulatorController extends Controller
 
         return Inertia::render('Simulate/CreditSimulator', [
             'prefill' => $prefill,
+            'limits' => $this->simulationLimits(),
         ]);
     }
 
     public function internalSimulate(Request $request, CreditSimulatorService $simulator, RealVidaHabitacaoSimulator $insurer)
     {
-        $validated = $request->validate($this->simulationRules());
+        $validated = $request->validate($this->simulationRules($request));
 
         $result = $this->runSimulation($simulator, $insurer, $this->simulationInputs($validated));
 
@@ -123,14 +154,31 @@ class CreditSimulatorController extends Controller
 
     // ---------------------------------------------------------------- interno
 
-    private function simulationRules(): array
+    private function simulationRules(Request $request): array
     {
+        $oldestBirthDate = now()->subYears(self::MAX_AGE_YEARS)->format('Y-m-d');
+
         return [
-            'loan_amount' => 'required|numeric|min:1000|max:99999999',
+            'loan_amount' => [
+                'required', 'numeric', 'min:1000', 'max:99999999',
+                // Um empréstimo maior do que o imóvel não é financiável e faz o
+                // IMT/Selo de aquisição contradizer o capital apresentado.
+                function ($attribute, $value, $fail) use ($request) {
+                    $acquisition = $request->input('acquisition_value');
+                    if ($acquisition === null || $acquisition === '' || ! is_numeric($acquisition)) {
+                        return;
+                    }
+                    if ((float) $acquisition > 0 && (float) $value > (float) $acquisition) {
+                        $fail('O montante do empréstimo não pode ser superior ao valor de aquisição.');
+                    }
+                },
+            ],
             'acquisition_value' => 'nullable|numeric|min:0|max:99999999',
             'term_years' => 'required|integer|min:1|max:'.RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
-            'birth_date_1' => 'required|date|before:today',
-            'birth_date_2' => 'nullable|date|before:today',
+            // Limite inferior: sem ele passavam datas absurdas (1800) que só o
+            // segurador recusaria, depois de um SOAP de 12 s.
+            'birth_date_1' => 'required|date|before:today|after_or_equal:'.$oldestBirthDate,
+            'birth_date_2' => 'nullable|date|before:today|after_or_equal:'.$oldestBirthDate,
         ];
     }
 
@@ -147,6 +195,33 @@ class CreditSimulatorController extends Controller
         ];
     }
 
+    /** Limites partilhados com o formulário (React) — uma só definição. */
+    private function simulationLimits(): array
+    {
+        return [
+            'maxTermYears' => RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
+            'minBirthDate' => now()->subYears(self::MAX_AGE_YEARS)->format('Y-m-d'),
+            'maxBirthDate' => now()->subDay()->format('Y-m-d'),
+        ];
+    }
+
+    /**
+     * O lead recente com o mesmo email E telefone, dentro da janela de dedupe.
+     */
+    private function recentLeadFor(string $email, string $phone): ?CreditSimulationLead
+    {
+        $minutes = (int) config('credit_simulator.lead_dedupe_minutes', 30);
+        if ($minutes <= 0) {
+            return null;
+        }
+
+        return CreditSimulationLead::where('email', $email)
+            ->where('phone', $phone)
+            ->where('created_at', '>=', now()->subMinutes($minutes))
+            ->latest('id')
+            ->first();
+    }
+
     /**
      * Corre o motor: cota o seguro de vida no nosso simulador (RealVida) e
      * constrói os cenários. A cotação degrada graciosamente — SOAP em baixo ou
@@ -156,35 +231,120 @@ class CreditSimulatorController extends Controller
      * Sem PII para além do necessário à cotação (datas de nascimento + capital
      * + prazo); nenhum dado do cliente passa por IA.
      *
-     * @return array{scenarios: array, insurance_unavailable: bool, insurance_monthly: ?float}
+     * @param  array<string, float|false>  $cached cotações já resolvidas (sessão)
+     * @return array{scenarios: array, insurance_unavailable: bool, quotes: array<string, float|false>}
      */
-    private function runSimulation(CreditSimulatorService $simulator, RealVidaHabitacaoSimulator $insurer, array $inputs, ?float $cachedLifeMonthly = null): array
+    private function runSimulation(CreditSimulatorService $simulator, RealVidaHabitacaoSimulator $insurer, array $inputs, array $cached = []): array
     {
-        $lifeMonthly = $cachedLifeMonthly;
-        if ($lifeMonthly === null) {
-            try {
-                $quote = $insurer->quoteMonthly([
-                    'birth_date_1' => $inputs['birth_date_1'],
-                    'birth_date_2' => $inputs['birth_date_2'],
-                    'capital' => $inputs['loan_amount'],
-                    'term_years' => $inputs['term_years'],
-                ]);
-                $lifeMonthly = $quote['monthly'] ?? null;
-            } catch (\Throwable $e) {
-                Log::info('Credit simulator: life-insurance quote unavailable — '.$e->getMessage());
-            }
-        }
+        $quotes = $this->quoteScenarios($insurer, $inputs, $cached);
+        $premiums = array_filter($quotes, fn ($v) => $v !== false);
 
         return [
             'scenarios' => $simulator->buildScenarios(
                 $inputs['loan_amount'],
                 $inputs['acquisition_value'],
                 $inputs['term_years'],
-                $lifeMonthly
+                $premiums
             ),
-            'insurance_unavailable' => $lifeMonthly === null,
-            'insurance_monthly' => $lifeMonthly,
+            'insurance_unavailable' => $premiums === [],
+            'quotes' => $quotes,
         ];
+    }
+
+    /**
+     * Uma cotação POR CENÁRIO (M-1): o prémio depende do par (spread, euribor),
+     * e os quatro cenários têm TAN diferentes — reutilizar uma cotação única
+     * dava o mesmo prémio para taxas diferentes, e a zeros dava um prémio
+     * diferente do que a GC obtém no mapa dela.
+     *
+     * Custo limitado, por desenho:
+     *  - no MÁXIMO uma chamada por cenário e por submissão (4);
+     *  - o resultado de CADA cenário fica em sessão, sucesso ou falha, por isso
+     *    um refresh vale ZERO chamadas (B-1);
+     *  - à PRIMEIRA falha os cenários restantes são marcados indisponíveis sem
+     *    serem chamados: os quatro pedidos só diferem no par (spread, euribor)
+     *    e as recusas do segurador dependem de idade/capital/prazo, iguais nos
+     *    quatro — com o segurador em baixo isto custa uma chamada, não quatro.
+     *
+     * @param  array<string, float|false>  $cached
+     * @return array<string, float|false>  false = "cotação tentada e indisponível"
+     */
+    private function quoteScenarios(RealVidaHabitacaoSimulator $insurer, array $inputs, array $cached = []): array
+    {
+        $quotes = [];
+        $insurerDown = false;
+
+        foreach (CreditSimulatorService::scenarioDefinitions() as $def) {
+            $type = $def['type'];
+
+            if (array_key_exists($type, $cached)) {
+                $quotes[$type] = $cached[$type];
+
+                continue;
+            }
+            if ($insurerDown) {
+                $quotes[$type] = false;
+
+                continue;
+            }
+
+            try {
+                $quote = $insurer->quoteMonthly([
+                    'birth_date_1' => $inputs['birth_date_1'],
+                    'birth_date_2' => $inputs['birth_date_2'],
+                    'capital' => $inputs['loan_amount'],
+                    'term_years' => $inputs['term_years'],
+                    // Os MESMOS valores que vão para as linhas "Spread"/"TAN"
+                    // do mapa — ver CreditSimulatorService::scenarioDefinitions().
+                    'spread' => $def['spread'] ?? 0,
+                    'euribor' => $def['euribor'],
+                ]);
+                $monthly = $quote['monthly'] ?? null;
+                $quotes[$type] = is_numeric($monthly) && $monthly > 0 ? (float) $monthly : false;
+                $insurerDown = $quotes[$type] === false;
+            } catch (\RuntimeException $e) {
+                // Validação nossa ou recusa de negócio explicada pelo segurador.
+                Log::info('Simulador de crédito: seguro de vida indisponível', [
+                    'cenario' => $type,
+                    'motivo' => self::logSafe($e->getMessage()),
+                ]);
+                $quotes[$type] = false;
+                $insurerDown = true;
+            } catch (\Throwable $e) {
+                // M-6 — falha de transporte: a mensagem traz o CORPO da resposta
+                // do segurador (páginas de erro, SOAP faults, hostnames
+                // internos) e este é um caminho PÚBLICO, sem autenticação. Vai
+                // um resumo limitado e sem markup, em "warning", nunca o corpo.
+                Log::warning('Simulador de crédito: cotação do seguro falhou', [
+                    'cenario' => $type,
+                    'excecao' => get_class($e),
+                    'motivo' => self::logSafe($e->getMessage()),
+                ]);
+                $quotes[$type] = false;
+                $insurerDown = true;
+            }
+        }
+
+        return $quotes;
+    }
+
+    /** Resumo de log limitado e sem markup — nunca o corpo da resposta. */
+    private static function logSafe(string $message): string
+    {
+        $clean = trim(preg_replace('/\s+/', ' ', strip_tags($message)) ?? '');
+
+        return $clean === '' ? '(sem detalhe)' : Str::limit($clean, 200);
+    }
+
+    /** Chave das cotações em cache: mudar um input invalida-as todas. */
+    private function quotesKey(array $inputs): string
+    {
+        return md5(json_encode([
+            $inputs['birth_date_1'] ?? null,
+            $inputs['birth_date_2'] ?? null,
+            $inputs['loan_amount'] ?? null,
+            $inputs['term_years'] ?? null,
+        ]));
     }
 
     private function creditDisclosure(): array

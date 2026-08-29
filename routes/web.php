@@ -80,9 +80,13 @@ Route::post('/financiamento', [FinanciamentoController::class, 'store'])->name('
 // guarda o lead e só então a página de resultados calcula os cenários).
 Route::get('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicShow'])->name('credit-simulator.public');
 Route::post('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicStore'])
-    ->middleware('throttle:10,1')
+    ->middleware('throttle:credit-simulator-store')
     ->name('credit-simulator.public.store');
-Route::get('/simular-credito/resultados', [\App\Http\Controllers\CreditSimulatorController::class, 'publicResults'])->name('credit-simulator.public.results');
+// Throttle também no GET: as cotações ficam em sessão (sucesso E falha), mas o
+// teto é a segunda linha de defesa contra um refresh em cadeia (B-1).
+Route::get('/simular-credito/resultados', [\App\Http\Controllers\CreditSimulatorController::class, 'publicResults'])
+    ->middleware('throttle:credit-simulator-results')
+    ->name('credit-simulator.public.results');
 
 Route::get('/recrutamento', function () {
     return Inertia::render('Recrutamento');
@@ -726,7 +730,11 @@ Route::middleware('auth')->group(function () {
     // (como o manual), sem captura de lead.
     Route::middleware('verified')->group(function () {
         Route::get('/simulador-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'internalShow'])->name('credit-simulator.internal');
-        Route::post('/simulador-credito/simular', [\App\Http\Controllers\CreditSimulatorController::class, 'internalSimulate'])->name('credit-simulator.internal.simulate');
+        // M-5 — cada simulação abre chamadas SOAP síncronas ao segurador; o
+        // balde é por utilizador autenticado.
+        Route::post('/simulador-credito/simular', [\App\Http\Controllers\CreditSimulatorController::class, 'internalSimulate'])
+            ->middleware('throttle:credit-simulator-internal')
+            ->name('credit-simulator.internal.simulate');
     });
 
     // Manual management (content owners only)

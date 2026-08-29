@@ -32,6 +32,9 @@ return new class extends Migration
             $table->date('birth_date_2')->nullable();
             $table->timestamps();
             $table->index('email');
+            // Dedupe (M-7): a mesma pessoa a submeter duas vezes seguidas é
+            // procurada por email + telefone dentro de uma janela de minutos.
+            $table->index(['email', 'phone', 'created_at'], 'csl_dedupe_idx');
         });
     }
 

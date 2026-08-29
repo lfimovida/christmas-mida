@@ -39,6 +39,38 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
 
+        // LF-264 — simulador de crédito. Cada submissão/refresh pode abrir
+        // chamadas SOAP síncronas ao segurador (5 s de connect + 12 s de
+        // timeout, num worker PHP-FPM), por isso as duas superfícies são
+        // limitadas.
+        //
+        // Chave: a SESSÃO, não o IP. Enquanto os trusted proxies não estiverem
+        // corrigidos (LF-1128), request->ip() é o do contentor do Traefik para
+        // TODOS os visitantes — um balde por IP seria um balde global, onde a
+        // 11.ª pessoa do mundo levava 429. O teto por IP fica cá na mesma, mas
+        // deliberadamente folgado: apanha um martelo, não tráfego legítimo.
+        $sessionBucket = fn (Request $request, string $prefix) => $prefix.':'.
+            ($request->hasSession() ? $request->session()->getId() : $request->ip());
+
+        RateLimiter::for('credit-simulator-store', fn (Request $request) => [
+            Limit::perMinute(10)->by($sessionBucket($request, 'cs-store')),
+            Limit::perMinute(300)->by('cs-store-ip:'.$request->ip()),
+        ]);
+
+        RateLimiter::for('credit-simulator-results', fn (Request $request) => [
+            // B-1 (defesa em profundidade): as cotações — sucessos E falhas — já
+            // ficam em sessão, por isso um refresh não chega ao segurador; este
+            // teto é o que impede um dedo no F5 de consumir workers na mesma.
+            Limit::perMinute(30)->by($sessionBucket($request, 'cs-results')),
+            Limit::perMinute(600)->by('cs-results-ip:'.$request->ip()),
+        ]);
+
+        // M-5 — o simulador interno também cota o seguro (SOAP de 12 s por
+        // cenário). Aqui há utilizador autenticado, portanto o balde é mesmo
+        // por pessoa.
+        RateLimiter::for('credit-simulator-internal', fn (Request $request) => Limit::perMinute(20)
+            ->by('cs-internal:'.($request->user()?->id ?: $sessionBucket($request, 'guest'))));
+
         // Implicitly grant "Super Admin" role all permissions
         // This works in the app by using gate-related functions like auth()->user->can() and @can()
         Gate::before(function ($user, $ability) {

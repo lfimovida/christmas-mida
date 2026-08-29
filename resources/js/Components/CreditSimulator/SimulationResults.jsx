@@ -16,7 +16,10 @@ import {
 //  - a linha "Multirriscos" é escondida (o simulador genérico não conhece o
 //    imóvel; dizemo-lo em nota em vez de mostrar 0,00€);
 //  - com a cotação do seguro de vida em baixo, a linha mostra
-//    "indicativo indisponível" em vez de 0,00€.
+//    "indicativo indisponível" em vez de 0,00€. O seguro é cotado POR CENÁRIO
+//    (as quatro TAN são diferentes), por isso a falta é avaliada no cenário
+//    ativo e não só na flag global — senão um cenário sem prémio mostrava
+//    0,00€ enquanto os outros mostravam o valor.
 const SEGURO_VIDA_LABEL = "Seguro de Vida";
 const MULTIRRISCOS_LABEL = "Multirriscos";
 
@@ -36,8 +39,11 @@ export default function SimulationResults({ scenarios = [], insuranceUnavailable
 
     if (!table) return null;
 
+    const lifeMissing =
+        insuranceUnavailable || !String(scenarios[scenarioIdx]?.banks?.[0]?.seguro_vida ?? "").trim();
+
     const displayValue = (row, value) => {
-        if (insuranceUnavailable && row.label === SEGURO_VIDA_LABEL) {
+        if (lifeMissing && row.label === SEGURO_VIDA_LABEL) {
             return "indicativo indisponível";
         }
         return value;
@@ -156,17 +162,28 @@ export default function SimulationResults({ scenarios = [], insuranceUnavailable
                 </p>
             )}
 
-            {insuranceUnavailable && (
+            {lifeMissing && (
                 <p className="text-xs text-neutral-600 leading-relaxed">
                     Não foi possível obter agora o indicativo do seguro de vida — a linha ficará disponível assim que o
                     nosso simulador responder. Os totais apresentados não incluem o seguro de vida.
                 </p>
             )}
 
+            {/* Os impostos são o número que mais parece "oficial" numa página
+                destas, e a tabela de IMT usada ainda aguarda confirmação da
+                L&F. O aviso é dito por extenso e em destaque, não em cinzento
+                de 11px no fim da página. */}
+            <p className="text-sm text-neutral-800 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
+                <span className="font-bold">IMT e Imposto do Selo são ESTIMATIVAS, ainda por confirmar.</span> São
+                calculados com a tabela de habitação própria e permanente no Continente e não contemplam outros
+                regimes (2.ª habitação, IMT Jovem, Açores e Madeira). Confirme sempre os valores devidos junto da
+                Autoridade Tributária ou do seu notário antes de contar com eles.
+            </p>
+
             <p className="text-xs text-neutral-500 leading-relaxed">
-                Valores indicativos, calculados com pressupostos de taxa da L&F e tabelas fiscais em vigor (IMT
-                habitação própria e permanente, Continente). Não incluem seguro multirriscos, que depende do imóvel.
-                Não constituem uma proposta de crédito — as condições finais dependem sempre da análise dos bancos.
+                Valores indicativos, calculados com pressupostos de taxa da L&F. Não incluem seguro multirriscos, que
+                depende do imóvel. Não constituem uma proposta de crédito — as condições finais dependem sempre da
+                análise dos bancos.
             </p>
 
             {copyButton && (
