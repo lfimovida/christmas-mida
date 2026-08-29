@@ -30,24 +30,78 @@ chown -R www-data:www-data storage bootstrap/cache
 # storage symlink (idempotent — Laravel handles already-exists gracefully).
 php artisan storage:link 2>/dev/null || true
 
-# Run migrations on every boot. The team's deploy.sh runs them too; this keeps
-# Coolify rebuild parity with Bluehost's deploy.sh.
-echo "[entrypoint] running migrations..."
-php artisan migrate --force --no-interaction
+# ---------------------------------------------------------------------------
+# LF-100121 — EXACTLY ONE container may migrate.
+#
+# The `app` and `scheduler` services share this ENTRYPOINT and start at the same
+# time, so both used to run `php artisan migrate` against the same database.
+# Production paid for it: nine migrations ended up recorded TWICE in the
+# `migrations` table (batches 76/76 and 78/79), including
+# move_documents_to_private_disk, which actually executed twice. No files were
+# lost (that migration checks existence + byte size before deleting), but the
+# ledger is inconsistent and `migrate:rollback` is unreliable for those rows.
+#
+# Why not `php artisan migrate --isolated`? Its atomic lock lives in the cache
+# store, and config/cache.php defaults CACHE_STORE to `database` — so the lock
+# needs the `cache_locks` table, which is itself created by a migration.
+# Chicken-and-egg on a fresh database. Hence this explicit env guard.
+#
+# RUN_MIGRATIONS defaults to TRUE when unset OR empty, so no environment can
+# silently end up un-migrated; only a container that explicitly opts out skips.
+# The empty case matters: Coolify passes a compose var that has no value through
+# as an EMPTY STRING, never as "unset", so "" must mean "default", not "false".
+# ---------------------------------------------------------------------------
+MIGRATION_WAIT_SECONDS="${MIGRATION_WAIT_SECONDS:-120}"
+MIGRATION_WAIT_INTERVAL="${MIGRATION_WAIT_INTERVAL:-5}"
 
-# Run the idempotent seeders deploy.sh runs (updateOrCreate / firstOrCreate
-# inside each, safe on every deploy — they only add NEW rows).
-echo "[entrypoint] running seeders..."
-php artisan seed:commission-settings --no-interaction || true
-php artisan seed:role-history --no-interaction || true
-php artisan db:seed --class=EmailNotificationTypesSeeder --force --no-interaction || true
-php artisan db:seed --class=ProposalStatusSeeder --force --no-interaction || true
-# User manual: create the per-feature stubs (firstOrCreate, keeps existing edits)
-# then fill in the authored bodies + screenshots and publish them.
-php artisan db:seed --class=ManualArticlesSeeder --force --no-interaction || true
-php artisan db:seed --class=ManualArticlesContentSeeder --force --no-interaction || true
-# Re-index the published manual into Mida's knowledge base (no-op if Mida off).
-php artisan mida:ingest-manual --no-interaction || true
+case "$(printf '%s' "${RUN_MIGRATIONS:-}" | tr '[:upper:]' '[:lower:]')" in
+    false|0|no|off) SHOULD_MIGRATE=false ;;
+    *)              SHOULD_MIGRATE=true ;;
+esac
+
+if [ "$SHOULD_MIGRATE" = true ]; then
+    # Run migrations on every boot. The team's deploy.sh runs them too; this keeps
+    # Coolify rebuild parity with Bluehost's deploy.sh.
+    echo "[entrypoint] RUN_MIGRATIONS=${RUN_MIGRATIONS:-<vazio>} — este contentor é o que migra."
+    echo "[entrypoint] running migrations..."
+    php artisan migrate --force --no-interaction
+
+    # Run the idempotent seeders deploy.sh runs (updateOrCreate / firstOrCreate
+    # inside each, safe on every deploy — they only add NEW rows).
+    echo "[entrypoint] running seeders..."
+    php artisan seed:commission-settings --no-interaction || true
+    php artisan seed:role-history --no-interaction || true
+    php artisan db:seed --class=EmailNotificationTypesSeeder --force --no-interaction || true
+    php artisan db:seed --class=ProposalStatusSeeder --force --no-interaction || true
+    # User manual: create the per-feature stubs (firstOrCreate, keeps existing edits)
+    # then fill in the authored bodies + screenshots and publish them.
+    php artisan db:seed --class=ManualArticlesSeeder --force --no-interaction || true
+    php artisan db:seed --class=ManualArticlesContentSeeder --force --no-interaction || true
+    # Re-index the published manual into Mida's knowledge base (no-op if Mida off).
+    php artisan mida:ingest-manual --no-interaction || true
+else
+    echo "[entrypoint] RUN_MIGRATIONS=false — a migrar é o contentor da app; este arranca sem migrar."
+    # Don't start work against a half-migrated schema: wait (bounded) until the
+    # app container has finished. "Ran" must be present AND "Pending" absent — a
+    # missing migrations table produces neither, so we keep waiting instead of
+    # mistaking "table not found" for "nothing pending".
+    echo "[entrypoint] à espera que as migrações terminem (máx. ${MIGRATION_WAIT_SECONDS}s)..."
+    waited=0
+    while [ "$waited" -lt "$MIGRATION_WAIT_SECONDS" ]; do
+        status_output="$(php artisan migrate:status --no-interaction 2>&1 || true)"
+        if printf '%s\n' "$status_output" | grep -q 'Ran' \
+                && ! printf '%s\n' "$status_output" | grep -q 'Pending'; then
+            break
+        fi
+        sleep "$MIGRATION_WAIT_INTERVAL"
+        waited=$((waited + MIGRATION_WAIT_INTERVAL))
+    done
+    if [ "$waited" -ge "$MIGRATION_WAIT_SECONDS" ]; then
+        echo "[entrypoint] AVISO: as migrações continuam pendentes ao fim de ${MIGRATION_WAIT_SECONDS}s — a arrancar mesmo assim."
+    else
+        echo "[entrypoint] migrações concluídas (esperámos ${waited}s) — a arrancar."
+    fi
+fi
 
 # Clear all caches so the live env from Coolify takes effect.
 # Match the team's deploy.sh: clear only, never cache. route:cache in particular
