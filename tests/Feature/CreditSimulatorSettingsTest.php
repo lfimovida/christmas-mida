@@ -105,6 +105,42 @@ class CreditSimulatorSettingsTest extends TestCase
         return $this->get(route('credit-simulator.public.results'));
     }
 
+    /**
+     * Modela o que a producao faz e o processo de teste nao faz: servir cada
+     * pedido HTTP com a config lida DE NOVO do ficheiro.
+     *
+     * Isto nao e cosmetica — e a razao pela qual os testes de H-A passavam com
+     * o defeito vivo. `CreditSimulatorSettings::put()` termina em `apply()`,
+     * que despeja os valores gravados dentro de `config()`. No processo de
+     * teste a config e a mesma para todos os pedidos, por isso o 2.º pedido
+     * encontrava-a ja hidratada pelo 1.º e via na config exatamente aquilo que,
+     * em producao, so a base de dados tem. A guarda lia config, encontrava a
+     * confirmacao la, e disparava. Em producao cada pedido e um processo novo:
+     * a config do backoffice tem sempre os valores DE FABRICA (`apply()` so e
+     * chamado pelo CreditSimulatorController), a guarda nunca via confirmacao
+     * nenhuma e nunca disparava.
+     *
+     * Chamar isto entre pedidos poe o teste a correr contra a mesma realidade
+     * que o browser.
+     */
+    private function freshProcess(): void
+    {
+        config()->set('credit_simulator', require config_path('credit_simulator.php'));
+    }
+
+    /**
+     * As linhas mesmo gravadas, sem a rede de seguranca dos defaults.
+     *
+     * `CreditSimulatorSettings::all()` sobrepoe o que esta guardado aos valores
+     * de fabrica, por isso uma chave em falta le-se como o seu default — o que
+     * aqui daria `imt_confirmed => false` de graca. Estas asserçoes tem de ser
+     * sobre a linha, nao sobre a leitura conveniente.
+     */
+    private function storedRow(string $key)
+    {
+        return CreditSimulatorSetting::query()->where('key', $key)->value('value');
+    }
+
     // ------------------------------------------------------------- permissões
 
     public function test_guests_are_sent_to_login(): void
@@ -484,6 +520,122 @@ class CreditSimulatorSettingsTest extends TestCase
     // A confirmacao da L&F esta presa aos valores confirmados.
 
     /**
+     * A SONDA DO BROWSER, tal e qual — e com a config a ser relida entre
+     * pedidos, como em producao.
+     *
+     * H-A foi dado como fechado e NAO ESTAVA: em lf-staging-simulador, a
+     * sequencia abaixo feita a mao deixou `imt_confirmed = true`,
+     * `imt_confirmed_at = 2026-08-29` e a impressao digital RECARIMBADA com os
+     * valores novos, e a pagina publica passou a atestar uma tabela de 6,6% que
+     * a L&F nunca viu. O teste que devia ter apanhado isto passava, porque
+     * corria os dois pedidos no mesmo processo, com a config hidratada pelo
+     * primeiro (ver freshProcess()).
+     *
+     * Este teste distingue-se dos outros de H-A em tres pontos, e e por causa
+     * deles que falha contra o codigo defeituoso:
+     *  - repoe a config entre pedidos;
+     *  - afirma sobre as LINHAS GRAVADAS, nao sobre `all()`;
+     *  - confirma que a pagina publica volta a chamar-lhes estimativas.
+     */
+    public function test_the_browser_probe_a_changed_bracket_never_keeps_the_confirmation(): void
+    {
+        $ceo = $this->admin();
+
+        // 1. "Tabela confirmada pela L&F", data 2026-08-29, guardar.
+        $this->freshProcess();
+        $this->actingAs($ceo)
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'imt_confirmed' => true,
+                'imt_confirmed_at' => '2026-08-29',
+            ]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertTrue($this->storedRow('imt_confirmed'), 'a confirmacao deliberada tinha de ficar gravada');
+
+        // 2. Mudar o 6.º escalao (limite 1.150.853) de 6,0% para 6,6% e
+        //    guardar, com a caixa como o formulario a envia: MARCADA.
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[5]['rate'] = 6.6;
+
+        $this->freshProcess();
+        $this->actingAs($ceo)
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'imt_hpp_continente' => $brackets,
+                'imt_confirmed' => true,
+                'imt_confirmed_at' => '2026-08-29',
+                'version' => CreditSimulatorSettings::version(),
+            ]))
+            ->assertSessionHasNoErrors()
+            ->assertSessionHas('warning', fn ($m) => str_contains($m, 'confirmação da L&F foi removida'));
+
+        // 3. A LINHA GRAVADA. Era aqui que a sonda encontrava true/2026-08-29/
+        //    impressao digital recarimbada.
+        $this->assertFalse($this->storedRow('imt_confirmed'), 'a confirmacao tinha de cair com a tabela alterada');
+        $this->assertNull($this->storedRow('imt_confirmed_at'));
+        $this->assertNull(
+            $this->storedRow('imt_confirmed_fingerprint'),
+            'a impressao digital nao pode ser recarimbada por uma gravacao que ninguem confirmou'
+        );
+        $this->assertSame(6.6, $this->storedRow('imt_hpp_continente')[5]['rate'], 'a alteracao foi mesmo gravada');
+
+        // 4. E a pagina publica volta a avisar que sao estimativas. A frase
+        //    "confirmadas pela L&F" vive no componente React e so e renderizada
+        //    com `display.imtConfirmed` verdadeiro (SimulationResults.jsx), por
+        //    isso o prop e a afirmacao — mas confirma-se tambem o texto.
+        $this->freshProcess();
+        $results = $this->publicResults(['client_email' => 'sonda@example.com']);
+        $results->assertInertia(fn (AssertableInertia $page) => $page
+            ->where('display.imtConfirmed', false)
+            ->where('display.imtConfirmedAt', null)
+        );
+        $results->assertDontSee('confirmadas pela L&F', escape: false);
+
+        // 5. E o formulario de backoffice mostra a caixa DESmarcada.
+        $this->freshProcess();
+        $this->actingAs($ceo)
+            ->get(route('admin.credit-simulator-settings.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('settings.imt_confirmed', false)
+                ->where('settings.imt_confirmed_fingerprint', null)
+            );
+    }
+
+    /**
+     * A guarda tem de falhar FECHADA.
+     *
+     * Uma confirmacao SEM impressao digital (posta antes de H-A existir, ou a
+     * mao em SQL) nao "bate certo" com valor nenhum. A guarda antiga exigia que
+     * a confirmacao ainda batesse certo para a derrubar — por isso, neste caso,
+     * nao disparava, e a gravacao seguinte carimbava-lhe a impressao dos
+     * valores NOVOS: a tabela alterada abencoava-se a si propria.
+     */
+    public function test_a_confirmation_without_a_fingerprint_is_revoked_not_blessed(): void
+    {
+        $admin = $this->admin();
+
+        // Uma confirmacao "antiga": marcada, com data, sem impressao digital.
+        CreditSimulatorSetting::updateOrCreate(['key' => 'imt_confirmed'], ['value' => true]);
+        CreditSimulatorSetting::updateOrCreate(['key' => 'imt_confirmed_at'], ['value' => '2026-08-29']);
+        CreditSimulatorSetting::updateOrCreate(['key' => 'imt_confirmed_fingerprint'], ['value' => null]);
+
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[5]['rate'] = 6.6;
+
+        $this->freshProcess();
+        $this->actingAs($admin)
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'imt_hpp_continente' => $brackets,
+                'imt_confirmed' => true,
+                'imt_confirmed_at' => '2026-08-29',
+                'version' => CreditSimulatorSettings::version(),
+            ]))
+            ->assertSessionHasNoErrors();
+
+        $this->assertFalse($this->storedRow('imt_confirmed'));
+        $this->assertNull($this->storedRow('imt_confirmed_fingerprint'));
+    }
+
+    /**
      * A SONDA da revisao, tal e qual.
      *
      * A Alice confirma a tabela correta. O Bruno muda o 6.º escalao de 6,0%
@@ -517,6 +669,7 @@ class CreditSimulatorSettingsTest extends TestCase
         $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
         $brackets[5]['rate'] = 6.6;
 
+        $this->freshProcess();
         $this->actingAs($bruno)
             ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
                 'imt_hpp_continente' => $brackets,
@@ -555,6 +708,7 @@ class CreditSimulatorSettingsTest extends TestCase
         $selo = CreditSimulatorSettings::defaults()['selo'];
         $selo['aquisicao_pct'] = 0.9;
 
+        $this->freshProcess();
         $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
             'selo' => $selo,
             'imt_confirmed' => true,
@@ -579,6 +733,7 @@ class CreditSimulatorSettingsTest extends TestCase
             'imt_confirmed_at' => '2026-08-29',
         ]))->assertSessionHasNoErrors();
 
+        $this->freshProcess();
         $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
             'imt_confirmed' => true,
             'imt_confirmed_at' => '2026-08-29',
@@ -587,7 +742,8 @@ class CreditSimulatorSettingsTest extends TestCase
             'version' => CreditSimulatorSettings::version(),
         ]))->assertSessionHasNoErrors()->assertSessionMissing('warning');
 
-        $this->assertTrue(CreditSimulatorSettings::all()['imt_confirmed']);
+        $this->assertTrue($this->storedRow('imt_confirmed'));
+        $this->assertNotNull($this->storedRow('imt_confirmed_fingerprint'));
     }
 
     /** E confirmar a tabela nova depois de a alterar continua a funcionar. */
@@ -602,7 +758,9 @@ class CreditSimulatorSettingsTest extends TestCase
             'imt_hpp_continente' => $brackets,
         ]))->assertSessionHasNoErrors();
 
-        // 2.ª gravacao, agora um ato deliberado sobre os valores em vigor.
+        // 2.ª gravacao, agora um ato deliberado sobre os valores em vigor:
+        // marcar uma caixa que estava DESmarcada e confirmar mesmo.
+        $this->freshProcess();
         $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
             'imt_hpp_continente' => $brackets,
             'imt_confirmed' => true,
@@ -610,7 +768,12 @@ class CreditSimulatorSettingsTest extends TestCase
             'version' => CreditSimulatorSettings::version(),
         ]))->assertSessionHasNoErrors();
 
-        $this->assertTrue(CreditSimulatorSettings::all()['imt_confirmed']);
+        $this->assertTrue($this->storedRow('imt_confirmed'));
+        $this->assertSame(
+            CreditSimulatorSettings::fingerprint($brackets, CreditSimulatorSettings::defaults()['selo']),
+            $this->storedRow('imt_confirmed_fingerprint'),
+            'a impressao digital tem de descrever os valores que foram confirmados'
+        );
     }
 
     /**
@@ -867,7 +1030,98 @@ class CreditSimulatorSettingsTest extends TestCase
         $this->assertSame(3542.04, (float) $rows[200000]['before']);
         $this->assertSame(15000.0, (float) $rows[200000]['after']);
         $this->assertSame(11457.96, (float) $rows[200000]['delta']);
-        $this->assertCount(4, $rows);
+
+        // Os quatro valores de referencia estao sempre la...
+        foreach ([150000, 200000, 300000, 500000] as $reference) {
+            $this->assertArrayHasKey($reference, $rows->all());
+        }
+        // ...e uma tabela que substitui os sete escaloes por um acrescenta uma
+        // linha dentro de cada escalao afetado, em vez de os deixar por contar.
+        $this->assertGreaterThan(4, $rows->count());
+    }
+
+    /**
+     * A PRE-VISUALIZACAO NAO PODE SER CEGA.
+     *
+     * Segundo achado da mesma validacao em browser: os quatro valores de
+     * referencia sao todos <= 500.000 EUR, e o 6.º escalao cobre
+     * 660.982–1.150.853 EUR. Mudar-lhe a taxa dava "sem alteracao" nas quatro
+     * linhas — nenhum sinal, vindo da unica coisa na pagina que existe para
+     * tornar uma tabela errada visivel. Pior: "sem alteracao" nao e silencio,
+     * e uma afirmacao errada.
+     */
+    public function test_the_preview_is_never_blind_to_a_change_in_a_high_bracket(): void
+    {
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[5]['rate'] = 6.6;
+
+        $response = $this->actingAs($this->admin())
+            ->postJson(route('admin.credit-simulator-settings.preview'), [
+                'imt_hpp_continente' => $brackets,
+            ])
+            ->assertOk();
+
+        $rows = collect($response->json('rows'));
+
+        // Os quatro valores de referencia continuam, honestamente, a zero.
+        foreach ([150000, 200000, 300000, 500000] as $reference) {
+            $row = $rows->firstWhere('acquisition_value', $reference);
+            $this->assertNotNull($row, "o valor de referencia $reference desapareceu");
+            $this->assertSame(0.0, (float) $row['delta']);
+        }
+
+        // Mas a alteracao APARECE, numa linha dentro do escalao que mudou.
+        $changed = $rows->where('scope', 'escalao')->values();
+        $this->assertCount(1, $changed, 'so o 6.º escalao mudou');
+
+        $sample = $changed->first();
+        $this->assertGreaterThan(660982, $sample['acquisition_value']);
+        $this->assertLessThanOrEqual(1150853, $sample['acquisition_value']);
+        $this->assertNotSame(0.0, (float) $sample['delta'], 'a alteracao nao pode aparecer como "sem alteracao"');
+        $this->assertStringContainsString('660.982', $sample['label']);
+        $this->assertStringContainsString('1.150.853', $sample['label']);
+
+        // E nenhuma linha e "sem alteracao" em toda a tabela.
+        $this->assertTrue($rows->contains(fn ($row) => (float) $row['delta'] !== 0.0));
+    }
+
+    /**
+     * A coluna "IMT hoje" tem de ser o que o cliente ve HOJE.
+     *
+     * Lia `config()`, que no backoffice nunca e hidratada — a mesma raiz do
+     * defeito H-A. Numa instalacao que ja tivesse editado a tabela, o "antes"
+     * era o da tabela DE FABRICA e a comparacao inteira mentia.
+     */
+    public function test_the_preview_compares_against_the_table_in_force_not_the_factory_one(): void
+    {
+        $admin = $this->admin();
+
+        // A tabela em vigor passa a fechar o 5.º escalao aos 450.000 EUR, e nao
+        // aos 660.982. Escolhido de proposito para MEXER num valor de
+        // referencia: a 500.000 EUR a tabela em vigor e a de fabrica dao
+        // impostos diferentes, por isso o erro tem onde aparecer.
+        $inForce = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $inForce[4]['limit'] = 450000.0;
+
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_hpp_continente' => $inForce,
+        ]))->assertSessionHasNoErrors();
+
+        // Pedido novo: a config volta aos valores de fabrica, a base de dados
+        // continua com 6,6%.
+        $this->freshProcess();
+        $response = $this->actingAs($admin)
+            ->postJson(route('admin.credit-simulator-settings.preview'), [
+                'imt_hpp_continente' => $inForce,
+            ])
+            ->assertOk();
+
+        // Propor exatamente a tabela em vigor nao pode mostrar diferenca
+        // nenhuma. A ler a config, o "antes" vinha dos 6,0% de fabrica e
+        // aparecia aqui uma diferenca inventada.
+        foreach ($response->json('rows') as $row) {
+            $this->assertSame(0.0, (float) $row['delta'], 'a tabela em vigor comparada consigo mesma nao muda nada');
+        }
     }
 
     /** Sem alteracao nenhuma, o antes e o depois coincidem. */

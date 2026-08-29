@@ -371,8 +371,9 @@ export default function CreditSimulatorSettings({
                                         <p className="text-sm text-gray-600 mb-3">
                                             O IMT que estes escalões produziriam, ao lado do que a tabela em vigor
                                             produz hoje. É a forma de ver se a tabela está certa sem ter de a ler
-                                            escalão a escalão — confira estes quatro números contra a tabela oficial
-                                            antes de guardar.
+                                            escalão a escalão — confira estes números contra a tabela oficial antes de
+                                            guardar. Além dos valores de referência, é acrescentada uma linha dentro de
+                                            cada escalão que alterou, para que nenhuma alteração fique invisível.
                                         </p>
 
                                         {preview.state === "idle" && (
@@ -403,6 +404,11 @@ export default function CreditSimulatorSettings({
                                                             <tr key={row.acquisition_value}>
                                                                 <td className="py-2 pr-3 font-medium text-gray-800">
                                                                     {eur(row.acquisition_value)}
+                                                                    {row.label && (
+                                                                        <span className="block font-normal text-xs text-gray-500">
+                                                                            {row.label}
+                                                                        </span>
+                                                                    )}
                                                                 </td>
                                                                 <td className="py-2 pr-3 text-gray-600 font-mono text-xs">
                                                                     {eur(row.before)}
@@ -427,6 +433,17 @@ export default function CreditSimulatorSettings({
                                                         ))}
                                                     </tbody>
                                                 </table>
+                                                {/* "sem alteração" em todas as linhas é ambíguo: tanto pode ser
+                                                    uma alteração que não mexe no IMT (as taxas de Selo, por
+                                                    exemplo) como um engano de quem edita. Diz-se qual é. */}
+                                                {preview.rows.every((row) => row.delta === 0) && (
+                                                    <p className="text-sm text-gray-600 mt-3 leading-relaxed">
+                                                        Nenhum destes valores de aquisição muda de IMT. Se alterou
+                                                        apenas as taxas de Imposto do Selo é o esperado — esta tabela
+                                                        compara só o IMT. Se alterou escalões, reveja-os: uma alteração
+                                                        aos escalões aparece sempre aqui, na linha do escalão alterado.
+                                                    </p>
+                                                )}
                                             </div>
                                         )}
                                     </div>
