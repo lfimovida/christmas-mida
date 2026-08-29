@@ -61,16 +61,12 @@ class AppServiceProvider extends ServiceProvider
             }
         }
 
-        // Configure trusted proxies for HTTPS detection behind proxy/load balancer
-        // This ensures Laravel properly detects HTTPS when behind shared hosting proxies
-        Request::setTrustedProxies(
-            ['*'], // Trust all proxies (safe for shared hosting)
-            Request::HEADER_X_FORWARDED_FOR |
-            Request::HEADER_X_FORWARDED_HOST |
-            Request::HEADER_X_FORWARDED_PORT |
-            Request::HEADER_X_FORWARDED_PROTO |
-            Request::HEADER_X_FORWARDED_AWS_ELB
-        );
+        // NOTE: trusted proxies are configured in bootstrap/app.php via
+        // $middleware->trustProxies(). This used to be a raw
+        // Request::setTrustedProxies(['*'], …) here, which never worked: Symfony has
+        // no '*' wildcard (only Laravel's TrustProxies middleware translates it), and
+        // that middleware resets the trusted-proxy list on every request anyway — so
+        // the call was both wrong and dead. See LF-1129.
 
         // NOTE: App\Listeners\LogProposalEmail (proposal email ledger) is wired
         // by Laravel's event auto-discovery — do NOT also register it here or
