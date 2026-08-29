@@ -59,7 +59,7 @@ deixou, em produção, nove migrações registadas **duas vezes** na tabela `mig
 | Serviço | `RUN_MIGRATIONS` | Comportamento no arranque |
 | --- | --- | --- |
 | `app` | `"true"` | corre `migrate --force` e os seeders idempotentes |
-| `scheduler` | `"false"` | não migra; espera (até `MIGRATION_WAIT_SECONDS`, por omissão 120s, sondando de `MIGRATION_WAIT_INTERVAL` em `MIGRATION_WAIT_INTERVAL` segundos) que `migrate:status` deixe de acusar `Pending`, e depois arranca o `schedule:work` |
+| `scheduler` | `"false"` | não migra; espera (até `MIGRATION_WAIT_SECONDS`, por omissão 300s, sondando de `MIGRATION_WAIT_INTERVAL` em `MIGRATION_WAIT_INTERVAL` segundos) que `migrate:status` deixe de acusar `Pending`, e depois arranca o `schedule:work` |
 
 - **Por omissão migra.** Variável não definida **ou vazia** ⇒ `true`. Isto é deliberado: nenhum ambiente
   pode ficar silenciosamente por migrar, e o Coolify passa uma variável de compose sem valor como

@@ -51,7 +51,12 @@ php artisan storage:link 2>/dev/null || true
 # The empty case matters: Coolify passes a compose var that has no value through
 # as an EMPTY STRING, never as "unset", so "" must mean "default", not "false".
 # ---------------------------------------------------------------------------
-MIGRATION_WAIT_SECONDS="${MIGRATION_WAIT_SECONDS:-120}"
+# 300s, not 120s: on an EXISTING database there is nothing pending and the wait
+# below exits on the first poll (~0s), but on a FRESH one the app has to run the
+# whole history. Measured on this stack (304 migrations, mariadb:11 sidecar) the
+# cold run takes ~105s — 120s left almost no headroom and did time out in
+# testing. 300s covers it comfortably and is still bounded.
+MIGRATION_WAIT_SECONDS="${MIGRATION_WAIT_SECONDS:-300}"
 MIGRATION_WAIT_INTERVAL="${MIGRATION_WAIT_INTERVAL:-5}"
 
 case "$(printf '%s' "${RUN_MIGRATIONS:-}" | tr '[:upper:]' '[:lower:]')" in
@@ -85,12 +90,18 @@ else
     # app container has finished. "Ran" must be present AND "Pending" absent — a
     # missing migrations table produces neither, so we keep waiting instead of
     # mistaking "table not found" for "nothing pending".
+    #
+    # The match uses bash's own [[ == ]] on purpose. `printf ... | grep -q` looks
+    # equivalent but is NOT safe here: `grep -q` exits as soon as it matches,
+    # printf then dies of SIGPIPE (141), and `set -o pipefail` (line 2) makes the
+    # whole pipeline report 141 — so the condition would be FALSE exactly when it
+    # matched. `migrate:status` prints one line per migration (300+ here), far
+    # more than a pipe buffer holds, so this fired every time.
     echo "[entrypoint] à espera que as migrações terminem (máx. ${MIGRATION_WAIT_SECONDS}s)..."
     waited=0
     while [ "$waited" -lt "$MIGRATION_WAIT_SECONDS" ]; do
         status_output="$(php artisan migrate:status --no-interaction 2>&1 || true)"
-        if printf '%s\n' "$status_output" | grep -q 'Ran' \
-                && ! printf '%s\n' "$status_output" | grep -q 'Pending'; then
+        if [[ "$status_output" == *Ran* && "$status_output" != *Pending* ]]; then
             break
         fi
         sleep "$MIGRATION_WAIT_INTERVAL"
