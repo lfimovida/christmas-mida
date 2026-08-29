@@ -54,19 +54,25 @@ class CreditSimulatorSettings
     }
 
     /**
-     * O que está guardado na base de dados. Degrada para [] — e portanto para
-     * os defaults — quando a tabela ainda não existe ou a leitura falha.
+     * O que está guardado na base de dados, ou `null` quando NÃO SE CONSEGUE
+     * SABER (a leitura rebentou).
+     *
+     * A distinção entre `[]` e `null` é o que permite a H-A falhar para o lado
+     * seguro. `[]` é uma resposta: não há nada guardado, valem os defaults —
+     * que trazem `imt_confirmed => false`. `null` é a ausência de resposta, e
+     * quem pergunta "a confirmação da L&F ainda vale?" tem de a ler como "não".
      *
      * Sem cache de propósito: são uma ou duas linhas lidas uma vez por pedido,
      * e um valor em cache num processo de longa duração seria configuração
      * velha a sair para um cliente.
      *
-     * @return array<string, mixed>
+     * @return array<string, mixed>|null
      */
-    public static function stored(): array
+    public static function storedOrNull(): ?array
     {
         try {
             if (! Schema::hasTable(self::TABLE)) {
+                // Migração ainda por correr: sabe-se que não há nada guardado.
                 return [];
             }
 
@@ -80,14 +86,49 @@ class CreditSimulatorSettings
                 'motivo' => $e->getMessage(),
             ]);
 
-            return [];
+            return null;
         }
+    }
+
+    /**
+     * O que está guardado, degradando para [] — e portanto para os defaults —
+     * quando a leitura falha.
+     *
+     * @return array<string, mixed>
+     */
+    public static function stored(): array
+    {
+        return self::storedOrNull() ?? [];
+    }
+
+    /**
+     * OS VALORES EM VIGOR — a fonte de verdade, lida da base de dados, ou
+     * `null` quando não se consegue determinar.
+     *
+     * H-A (correção) — este método existe para que nada que decida sobre a
+     * CONFIRMAÇÃO DA L&F tenha de passar por `config()`. `config()` só tem os
+     * valores em vigor depois de alguém chamar `apply()`, e `apply()` só é
+     * chamado por CreditSimulatorController — nunca no caminho do backoffice.
+     * Uma verificação de segurança que depende de outro caminho de código ter
+     * corrido primeiro não é uma verificação: é uma coincidência.
+     *
+     * @return array<string, mixed>|null
+     */
+    public static function effective(): ?array
+    {
+        $stored = self::storedOrNull();
+
+        if ($stored === null) {
+            return null;
+        }
+
+        return self::normalised(array_replace(self::defaults(), $stored));
     }
 
     /** Valores efetivos: defaults sobrepostos pelo que estiver guardado. */
     public static function all(): array
     {
-        return self::normalised(array_replace(self::defaults(), self::stored()));
+        return self::effective() ?? self::normalised(self::defaults());
     }
 
     /**
@@ -180,31 +221,76 @@ class CreditSimulatorSettings
         ]));
     }
 
-    /** A impressão digital dos valores atualmente em vigor. */
-    public static function currentFingerprint(): string
+    /**
+     * A impressão digital de um conjunto de valores já resolvido (o que sai de
+     * `effective()` / `all()`).
+     *
+     * Existe para que quem já tem o retrato dos valores em vigor não tenha de
+     * voltar à base de dados — duas leituras seriam duas fotografias, e entre
+     * elas a tabela pode mudar.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    public static function fingerprintOf(array $values): string
     {
         return self::fingerprint(
-            (array) config('credit_simulator.imt_hpp_continente', []),
-            (array) config('credit_simulator.selo', [])
+            (array) ($values['imt_hpp_continente'] ?? []),
+            (array) ($values['selo'] ?? [])
         );
+    }
+
+    /**
+     * A impressão digital dos valores atualmente em vigor, ou `null` quando não
+     * se conseguem determinar.
+     *
+     * LIA A CONFIG ATÉ AQUI, e era esse o defeito H-A que a validação em browser
+     * apanhou: no backoffice a config nunca é hidratada, por isso comparava-se a
+     * tabela submetida com os valores de FÁBRICA em vez dos valores em vigor.
+     */
+    public static function currentFingerprint(): ?string
+    {
+        $effective = self::effective();
+
+        return $effective === null ? null : self::fingerprintOf($effective);
     }
 
     /**
      * A confirmação da L&F vale para os valores em vigor?
      *
      * `false` quando nunca foi confirmada, quando não há impressão digital
-     * guardada (confirmação antiga, anterior a H-A) ou quando os valores mudaram
-     * desde a confirmação. Falhar para "não confirmada" é o lado seguro: mostra
-     * o aviso de estimativa a mais, nunca a menos.
+     * guardada (confirmação antiga, anterior a H-A), quando os valores mudaram
+     * desde a confirmação, e — desde a correção — quando os valores em vigor não
+     * se conseguem sequer ler. Falhar para "não confirmada" é o lado seguro:
+     * mostra o aviso de estimativa a mais, nunca a menos.
+     *
+     * Tudo sai de UM retrato dos valores em vigor, lido da base de dados: a
+     * marca e os números que ela atesta têm de vir da mesma leitura.
      */
     public static function confirmationHolds(): bool
     {
-        if (! config('credit_simulator.imt_confirmed')) {
+        $effective = self::effective();
+
+        if ($effective === null) {
             return false;
         }
-        $stored = config('credit_simulator.imt_confirmed_fingerprint');
 
-        return is_string($stored) && $stored !== '' && hash_equals($stored, self::currentFingerprint());
+        return self::confirmationHoldsFor($effective);
+    }
+
+    /**
+     * A mesma pergunta, sobre um retrato dos valores que quem chama já tem.
+     *
+     * @param  array<string, mixed>  $values
+     */
+    public static function confirmationHoldsFor(array $values): bool
+    {
+        if (! ($values['imt_confirmed'] ?? false)) {
+            return false;
+        }
+
+        $stored = $values['imt_confirmed_fingerprint'] ?? null;
+
+        return is_string($stored) && $stored !== '' && hash_equals($stored, self::fingerprintOf($values));
     }
 
     /**
@@ -321,23 +407,29 @@ class CreditSimulatorSettings
      * O que a página de resultados precisa de saber sobre a apresentação.
      *
      * @param  bool  $public  a superfície pública respeita
-     *   `show_total_cost_public`; a interna mostra sempre o custo total.
+     *                        `show_total_cost_public`; a interna mostra sempre o custo total.
      * @return array<string, mixed>
      */
     public static function display(bool $public): array
     {
-        // H-A — a marca de confirmação só é mostrada se ainda descrever os
-        // valores em vigor.
-        $confirmed = self::confirmationHolds();
-        $confirmedAt = $confirmed ? config('credit_simulator.imt_confirmed_at') : null;
+        // H-A — tudo o que esta página afirma sai do MESMO retrato dos valores
+        // em vigor, lido da base de dados. Antes lia-se `config()`, que só está
+        // hidratada se `apply()` tiver corrido; aqui tinha corrido, mas fazer
+        // depender uma afirmação de "a L&F validou estes números" de quem
+        // chamou o quê primeiro é frágil de mais para uma garantia ao cliente.
+        $values = self::all();
+
+        // A marca de confirmação só é mostrada se ainda descrever ESTES valores.
+        $confirmed = self::confirmationHoldsFor($values);
+        $confirmedAt = $confirmed ? ($values['imt_confirmed_at'] ?? null) : null;
 
         return [
-            'taegEnabled' => (bool) config('credit_simulator.taeg_enabled'),
-            'taegIncludes' => self::taegChargeLabels(),
-            'exemploRepresentativo' => (string) (config('credit_simulator.taeg_exemplo_representativo') ?? ''),
-            'showTotalCost' => $public ? (bool) config('credit_simulator.show_total_cost_public') : true,
+            'taegEnabled' => (bool) ($values['taeg_enabled'] ?? false),
+            'taegIncludes' => self::taegChargeLabels(charges: (array) ($values['taeg_charges'] ?? [])),
+            'exemploRepresentativo' => (string) ($values['taeg_exemplo_representativo'] ?? ''),
+            'showTotalCost' => $public ? (bool) ($values['show_total_cost_public'] ?? false) : true,
             'imtConfirmed' => $confirmed,
-            'imtConfirmedAt' => $confirmedAt ? self::formatDate($confirmedAt) : null,
+            'imtConfirmedAt' => $confirmedAt ? self::formatDate((string) $confirmedAt) : null,
         ];
     }
 
@@ -350,10 +442,17 @@ class CreditSimulatorSettings
      * era isso que a fazia prometer "inclui seguro de vida" ao lado de uma TAEG
      * calculada sem prémio nenhum, porque a cotação daquele cenário tinha
      * falhado.
+     *
+     * `$charges` deixa quem já tem os valores em vigor passá-los explicitamente;
+     * sem ele mantém-se a leitura da config, que é o que o motor
+     * (CreditSimulatorService) faz — nesse caminho `apply()` correu de certeza,
+     * porque é o construtor do próprio controlador que o chama.
+     *
+     * @param  array<string, mixed>|null  $charges
      */
-    public static function taegChargeLabels(?bool $lifeIncluded = null): array
+    public static function taegChargeLabels(?bool $lifeIncluded = null, ?array $charges = null): array
     {
-        $charges = config('credit_simulator.taeg_charges', []);
+        $charges ??= (array) config('credit_simulator.taeg_charges', []);
         $labels = [
             'seguro_vida' => 'seguro de vida',
             'custos_contratuais' => 'custos contratuais',

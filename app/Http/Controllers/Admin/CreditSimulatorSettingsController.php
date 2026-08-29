@@ -118,9 +118,14 @@ class CreditSimulatorSettingsController extends Controller
             ], 200);
         }
 
-        $current = (array) config('credit_simulator.imt_hpp_continente', []);
+        // Os valores EM VIGOR, lidos da base de dados. A ler `config()` — que no
+        // backoffice nunca é hidratada — a coluna "IMT hoje" era o que a tabela
+        // DE FÁBRICA daria, e não o que o cliente vê hoje: numa instalação que
+        // já tivesse editado a tabela, a comparação inteira estava errada.
+        $current = (array) (CreditSimulatorSettings::all()['imt_hpp_continente'] ?? []);
 
-        $rows = array_map(function (float $value) use ($current, $brackets) {
+        $rows = array_map(function (array $sample) use ($current, $brackets) {
+            $value = $sample['acquisition_value'];
             $before = CreditSimulatorService::imtWith($current, $value);
             $after = CreditSimulatorService::imtWith($brackets, $value);
 
@@ -129,8 +134,10 @@ class CreditSimulatorSettingsController extends Controller
                 'before' => $before,
                 'after' => $after,
                 'delta' => round($after - $before, 2),
+                'scope' => $sample['scope'],
+                'label' => $sample['label'],
             ];
-        }, self::PREVIEW_VALUES);
+        }, $this->previewSamples($current, $brackets));
 
         return response()->json(['ok' => true, 'rows' => $rows]);
     }
@@ -187,13 +194,36 @@ class CreditSimulatorSettingsController extends Controller
         // a repor tem de gravar outra vez, agora sim deliberadamente. É por isso
         // que a marca "confirmada pela L&F" deixa de poder atestar uma tabela
         // que a L&F nunca viu.
+        //
+        // UM retrato dos valores em vigor, lido da base de dados, serve as duas
+        // perguntas abaixo. Duas leituras seriam duas fotografias — e a decisão
+        // de revogar tem de ser tomada sobre uma só.
+        $inForce = CreditSimulatorSettings::effective();
+
         $newFingerprint = CreditSimulatorSettings::fingerprint($brackets, $selo);
-        $valuesChanged = ! hash_equals(CreditSimulatorSettings::currentFingerprint(), $newFingerprint);
+
+        // Falha FECHADA nos dois eixos: sem saber o que está em vigor, assume-se
+        // que os valores mudaram e que havia uma confirmação a proteger. O custo
+        // de errar assim é um aviso de estimativa a mais; errar ao contrário é a
+        // marca da L&F a atestar números que ela nunca viu.
+        $valuesChanged = $inForce === null
+            || ! hash_equals(CreditSimulatorSettings::fingerprintOf($inForce), $newFingerprint);
+
+        // A confirmação que ESTÁ GRAVADA, não a que "ainda bate certo". Usar
+        // aqui `confirmationHolds()` enfraquecia a guarda: uma confirmação sem
+        // impressão digital (anterior a H-A, ou posta à mão em SQL) não "batia
+        // certo", a guarda não disparava, e a gravação seguinte carimbava-lhe a
+        // impressão dos valores NOVOS — abençoando sozinha a tabela alterada.
+        $wasConfirmed = $inForce === null || (bool) ($inForce['imt_confirmed'] ?? false);
 
         $confirmed = (bool) $validated['imt_confirmed'];
         $confirmationRevoked = false;
 
-        if ($valuesChanged && $confirmed && CreditSimulatorSettings::confirmationHolds()) {
+        // Marcar uma caixa que estava DESmarcada é um ato deliberado de
+        // confirmação dos valores desta submissão, e continua a valer. O que
+        // aqui cai é a confirmação HERDADA: a que veio marcada do formulário
+        // porque já lá estava, sobre uma tabela que entretanto mudou.
+        if ($valuesChanged && $confirmed && $wasConfirmed) {
             $confirmed = false;
             $confirmationRevoked = true;
         }
@@ -236,6 +266,152 @@ class CreditSimulatorSettingsController extends Controller
     }
 
     // ---------------------------------------------------------------- interno
+
+    /**
+     * Onde amostrar a pré-visualização.
+     *
+     * Os quatro valores de referência sozinhos deixavam a funcionalidade CEGA
+     * exatamente onde ela é mais precisa: são todos ≤ 500.000 €, por isso uma
+     * alteração num escalão alto (o 6.º cobre 660.982 €–1.150.853 €) dava
+     * "sem alteração" nas quatro linhas. Quem edita ficava sem sinal nenhum
+     * vindo da única coisa na página que torna uma tabela errada visível — e
+     * "sem alteração" não é silêncio, é uma afirmação errada.
+     *
+     * Por isso, além dos quatro fixos, amostra-se um valor DENTRO de cada
+     * escalão que mudou. Uma alteração pode assim ser irrelevante para os
+     * valores de referência, mas nunca invisível.
+     *
+     * @param  array<int, array<string, mixed>>  $current  escalões em vigor
+     * @param  array<int, array<string, mixed>>  $proposed  escalões submetidos
+     * @return array<int, array{acquisition_value: float, scope: string, label: ?string}>
+     */
+    private function previewSamples(array $current, array $proposed): array
+    {
+        $samples = [];
+
+        foreach (self::PREVIEW_VALUES as $value) {
+            $samples[(string) $value] = [
+                'acquisition_value' => $value,
+                'scope' => 'referencia',
+                'label' => null,
+            ];
+        }
+
+        foreach ($this->changedBracketSamples($current, $proposed) as $sample) {
+            // Se um valor de referência já cai no escalão alterado, não se
+            // acrescenta uma linha: é essa que passa a dizer o que representa.
+            $samples[(string) $sample['acquisition_value']] = $sample;
+        }
+
+        $samples = array_values($samples);
+        usort($samples, fn (array $a, array $b) => $a['acquisition_value'] <=> $b['acquisition_value']);
+
+        return $samples;
+    }
+
+    /**
+     * Um valor representativo dentro de cada escalão cuja definição mudou
+     * (limite, taxa ou parcela a abater), acrescentado ou removido.
+     *
+     * @return array<int, array{acquisition_value: float, scope: string, label: ?string}>
+     */
+    private function changedBracketSamples(array $current, array $proposed): array
+    {
+        $samples = [];
+        $count = max(count($current), count($proposed));
+
+        for ($i = 0; $i < $count; $i++) {
+            $before = $current[$i] ?? null;
+            $after = $proposed[$i] ?? null;
+
+            if ($before !== null && $after !== null && $this->sameBracket($before, $after)) {
+                continue;
+            }
+
+            // Escalão removido: o intervalo que ele cobria passa a ser servido
+            // por outro, e é nesse intervalo — o da tabela ANTIGA — que a
+            // diferença se vê.
+            $source = $after === null ? $current : $proposed;
+            $lower = $this->bracketLowerBound($source, $i);
+            $upper = $source[$i]['limit'] ?? null;
+            $upper = $upper === null ? null : (float) $upper;
+
+            $samples[] = [
+                'acquisition_value' => $this->representativeValue($lower, $upper),
+                'scope' => 'escalao',
+                'label' => $this->bracketRangeLabel($i, $lower, $upper),
+            ];
+        }
+
+        return $samples;
+    }
+
+    /** O limite do escalão anterior — 0 € no primeiro. */
+    private function bracketLowerBound(array $brackets, int $index): float
+    {
+        for ($j = $index - 1; $j >= 0; $j--) {
+            if (($brackets[$j]['limit'] ?? null) !== null) {
+                return (float) $brackets[$j]['limit'];
+            }
+        }
+
+        return 0.0;
+    }
+
+    /**
+     * Um valor claramente dentro do escalão: o meio do intervalo, ou 50% acima
+     * do início quando o escalão é o aberto do topo.
+     */
+    private function representativeValue(float $lower, ?float $upper): float
+    {
+        if ($upper === null) {
+            return round(max($lower * 1.5, $lower + 50000.0));
+        }
+
+        $mid = round(($lower + $upper) / 2);
+
+        // Escalão estreito de mais para arredondar: fica o meio exato, que por
+        // construção cai dentro do intervalo.
+        return ($mid > $lower && $mid <= $upper) ? $mid : ($lower + $upper) / 2;
+    }
+
+    /** "escalão 6 — aquisições entre 660.982 € e 1.150.853 €". */
+    private function bracketRangeLabel(int $index, float $lower, ?float $upper): string
+    {
+        $eur = fn (float $v) => number_format($v, 0, ',', '.').' €';
+        $n = $index + 1;
+
+        if ($upper === null && $lower <= 0.0) {
+            // Escalão único a cobrir a tabela inteira (uma tabela plana).
+            return "escalão $n — todas as aquisições";
+        }
+        if ($upper === null) {
+            return "escalão $n — aquisições acima de ".$eur($lower);
+        }
+        if ($lower <= 0.0) {
+            return "escalão $n — aquisições até ".$eur($upper);
+        }
+
+        return "escalão $n — aquisições entre ".$eur($lower).' e '.$eur($upper);
+    }
+
+    /** Dois escalões com a mesma definição (limite, taxa e parcela a abater). */
+    private function sameBracket(array $a, array $b): bool
+    {
+        foreach (['limit', 'rate', 'abate'] as $field) {
+            $x = $a[$field] ?? null;
+            $y = $b[$field] ?? null;
+
+            if (($x === null) !== ($y === null)) {
+                return false;
+            }
+            if ($x !== null && abs((float) $x - (float) $y) > 0.0001) {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     /** As regras da tabela de IMT — partilhadas pelo `update` e pelo `preview`. */
     private function bracketRules(): array
