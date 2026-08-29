@@ -305,6 +305,71 @@ class CreditSimulationLeadAdminTest extends TestCase
         $this->assertSame('Não', $row[12]);
     }
 
+    /**
+     * CSV / Formula Injection (CWE-1236) — o teste que fecha o par de pontas.
+     *
+     * O nome entra pelo formulário PÚBLICO e ANÓNIMO (validado apenas como
+     * `string|max:255`) e sai num `.csv` com BOM UTF-8 que o CEO abre no
+     * Excel. Sem escape, a célula `=cmd|' /C calc'!A1` é uma fórmula DDE que o
+     * Excel executa. Este teste percorre o caminho inteiro — POST anónimo,
+     * exportação autenticada — porque é a LIGAÇÃO entre os dois que é a
+     * vulnerabilidade; testar só o helper não provaria que ele está ligado.
+     */
+    public function test_a_formula_submitted_through_the_public_form_is_neutralised_in_the_export(): void
+    {
+        $payload = "=cmd|' /C calc'!A1";
+
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload([
+            'client_name' => $payload,
+            // O telefone com indicativo é o caso legítimo que o escape não
+            // pode estragar (também ele começa por um caracter "perigoso").
+            'client_phone' => '+351912345678',
+        ]))->assertRedirect(route('credit-simulator.public.results'));
+
+        $csv = $this->actingAs($this->userWithRole('CEO'))
+            ->get(route('admin.credit-leads.export'))
+            ->streamedContent();
+
+        // A célula crua NUNCA pode chegar ao ficheiro.
+        $this->assertStringNotContainsString(';' . $payload, $csv);
+        $this->assertStringContainsString("'" . $payload, $csv);
+
+        $row = str_getcsv(explode("\n", trim(substr($csv, 3)))[1], ';');
+
+        // Neutralizada, mas legível: a plica é um marcador de texto do Excel,
+        // não é mostrada na célula, e o valor por baixo é o original.
+        $this->assertSame("'" . $payload, $row[2]);
+        $this->assertSame($payload, substr($row[2], 1));
+
+        $this->assertSame("'+351912345678", $row[4]);
+        $this->assertSame('+351912345678', substr($row[4], 1));
+    }
+
+    /**
+     * A regra vale para a LINHA inteira, e não só para o nome: uma coluna nova
+     * não pode reabrir o buraco. Aqui o vetor entra pelo email.
+     */
+    public function test_every_exported_column_is_escaped_not_just_the_name(): void
+    {
+        $this->makeLead([
+            'name' => '@SUM(1+1)',
+            'email' => '-2+3+cmd|" /C calc"!A0',
+            'phone' => '+351912345678',
+        ]);
+
+        $csv = $this->actingAs($this->userWithRole('CEO'))
+            ->get(route('admin.credit-leads.export'))
+            ->streamedContent();
+
+        $row = str_getcsv(explode("\n", trim(substr($csv, 3)))[1], ';');
+
+        $this->assertSame("'@SUM(1+1)", $row[2]);
+        $this->assertSame("'-2+3+cmd|\" /C calc\"!A0", $row[3]);
+        $this->assertSame("'+351912345678", $row[4]);
+        // Uma lead normal continua a sair sem plica nenhuma.
+        $this->assertSame('180000,00', $row[5]);
+    }
+
     public function test_the_export_respects_the_search(): void
     {
         $this->makeLead(['name' => 'Ana Silva', 'email' => 'ana@example.com']);

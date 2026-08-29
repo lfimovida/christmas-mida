@@ -9,6 +9,7 @@ use App\Models\CreditSimulationLeadAssignment;
 use App\Models\CreditSimulationLeadDeletion;
 use App\Models\User;
 use App\Services\EmailNotificationService;
+use App\Support\CsvValue;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
@@ -214,6 +215,14 @@ class CreditSimulationLeadController extends Controller
     /**
      * Exportação CSV — respeita a mesma pesquisa da listagem (e o mesmo
      * middleware de acesso, declarado na rota).
+     *
+     * TODAS as células passam pelo CsvValue::row(). O nome, o email e o
+     * telefone desta tabela vêm de um formulário PÚBLICO e anónimo, e este
+     * ficheiro é aberto no Excel por quem tem acesso total às leads: sem o
+     * escape, uma lead chamada `=cmd|' /C calc'!A1` executava no computador de
+     * quem exporta. Ver o docblock do CsvValue para o ataque completo — e
+     * aplica-se à linha inteira de propósito, para que uma coluna nova não
+     * reabra o buraco.
      */
     public function export(Request $request): StreamedResponse
     {
@@ -251,7 +260,7 @@ class CreditSimulationLeadController extends Controller
             $handle = fopen('php://output', 'w');
             // BOM: o Excel em PT abre o ficheiro em UTF-8 e não parte os acentos.
             fwrite($handle, "\xEF\xBB\xBF");
-            fputcsv($handle, $columns, ';');
+            fputcsv($handle, CsvValue::row($columns), ';');
 
             CreditSimulationLead::query()
                 ->search($search)
@@ -260,7 +269,7 @@ class CreditSimulationLeadController extends Controller
                 ->chunk(500, function ($leads) use ($handle) {
                     foreach ($leads as $lead) {
                         $row = $lead->toAdminPayload();
-                        fputcsv($handle, [
+                        fputcsv($handle, CsvValue::row([
                             $row['id'],
                             $row['created_at'],
                             $row['name'],
@@ -274,7 +283,7 @@ class CreditSimulationLeadController extends Controller
                             $row['data_consent'] ? 'Sim' : 'Não',
                             $row['privacy_consent'] ? 'Sim' : 'Não',
                             $row['marketing_consent'] ? 'Sim' : 'Não',
-                        ], ';');
+                        ]), ';');
                     }
                 });
 

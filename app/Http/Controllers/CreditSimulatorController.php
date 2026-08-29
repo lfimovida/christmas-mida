@@ -101,6 +101,10 @@ class CreditSimulatorController extends Controller
         // lead (email + telefone) e atualizamo-lo com a simulação mais recente,
         // em vez de encher a tabela de linhas iguais.
         $lead = $this->recentLeadFor($validated['client_email'], $validated['client_phone']);
+        // O estado de consentimento ANTES desta submissão — tem de ser lido
+        // antes do fill(), que já o substitui. `null` = não havia lead.
+        $previousConsent = $lead ? (bool) $lead->marketing_consent : null;
+
         if ($lead) {
             $lead->fill($attributes)->save();
         } else {
@@ -114,7 +118,17 @@ class CreditSimulatorController extends Controller
             $this->notifyNewLead($lead);
         }
 
-        $this->recordMarketingConsent($lead, (bool) $attributes['marketing_consent']);
+        // Só se regista uma ALTERAÇÃO de estado. Sem isto, quem volta atrás
+        // para corrigir o prazo cinco vezes em meia hora ficava com 1 lead e 5
+        // linhas em marketing_consents, todas iguais: quem responde a um
+        // pedido de cancelamento passa a ter de as ler todas para descobrir
+        // que dizem o mesmo, e o registo perde valor probatório por ruído. O
+        // que tem de ficar gravado é cada transição (deu / retirou), e essa
+        // continua a ficar — incluindo a retirada dentro da janela de dedupe.
+        $consented = (bool) $attributes['marketing_consent'];
+        if ($previousConsent === null || $previousConsent !== $consented) {
+            $this->recordMarketingConsent($lead, $consented);
+        }
 
         session([self::SESSION_KEY => [
             'lead_id' => $lead->id,
@@ -308,6 +322,9 @@ class CreditSimulatorController extends Controller
      * As recusas também são gravadas: valem como lista de supressão, tal como
      * no #195 — assim uma submissão posterior não pode ser lida como um
      * opt-in que nunca foi dado.
+     *
+     * Quem chama isto só o faz quando o estado MUDA (ver publicStore): o
+     * registo é de transições, não de submissões.
      */
     private function recordMarketingConsent(CreditSimulationLead $lead, bool $consented): void
     {

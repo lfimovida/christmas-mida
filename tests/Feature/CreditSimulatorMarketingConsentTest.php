@@ -177,4 +177,50 @@ class CreditSimulatorMarketingConsentTest extends TestCase
             DB::table('marketing_consents')->value('consent_text')
         );
     }
+
+    /**
+     * O registo é de TRANSIÇÕES, não de submissões.
+     *
+     * Dentro da janela de dedupe é a mesma pessoa a corrigir a simulação (o
+     * lead é reaproveitado). Se cada carregar no botão escrevesse uma linha,
+     * cinco correções em meia hora davam 1 lead e 5 linhas idênticas — e quem
+     * responde a um pedido de cancelamento tinha de as ler todas para
+     * descobrir que dizem o mesmo.
+     */
+    public function test_resubmitting_within_the_dedupe_window_does_not_duplicate_the_consent_row(): void
+    {
+        $this->mockInsurer();
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->post(route('credit-simulator.public.store'), $this->payload([
+                'marketing_consent' => true,
+                // O que muda entre submissões é a simulação, não a pessoa.
+                'term_years' => 25 + $i,
+            ]))->assertRedirect(route('credit-simulator.public.results'));
+        }
+
+        $this->assertSame(1, CreditSimulationLead::count(), 'o dedupe do lead deixou de funcionar');
+        $this->assertSame(1, DB::table('marketing_consents')->count());
+    }
+
+    /**
+     * O contraponto: a RETIRADA dentro da mesma janela é um estado novo e tem
+     * de ficar gravada — é ela que faz o registo valer como lista de
+     * supressão. Uma dedupe que engolisse isto seria pior do que o ruído.
+     */
+    public function test_changing_the_consent_within_the_window_is_recorded_as_a_new_state(): void
+    {
+        $this->mockInsurer();
+
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => false]));
+
+        $this->assertSame(1, CreditSimulationLead::count());
+
+        $rows = DB::table('marketing_consents')->orderBy('id')->get();
+        $this->assertCount(2, $rows);
+        $this->assertSame(1, (int) $rows[0]->consented);
+        $this->assertSame(0, (int) $rows[1]->consented);
+        $this->assertNull($rows[1]->consented_at);
+    }
 }
