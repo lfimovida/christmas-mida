@@ -208,15 +208,21 @@ class WhatsAppWebhookController extends Controller
 
         // Only text messages join the conversation for now; media intake is a
         // later iteration. Unsupported types are held, never dropped.
+        //
+        // A sender we cannot normalise is held too, but under its own reason:
+        // "unsupported_type" on a perfectly ordinary text message would send
+        // whoever eventually reads this table (LF-1132) looking for a media
+        // bug that is not there. The two causes are different problems.
         if ($type !== 'text' || $phone === null) {
+            $reason = $type !== 'text' ? 'unsupported_type' : 'unreadable_phone';
             WhatsAppUnmatchedMessage::create([
                 'wa_message_id' => $waId,
                 'phone'         => $phone ?? $from,
                 'message_type'  => $type,
                 'body'          => $body,
-                'reason'        => 'unsupported_type',
+                'reason'        => $reason,
             ]);
-            Log::info('WhatsApp inbound held (unsupported type)', ['wamid' => $waId, 'type' => $type]);
+            Log::info('WhatsApp inbound held', ['wamid' => $waId, 'type' => $type, 'reason' => $reason]);
 
             return;
         }

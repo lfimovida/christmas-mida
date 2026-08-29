@@ -449,6 +449,27 @@ class WhatsAppWebhookInboundTest extends TestCase
 
     // ---- L-8: the challenge echo ----------------------------------------
 
+    /**
+     * A text message from a sender we cannot normalise is held under its own
+     * reason. Filing it as "unsupported_type" would send whoever reads this
+     * table (LF-1132) hunting a media bug that is not there.
+     */
+    public function test_an_unreadable_sender_is_held_under_its_own_reason(): void
+    {
+        $this->makeOtherProcessWithHolder();
+        $this->makeProcessWithHolder('912 345 678');
+
+        $this->postSigned($this->inboundPayload('42', 'wamid.JUNK', 'Olá'))->assertOk();
+
+        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertDatabaseHas('whatsapp_unmatched_messages', [
+            'wa_message_id' => 'wamid.JUNK',
+            'message_type'  => 'text',
+            'body'          => 'Olá',
+            'reason'        => 'unreadable_phone',
+        ]);
+    }
+
     public function test_the_challenge_echo_is_length_capped_and_nosniffed(): void
     {
         $response = $this->get('/webhooks/whatsapp?hub_mode=subscribe&hub_verify_token=' . self::VERIFY_TOKEN

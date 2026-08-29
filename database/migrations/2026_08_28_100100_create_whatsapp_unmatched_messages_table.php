@@ -25,7 +25,9 @@ return new class extends Migration
             $table->string('message_type')->nullable();
             // Text body (only for type=text).
             $table->text('body')->nullable();
-            // Why it landed here: unmatched_phone | unsupported_type.
+            // Why it landed here: unmatched_phone (number matched no titular)
+            // | unsupported_type (media, not text) | unreadable_phone (the
+            // sender could not be normalised to E.164 at all).
             $table->string('reason')->default('unmatched_phone');
             $table->timestamps();
         });
