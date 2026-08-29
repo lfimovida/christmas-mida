@@ -9,6 +9,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia;
+use Tests\Fixtures\MarketingConsentDouble;
 use Tests\TestCase;
 
 /**
@@ -23,9 +24,19 @@ use Tests\TestCase;
  * tabela naturalmente não existe.
  *
  * A tabela é criada aqui em vez de vir de uma migração porque a migração
- * pertence ao #195; as colunas espelham
- * database/migrations/2026_08_23_090000_create_marketing_consents_table.php
- * desse ramo.
+ * pertence ao #195; as colunas espelham a UNIÃO das duas migrações desses
+ * ramos — 2026_08_23_090000_create_marketing_consents_table (#195) e
+ * 2026_08_23_100000_add_double_optin_to_marketing_consents (#209) — que é a
+ * forma que a tabela terá depois de os dois mergarem, pela ordem que os
+ * próprios PRs fixam.
+ *
+ * H-D — e o MODELO é o do #209 (Tests\Fixtures\MarketingConsentDouble,
+ * aliasado para App\Models\MarketingConsent enquanto o verdadeiro não
+ * existir). É esse duplo que torna o defeito visível: escrevendo pelo query
+ * builder, como se fazia, os eventos do #209 não disparavam e a linha nascia
+ * sem token de confirmação, sem token de cancelamento de subscrição e com
+ * `confirmed_at` a NULL para sempre — permanentemente inativa, exatamente o
+ * contrário do que o A4 quer.
  */
 class CreditSimulatorMarketingConsentTest extends TestCase
 {
@@ -47,6 +58,15 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         Schema::dropIfExists('marketing_consents');
         $this->createRegisterTable();
         $this->restoreTestTransaction();
+
+        // Quando o #195/#209 aterrarem, a classe verdadeira existe e é ELA que
+        // corre — o alias é ignorado e estes testes passam a ser um teste de
+        // integração real, sem uma linha de alteração.
+        if (! class_exists(\App\Models\MarketingConsent::class)) {
+            class_alias(MarketingConsentDouble::class, \App\Models\MarketingConsent::class);
+        }
+
+        MarketingConsentDouble::$confirmationsSent = [];
     }
 
     protected function tearDown(): void
@@ -91,6 +111,14 @@ class CreditSimulatorMarketingConsentTest extends TestCase
             $table->string('ip_address', 45)->nullable();
             $table->string('user_agent', 512)->nullable();
             $table->nullableMorphs('consentable');
+            // #209 — duplo opt-in.
+            $table->string('token', 64)->nullable()->unique();
+            $table->string('unsubscribe_token', 64)->nullable()->unique();
+            $table->timestamp('confirmed_at')->nullable();
+            $table->string('confirmed_ip', 45)->nullable();
+            $table->string('confirmed_user_agent', 512)->nullable();
+            $table->timestamp('confirmation_sent_at')->nullable();
+            $table->timestamp('withdrawn_at')->nullable();
             $table->timestamps();
         });
     }
@@ -178,6 +206,8 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         );
     }
 
+    // =================================================== LF-1131 (transições)
+
     /**
      * O registo é de TRANSIÇÕES, não de submissões.
      *
@@ -222,5 +252,95 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         $this->assertSame(1, (int) $rows[0]->consented);
         $this->assertSame(0, (int) $rows[1]->consented);
         $this->assertNull($rows[1]->consented_at);
+    }
+
+    // =========================================================== H-D
+
+    /**
+     * A prova do H-D: a linha sai com os DOIS tokens e à espera de
+     * confirmação. Um `DB::table()->insert()` — o que existia aqui — não
+     * dispara os eventos do modelo, e a linha nascia sem token nenhum e com
+     * `confirmed_at` a NULL para sempre: permanentemente inativa e sem sequer
+     * um token de cancelamento de subscrição para responder a um pedido de
+     * remoção. O A4 queria o oposto.
+     */
+    public function test_an_opt_in_comes_out_with_tokens_and_pending_confirmation(): void
+    {
+        $this->mockInsurer();
+
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+
+        $row = DB::table('marketing_consents')->first();
+
+        $this->assertNotNull($row->token, 'sem token de confirmação a pessoa nunca poderia confirmar');
+        $this->assertNotNull($row->unsubscribe_token, 'sem token de cancelamento não há como responder a uma remoção');
+        $this->assertSame(64, strlen($row->token));
+        $this->assertNull($row->confirmed_at, 'o duplo opt-in confirma-se pelo email, não à nascença');
+
+        $consent = MarketingConsentDouble::firstOrFail();
+        $this->assertTrue($consent->isPending());
+        $this->assertFalse($consent->isActive());
+    }
+
+    /** E o email de confirmação chega mesmo a ser pedido (evento `created`). */
+    public function test_an_opt_in_triggers_the_confirmation_email(): void
+    {
+        $this->mockInsurer();
+
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+
+        $this->assertSame(1, MarketingConsentDouble::$confirmationsSent['maria@example.com'] ?? 0);
+        $this->assertNotNull(DB::table('marketing_consents')->value('confirmation_sent_at'));
+    }
+
+    /** Uma RECUSA não gera tokens nem email — é só lista de supressão. */
+    public function test_a_decline_gets_no_tokens_and_no_email(): void
+    {
+        $this->mockInsurer();
+
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => false]));
+
+        $row = DB::table('marketing_consents')->first();
+
+        $this->assertNull($row->token);
+        $this->assertNull($row->unsubscribe_token);
+        $this->assertSame([], MarketingConsentDouble::$confirmationsSent);
+    }
+
+    /**
+     * A `source` é a que o registo canónico conhece
+     * (`MarketingConsent::SOURCE_SIMULATOR`). Escrevíamos 'credit_simulator',
+     * que não é nenhum dos valores do #195 — as linhas do simulador ficavam
+     * fora de todos os filtros por origem do backoffice de consentimentos.
+     */
+    public function test_the_source_matches_the_canonical_register(): void
+    {
+        $this->mockInsurer();
+
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+
+        $this->assertSame('simulator', DB::table('marketing_consents')->value('source'));
+        $this->assertSame(
+            MarketingConsentDouble::SOURCE_SIMULATOR,
+            DB::table('marketing_consents')->value('source')
+        );
+    }
+
+    /**
+     * E o que NÃO se perdeu ao passar do query builder para o modelo: a
+     * redação gravada continua a ser a desta página, e não a redação genérica
+     * que `MarketingConsent::record()` grava (é `record()` que não aceita a
+     * redação como argumento — por isso instanciamos o modelo).
+     */
+    public function test_going_through_the_model_keeps_our_own_wording(): void
+    {
+        $this->mockInsurer();
+
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+
+        $stored = DB::table('marketing_consents')->value('consent_text');
+
+        $this->assertSame(CreditSimulatorController::MARKETING_CONSENT_TEXT, $stored);
+        $this->assertNotSame(MarketingConsentDouble::CONSENT_TEXT, $stored);
     }
 }

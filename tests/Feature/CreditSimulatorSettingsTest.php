@@ -2,7 +2,9 @@
 
 namespace Tests\Feature;
 
+use App\Models\CreditSimulationLead;
 use App\Models\CreditSimulatorSetting;
+use App\Models\CreditSimulatorSettingAudit;
 use App\Models\User;
 use App\Services\CreditSimulatorService;
 use App\Services\CreditSimulatorSettings;
@@ -54,10 +56,18 @@ class CreditSimulatorSettingsTest extends TestCase
             'imt_confirmed' => false,
             'imt_confirmed_at' => null,
             'selo' => $defaults['selo'],
-            'taeg_enabled' => true,
+            // Item 1 — a TAEG sai DESLIGADA de origem; o payload base tem de
+            // espelhar os valores em vigor, senao uma gravacao "sem mudancas"
+            // deixa de o ser.
+            'taeg_enabled' => $defaults['taeg_enabled'],
             'taeg_charges' => $defaults['taeg_charges'],
             'taeg_exemplo_representativo' => '',
             'show_total_cost_public' => true,
+            'simulador_publico_ativo' => true,
+            // H-B — o formulário devolve a versão que carregou. Nos testes
+            // parte-se sempre da versão em vigor; o bloqueio otimista tem
+            // testes próprios.
+            'version' => CreditSimulatorSettings::version(),
         ], $overrides);
     }
 
@@ -369,24 +379,26 @@ class CreditSimulatorSettingsTest extends TestCase
 
     public function test_the_taeg_toggle_and_representative_example_reach_the_results(): void
     {
+        // Item 1 (Francisco, 29/08) — a TAEG SAI DESLIGADA. Ligá-la é um ato
+        // deliberado no backoffice. Ver test_the_taeg_ships_hidden_by_default.
         $this->publicResults()
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->where('display.taegEnabled', true)
+                ->where('display.taegEnabled', false)
                 ->where('display.exemploRepresentativo', '')
-                ->whereNot('scenarios.0.taeg', null)
             );
 
         $this->actingAs($this->admin())
             ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
-                'taeg_enabled' => false,
+                'taeg_enabled' => true,
                 'taeg_exemplo_representativo' => 'Para um crédito de 150.000 € a 30 anos...',
             ]))
             ->assertSessionHasNoErrors();
 
         $this->publicResults(['client_email' => 'outra@example.com'])
             ->assertInertia(fn (AssertableInertia $page) => $page
-                ->where('display.taegEnabled', false)
+                ->where('display.taegEnabled', true)
                 ->where('display.exemploRepresentativo', 'Para um crédito de 150.000 € a 30 anos...')
+                ->whereNot('scenarios.0.taeg', null)
             );
     }
 
@@ -465,6 +477,612 @@ class CreditSimulatorSettingsTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('meta.updated_by', $admin->name)
                 ->whereNot('meta.updated_at', null)
+            );
+    }
+
+    // =========================================================== H-A
+    // A confirmacao da L&F esta presa aos valores confirmados.
+
+    /**
+     * A SONDA da revisao, tal e qual.
+     *
+     * A Alice confirma a tabela correta. O Bruno muda o 6.º escalao de 6,0%
+     * para 6,6% e grava. Antes desta correcao, a pagina continuava a dizer
+     * "confirmada pela L&F em 29/08/2026" e a caixa ambar de ESTIMATIVAS
+     * continuava a nao aparecer — a marca da L&F a atestar uma tabela que a
+     * L&F nunca viu. E o caminho provavel nao e uma gralha: o formulario chega
+     * com a caixa ja marcada, por isso basta nao lhe tocar.
+     */
+    public function test_editing_the_table_revokes_a_confirmation_it_no_longer_describes(): void
+    {
+        $alice = $this->admin();
+        $bruno = $this->admin('SuperAdmin');
+
+        // Alice confirma a tabela correta.
+        $this->actingAs($alice)
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'imt_confirmed' => true,
+                'imt_confirmed_at' => '2026-08-29',
+            ]))
+            ->assertSessionHasNoErrors();
+
+        $this->publicResults()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('display.imtConfirmed', true)
+                ->where('display.imtConfirmedAt', '29/08/2026')
+            );
+
+        // Bruno muda o 6.º escalao (indice 5) de 6,0% para 6,6%, com a caixa
+        // "Tabela confirmada pela L&F" como a encontrou: marcada.
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[5]['rate'] = 6.6;
+
+        $this->actingAs($bruno)
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'imt_hpp_continente' => $brackets,
+                'imt_confirmed' => true,
+                'imt_confirmed_at' => '2026-08-29',
+                'version' => CreditSimulatorSettings::version(),
+            ]))
+            ->assertSessionHasNoErrors()
+            // A UI diz-lho por extenso, nao apaga a marca em silencio.
+            ->assertSessionHas('warning', fn ($message) => str_contains($message, 'confirmação da L&F foi removida'));
+
+        $stored = CreditSimulatorSettings::all();
+        $this->assertFalse($stored['imt_confirmed'], 'a confirmacao tinha de cair com a tabela alterada');
+        $this->assertNull($stored['imt_confirmed_at']);
+        $this->assertNull($stored['imt_confirmed_fingerprint']);
+        $this->assertSame(6.6, $stored['imt_hpp_continente'][5]['rate'], 'a alteracao do Bruno foi mesmo gravada');
+
+        // E a pagina publica volta a avisar que sao estimativas.
+        $this->publicResults(['client_email' => 'outra@example.com'])
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('display.imtConfirmed', false)
+                ->where('display.imtConfirmedAt', null)
+            );
+    }
+
+    /** Mexer NAS TAXAS DE SELO conta tanto como mexer nos escaloes de IMT. */
+    public function test_editing_the_stamp_duty_also_revokes_the_confirmation(): void
+    {
+        $admin = $this->admin();
+
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_confirmed' => true,
+            'imt_confirmed_at' => '2026-08-29',
+        ]))->assertSessionHasNoErrors();
+
+        $selo = CreditSimulatorSettings::defaults()['selo'];
+        $selo['aquisicao_pct'] = 0.9;
+
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'selo' => $selo,
+            'imt_confirmed' => true,
+            'imt_confirmed_at' => '2026-08-29',
+            'version' => CreditSimulatorSettings::version(),
+        ]))->assertSessionHasNoErrors();
+
+        $this->assertFalse(CreditSimulatorSettings::all()['imt_confirmed']);
+    }
+
+    /**
+     * O contrario tambem tem de valer: gravar sem mexer nos valores fiscais
+     * (mudar um interruptor de apresentacao) NAO pode derrubar a confirmacao,
+     * ou a marca ficava impossivel de manter.
+     */
+    public function test_a_save_that_leaves_the_figures_alone_keeps_the_confirmation(): void
+    {
+        $admin = $this->admin();
+
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_confirmed' => true,
+            'imt_confirmed_at' => '2026-08-29',
+        ]))->assertSessionHasNoErrors();
+
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_confirmed' => true,
+            'imt_confirmed_at' => '2026-08-29',
+            'taeg_enabled' => true,
+            'show_total_cost_public' => false,
+            'version' => CreditSimulatorSettings::version(),
+        ]))->assertSessionHasNoErrors()->assertSessionMissing('warning');
+
+        $this->assertTrue(CreditSimulatorSettings::all()['imt_confirmed']);
+    }
+
+    /** E confirmar a tabela nova depois de a alterar continua a funcionar. */
+    public function test_the_table_can_be_confirmed_again_after_being_changed(): void
+    {
+        $admin = $this->admin();
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[5]['rate'] = 6.6;
+
+        // 1.ª gravacao: altera (e nao pode ficar confirmada de graca).
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_hpp_continente' => $brackets,
+        ]))->assertSessionHasNoErrors();
+
+        // 2.ª gravacao, agora um ato deliberado sobre os valores em vigor.
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_hpp_continente' => $brackets,
+            'imt_confirmed' => true,
+            'imt_confirmed_at' => '2026-08-29',
+            'version' => CreditSimulatorSettings::version(),
+        ]))->assertSessionHasNoErrors();
+
+        $this->assertTrue(CreditSimulatorSettings::all()['imt_confirmed']);
+    }
+
+    /**
+     * A impressao digital tambem apanha uma alteracao feita POR FORA do
+     * backoffice (SQL a mao, tinker): a marca deixa de bater certo com os
+     * valores e a pagina volta a avisar que sao estimativas, em vez de atestar
+     * uma tabela que ninguem confirmou.
+     */
+    public function test_a_confirmation_stops_holding_when_the_values_change_behind_its_back(): void
+    {
+        $this->actingAs($this->admin())->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_confirmed' => true,
+            'imt_confirmed_at' => '2026-08-29',
+        ]))->assertSessionHasNoErrors();
+
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[5]['rate'] = 6.6;
+        CreditSimulatorSetting::where('key', 'imt_hpp_continente')->update(['value' => json_encode($brackets)]);
+
+        $this->publicResults(['client_email' => 'outra@example.com'])
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('display.imtConfirmed', false));
+    }
+
+    // =========================================================== H-B
+    // Historico, transacao e bloqueio otimista.
+
+    /**
+     * A SONDA da revisao. A Alice grava uma taxa; o Bruno, numa pagina aberta
+     * ANTES disso, grava uma alteracao ao Selo. Antes, a gravacao do Bruno
+     * repunha em silencio a taxa antiga — e o unico rasto que existiria diria
+     * que fora ele a escreve-la.
+     */
+    public function test_a_stale_submission_is_refused_instead_of_reverting_the_other_person(): void
+    {
+        $alice = $this->admin();
+        $bruno = $this->admin('SuperAdmin');
+
+        // O Bruno abre a pagina: fica com esta versao na mao.
+        $brunoVersion = CreditSimulatorSettings::version();
+
+        // A Alice grava primeiro: muda a taxa do 4.º escalao.
+        $aliceBrackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $aliceBrackets[5]['rate'] = 6.6;
+        $this->actingAs($alice)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_hpp_continente' => $aliceBrackets,
+        ]))->assertSessionHasNoErrors();
+
+        // O Bruno grava a partir da pagina velha: leva a tabela ANTIGA consigo.
+        $brunoSelo = CreditSimulatorSettings::defaults()['selo'];
+        $brunoSelo['aquisicao_pct'] = 0.9;
+
+        $this->actingAs($bruno)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'selo' => $brunoSelo,
+            'version' => $brunoVersion,
+        ]))->assertSessionHasErrors('version');
+
+        $stored = CreditSimulatorSettings::all();
+        $this->assertSame(6.6, $stored['imt_hpp_continente'][5]['rate'], 'a alteracao da Alice tem de sobreviver');
+        $this->assertSame(0.8, $stored['selo']['aquisicao_pct'], 'nada do Bruno pode ter sido gravado');
+    }
+
+    /** Com a versao em dia, a gravacao passa. */
+    public function test_a_current_submission_is_accepted(): void
+    {
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'version' => CreditSimulatorSettings::version(),
+            ]))
+            ->assertSessionHasNoErrors();
+    }
+
+    /** Cada gravacao deixa uma linha de historico com o conjunto anterior. */
+    public function test_every_save_is_recorded_in_the_history(): void
+    {
+        $admin = $this->admin();
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[5]['rate'] = 6.6;
+
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_hpp_continente' => $brackets,
+        ]))->assertSessionHasNoErrors();
+
+        $audit = CreditSimulatorSettingAudit::latest('id')->first();
+
+        $this->assertNotNull($audit, 'uma gravacao sem historico e o que existia antes');
+        $this->assertSame($admin->id, $audit->changed_by);
+        $this->assertContains('imt_hpp_continente', $audit->changed_keys);
+        $this->assertSame(6.0, (float) $audit->old_values['imt_hpp_continente'][5]['rate']);
+        $this->assertSame(6.6, (float) $audit->new_values['imt_hpp_continente'][5]['rate']);
+        $this->assertNotNull($audit->created_at);
+    }
+
+    /** Uma gravacao que nao muda nada nao suja o historico. */
+    public function test_a_no_op_save_writes_no_history_row(): void
+    {
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload())
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame(0, CreditSimulatorSettingAudit::count());
+    }
+
+    /** A remocao da confirmacao fica anotada na propria linha do historico. */
+    public function test_the_history_records_why_the_confirmation_was_removed(): void
+    {
+        $admin = $this->admin();
+
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_confirmed' => true,
+            'imt_confirmed_at' => '2026-08-29',
+        ]))->assertSessionHasNoErrors();
+
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[5]['rate'] = 6.6;
+        $this->actingAs($admin)->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+            'imt_hpp_continente' => $brackets,
+            'imt_confirmed' => true,
+            'imt_confirmed_at' => '2026-08-29',
+            'version' => CreditSimulatorSettings::version(),
+        ]))->assertSessionHasNoErrors();
+
+        $this->assertStringContainsString(
+            'confirmação da L&F foi removida',
+            CreditSimulatorSettingAudit::latest('id')->first()->summary
+        );
+    }
+
+    public function test_the_history_page_is_readable_by_the_same_people_and_nobody_else(): void
+    {
+        $this->get(route('admin.credit-simulator-settings.history'))->assertRedirect(route('login'));
+
+        $this->actingAs($this->admin())
+            ->get(route('admin.credit-simulator-settings.history'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Admin/CreditSimulatorSettingsHistory')
+                ->has('audits.data')
+            );
+
+        $this->actingAs($this->admin('Consultant'))
+            ->get(route('admin.credit-simulator-settings.history'))
+            ->assertRedirect(route('homepage'));
+    }
+
+    /**
+     * `put()` e ATOMICO. Sem transacao, uma falha a meio do ciclo deixava o
+     * IMT gravado e o Selo por gravar, e o simulador passava a servir metade
+     * de cada tabela — uma combinacao que ninguem escolheu.
+     */
+    public function test_a_failure_half_way_through_a_save_writes_nothing(): void
+    {
+        $before = CreditSimulatorSettings::all();
+
+        // Rebenta quando chegar ao Selo, ou seja, DEPOIS de a tabela de IMT
+        // ja ter sido escrita dentro da transacao.
+        CreditSimulatorSetting::saving(function (CreditSimulatorSetting $row) {
+            if ($row->key === 'selo') {
+                throw new \RuntimeException('falha simulada a meio da gravacao');
+            }
+        });
+
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[5]['rate'] = 6.6;
+
+        try {
+            CreditSimulatorSettings::put([
+                'imt_hpp_continente' => $brackets,
+                'selo' => ['aquisicao_pct' => 0.9, 'credito_pct_ate_5_anos' => 0.5, 'credito_pct_5_ou_mais_anos' => 0.6],
+            ], null);
+            $this->fail('a gravacao devia ter rebentado');
+        } catch (\RuntimeException $e) {
+            // esperado
+        } finally {
+            CreditSimulatorSetting::flushEventListeners();
+        }
+
+        $this->assertSame(
+            $before['imt_hpp_continente'],
+            CreditSimulatorSettings::all()['imt_hpp_continente'],
+            'a tabela de IMT ficou gravada apesar de a gravacao ter falhado'
+        );
+        $this->assertSame(0, CreditSimulatorSettingAudit::count());
+    }
+
+    // =========================================================== M-B
+    // Descontinuidades e pre-visualizacao.
+
+    /**
+     * A manutencao anual tipica e mexer SO nos limites, deixando taxas e
+     * parcelas a abater como estavam. Isso era aceite — e criava degraus nas
+     * fronteiras: dois compradores com um cêntimo de diferenca no preco
+     * pagavam impostos muito diferentes, sem nada na pagina a denuncia-lo.
+     */
+    public function test_a_limits_only_update_is_rejected_for_breaking_the_boundaries(): void
+    {
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[1]['limit'] = 150000.0; // era 145.470 — a parcela a abater nao acompanhou
+
+        $response = $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'imt_hpp_continente' => $brackets,
+            ]));
+
+        $response->assertSessionHasErrors('imt_hpp_continente.2.abate');
+        $this->assertStringContainsString(
+            'encaixam ao cêntimo',
+            session('errors')->first('imt_hpp_continente.2.abate')
+        );
+        $this->assertSame(
+            CreditSimulatorSettings::defaults()['imt_hpp_continente'],
+            CreditSimulatorSettings::all()['imt_hpp_continente']
+        );
+    }
+
+    /** A tabela oficial e exatamente continua: nao pode ser recusada. */
+    public function test_the_official_table_passes_the_continuity_check(): void
+    {
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload())
+            ->assertSessionHasNoErrors();
+    }
+
+    /** Os escaloes de TAXA UNICA no topo saltam de propria natureza. */
+    public function test_flat_top_brackets_are_allowed_to_jump(): void
+    {
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[5]['rate'] = 6.6; // escalao de taxa unica: salto legitimo
+
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'imt_hpp_continente' => $brackets,
+            ]))
+            ->assertSessionHasNoErrors();
+    }
+
+    /**
+     * A pre-visualizacao: o IMT que a tabela PROPOSTA daria, ao lado do que a
+     * tabela em vigor da. E a unica coisa que torna visivel a quem nao sabe ler
+     * escaloes que uma tabela plana de 7,5% — que passa em todas as validacoes
+     * de coerencia, porque e uma tabela valida — multiplica o imposto por cinco.
+     */
+    public function test_the_preview_shows_what_a_wholesale_flat_table_would_do(): void
+    {
+        $response = $this->actingAs($this->admin())
+            ->postJson(route('admin.credit-simulator-settings.preview'), [
+                'imt_hpp_continente' => [['limit' => null, 'rate' => 7.5, 'abate' => null]],
+            ])
+            ->assertOk();
+
+        $rows = collect($response->json('rows'))->keyBy('acquisition_value');
+
+        $this->assertTrue($response->json('ok'));
+        // 200.000 EUR: 3.542,04 EUR pela tabela real, 15.000,00 EUR pela plana.
+        $this->assertSame(3542.04, (float) $rows[200000]['before']);
+        $this->assertSame(15000.0, (float) $rows[200000]['after']);
+        $this->assertSame(11457.96, (float) $rows[200000]['delta']);
+        $this->assertCount(4, $rows);
+    }
+
+    /** Sem alteracao nenhuma, o antes e o depois coincidem. */
+    public function test_the_preview_of_the_current_table_shows_no_difference(): void
+    {
+        $response = $this->actingAs($this->admin())
+            ->postJson(route('admin.credit-simulator-settings.preview'), [
+                'imt_hpp_continente' => CreditSimulatorSettings::defaults()['imt_hpp_continente'],
+            ])
+            ->assertOk();
+
+        foreach ($response->json('rows') as $row) {
+            $this->assertSame(0.0, (float) $row['delta']);
+        }
+    }
+
+    /** Uma tabela incoerente explica-se na pre-visualizacao em vez de calcular. */
+    public function test_the_preview_reports_an_incoherent_table_instead_of_pricing_it(): void
+    {
+        $brackets = CreditSimulatorSettings::defaults()['imt_hpp_continente'];
+        $brackets[1]['limit'] = 150000.0;
+
+        $response = $this->actingAs($this->admin())
+            ->postJson(route('admin.credit-simulator-settings.preview'), [
+                'imt_hpp_continente' => $brackets,
+            ])
+            ->assertOk();
+
+        $this->assertFalse($response->json('ok'));
+        $this->assertNotEmpty($response->json('errors'));
+    }
+
+    /** A pre-visualizacao esta atras da mesma porta que a pagina. */
+    public function test_the_preview_is_behind_the_same_permission(): void
+    {
+        $this->actingAs($this->admin('Consultant'))
+            ->post(route('admin.credit-simulator-settings.preview'), [
+                'imt_hpp_continente' => CreditSimulatorSettings::defaults()['imt_hpp_continente'],
+            ])
+            ->assertRedirect(route('homepage'));
+    }
+
+    // =========================================================== item 1
+    // A TAEG sai escondida de origem.
+
+    public function test_the_taeg_ships_hidden_by_default(): void
+    {
+        $this->assertFalse(config('credit_simulator.taeg_enabled'), 'o default de fabrica tem de ser "escondida"');
+        $this->assertFalse(CreditSimulatorSettings::all()['taeg_enabled'], 'a migracao tem de semear "escondida"');
+    }
+
+    /**
+     * E a pagina publica desenha-se bem sem ela: sem bloco vazio, sem a frase
+     * dos encargos incluidos, sem exemplo representativo — e com todo o resto
+     * (impostos, prestacao, ressalvas) no sitio.
+     */
+    public function test_the_public_page_renders_correctly_with_the_taeg_hidden(): void
+    {
+        $this->publicResults()
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('display.taegEnabled', false)
+                ->where('display.exemploRepresentativo', '')
+                ->has('scenarios', 4)
+                // A TAEG continua a ser CALCULADA — so nao e mostrada. E o
+                // interruptor de apresentacao, nao de calculo.
+                ->whereNot('scenarios.0.taeg', null)
+            );
+    }
+
+    // =========================================================== item 2
+    // Interruptor geral da pagina publica.
+
+    private function pausePublicSimulator(): void
+    {
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'simulador_publico_ativo' => false,
+            ]))
+            ->assertSessionHasNoErrors();
+
+        $this->app['auth']->logout();
+    }
+
+    public function test_the_public_simulator_is_on_by_default(): void
+    {
+        $this->assertTrue(CreditSimulatorSettings::all()['simulador_publico_ativo']);
+
+        $this->get(route('credit-simulator.public'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Public/SimularCredito'));
+    }
+
+    /** Desligado: pagina amigavel em portugues, nunca um 404. */
+    public function test_switching_it_off_serves_a_friendly_page_not_a_404(): void
+    {
+        $this->pausePublicSimulator();
+
+        $this->get(route('credit-simulator.public'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Public/SimuladorIndisponivel'));
+
+        $this->get(route('credit-simulator.public.results'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Public/SimuladorIndisponivel'));
+    }
+
+    /** Desligado, nao se captura nenhum lead. */
+    public function test_no_lead_is_captured_while_the_public_simulator_is_paused(): void
+    {
+        $this->pausePublicSimulator();
+
+        $this->post(route('credit-simulator.public.store'), $this->publicPayload())
+            ->assertRedirect(route('credit-simulator.public'));
+
+        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertNull(session('credit_simulator_public'));
+    }
+
+    /** O simulador INTERNO nao e afetado: a equipa nao perde a ferramenta. */
+    public function test_the_internal_simulator_is_unaffected_by_the_public_switch(): void
+    {
+        $this->pausePublicSimulator();
+        $this->mockInsurer();
+
+        $staff = $this->admin('Consultant');
+
+        $this->actingAs($staff)
+            ->get(route('credit-simulator.internal'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Simulate/CreditSimulator'));
+
+        $this->actingAs($staff)
+            ->postJson(route('credit-simulator.internal.simulate'), [
+                'loan_amount' => 180000,
+                'acquisition_value' => 200000,
+                'term_years' => 30,
+                'birth_date_1' => '1990-05-10',
+            ])
+            ->assertOk()
+            ->assertJsonCount(4, 'scenarios');
+    }
+
+    /** E voltar a ligar repoe tudo como estava. */
+    public function test_switching_it_back_on_restores_the_public_simulator(): void
+    {
+        $this->pausePublicSimulator();
+
+        $this->actingAs($this->admin())
+            ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
+                'simulador_publico_ativo' => true,
+                'version' => CreditSimulatorSettings::version(),
+            ]))
+            ->assertSessionHasNoErrors();
+
+        $this->app['auth']->logout();
+
+        $this->publicResults(['client_email' => 'depois@example.com'])
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Public/SimularCreditoResultados'));
+    }
+
+    // =========================================================== M-E
+    // Os pisos do crédito a habitacao.
+
+    /**
+     * 1.500 EUR a 1 ano dava uma TAEG de 1.210% numa pagina publica — bem
+     * calculada (1.000 EUR de encargos fixos sobre 1.500 EUR de capital sao
+     * isso mesmo) e completamente absurda. O piso e no INPUT e nao na TAEG:
+     * fora da gama do crédito a habitacao, o IMT de um imovel de 1.500 EUR e a
+     * cotacao de um seguro de vida a 1 ano sao igualmente absurdos.
+     */
+    public function test_amounts_below_the_housing_credit_floor_are_refused(): void
+    {
+        $this->post(route('credit-simulator.public.store'), $this->publicPayload([
+            'loan_amount' => 1500,
+            'acquisition_value' => 1500,
+            'term_years' => 1,
+        ]))->assertSessionHasErrors(['loan_amount', 'term_years']);
+
+        $this->assertSame(0, CreditSimulationLead::count());
+    }
+
+    /** A mensagem explica a razao, nao so o numero. */
+    public function test_the_floor_message_explains_why(): void
+    {
+        $this->post(route('credit-simulator.public.store'), $this->publicPayload(['loan_amount' => 1500]))
+            ->assertSessionHasErrors('loan_amount');
+
+        $this->assertStringContainsString(
+            'crédito à habitação',
+            session('errors')->first('loan_amount')
+        );
+    }
+
+    /** O simulador interno respeita os mesmos pisos. */
+    public function test_the_internal_simulator_applies_the_same_floor(): void
+    {
+        $this->actingAs($this->admin('Consultant'))
+            ->postJson(route('credit-simulator.internal.simulate'), [
+                'loan_amount' => 1500,
+                'term_years' => 1,
+                'birth_date_1' => '1990-05-10',
+            ])
+            ->assertStatus(422)
+            ->assertJsonValidationErrors(['loan_amount', 'term_years']);
+    }
+
+    /** E os pisos chegam ao formulario, para o browser os poder aplicar. */
+    public function test_the_floors_reach_the_form(): void
+    {
+        $this->get(route('credit-simulator.public'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('limits.minLoanAmount', fn ($v) => (float) $v === 25000.0)
+                ->where('limits.minTermYears', 5)
             );
     }
 }

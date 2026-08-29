@@ -48,6 +48,11 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
+                // LF-264 (H-A) — "guardado, MAS": a operação correu bem e ao
+                // mesmo tempo houve uma consequência que quem gravou tem de
+                // ver (ex.: alterar a tabela de IMT remove a confirmação da
+                // L&F). Nem 'success' nem 'error' dizem isso.
+                'warning' => $request->session()->get('warning'),
                 // Which banks a partial send reached and which it did not, so
                 // the box can untick the ones that already have the documents
                 // instead of letting a retry send to them twice.

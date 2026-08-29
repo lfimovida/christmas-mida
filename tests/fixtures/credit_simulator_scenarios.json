@@ -4,7 +4,14 @@
         "name": "",
         "tan": 3.65,
         "prestacao": 686.19,
-        "taeg": 4.13,
+        "taeg": 4.1,
+        "taeg_includes": [
+            "capital e juros",
+            "seguro de vida",
+            "custos contratuais",
+            "Imposto do Selo do crédito"
+        ],
+        "taeg_note": null,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",
@@ -29,7 +36,14 @@
         "name": "",
         "tan": 3.85,
         "prestacao": 703.21,
-        "taeg": 4.34,
+        "taeg": 4.3,
+        "taeg_includes": [
+            "capital e juros",
+            "seguro de vida",
+            "custos contratuais",
+            "Imposto do Selo do crédito"
+        ],
+        "taeg_note": null,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",
@@ -54,7 +68,14 @@
         "name": "",
         "tan": 3.1,
         "prestacao": 640.52,
-        "taeg": 3.57,
+        "taeg": 4,
+        "taeg_includes": [
+            "capital e juros",
+            "seguro de vida",
+            "custos contratuais",
+            "Imposto do Selo do crédito"
+        ],
+        "taeg_note": null,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",
@@ -79,7 +100,14 @@
         "name": "",
         "tan": 3.3,
         "prestacao": 656.93,
-        "taeg": 3.77,
+        "taeg": 3.8,
+        "taeg_includes": [
+            "capital e juros",
+            "seguro de vida",
+            "custos contratuais",
+            "Imposto do Selo do crédito"
+        ],
+        "taeg_note": null,
         "banks": [
             {
                 "bank_name": "Estimativa L&F",

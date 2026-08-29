@@ -9,6 +9,25 @@
 // Regra D2 (reunião 20/08): NUNCA projetar uma prestação futura de taxa
 // variável — a prestação calculada é sempre a do período inicial, e a
 // estrutura da taxa é comunicada por extenso (campo "estrutura").
+//
+// ------------------------------------------------------------------ L-A
+// ATENÇÃO — LEIA ANTES DE EDITAR ESTE FICHEIRO PARA MUDAR UM VALOR.
+//
+// A partir de LF-264 (A1) este ficheiro é apenas o DEFAULT DE FÁBRICA. A
+// migração `create_credit_simulator_settings_table` semeia a tabela
+// `credit_simulator_settings` com estes valores, e a partir daí
+// `CreditSimulatorSettings::stored()` SOBREPÕE-SE a `defaults()` em todas as
+// chaves geridas (as de CreditSimulatorSettings::KEYS: escalões de IMT, Selo,
+// confirmação da L&F, apresentação da TAEG, custo total na página pública,
+// interruptor público).
+//
+// Consequência prática: num ambiente já instalado, editar as chaves geridas
+// AQUI não muda nada — a linha da base de dados continua a ganhar. Para mudar
+// esses valores use Administração → "Simulador de Crédito — Valores"
+// (/admin/definicoes-simulador-credito), que também deixa rasto no histórico.
+// Este ficheiro só volta a mandar numa instalação nova, ou nas chaves que NÃO
+// são geridas pelo backoffice (as de `rates`, `onetime`, os limites e a janela
+// de dedupe), essas sim editáveis aqui ou por variável de ambiente.
 
 return [
 
@@ -51,6 +70,21 @@ return [
     'lead_retention_months' => env('CREDIT_SIM_LEAD_RETENTION_MONTHS') !== null
         ? (int) env('CREDIT_SIM_LEAD_RETENTION_MONTHS')
         : null,
+
+    // M-E — o piso do que este motor sabe simular.
+    //
+    // O simulador é, de uma ponta à outra, um motor de CRÉDITO À HABITAÇÃO:
+    // IMT de habitação própria e permanente, Selo verba 17.1, cotação do seguro
+    // de vida "habitação" da Real Vida, custos contratuais de 1.000 € que são o
+    // dossier de uma escritura. Fora da gama do crédito à habitação nenhum
+    // número da página quer dizer nada — não só a TAEG.
+    //
+    // Sem estes pisos, 1.500 € a 1 ano dava (aritmeticamente bem) uma TAEG de
+    // 1.210% numa página pública, porque 1.000 € de encargos fixos sobre 1.500 €
+    // de capital são isso mesmo. Escondemos o piso, não o sintoma: suprimir só
+    // a TAEG deixaria na mesma três números sem sentido à frente do cliente.
+    'min_loan_amount' => (float) env('CREDIT_SIM_MIN_LOAN', 25000.0),
+    'min_term_years' => (int) env('CREDIT_SIM_MIN_TERM_YEARS', 5),
 
     // Imposto do Selo. TAXAS POR CONFIRMAR PELA L&F (ver corpo do PR).
     'selo' => [
@@ -96,13 +130,30 @@ return [
     'imt_confirmed' => false,
     'imt_confirmed_at' => null,
 
+    // H-A — impressão digital (SHA-256) dos escalões de IMT e das taxas de Selo
+    // que estavam em vigor quando a L&F confirmou. A página de resultados só
+    // mostra "confirmada pela L&F em <data>" se esta impressão continuar a bater
+    // certo com os valores em vigor; qualquer alteração desfaz a confirmação.
+    // Sem isto, a confirmação da Alice ficava a atestar a tabela que o Bruno
+    // mudou a seguir. Ver CreditSimulatorSettings::fingerprint().
+    'imt_confirmed_fingerprint' => null,
+
     // ---------------------------------------------------------------- TAEG
     //
     // A TAEG é CALCULADA (taxa interna de rendibilidade dos fluxos do
     // consumidor — ver CreditSimulatorService::taeg()), nunca escrita à mão.
     // O que é configurável é: mostrá-la ou não, o exemplo representativo, e
     // QUE encargos entram no cálculo.
-    'taeg_enabled' => true,
+    //
+    // SAI DESLIGADA DE ORIGEM (decisão do Francisco, 29/08). A TAEG que
+    // calculamos é um limite INFERIOR: há encargos que a lei manda incluir e
+    // que não modelamos (seguro multirriscos, comissão de processamento da
+    // prestação, manutenção de conta) e que só a fariam subir. Uma TAEG
+    // subestimada na página pública de um intermediário de crédito registado é
+    // exposição que nenhuma configuração corrige. Ligá-la é um interruptor em
+    // /admin/definicoes-simulador-credito — um ato deliberado de quem leu isto,
+    // depois de a L&F decidir ou de os encargos em falta serem modelados.
+    'taeg_enabled' => false,
 
     // Encargos incluídos no custo total do crédito. Os defaults seguem o
     // DL 74-A/2017 (art. 15.º): entram os encargos do CRÉDITO conhecidos do
@@ -125,4 +176,15 @@ return [
     // Vista "Até fim do empréstimo" / "Custo total da operação" na página
     // PÚBLICA. O simulador interno mostra-a sempre.
     'show_total_cost_public' => true,
+
+    // Interruptor geral da superfície PÚBLICA do simulador (/simular-credito).
+    //
+    // A página pública é a superfície mais arriscada que temos: depende de uma
+    // chamada SOAP externa à Real Vida e mostra números fiscais a clientes. Se
+    // uma das duas coisas se portar mal, sem este interruptor o único remédio
+    // era um deploy. Desligado, as rotas públicas respondem com uma página
+    // "temporariamente indisponível" em português (nunca um 404), não se captura
+    // nenhum lead, e o simulador INTERNO continua a funcionar — a equipa não
+    // perde a ferramenta por a página pública estar em pausa.
+    'simulador_publico_ativo' => true,
 ];

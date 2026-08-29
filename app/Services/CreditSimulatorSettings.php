@@ -3,6 +3,8 @@
 namespace App\Services;
 
 use App\Models\CreditSimulatorSetting;
+use App\Models\CreditSimulatorSettingAudit;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 
@@ -28,11 +30,16 @@ class CreditSimulatorSettings
         'imt_hpp_continente',
         'imt_confirmed',
         'imt_confirmed_at',
+        // H-A — impressão digital dos valores que a L&F confirmou. Ver
+        // fingerprint(): a confirmação vale para ESTES valores e mais nenhuns.
+        'imt_confirmed_fingerprint',
         'selo',
         'taeg_enabled',
         'taeg_charges',
         'taeg_exemplo_representativo',
         'show_total_cost_public',
+        // Interruptor geral da superfície PÚBLICA do simulador.
+        'simulador_publico_ativo',
     ];
 
     /** Os valores de fábrica (config/credit_simulator.php). */
@@ -114,16 +121,107 @@ class CreditSimulatorSettings
             $values['taeg_charges'] = array_map(fn ($v) => (bool) $v, $values['taeg_charges']);
         }
 
+        // Só se normaliza o que vier: `all()` traz sempre o conjunto completo,
+        // mas fingerprint() passa por aqui só os valores fiscais e não pode
+        // sair daqui com chaves que não pediu (nem rebentar por não as trazer).
         foreach (['imt_confirmed', 'taeg_enabled', 'show_total_cost_public'] as $flag) {
-            $values[$flag] = (bool) ($values[$flag] ?? false);
+            if (array_key_exists($flag, $values)) {
+                $values[$flag] = (bool) $values[$flag];
+            }
+        }
+        // O interruptor público falha para LIGADO: uma linha em falta ou
+        // ilegível não pode apagar a página pública sem ninguém a ter desligado.
+        if (array_key_exists('simulador_publico_ativo', $values)) {
+            $values['simulador_publico_ativo'] = $values['simulador_publico_ativo'] === null
+                ? true
+                : (bool) $values['simulador_publico_ativo'];
         }
 
-        $values['taeg_exemplo_representativo'] = (string) ($values['taeg_exemplo_representativo'] ?? '');
-        $values['imt_confirmed_at'] = $values['imt_confirmed_at'] === null || $values['imt_confirmed_at'] === ''
-            ? null
-            : (string) $values['imt_confirmed_at'];
+        if (array_key_exists('taeg_exemplo_representativo', $values)) {
+            $values['taeg_exemplo_representativo'] = (string) ($values['taeg_exemplo_representativo'] ?? '');
+        }
+
+        foreach (['imt_confirmed_at', 'imt_confirmed_fingerprint'] as $nullableString) {
+            if (! array_key_exists($nullableString, $values)) {
+                continue;
+            }
+            $values[$nullableString] = $values[$nullableString] === null || $values[$nullableString] === ''
+                ? null
+                : (string) $values[$nullableString];
+        }
 
         return $values;
+    }
+
+    /**
+     * H-A — impressão digital dos valores fiscais (escalões de IMT + Selo).
+     *
+     * A confirmação da L&F deixou de ser uma marca solta: fica presa a ESTES
+     * números. Guardamo-la ao confirmar, e a página de resultados só diz
+     * "confirmada pela L&F" se a impressão digital continuar a bater certo com
+     * os valores em vigor — o que também apanha uma alteração feita por fora do
+     * backoffice (SQL à mão, tinker), não só pelo formulário.
+     *
+     * A normalização passa primeiro para que a mesma tabela dê sempre a mesma
+     * impressão, tenha ou não feito a volta pelo JSON (106346.0 vs 106346).
+     */
+    public static function fingerprint(array $brackets, array $selo): string
+    {
+        $normalised = self::normalised([
+            'imt_hpp_continente' => $brackets,
+            'selo' => $selo,
+        ]);
+
+        ksort($normalised['selo']);
+
+        return hash('sha256', json_encode([
+            $normalised['imt_hpp_continente'],
+            $normalised['selo'],
+        ]));
+    }
+
+    /** A impressão digital dos valores atualmente em vigor. */
+    public static function currentFingerprint(): string
+    {
+        return self::fingerprint(
+            (array) config('credit_simulator.imt_hpp_continente', []),
+            (array) config('credit_simulator.selo', [])
+        );
+    }
+
+    /**
+     * A confirmação da L&F vale para os valores em vigor?
+     *
+     * `false` quando nunca foi confirmada, quando não há impressão digital
+     * guardada (confirmação antiga, anterior a H-A) ou quando os valores mudaram
+     * desde a confirmação. Falhar para "não confirmada" é o lado seguro: mostra
+     * o aviso de estimativa a mais, nunca a menos.
+     */
+    public static function confirmationHolds(): bool
+    {
+        if (! config('credit_simulator.imt_confirmed')) {
+            return false;
+        }
+        $stored = config('credit_simulator.imt_confirmed_fingerprint');
+
+        return is_string($stored) && $stored !== '' && hash_equals($stored, self::currentFingerprint());
+    }
+
+    /**
+     * H-B — a versão dos valores guardados, para bloqueio otimista.
+     *
+     * É o resumo do CONJUNTO de valores, não um `updated_at`: os timestamps do
+     * MySQL têm granularidade de um segundo (duas gravações no mesmo segundo
+     * dariam a mesma versão) e, ao resumir os valores, duas pessoas que
+     * gravem exatamente a mesma alteração não colidem — o que se quer impedir é
+     * escrever por cima do trabalho de outra pessoa, não gravar duas vezes.
+     */
+    public static function version(): string
+    {
+        $stored = self::stored();
+        ksort($stored);
+
+        return hash('sha256', json_encode($stored));
     }
 
     /** Puxa os valores efetivos para dentro da config do pedido. */
@@ -135,21 +233,55 @@ class CreditSimulatorSettings
     }
 
     /**
-     * Grava as chaves indicadas, registando o autor.
+     * Grava as chaves indicadas, registando o autor e o histórico.
+     *
+     * H-B — atómico e auditado:
+     *  - TRANSAÇÃO: sem ela, uma falha a meio do ciclo deixava o IMT gravado e
+     *    o Selo por gravar, e o simulador passava a servir metade de cada
+     *    tabela — uma combinação que ninguém escolheu nem consegue ver;
+     *  - HISTÓRICO: cada gravação guarda o conjunto ANTERIOR de valores, quem
+     *    gravou e quando, para que uma tabela errada em produção se possa
+     *    reconstituir e reverter (mesmo padrão de commission_setting_audits).
      *
      * @param  array<string, mixed>  $values
      */
-    public static function put(array $values, ?int $userId): void
+    public static function put(array $values, ?int $userId, ?string $summary = null): void
     {
-        foreach ($values as $key => $value) {
-            if (! in_array($key, self::KEYS, true)) {
-                continue;
+        $previous = self::all();
+
+        DB::transaction(function () use ($values, $userId, $previous, $summary) {
+            $changed = [];
+
+            foreach ($values as $key => $value) {
+                if (! in_array($key, self::KEYS, true)) {
+                    continue;
+                }
+                if (json_encode($previous[$key] ?? null) !== json_encode($value)) {
+                    $changed[] = $key;
+                }
+                CreditSimulatorSetting::updateOrCreate(
+                    ['key' => $key],
+                    ['value' => $value, 'updated_by' => $userId]
+                );
             }
-            CreditSimulatorSetting::updateOrCreate(
-                ['key' => $key],
-                ['value' => $value, 'updated_by' => $userId]
-            );
-        }
+
+            // Uma gravação que não muda nada não merece uma linha de histórico.
+            if ($changed !== []) {
+                CreditSimulatorSettingAudit::create([
+                    'changed_by' => $userId,
+                    'changed_keys' => $changed,
+                    'old_values' => $previous,
+                    'new_values' => array_replace($previous, array_intersect_key($values, array_flip(self::KEYS))),
+                    'summary' => $summary,
+                    'created_at' => now(),
+                ]);
+            }
+        });
+
+        Log::info('Simulador de crédito: valores regulatórios alterados', [
+            'utilizador' => $userId,
+            'chaves' => array_values(array_intersect(array_keys($values), self::KEYS)),
+        ]);
 
         self::apply();
     }
@@ -194,7 +326,9 @@ class CreditSimulatorSettings
      */
     public static function display(bool $public): array
     {
-        $confirmed = (bool) config('credit_simulator.imt_confirmed');
+        // H-A — a marca de confirmação só é mostrada se ainda descrever os
+        // valores em vigor.
+        $confirmed = self::confirmationHolds();
         $confirmedAt = $confirmed ? config('credit_simulator.imt_confirmed_at') : null;
 
         return [
@@ -207,8 +341,17 @@ class CreditSimulatorSettings
         ];
     }
 
-    /** Etiquetas PT dos encargos incluídos na TAEG (nota junto ao valor). */
-    public static function taegChargeLabels(): array
+    /**
+     * Etiquetas PT dos encargos incluídos na TAEG (nota junto ao valor).
+     *
+     * M-A — `$lifeIncluded` diz se o prémio do seguro de vida entrou MESMO no
+     * cálculo deste cenário. Com `null` (default) a lista descreve só a
+     * configuração, que é o que a página mostrava antes de haver cenários — e
+     * era isso que a fazia prometer "inclui seguro de vida" ao lado de uma TAEG
+     * calculada sem prémio nenhum, porque a cotação daquele cenário tinha
+     * falhado.
+     */
+    public static function taegChargeLabels(?bool $lifeIncluded = null): array
     {
         $charges = config('credit_simulator.taeg_charges', []);
         $labels = [
@@ -221,7 +364,11 @@ class CreditSimulatorSettings
 
         $included = ['capital e juros'];
         foreach ($labels as $key => $label) {
-            if ($charges[$key] ?? false) {
+            $on = (bool) ($charges[$key] ?? false);
+            if ($key === 'seguro_vida' && $lifeIncluded !== null) {
+                $on = $on && $lifeIncluded;
+            }
+            if ($on) {
                 $included[] = $label;
             }
         }
