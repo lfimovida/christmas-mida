@@ -42,8 +42,21 @@ class CreditSimulatorController extends Controller
      */
     public const MARKETING_CONSENT_TEXT = 'Aceito receber comunicações comerciais da Liberdade Financeira (opcional).';
 
-    /** `source` das linhas deste simulador no registo canónico (#195). */
-    public const MARKETING_CONSENT_SOURCE = 'credit_simulator';
+    /**
+     * `source` das linhas deste simulador no registo canónico (#195).
+     *
+     * H-D — é EXATAMENTE `MarketingConsent::SOURCE_SIMULATOR` do #195/#209.
+     * Escrevíamos 'credit_simulator', que não é nenhum dos valores que o
+     * registo conhece: as linhas do simulador ficavam fora de todos os filtros
+     * por origem do backoffice de consentimentos.
+     */
+    public const MARKETING_CONSENT_SOURCE = 'simulator';
+
+    /**
+     * O modelo canónico dos consentimentos, referido pelo NOME porque a classe
+     * só chega com o #195/#209. Ver recordMarketingConsent().
+     */
+    private const MARKETING_CONSENT_MODEL = 'App\\Models\\MarketingConsent';
 
     public function __construct()
     {
@@ -57,6 +70,10 @@ class CreditSimulatorController extends Controller
 
     public function publicShow()
     {
+        if ($paused = $this->publicPausedResponse()) {
+            return $paused;
+        }
+
         return Inertia::render('Public/SimularCredito', [
             'creditDisclosure' => $this->creditDisclosure(),
             'limits' => $this->simulationLimits(),
@@ -66,6 +83,13 @@ class CreditSimulatorController extends Controller
 
     public function publicStore(Request $request)
     {
+        // Desligado = nenhum lead é criado. A verificação vem ANTES da
+        // validação: com a página pública em pausa não se escreve nada, nem
+        // sequer se responde 422 a quem submeta um formulário já aberto.
+        if ($this->publicPausedResponse()) {
+            return redirect()->route('credit-simulator.public');
+        }
+
         $request->merge(['client_email' => $request->client_email ? Str::lower($request->client_email) : '']);
         $validated = $request->validate([
             'client_name' => 'required|string|max:255',
@@ -80,7 +104,7 @@ class CreditSimulatorController extends Controller
             // só um robô que preenche tudo lhe toca. "prohibited" falha assim
             // que venha preenchido, antes de qualquer escrita.
             self::HONEYPOT_FIELD => 'prohibited',
-        ] + $this->simulationRules($request));
+        ] + $this->simulationRules($request), $this->simulationMessages());
 
         $attributes = [
             'name' => $validated['client_name'],
@@ -119,6 +143,10 @@ class CreditSimulatorController extends Controller
 
     public function publicResults(CreditSimulatorService $simulator, RealVidaHabitacaoSimulator $insurer)
     {
+        if ($paused = $this->publicPausedResponse()) {
+            return $paused;
+        }
+
         $state = session(self::SESSION_KEY);
         if (! $state || empty($state['lead_id'])) {
             // Resultados só DEPOIS do lead — acesso direto volta ao formulário.
@@ -171,7 +199,7 @@ class CreditSimulatorController extends Controller
 
     public function internalSimulate(Request $request, CreditSimulatorService $simulator, RealVidaHabitacaoSimulator $insurer)
     {
-        $validated = $request->validate($this->simulationRules($request));
+        $validated = $request->validate($this->simulationRules($request), $this->simulationMessages());
 
         $result = $this->runSimulation($simulator, $insurer, $this->simulationInputs($validated));
 
@@ -183,13 +211,38 @@ class CreditSimulatorController extends Controller
 
     // ---------------------------------------------------------------- interno
 
+    /**
+     * O interruptor geral da página pública (`simulador_publico_ativo`).
+     *
+     * Desligado, as rotas públicas respondem com uma página em português a
+     * dizer que o simulador está temporariamente indisponível, com o caminho
+     * para a equipa — nunca um 404, que diria ao visitante (e ao Google) que a
+     * página não existe. O simulador INTERNO não passa por aqui: a equipa não
+     * perde a ferramenta por a página pública estar em pausa.
+     *
+     * Devolve `null` quando o simulador está ligado (o caso normal).
+     */
+    private function publicPausedResponse()
+    {
+        if (config('credit_simulator.simulador_publico_ativo', true)) {
+            return null;
+        }
+
+        return Inertia::render('Public/SimuladorIndisponivel', [
+            'creditDisclosure' => $this->creditDisclosure(),
+        ]);
+    }
+
     private function simulationRules(Request $request): array
     {
         $oldestBirthDate = now()->subYears(self::MAX_AGE_YEARS)->format('Y-m-d');
+        // M-E — o piso do crédito à habitação. Ver config/credit_simulator.php.
+        $minLoan = (float) config('credit_simulator.min_loan_amount', 25000);
+        $minTerm = max(1, (int) config('credit_simulator.min_term_years', 5));
 
         return [
             'loan_amount' => [
-                'required', 'numeric', 'min:1000', 'max:99999999',
+                'required', 'numeric', 'min:'.$minLoan, 'max:99999999',
                 // Um empréstimo maior do que o imóvel não é financiável e faz o
                 // IMT/Selo de aquisição contradizer o capital apresentado.
                 function ($attribute, $value, $fail) use ($request) {
@@ -203,7 +256,7 @@ class CreditSimulatorController extends Controller
                 },
             ],
             'acquisition_value' => 'nullable|numeric|min:0|max:99999999',
-            'term_years' => 'required|integer|min:1|max:'.RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
+            'term_years' => 'required|integer|min:'.$minTerm.'|max:'.RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
             // Limite inferior: sem ele passavam datas absurdas (1800) que só o
             // segurador recusaria, depois de um SOAP de 12 s.
             'birth_date_1' => 'required|date|before:today|after_or_equal:'.$oldestBirthDate,
@@ -224,10 +277,33 @@ class CreditSimulatorController extends Controller
         ];
     }
 
+    /**
+     * M-E — mensagens em português para os pisos. Sem elas o utilizador via a
+     * mensagem genérica do Laravel, que explica o número mas não a razão.
+     */
+    private function simulationMessages(): array
+    {
+        $minLoan = (float) config('credit_simulator.min_loan_amount', 25000);
+        $minTerm = max(1, (int) config('credit_simulator.min_term_years', 5));
+
+        return [
+            'loan_amount.min' => sprintf(
+                'Este simulador é de crédito à habitação: o montante mínimo é de %s €. Para valores mais baixos, fale connosco.',
+                number_format($minLoan, 0, ',', '.')
+            ),
+            'term_years.min' => sprintf(
+                'Este simulador é de crédito à habitação: o prazo mínimo é de %d anos. Para prazos mais curtos, fale connosco.',
+                $minTerm
+            ),
+        ];
+    }
+
     /** Limites partilhados com o formulário (React) — uma só definição. */
     private function simulationLimits(): array
     {
         return [
+            'minLoanAmount' => (float) config('credit_simulator.min_loan_amount', 25000),
+            'minTermYears' => max(1, (int) config('credit_simulator.min_term_years', 5)),
             'maxTermYears' => RealVidaHabitacaoSimulator::MAX_TERM_YEARS,
             'minBirthDate' => now()->subYears(self::MAX_AGE_YEARS)->format('Y-m-d'),
             'maxBirthDate' => now()->subDay()->format('Y-m-d'),
@@ -260,20 +336,37 @@ class CreditSimulatorController extends Controller
      * Sem esta linha, as pessoas que passam pelo simulador ficavam invisíveis
      * ao fluxo de retirada de consentimento (#209).
      *
-     * Escrevemos com o query builder, guardados por `Schema::hasTable`, por
-     * duas razões:
-     *  1) ORDEM DE MERGE: a tabela chega no #195. Enquanto não estiver mergado
-     *     o simulador não pode partir — degrada para "só as colunas do lead",
-     *     com registo em log, e passa a escrever no registo assim que a tabela
-     *     existir, sem mais nenhuma alteração de código;
-     *  2) `MarketingConsent::record()` do #195 grava a SUA redação; aqui grava-se
-     *     a redação efetivamente mostrada nesta página
-     *     (self::MARKETING_CONSENT_TEXT), que é o que dá valor probatório ao
-     *     registo.
+     * H-D — ESCREVE-SE PELO MODELO, não pelo query builder.
+     *
+     * A versão anterior fazia `DB::table('marketing_consents')->insert()` para
+     * poder gravar a nossa redação. Custava tudo o resto: o #209 põe o duplo
+     * opt-in nos eventos do modelo (`creating` gera o token de confirmação e o
+     * de cancelamento de subscrição, `created` envia o email de confirmação
+     * pelo EmailNotificationService) e `isActive()` exige `confirmed_at`. Um
+     * insert pelo builder não dispara evento nenhum: a linha nascia sem tokens,
+     * sem email de confirmação e com `confirmed_at` a NULL para sempre — ou
+     * seja, permanentemente inativa, sem forma de a pessoa confirmar E sem
+     * token de cancelamento de subscrição. Assim que o #209 aterrasse, o
+     * objetivo do A4 ficava invertido: os consentimentos do simulador eram os
+     * únicos que nunca chegariam a valer.
+     *
+     * A redação continua a ser a nossa: `record()` do #195/#209 grava sempre
+     * `MarketingConsent::CONSENT_TEXT` e não aceita a redação como argumento —
+     * e alterar essa assinatura daqui criaria um conflito no ficheiro que os
+     * dois PRs já adicionam. Por isso instancia-se o modelo e preenche-se
+     * `consent_text` com a redação efetivamente mostrada nesta página, que é o
+     * que dá valor probatório ao registo. Todos os campos usados estão no
+     * `$fillable` do #195 e do #209.
+     *
+     * As guardas ficam: a tabela chega no #195 e a classe no #195/#209, e até
+     * lá o simulador não pode partir — degrada para "só as colunas do lead",
+     * com registo em log. Se um dia a tabela existir sem a classe, ainda assim
+     * se grava a linha pelo builder, que é melhor do que perder o registo.
      *
      * As recusas também são gravadas: valem como lista de supressão, tal como
      * no #195 — assim uma submissão posterior não pode ser lida como um
-     * opt-in que nunca foi dado.
+     * opt-in que nunca foi dado. (Uma recusa nasce com `consented = false`, e o
+     * `booted()` do #209 não lhe gera token nem lhe manda email — como deve ser.)
      */
     private function recordMarketingConsent(CreditSimulationLead $lead, bool $consented): void
     {
@@ -287,10 +380,10 @@ class CreditSimulatorController extends Controller
                 return;
             }
 
-            DB::table('marketing_consents')->insert([
+            $attributes = [
                 'email' => $lead->email,
                 'name' => $lead->name,
-                'source' => self::MARKETING_CONSENT_SOURCE,
+                'source' => $this->marketingConsentSource(),
                 'consented' => $consented,
                 'consented_at' => $consented ? now() : null,
                 'consent_text' => self::MARKETING_CONSENT_TEXT,
@@ -298,6 +391,23 @@ class CreditSimulatorController extends Controller
                 'user_agent' => Str::limit((string) request()->userAgent(), 500, ''),
                 'consentable_type' => $lead->getMorphClass(),
                 'consentable_id' => $lead->getKey(),
+            ];
+
+            $model = self::MARKETING_CONSENT_MODEL;
+
+            if (class_exists($model)) {
+                $consent = new $model;
+                $consent->fill($attributes);
+                $consent->save();
+
+                return;
+            }
+
+            Log::info('Simulador de crédito: modelo de consentimentos ausente — linha gravada sem os eventos do duplo opt-in.', [
+                'lead_id' => $lead->id,
+            ]);
+
+            DB::table('marketing_consents')->insert($attributes + [
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
@@ -416,6 +526,19 @@ class CreditSimulatorController extends Controller
         }
 
         return $quotes;
+    }
+
+    /**
+     * A `source` canónica. Prefere a constante do modelo quando ela existir,
+     * para que uma renomeação no #195/#209 nos leve atrás em vez de nos deixar
+     * a escrever um valor órfão; o literal é o mesmo valor, para quando a
+     * classe ainda não existe.
+     */
+    private function marketingConsentSource(): string
+    {
+        $constant = self::MARKETING_CONSENT_MODEL.'::SOURCE_SIMULATOR';
+
+        return defined($constant) ? (string) constant($constant) : self::MARKETING_CONSENT_SOURCE;
     }
 
     /** Resumo de log limitado e sem markup — nunca o corpo da resposta. */

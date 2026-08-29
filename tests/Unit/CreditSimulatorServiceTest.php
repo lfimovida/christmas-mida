@@ -420,10 +420,14 @@ class CreditSimulatorServiceTest extends TestCase
      *   Resolver 98.400 = 509,02 × [1 − (1+i)^−360] / i  →  i = 0,3898062 %/mês
      *   (verificação: 509,02 × [1 − 1,0038981^−360] / 0,0038981 = 98.400,00 ✔)
      *
-     *   TAEG = (1 + 0,0038981)^12 − 1 = 4,7793 % → 4,78 %
+     *   TAEG = (1 + 0,0038981)^12 − 1 = 4,7793 % → 4,8 %
      *
-     * Confere com a intuição: a TAN efetiva anual é 4,28 %, e os 1.600 € de
-     * encargos iniciais mais 20 €/mês de seguro empurram-na para 4,78 %.
+     * Confere com a intuição: a TAN efetiva anual é 4,3 %, e os 1.600 € de
+     * encargos iniciais mais 20 €/mês de seguro empurram-na para 4,8 %.
+     *
+     * M-C — o arredondamento é À DÉCIMA, e é feito uma só vez, aqui: o Anexo I
+     * manda arredondar a TAEG à décima, e antes o motor arredondava a duas
+     * casas e o React voltava a arredondar à décima por cima.
      */
     public function test_taeg_matches_the_hand_worked_example(): void
     {
@@ -438,7 +442,7 @@ class CreditSimulatorServiceTest extends TestCase
             monthlyCharges: 20.0
         );
 
-        $this->assertSame(4.78, $taeg);
+        $this->assertSame(4.8, $taeg);
     }
 
     /** Sem encargos nenhuns a TAEG é a TAN convertida em taxa anual efetiva. */
@@ -447,7 +451,7 @@ class CreditSimulatorServiceTest extends TestCase
         $prestacao = CreditSimulatorService::annuityPayment(100000, 4.20, 360);
 
         $this->assertSame(
-            round(((1 + 0.042 / 12) ** 12 - 1) * 100, 2),
+            round(((1 + 0.042 / 12) ** 12 - 1) * 100, 1),
             CreditSimulatorService::taeg(100000, $prestacao, 360)
         );
     }
@@ -496,7 +500,7 @@ class CreditSimulatorServiceTest extends TestCase
 
         $this->assertGreaterThan($bare[0]['taeg'], $withDefaults[0]['taeg']);
         // Sem encargos nenhuns sobra a TAN em taxa anual efetiva.
-        $this->assertSame(round(((1 + 0.0365 / 12) ** 12 - 1) * 100, 2), $bare[0]['taeg']);
+        $this->assertSame(round(((1 + 0.0365 / 12) ** 12 - 1) * 100, 1), $bare[0]['taeg']);
     }
 
     /**
@@ -515,5 +519,274 @@ class CreditSimulatorServiceTest extends TestCase
         );
         $this->assertSame(CreditSimulatorService::imt(200000), $parts['imt']);
         $this->assertEqualsWithDelta(180000 * 0.6 / 100, $parts['selo_credito'], 0.005);
+    }
+
+    // ------------------------------------------------------------------- H-C
+    // A TAEG da taxa MISTA corre em duas fases.
+
+    /**
+     * H-C — o defeito: a TAEG da mista era construida com a TAN do periodo
+     * FIXO aplicada as 360 prestacoes, como se o crédito fosse fixo a 30 anos.
+     *
+     * Nos valores de referencia (150.000 EUR, 30 anos, os pressupostos do
+     * fixture), isso dava 3,6% na mista contra 4,1% na variavel 6M — dois
+     * créditos economicamente quase iguais a partir do 3.º ano, com meio ponto
+     * percentual de diferença numa figura que a lei define para os comparar. Um
+     * consumidor a saltar entre separadores era empurrado para a mista por um
+     * numero que nao descrevia o crédito.
+     */
+    public function test_the_mixed_rate_taeg_projects_the_variable_phase(): void
+    {
+        $this->pinFixtureConfig();
+
+        $mista = collect(CreditSimulatorService::scenarioDefinitions())->firstWhere('type', 'mista');
+        $upfront = 1000.0 + 900.0; // custos contratuais + Selo do crédito (0,6% de 150.000)
+
+        $oneShot = CreditSimulatorService::taeg(
+            150000,
+            CreditSimulatorService::annuityPayment(150000, 3.10, 360),
+            360,
+            $upfront,
+            25.50
+        );
+        $twoPhase = CreditSimulatorService::taegFromPhases(
+            150000,
+            CreditSimulatorService::taegPaymentPhases($mista, 150000, 360),
+            $upfront,
+            25.50
+        );
+
+        // Os valores medidos: a correcao vale 0,4 pontos percentuais.
+        $this->assertSame(3.6, $oneShot);
+        $this->assertSame(4.0, $twoPhase);
+    }
+
+    /**
+     * E o efeito que interessa ao consumidor: nos cenarios completos, a mista
+     * deixa de aparecer meio ponto abaixo da variavel 6M, com a qual coincide
+     * a partir do fim do periodo fixo. Continua abaixo — sao dois anos a 3,10%
+     * em vez de 3,65% — mas por uma margem que descreve mesmo a diferenca.
+     */
+    public function test_the_mixed_scenario_no_longer_undercuts_the_variable_one(): void
+    {
+        $this->pinFixtureConfig();
+
+        $scenarios = collect((new CreditSimulatorService)->buildScenarios(150000, 200000, 30, 25.50))
+            ->keyBy('type');
+
+        $this->assertSame(4.1, $scenarios['variavel_6m']['taeg']);
+        $this->assertSame(4.0, $scenarios['mista']['taeg']);
+        $this->assertLessThan(
+            0.25,
+            $scenarios['variavel_6m']['taeg'] - $scenarios['mista']['taeg'],
+            'a mista e a variavel 6M coincidem depois do periodo fixo: a TAEG nao pode divergir meio ponto'
+        );
+    }
+
+    /**
+     * As fases: taxa fixa durante o periodo fixo, depois a prestacao que
+     * amortiza o capital AINDA EM DIVIDA a taxa variavel corrente. A segunda
+     * prestacao nao e um numero inventado — sai da anuidade do saldo restante.
+     */
+    public function test_the_mixed_rate_phases_amortise_the_remaining_balance(): void
+    {
+        $this->pinFixtureConfig();
+
+        $mista = collect(CreditSimulatorService::scenarioDefinitions())->firstWhere('type', 'mista');
+        $phases = CreditSimulatorService::taegPaymentPhases($mista, 150000, 360);
+
+        $this->assertCount(2, $phases);
+        $this->assertSame(24, $phases[0]['months']);      // 2 anos fixos
+        $this->assertSame(336, $phases[1]['months']);
+        $this->assertSame(640.52, $phases[0]['payment']); // anuidade a 3,10%
+
+        $balance = CreditSimulatorService::remainingBalance(150000, 3.10, 640.52, 24);
+        $this->assertSame(
+            CreditSimulatorService::annuityPayment($balance, 3.65, 336),
+            $phases[1]['payment']
+        );
+        // A prestacao sobe: a taxa variavel corrente (3,65%) e maior do que a
+        // fixa inicial (3,10%). Nao e mostrada em lado nenhum — D2 — mas e o
+        // que a lei manda descontar.
+        $this->assertGreaterThan($phases[0]['payment'], $phases[1]['payment']);
+    }
+
+    /** Os restantes cenarios continuam a ter uma fase so. */
+    public function test_single_rate_scenarios_keep_one_phase(): void
+    {
+        $this->pinFixtureConfig();
+
+        foreach (['variavel_6m', 'variavel_12m', 'fixa'] as $type) {
+            $def = collect(CreditSimulatorService::scenarioDefinitions())->firstWhere('type', $type);
+            $phases = CreditSimulatorService::taegPaymentPhases($def, 150000, 360);
+
+            $this->assertCount(1, $phases, "$type nao pode ter fases");
+            $this->assertSame(360, $phases[0]['months']);
+        }
+    }
+
+    /** Um periodo fixo maior do que o prazo volta a ser uma fase so. */
+    public function test_a_fixed_period_longer_than_the_term_collapses_to_one_phase(): void
+    {
+        $this->pinFixtureConfig();
+        config()->set('credit_simulator.rates.mista_anos_fixos', 30);
+
+        $mista = collect(CreditSimulatorService::scenarioDefinitions())->firstWhere('type', 'mista');
+
+        $this->assertCount(1, CreditSimulatorService::taegPaymentPhases($mista, 150000, 240));
+    }
+
+    // ------------------------------------------------------------------- M-C
+
+    /**
+     * M-C — arredondar UMA vez, a decima, no calculo.
+     *
+     * O Anexo I manda arredondar a TAEG a decima. O motor arredondava a duas
+     * casas e o React arredondava outra vez a decima por cima; nos casos em que
+     * a segunda casa empurra a primeira, o numero apresentado deixava de ser o
+     * que a lei manda. Este e um deles: 4,8486% -> a lei diz 4,8%; o
+     * arredondamento duplo dava 4,85% -> 4,9%.
+     */
+    public function test_the_taeg_is_rounded_once_to_one_decimal(): void
+    {
+        $taeg = CreditSimulatorService::taeg(
+            loanAmount: 100000,
+            monthlyPayment: CreditSimulatorService::annuityPayment(100000, 4.20, 180),
+            months: 180,
+            upfrontCharges: 1000.0,
+            monthlyCharges: 20.0
+        );
+
+        $this->assertSame(4.8, $taeg);
+        // O valor bruto e 4,8486: a decima e 4,8, e o caminho de duas casas
+        // (4,85) daria 4,9. E este par que o arredondamento duplo trocava.
+        $this->assertNotSame(4.9, $taeg);
+    }
+
+    /** A decima e SEMPRE a decima: nunca sai um numero com duas casas. */
+    public function test_every_taeg_the_engine_publishes_has_one_decimal(): void
+    {
+        $this->pinFixtureConfig();
+
+        foreach ([80000, 150000, 220000, 400000] as $loan) {
+            foreach ([10, 20, 30, 40] as $years) {
+                foreach ((new CreditSimulatorService)->buildScenarios($loan, $loan * 1.15, $years, 25.50) as $scenario) {
+                    if ($scenario['taeg'] === null) {
+                        continue;
+                    }
+                    $this->assertSame(
+                        round($scenario['taeg'], 1),
+                        $scenario['taeg'],
+                        'a TAEG saiu com mais de uma casa decimal'
+                    );
+                }
+            }
+        }
+    }
+
+    // ------------------------------------------------------------------- L-B
+
+    /**
+     * L-B — a pagina promete "nunca 0%". Com TAN 0% o unico custo do crédito e
+     * o cêntimo do arredondamento da prestacao, e a taxa que dai sai arredonda
+     * a 0,0: isso nao e uma TAEG de zero, e a ausencia de TAEG.
+     */
+    public function test_a_zero_rate_credit_has_no_taeg_instead_of_zero(): void
+    {
+        $prestacao = CreditSimulatorService::annuityPayment(100000, 0.0, 360);
+
+        $this->assertNull(CreditSimulatorService::taeg(100000, $prestacao, 360));
+    }
+
+    // ------------------------------------------------------------------- M-D
+
+    /**
+     * M-D — a linha da TAEG deixava de existir sem uma palavra quando os
+     * encargos incluidos ultrapassavam o capital. E alcancavel a partir da
+     * pagina: basta ligar "IMT e Selo da aquisicao" nos encargos e simular um
+     * emprestimo pequeno sobre um imovel caro.
+     */
+    public function test_an_unpayable_charge_load_explains_itself_instead_of_vanishing(): void
+    {
+        $this->pinFixtureConfig();
+        config()->set('credit_simulator.taeg_charges.impostos_aquisicao', true);
+
+        $scenario = (new CreditSimulatorService)->buildScenarios(30000, 900000, 30, null)[0];
+
+        $this->assertNull($scenario['taeg']);
+        $this->assertNotNull($scenario['taeg_note']);
+        $this->assertStringContainsString('impostos da aquisi', $scenario['taeg_note']);
+    }
+
+    /** Com TAEG, nao ha nota nenhuma a explicar a sua ausencia. */
+    public function test_a_normal_scenario_carries_no_taeg_note(): void
+    {
+        $this->pinFixtureConfig();
+
+        foreach ((new CreditSimulatorService)->buildScenarios(150000, 200000, 30, 25.50) as $scenario) {
+            $this->assertNotNull($scenario['taeg']);
+            $this->assertNull($scenario['taeg_note']);
+        }
+    }
+
+    // ------------------------------------------------------------------- M-A
+
+    /**
+     * M-A — a pagina dizia "a TAEG inclui seguro de vida" a partir do visto da
+     * CONFIGURACAO, enquanto a TAEG era calculada com o premio so quando havia
+     * cotacao. Como a cotacao e por cenario e pode falhar nuns e nao noutros,
+     * a resposta tem de ser por cenario.
+     */
+    public function test_the_taeg_charge_list_is_per_scenario(): void
+    {
+        $this->pinFixtureConfig();
+
+        // Cotacao para dois cenarios so — exatamente o que acontece quando o
+        // segurador recusa (ou tomba) a meio.
+        $scenarios = collect((new CreditSimulatorService)->buildScenarios(150000, 200000, 30, [
+            'variavel_6m' => 25.50,
+            'variavel_12m' => 25.50,
+        ]))->keyBy('type');
+
+        $this->assertContains('seguro de vida', $scenarios['variavel_6m']['taeg_includes']);
+        $this->assertNotContains(
+            'seguro de vida',
+            $scenarios['mista']['taeg_includes'],
+            'sem premio cotado, a TAEG deste cenario nao inclui seguro de vida — e a pagina nao pode dizer que inclui'
+        );
+        $this->assertNotContains('seguro de vida', $scenarios['fixa']['taeg_includes']);
+
+        // O resto da lista e o mesmo em todos: e so o seguro que depende da
+        // cotacao daquele cenario.
+        foreach ($scenarios as $scenario) {
+            $this->assertContains('capital e juros', $scenario['taeg_includes']);
+            $this->assertContains('custos contratuais', $scenario['taeg_includes']);
+        }
+    }
+
+    /** Com o seguro desligado nos encargos, nenhum cenario o anuncia. */
+    public function test_the_charge_list_never_announces_a_charge_that_is_switched_off(): void
+    {
+        $this->pinFixtureConfig();
+        config()->set('credit_simulator.taeg_charges.seguro_vida', false);
+
+        foreach ((new CreditSimulatorService)->buildScenarios(150000, 200000, 30, 25.50) as $scenario) {
+            $this->assertNotContains('seguro de vida', $scenario['taeg_includes']);
+        }
+    }
+
+    // ------------------------------------------------------------------- M-B
+
+    /** `imtWith()` e o MESMO algoritmo de `imt()`, so com a tabela a variar. */
+    public function test_imt_with_an_arbitrary_table_matches_the_configured_one(): void
+    {
+        $table = config('credit_simulator.imt_hpp_continente');
+
+        foreach ([0, 50000, 106346, 150000, 200000, 300000, 500000, 1500000] as $value) {
+            $this->assertSame(
+                CreditSimulatorService::imt((float) $value),
+                CreditSimulatorService::imtWith($table, (float) $value)
+            );
+        }
     }
 }

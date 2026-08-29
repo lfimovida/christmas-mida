@@ -13,7 +13,10 @@ const inputClass =
     "w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border border-neutral-200 focus:outline-none focus:ring-2 focus:ring-accent transition-all";
 
 export default function SimulationFields({ data, setData, errors = {}, limits = {} }) {
-    const { maxTermYears, minBirthDate, maxBirthDate } = limits;
+    // M-E — os pisos vêm do servidor (config/credit_simulator.php) como todos
+    // os outros limites: este é um motor de crédito à HABITAÇÃO, e abaixo da
+    // gama do crédito à habitação nenhum número da página quer dizer nada.
+    const { minLoanAmount = 25000, minTermYears = 5, maxTermYears, minBirthDate, maxBirthDate } = limits;
 
     return (
         <div className="space-y-4 sm:space-y-6">
@@ -25,7 +28,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                     <input
                         type="number"
                         id="loan_amount"
-                        min="1000"
+                        min={minLoanAmount}
                         step="0.01"
                         value={data.loan_amount}
                         onChange={(e) => setData("loan_amount", e.target.value)}
@@ -33,6 +36,10 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                         className={inputClass}
                         placeholder="Ex: 180000"
                     />
+                    <p className="text-xs text-neutral-500 mt-1">
+                        Mínimo {Number(minLoanAmount).toLocaleString("pt-PT")} € — este simulador é de crédito à
+                        habitação.
+                    </p>
                     <InputError message={errors.loan_amount} />
                 </div>
                 <div>
@@ -64,7 +71,7 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                     <input
                         type="number"
                         id="term_years"
-                        min="1"
+                        min={minTermYears}
                         max={maxTermYears}
                         value={data.term_years}
                         onChange={(e) => setData("term_years", e.target.value)}
@@ -72,6 +79,9 @@ export default function SimulationFields({ data, setData, errors = {}, limits = 
                         className={inputClass}
                         placeholder="Ex: 30"
                     />
+                    <p className="text-xs text-neutral-500 mt-1">
+                        Entre {minTermYears} e {maxTermYears} anos.
+                    </p>
                     <InputError message={errors.term_years} />
                 </div>
                 <div>

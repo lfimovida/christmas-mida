@@ -29,8 +29,12 @@ const MULTIRRISCOS_LABEL = "Multirriscos";
 // sempre.
 const TOTAL_COST_VIEW = "final";
 
-// TAEG em percentagem PT, arredondada à décima como manda o Anexo I do
-// DL 74-A/2017 ("arredondada à décima").
+// TAEG em percentagem PT. O valor JÁ vem arredondado à décima do servidor,
+// como manda o Anexo I do DL 74-A/2017 — isto só o formata (o `toFixed(1)`
+// garante "4,0%" e não "4%"). M-C: o servidor arredondava a duas casas e este
+// `toFixed(1)` arredondava outra vez, e o arredondamento duplo divergia da lei
+// (4,1466% → a lei diz 4,1%, saía 4,2%). Agora arredonda-se uma só vez, no
+// cálculo; não voltar a mexer numa das duas pontas sem olhar para a outra.
 const fmtTaeg = (value) =>
     typeof value === "number" && isFinite(value)
         ? `${value.toFixed(1).replace(".", ",")}%`
@@ -73,6 +77,14 @@ export default function SimulationResults({
     const table = useMemo(() => (scenario ? simBuildView(scenario, safeView) : null), [scenario, safeView]);
 
     const taeg = fmtTaeg(scenarios[scenarioIdx]?.taeg);
+    // M-D — quando não há TAEG, o servidor explica porquê; a linha deixa de
+    // desaparecer em silêncio.
+    const taegNote = scenarios[scenarioIdx]?.taeg_note || null;
+    // M-A — a frase "a TAEG inclui …" descreve o que entrou no cálculo DESTE
+    // cenário (o seguro de vida é cotado por cenário e pode faltar em uns e não
+    // noutros). `taegIncludes` da configuração é só o recurso para cenários
+    // antigos que não tragam a lista.
+    const scenarioIncludes = scenarios[scenarioIdx]?.taeg_includes || taegIncludes;
 
     if (!table) return null;
 
@@ -201,6 +213,20 @@ export default function SimulationResults({
                                 </td>
                             </tr>
                         )}
+                        {/* M-D — sem TAEG calculável, a explicação ocupa o
+                            lugar da linha. Antes a linha simplesmente não
+                            aparecia, e o leitor não tinha como saber se a TAEG
+                            estava escondida, era zero, ou tinha falhado. */}
+                        {taegEnabled && !taeg && taegNote && (
+                            <tr>
+                                <td className="bg-secondary rounded-lg px-4 py-2 text-sm font-bold text-neutral-900">
+                                    TAEG
+                                </td>
+                                <td className="bg-white border border-neutral-200 rounded-lg px-4 py-2 text-sm text-right text-neutral-600">
+                                    não aplicável
+                                </td>
+                            </tr>
+                        )}
                     </tbody>
                 </table>
             </div>
@@ -223,10 +249,17 @@ export default function SimulationResults({
 
             {/* Que encargos entraram na TAEG — dito por extenso, para que quem
                 confere possa confirmar sem abrir o código. */}
-            {taegEnabled && taeg && taegIncludes.length > 0 && (
+            {taegEnabled && taeg && scenarioIncludes.length > 0 && (
                 <p className="text-xs text-neutral-600 leading-relaxed">
-                    A TAEG inclui {taegIncludes.join(", ")}. Não inclui seguro multirriscos, comissões de
+                    A TAEG inclui {scenarioIncludes.join(", ")}. Não inclui seguro multirriscos, comissões de
                     processamento da prestação nem manutenção de conta, que dependem do banco e do imóvel.
+                </p>
+            )}
+
+            {/* M-D — a razão por que não há TAEG neste cenário. */}
+            {taegEnabled && !taeg && taegNote && (
+                <p className="text-xs text-neutral-600 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
+                    {taegNote}
                 </p>
             )}
 

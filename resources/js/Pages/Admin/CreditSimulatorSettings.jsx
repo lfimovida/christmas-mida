@@ -1,5 +1,6 @@
-import { Head, useForm, usePage } from "@inertiajs/react";
-import { useEffect } from "react";
+import { Head, Link, useForm, usePage } from "@inertiajs/react";
+import { useEffect, useRef, useState } from "react";
+import axios from "axios";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import PrimaryButton from "@/Components/PrimaryButton";
 import SecondaryButton from "@/Components/SecondaryButton";
@@ -49,10 +50,34 @@ const TAEG_CHARGES = [
 
 const numberOrNull = (v) => (v === "" || v === null || v === undefined ? null : v);
 
-export default function CreditSimulatorSettings({ auth, settings = {}, defaults = {}, meta = {} }) {
+const eur = (v) =>
+    typeof v === "number" && isFinite(v)
+        ? `${v.toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
+        : "—";
+
+// Os valores FISCAIS (escalões + Selo). São estes — e só estes — que a
+// confirmação da L&F atesta, por isso é a mudança destes que a faz cair (H-A).
+const fiscalSnapshot = (brackets, selo) =>
+    JSON.stringify([
+        (brackets || []).map((b) => [numberOrNull(b.limit), b.rate, numberOrNull(b.abate)]),
+        [selo?.aquisicao_pct, selo?.credito_pct_ate_5_anos, selo?.credito_pct_5_ou_mais_anos],
+    ]);
+
+export default function CreditSimulatorSettings({
+    auth,
+    settings = {},
+    defaults = {},
+    meta = {},
+    version = "",
+    previewValues = [],
+}) {
     const { flash } = usePage().props;
 
     const { data, setData, post, transform, processing, errors } = useForm({
+        // H-B — a versão que esta página carregou. Se outra pessoa gravar
+        // entretanto, o servidor recusa esta submissão em vez de a deixar
+        // reverter o trabalho dela em silêncio.
+        version,
         imt_hpp_continente: (settings.imt_hpp_continente || []).map((b) => ({
             limit: b.limit ?? "",
             rate: b.rate ?? "",
@@ -69,12 +94,79 @@ export default function CreditSimulatorSettings({ auth, settings = {}, defaults 
         taeg_charges: { ...(settings.taeg_charges || {}) },
         taeg_exemplo_representativo: settings.taeg_exemplo_representativo ?? "",
         show_total_cost_public: !!settings.show_total_cost_public,
+        simulador_publico_ativo: settings.simulador_publico_ativo !== false,
     });
 
     useEffect(() => {
         if (flash?.success) handleToast({ message: flash.success, type: "success" });
         if (flash?.error) handleToast({ message: flash.error, type: "error" });
     }, [flash]);
+
+    // ------------------------------------------------------------------- H-A
+    // A confirmação da L&F está presa aos valores confirmados. Enquanto o
+    // formulário está a ser editado avisamos ANTES de guardar; depois de
+    // guardar, o servidor devolve `flash.warning` a dizer que a removeu.
+    const loadedFiscal = useRef(fiscalSnapshot(settings.imt_hpp_continente, settings.selo));
+    const wasConfirmed = useRef(!!settings.imt_confirmed);
+    const currentFiscal = fiscalSnapshot(data.imt_hpp_continente, data.selo);
+    const fiscalChanged = currentFiscal !== loadedFiscal.current;
+    const confirmationWillDrop = fiscalChanged && wasConfirmed.current && data.imt_confirmed;
+
+    // ------------------------------------------------------------------- M-B
+    // Pré-visualização: o IMT que a tabela PROPOSTA daria, ao lado do que a
+    // tabela em vigor dá. É o que torna uma tabela errada visível a quem não
+    // sabe ler escalões — o cálculo é o do servidor, o mesmo que serve o
+    // cliente, não uma segunda cópia do algoritmo aqui.
+    const [preview, setPreview] = useState({ state: "idle", rows: [], message: null });
+    const previewRequest = useRef(0);
+
+    useEffect(() => {
+        if (!fiscalChanged) {
+            setPreview({ state: "idle", rows: [], message: null });
+            return undefined;
+        }
+
+        const ticket = ++previewRequest.current;
+        setPreview((p) => ({ ...p, state: "loading" }));
+
+        const timer = setTimeout(() => {
+            axios
+                .post(route("admin.credit-simulator-settings.preview"), {
+                    imt_hpp_continente: data.imt_hpp_continente.map((b) => ({
+                        limit: numberOrNull(b.limit),
+                        rate: b.rate,
+                        abate: numberOrNull(b.abate),
+                    })),
+                })
+                .then((response) => {
+                    if (ticket !== previewRequest.current) return;
+                    if (response.data?.ok) {
+                        setPreview({ state: "ready", rows: response.data.rows || [], message: null });
+                    } else {
+                        const first = Object.values(response.data?.errors || {})[0];
+                        setPreview({
+                            state: "invalid",
+                            rows: [],
+                            message: Array.isArray(first) ? first[0] : first || "A tabela proposta não é válida.",
+                        });
+                    }
+                })
+                .catch((error) => {
+                    if (ticket !== previewRequest.current) return;
+                    const bag = error.response?.data?.errors || {};
+                    const first = Object.values(bag)[0];
+                    setPreview({
+                        state: "invalid",
+                        rows: [],
+                        message: Array.isArray(first)
+                            ? first[0]
+                            : first || "Não foi possível pré-visualizar esta tabela.",
+                    });
+                });
+        }, 500);
+
+        return () => clearTimeout(timer);
+    }, [currentFiscal, fiscalChanged]);
 
     const setBracket = (index, key, value) =>
         setData(
@@ -132,7 +224,15 @@ export default function CreditSimulatorSettings({ auth, settings = {}, defaults 
                 <div className="py-6 sm:py-12">
                     <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
                         <div className="bg-white rounded-lg shadow-sm p-6">
-                            <h2 className="text-2xl font-bold text-primary mb-2">Simulador de Crédito — Valores</h2>
+                            <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
+                                <h2 className="text-2xl font-bold text-primary">Simulador de Crédito — Valores</h2>
+                                <Link
+                                    href={route("admin.credit-simulator-settings.history")}
+                                    className="shrink-0 text-sm text-primary font-semibold underline underline-offset-2 hover:opacity-70"
+                                >
+                                    Ver Histórico
+                                </Link>
+                            </div>
                             <p className="text-sm text-gray-600 mb-2">
                                 Os valores usados pelo simulador público e pelo simulador interno. Alterar aqui muda o
                                 que os clientes veem imediatamente, sem deploy.
@@ -152,6 +252,27 @@ export default function CreditSimulatorSettings({ auth, settings = {}, defaults 
                                     <>Ainda nunca foram editados — estão em uso os valores de origem.</>
                                 )}
                             </p>
+
+                            {/* H-A — "guardado, MAS a confirmação foi removida". */}
+                            {flash?.warning && (
+                                <div className="mb-6 p-4 rounded-lg bg-amber-50 border border-amber-300 text-sm text-amber-900 leading-relaxed">
+                                    {flash.warning}
+                                </div>
+                            )}
+
+                            {/* H-B — submissão recusada por estar desatualizada. */}
+                            {errors.version && (
+                                <div className="mb-6 p-4 rounded-lg bg-red-50 border border-red-300 text-sm text-red-800 leading-relaxed">
+                                    {errors.version}{" "}
+                                    <Link
+                                        href={route("admin.credit-simulator-settings.index")}
+                                        className="font-semibold underline underline-offset-2"
+                                    >
+                                        Recarregar agora
+                                    </Link>
+                                    .
+                                </div>
+                            )}
 
                             <form onSubmit={submit} className="space-y-8">
                                 {/* ------------------------------------------------ IMT */}
@@ -242,7 +363,85 @@ export default function CreditSimulatorSettings({ auth, settings = {}, defaults 
                                         </SecondaryButton>
                                     </div>
 
+                                    {/* ------------------------------------ M-B: antes/depois */}
+                                    <div className="mt-6 border border-gray-200 rounded-lg p-4">
+                                        <p className="text-xs uppercase font-bold text-primary mb-1">
+                                            Impacto da tabela proposta
+                                        </p>
+                                        <p className="text-sm text-gray-600 mb-3">
+                                            O IMT que estes escalões produziriam, ao lado do que a tabela em vigor
+                                            produz hoje. É a forma de ver se a tabela está certa sem ter de a ler
+                                            escalão a escalão — confira estes quatro números contra a tabela oficial
+                                            antes de guardar.
+                                        </p>
+
+                                        {preview.state === "idle" && (
+                                            <p className="text-sm text-gray-500">
+                                                Ainda não alterou a tabela nem as taxas de Selo — não há nada a
+                                                comparar.
+                                            </p>
+                                        )}
+                                        {preview.state === "loading" && (
+                                            <p className="text-sm text-gray-500">A calcular…</p>
+                                        )}
+                                        {preview.state === "invalid" && (
+                                            <p className="text-sm text-red-700">{preview.message}</p>
+                                        )}
+                                        {preview.state === "ready" && (
+                                            <div className="overflow-x-auto">
+                                                <table className="w-full min-w-[520px] text-sm">
+                                                    <thead>
+                                                        <tr className="text-left text-primary uppercase text-xs">
+                                                            <th className="pb-2 pr-3">Valor de aquisição</th>
+                                                            <th className="pb-2 pr-3">IMT hoje</th>
+                                                            <th className="pb-2 pr-3">IMT com esta tabela</th>
+                                                            <th className="pb-2">Diferença</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-gray-100">
+                                                        {preview.rows.map((row) => (
+                                                            <tr key={row.acquisition_value}>
+                                                                <td className="py-2 pr-3 font-medium text-gray-800">
+                                                                    {eur(row.acquisition_value)}
+                                                                </td>
+                                                                <td className="py-2 pr-3 text-gray-600 font-mono text-xs">
+                                                                    {eur(row.before)}
+                                                                </td>
+                                                                <td className="py-2 pr-3 text-gray-900 font-mono text-xs font-bold">
+                                                                    {eur(row.after)}
+                                                                </td>
+                                                                <td
+                                                                    className={`py-2 font-mono text-xs font-bold ${
+                                                                        row.delta > 0
+                                                                            ? "text-red-600"
+                                                                            : row.delta < 0
+                                                                              ? "text-green-700"
+                                                                              : "text-gray-400"
+                                                                    }`}
+                                                                >
+                                                                    {row.delta === 0
+                                                                        ? "sem alteração"
+                                                                        : `${row.delta > 0 ? "+" : "−"}${eur(Math.abs(row.delta))}`}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                            </div>
+                                        )}
+                                    </div>
+
                                     <div className="mt-6 bg-secondary rounded-lg p-4 space-y-3">
+                                        {/* H-A — avisar ANTES de guardar. */}
+                                        {confirmationWillDrop && (
+                                            <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-sm text-amber-900 leading-relaxed">
+                                                Alterou a tabela de IMT ou as taxas de Selo. Ao guardar, a{" "}
+                                                <strong>confirmação da L&F será removida</strong> — a página de
+                                                resultados volta a avisar que os valores são estimativas, porque a L&F
+                                                não viu estes valores novos. Depois de os validar, volte aqui e confirme
+                                                a tabela outra vez.
+                                            </div>
+                                        )}
                                         <CheckboxInput
                                             name="imt_confirmed"
                                             labelName="Tabela confirmada pela L&F"
@@ -384,6 +583,34 @@ export default function CreditSimulatorSettings({ auth, settings = {}, defaults 
                                         É a vista que traz a linha "Custo total da operação". O simulador interno
                                         mostra-a sempre — esta opção só afeta a página pública.
                                     </p>
+                                </section>
+
+                                {/* ------------------------------- interruptor público */}
+                                <section className="border-t border-gray-200 pt-8">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">
+                                        Simulador público (/simular-credito)
+                                    </h3>
+                                    <CheckboxInput
+                                        name="simulador_publico_ativo"
+                                        labelName="Simulador público ativo"
+                                        checked={data.simulador_publico_ativo}
+                                        onChange={(e) => setData("simulador_publico_ativo", e.target.checked)}
+                                    />
+                                    <p className="text-sm text-gray-600 mt-2">
+                                        Desligue para pôr a página pública em pausa sem precisar de um deploy — por
+                                        exemplo se o simulador do seguro de vida estiver a responder mal, ou se houver
+                                        dúvidas sobre um valor que está a sair para clientes. Enquanto estiver
+                                        desligado, quem abrir <span className="font-mono text-xs">/simular-credito</span>{" "}
+                                        vê uma página a explicar que o simulador está temporariamente indisponível, com
+                                        o caminho para a equipa, e <strong>não é capturado nenhum lead</strong>. O
+                                        simulador interno continua a funcionar normalmente.
+                                    </p>
+                                    {!data.simulador_publico_ativo && (
+                                        <p className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-300 text-sm text-amber-900">
+                                            Com esta opção desligada, a página pública do simulador deixa de aceitar
+                                            simulações e de recolher contactos assim que guardar.
+                                        </p>
+                                    )}
                                 </section>
 
                                 <div className="flex justify-end">
