@@ -1,4 +1,32 @@
 ## LF Seguros WEB
+
+### Deploys — produção é SEMPRE manual
+
+**Não existe (nem deve existir) deploy automático para produção.**
+
+- **Produção** = `lfimovida.pt` → `5.75.188.23` (Hetzner, Coolify). Só se publica **manualmente**, com
+  janela combinada. Regra em vigor desde o incidente de deploy automático.
+- **Dev** = `lf.outsmartis.dev`, esse sim atualiza automaticamente a partir de `main`. É onde a equipa
+  valida. **Atenção: o dev envia emails a sério** — não disparar envios de teste a partir de lá.
+- **Stagings** por PR (`lf-staging-*.outsmartis.dev`) com `MAIL_MAILER=log`; destruir assim que o PR
+  entrar ou fechar.
+
+Existia um workflow (`.github/workflows/deploy-lf-novo.yml`) que publicava `main` em produção a cada
+push. Foi **removido a 29/08/2026** (LF-1128): contradizia a regra acima e só nunca disparou por estar
+avariado (322 execuções, todas `startup_failure`). Se algum dia se quiser automatizar, tem de ser com
+`workflow_dispatch` + aprovação, nunca com `on: push`.
+
+**Antes de qualquer deploy para produção**, correr os dry-runs das migrações que movem ficheiros e
+confirmar que não há linhas a apontar para ficheiros inexistentes:
+
+```bash
+php artisan fines:move-to-private --dry-run
+php artisan documents:move-to-private --dry-run
+```
+
+Qualquer linha "file missing on both disks" é **motivo de paragem** — significa que a base de dados e o
+disco vêm de fotografias diferentes (ver LF-1120).
+
 ### Dependencies
 **PHP version:** 8.2
 
