@@ -662,6 +662,10 @@ class BankCommunicationTest extends TestCase
         $proposal = $this->makeProcess();
         $document = $this->makeDocument($proposal);
 
+        // The assertions are about props, not about the page's assets — and the
+        // built manifest is not in the repo (it is produced in the image).
+        $this->withoutVite();
+
         // Scheduled from the documents modal: carries document ids.
         $this->actingAs($this->creditManager)
             ->post(route('process.schedule-bank-send', ['id' => $proposal->id]), [
@@ -2742,9 +2746,12 @@ class BankCommunicationTest extends TestCase
 
         // The version is asked of the middleware directly: Inertia::getVersion()
         // only knows it after a first request has run the middleware, and this
-        // test makes no other request before this one.
+        // test makes no other request before this one. Without a built manifest
+        // the version is null — sent as a null header it beats the middleware's
+        // '' default (the key exists) and null !== '' forces a spurious 409, so
+        // coalesce to the same '' the middleware would assume for a missing header.
         $version = (new \App\Http\Middleware\HandleInertiaRequests())
-            ->version(\Illuminate\Http\Request::create('/'));
+            ->version(\Illuminate\Http\Request::create('/')) ?? '';
 
         $response = $this->actingAs($this->creditManager)
             ->withHeaders([
