@@ -67,6 +67,136 @@ class CreditSimulatorService
     }
 
     /**
+     * Os impostos de escritura DECOMPOSTOS. Existe para a TAEG: a lei separa
+     * os encargos do CRÉDITO (Selo verba 17.1 sobre o capital mutuado) dos
+     * custos da AQUISIÇÃO do imóvel (IMT e Selo verba 1.1), que se pagam com
+     * ou sem crédito. deedTaxes() continua a devolver a soma — o número que a
+     * linha "Impostos de escritura" do mapa mostra é exatamente o mesmo.
+     *
+     * @return array{imt: float, selo_aquisicao: float, selo_credito: float}
+     */
+    public static function deedTaxesBreakdown(float $loanAmount, ?float $acquisitionValue, int $years): array
+    {
+        $selo = config('credit_simulator.selo');
+        $parts = ['imt' => 0.0, 'selo_aquisicao' => 0.0, 'selo_credito' => 0.0];
+
+        if ($acquisitionValue !== null && $acquisitionValue > 0) {
+            $parts['imt'] = self::imt($acquisitionValue);
+            $parts['selo_aquisicao'] = $acquisitionValue * $selo['aquisicao_pct'] / 100;
+        }
+        if ($loanAmount > 0 && $years > 0) {
+            $creditPct = $years >= 5
+                ? $selo['credito_pct_5_ou_mais_anos']
+                : $selo['credito_pct_ate_5_anos'];
+            $parts['selo_credito'] = $loanAmount * $creditPct / 100;
+        }
+
+        return $parts;
+    }
+
+    /**
+     * TAEG — Taxa Anual de Encargos Efetiva Global.
+     *
+     * É CALCULADA, nunca escrita à mão: é a taxa que iguala, na data do
+     * contrato, o valor atual do que o consumidor RECEBE ao valor atual do que
+     * PAGA (DL 74-A/2017, Anexo I; DL 133/2009, Anexo I). Com um plano francês
+     * de prestação constante os fluxos são:
+     *
+     *   t = 0        + capital − encargos iniciais incluídos
+     *   t = 1..n     − (prestação + encargos mensais incluídos)
+     *
+     * Resolve-se em i (taxa MENSAL) a equação
+     *
+     *   (capital − encargos iniciais) = P · [1 − (1+i)^−n] / i
+     *
+     * por bisseção (o lado direito é estritamente decrescente em i, logo a raiz
+     * é única), e converte-se para taxa anual efetiva: TAEG = (1+i)^12 − 1.
+     *
+     * Devolve null quando não há TAEG definida (sem encargos e sem juros, ou
+     * fluxos impossíveis) — a página mostra a linha vazia em vez de um número
+     * inventado.
+     *
+     * @param  float  $loanAmount      capital mutuado (€)
+     * @param  float  $monthlyPayment  prestação de capital e juros (€)
+     * @param  int    $months          número de prestações
+     * @param  float  $upfrontCharges  encargos pagos no início (€)
+     * @param  float  $monthlyCharges  encargos mensais recorrentes (€)
+     * @return float|null              TAEG em percentagem (ex.: 4.87)
+     */
+    public static function taeg(
+        float $loanAmount,
+        float $monthlyPayment,
+        int $months,
+        float $upfrontCharges = 0.0,
+        float $monthlyCharges = 0.0
+    ): ?float {
+        $net = $loanAmount - $upfrontCharges;
+        $payment = $monthlyPayment + $monthlyCharges;
+
+        if ($net <= 0 || $payment <= 0 || $months <= 0) {
+            return null;
+        }
+        // Sem custo total do crédito não há taxa a encontrar.
+        if ($payment * $months <= $net) {
+            return null;
+        }
+
+        // f(i) = valor atual dos pagamentos − líquido recebido. Decrescente.
+        $f = function (float $i) use ($payment, $months, $net): float {
+            if ($i < 1e-12) {
+                return $payment * $months - $net;
+            }
+
+            return $payment * (1 - pow(1 + $i, -$months)) / $i - $net;
+        };
+
+        $lo = 0.0;      // f(lo) > 0, garantido acima
+        $hi = 1.0;      // 100 % ao mês — muito acima de qualquer caso real
+        if ($f($hi) > 0) {
+            return null; // fora do intervalo: não apresentamos TAEG
+        }
+
+        for ($k = 0; $k < 200; $k++) {
+            $mid = ($lo + $hi) / 2;
+            if ($f($mid) > 0) {
+                $lo = $mid;
+            } else {
+                $hi = $mid;
+            }
+        }
+        $i = ($lo + $hi) / 2;
+
+        return round((pow(1 + $i, 12) - 1) * 100, 2);
+    }
+
+    /**
+     * Encargos iniciais que entram na TAEG, conforme os visto/não-visto
+     * configurados em `credit_simulator.taeg_charges`.
+     *
+     * @param  array{imt: float, selo_aquisicao: float, selo_credito: float}  $taxes
+     */
+    private static function taegUpfrontCharges(array $taxes, array $onetime): float
+    {
+        $charges = config('credit_simulator.taeg_charges', []);
+        $total = 0.0;
+
+        if ($charges['custos_contratuais'] ?? false) {
+            $total += (float) $onetime['custos_contratuais'];
+        }
+        if ($charges['dpa'] ?? false) {
+            $total += (float) $onetime['dpa'];
+        }
+        if ($charges['imposto_selo_credito'] ?? false) {
+            $total += $taxes['selo_credito'];
+        }
+        if ($charges['impostos_aquisicao'] ?? false) {
+            $total += $taxes['imt'] + $taxes['selo_aquisicao'];
+        }
+
+        return $total;
+    }
+
+    /**
      * Impostos de escritura (IMT + Imposto do Selo), como a linha
      * "impostosEscritura" do mapa de simulações:
      *  - IMT sobre o valor de aquisição (quando existe aquisição);
@@ -78,20 +208,7 @@ class CreditSimulatorService
      */
     public static function deedTaxes(float $loanAmount, ?float $acquisitionValue, int $years): float
     {
-        $selo = config('credit_simulator.selo');
-        $total = 0.0;
-        if ($acquisitionValue !== null && $acquisitionValue > 0) {
-            $total += self::imt($acquisitionValue);
-            $total += $acquisitionValue * $selo['aquisicao_pct'] / 100;
-        }
-        if ($loanAmount > 0 && $years > 0) {
-            $creditPct = $years >= 5
-                ? $selo['credito_pct_5_ou_mais_anos']
-                : $selo['credito_pct_ate_5_anos'];
-            $total += $loanAmount * $creditPct / 100;
-        }
-
-        return round($total, 2);
+        return round(array_sum(self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years)), 2);
     }
 
     /** Percentagem no formato PT do mapa ("3,65"). */
@@ -192,20 +309,34 @@ class CreditSimulatorService
     {
         $onetime = config('credit_simulator.onetime');
         $months = $years * 12;
-        $taxes = self::deedTaxes($loanAmount, $acquisitionValue, $years);
+        $breakdown = self::deedTaxesBreakdown($loanAmount, $acquisitionValue, $years);
+        $taxes = round(array_sum($breakdown), 2);
+        $taegUpfront = self::taegUpfrontCharges($breakdown, $onetime);
+        $taegChargesLife = (bool) (config('credit_simulator.taeg_charges.seguro_vida') ?? false);
 
         $money = fn (float $v) => number_format($v, 2, ',', '.');
 
-        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money) {
+        return array_map(function (array $def) use ($loanAmount, $acquisitionValue, $years, $months, $taxes, $onetime, $lifeInsurance, $money, $taegUpfront, $taegChargesLife) {
             $prestacao = self::annuityPayment($loanAmount, $def['tan'], $months);
             $life = is_array($lifeInsurance) ? ($lifeInsurance[$def['type']] ?? null) : $lifeInsurance;
             $life = is_numeric($life) ? (float) $life : null;
+
+            // A TAEG é calculada por cenário: cada tipo de taxa tem a sua TAN,
+            // a sua prestação e o seu prémio de seguro.
+            $taeg = self::taeg(
+                $loanAmount,
+                $prestacao,
+                $months,
+                $taegUpfront,
+                $taegChargesLife && $life !== null ? $life : 0.0
+            );
 
             return [
                 'type' => $def['type'],
                 'name' => '',
                 'tan' => $def['tan'],
                 'prestacao' => $prestacao,
+                'taeg' => $taeg,
                 'banks' => [[
                     'bank_name' => self::COLUMN_LABEL,
                     'valor_aquisicao' => $acquisitionValue ? $money($acquisitionValue) : '',

@@ -23,7 +23,39 @@ import {
 const SEGURO_VIDA_LABEL = "Seguro de Vida";
 const MULTIRRISCOS_LABEL = "Multirriscos";
 
-export default function SimulationResults({ scenarios = [], insuranceUnavailable = false, copyButton = false }) {
+// LF-264 (A3) — a vista "Até fim do empréstimo" é a que traz a linha "Custo
+// total da operação". Escondê-la na página pública é uma decisão de produto
+// (Francisco, 29/08), configurável no backoffice; o simulador interno mostra-a
+// sempre.
+const TOTAL_COST_VIEW = "final";
+
+// TAEG em percentagem PT, arredondada à décima como manda o Anexo I do
+// DL 74-A/2017 ("arredondada à décima").
+const fmtTaeg = (value) =>
+    typeof value === "number" && isFinite(value)
+        ? `${value.toFixed(1).replace(".", ",")}%`
+        : null;
+
+export default function SimulationResults({
+    scenarios = [],
+    insuranceUnavailable = false,
+    copyButton = false,
+    display = {},
+}) {
+    const {
+        taegEnabled = true,
+        taegIncludes = [],
+        exemploRepresentativo = "",
+        showTotalCost = true,
+        imtConfirmed = false,
+        imtConfirmedAt = null,
+    } = display || {};
+
+    const views = useMemo(
+        () => (showTotalCost ? SIM_VIEWS : SIM_VIEWS.filter((v) => v.key !== TOTAL_COST_VIEW)),
+        [showTotalCost]
+    );
+
     const [scenarioIdx, setScenarioIdx] = useState(0);
     const [view, setView] = useState("mensal");
     const [copied, setCopied] = useState(false);
@@ -35,7 +67,12 @@ export default function SimulationResults({ scenarios = [], insuranceUnavailable
     const labels = useMemo(() => simScenarioLabels(mapped), [mapped]);
 
     const scenario = mapped[scenarioIdx];
-    const table = useMemo(() => (scenario ? simBuildView(scenario, view) : null), [scenario, view]);
+    // Com a vista escondida, nunca a construímos — nem que o estado a tenha
+    // guardada de antes de a definição mudar.
+    const safeView = views.some((v) => v.key === view) ? view : "mensal";
+    const table = useMemo(() => (scenario ? simBuildView(scenario, safeView) : null), [scenario, safeView]);
+
+    const taeg = fmtTaeg(scenarios[scenarioIdx]?.taeg);
 
     if (!table) return null;
 
@@ -56,6 +93,7 @@ export default function SimulationResults({ scenarios = [], insuranceUnavailable
             ...expenseRows.map((row) => `${row.label}: ${displayValue(row, row.values[0])}`),
             ...table.totalRows.map((row) => `${row.label}: ${row.values[0]}`),
             ...table.rateRows.map((row) => `${row.label}: ${row.values[0]}`),
+            ...(taegEnabled && taeg ? [`TAEG: ${taeg}`] : []),
         ];
         try {
             await navigator.clipboard.writeText(lines.join("\n"));
@@ -88,13 +126,13 @@ export default function SimulationResults({ scenarios = [], insuranceUnavailable
 
             {/* Vistas */}
             <div className="flex flex-wrap gap-2">
-                {SIM_VIEWS.map((v) => (
+                {views.map((v) => (
                     <button
                         key={v.key}
                         type="button"
                         onClick={() => setView(v.key)}
                         className={`px-3 py-1.5 rounded-lg text-xs sm:text-sm font-medium transition-colors ${
-                            v.key === view
+                            v.key === safeView
                                 ? "bg-accent text-white"
                                 : "bg-neutral-100 text-neutral-600 hover:bg-neutral-200"
                         }`}
@@ -149,6 +187,20 @@ export default function SimulationResults({ scenarios = [], insuranceUnavailable
                                 </td>
                             </tr>
                         ))}
+                        {/* LF-264 (A3) — a TAEG é CALCULADA no servidor (taxa
+                            interna de rendibilidade dos fluxos deste cenário),
+                            nunca escrita à mão. Sem valor calculável a linha
+                            não aparece, em vez de mostrar 0%. */}
+                        {taegEnabled && taeg && (
+                            <tr>
+                                <td className="bg-secondary rounded-lg px-4 py-2 text-sm font-bold text-neutral-900">
+                                    TAEG
+                                </td>
+                                <td className="bg-white border border-neutral-200 rounded-lg px-4 py-2 text-sm text-right font-bold text-neutral-900">
+                                    {taeg}
+                                </td>
+                            </tr>
+                        )}
                     </tbody>
                 </table>
             </div>
@@ -169,16 +221,45 @@ export default function SimulationResults({ scenarios = [], insuranceUnavailable
                 </p>
             )}
 
+            {/* Que encargos entraram na TAEG — dito por extenso, para que quem
+                confere possa confirmar sem abrir o código. */}
+            {taegEnabled && taeg && taegIncludes.length > 0 && (
+                <p className="text-xs text-neutral-600 leading-relaxed">
+                    A TAEG inclui {taegIncludes.join(", ")}. Não inclui seguro multirriscos, comissões de
+                    processamento da prestação nem manutenção de conta, que dependem do banco e do imóvel.
+                </p>
+            )}
+
+            {/* LF-264 (A3) — o exemplo representativo é texto livre escrito no
+                backoffice por quem responde pelo compliance. Vazio = não
+                aparece: um exemplo errado é pior do que exemplo nenhum. */}
+            {taegEnabled && exemploRepresentativo.trim() !== "" && (
+                <div className="text-sm text-neutral-800 bg-neutral-50 border border-neutral-200 rounded-lg p-3 leading-relaxed">
+                    <p className="font-bold mb-1">Exemplo representativo</p>
+                    <p className="whitespace-pre-line">{exemploRepresentativo}</p>
+                </div>
+            )}
+
             {/* Os impostos são o número que mais parece "oficial" numa página
-                destas, e a tabela de IMT usada ainda aguarda confirmação da
-                L&F. O aviso é dito por extenso e em destaque, não em cinzento
-                de 11px no fim da página. */}
-            <p className="text-sm text-neutral-800 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
-                <span className="font-bold">IMT e Imposto do Selo são ESTIMATIVAS, ainda por confirmar.</span> São
-                calculados com a tabela de habitação própria e permanente no Continente e não contemplam outros
-                regimes (2.ª habitação, IMT Jovem, Açores e Madeira). Confirme sempre os valores devidos junto da
-                Autoridade Tributária ou do seu notário antes de contar com eles.
-            </p>
+                destas. Enquanto a tabela de IMT não for confirmada pela L&F no
+                backoffice, o aviso é dito por extenso e em destaque — não em
+                cinzento de 11px no fim da página. Assim que for confirmada, o
+                aviso de "estimativa" cai sozinho: fica só a ressalva que
+                continua verdadeira (outros regimes não são contemplados). */}
+            {imtConfirmed ? (
+                <p className="text-xs text-neutral-600 leading-relaxed">
+                    Tabela de IMT e taxas de Imposto do Selo confirmadas pela L&F
+                    {imtConfirmedAt ? ` em ${imtConfirmedAt}` : ""}. São as da habitação própria e permanente no
+                    Continente e não contemplam outros regimes (2.ª habitação, IMT Jovem, Açores e Madeira).
+                </p>
+            ) : (
+                <p className="text-sm text-neutral-800 bg-amber-50 border border-amber-200 rounded-lg p-3 leading-relaxed">
+                    <span className="font-bold">IMT e Imposto do Selo são ESTIMATIVAS, ainda por confirmar.</span> São
+                    calculados com a tabela de habitação própria e permanente no Continente e não contemplam outros
+                    regimes (2.ª habitação, IMT Jovem, Açores e Madeira). Confirme sempre os valores devidos junto da
+                    Autoridade Tributária ou do seu notário antes de contar com eles.
+                </p>
+            )}
 
             <p className="text-xs text-neutral-500 leading-relaxed">
                 Valores indicativos, calculados com pressupostos de taxa da L&F. Não incluem seguro multirriscos, que

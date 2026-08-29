@@ -13,7 +13,7 @@ import { FaSpinner } from "react-icons/fa";
 // (com "Copiar valores" para colar num email/WhatsApp ao cliente).
 //
 // Pré-preenchível por query string: /simulador-credito?loan_amount=180000&term_years=30
-export default function CreditSimulator({ auth, prefill = {}, limits = {} }) {
+export default function CreditSimulator({ auth, prefill = {}, limits = {}, display = {} }) {
     const [data, setDataState] = useState({
         loan_amount: prefill.loan_amount || "",
         acquisition_value: prefill.acquisition_value || "",
@@ -92,6 +92,7 @@ export default function CreditSimulator({ auth, prefill = {}, limits = {} }) {
                                 <SimulationResults
                                     scenarios={result.scenarios}
                                     insuranceUnavailable={result.insurance_unavailable}
+                                    display={display}
                                     copyButton
                                 />
                             </div>

@@ -58,6 +58,12 @@ return [
     // Cada escalão: [limite superior, taxa marginal %, parcela a abater €].
     // 'null' = sem limite. Os dois últimos escalões são de TAXA ÚNICA (sem
     // parcela a abater).
+    //
+    // A PARTIR DE LF-264 (A1) estes valores são apenas o DEFAULT: a fonte de
+    // verdade passou a ser a tabela `credit_simulator_settings`, editável em
+    // Administração → "Simulador de Crédito — Valores". A migração que cria
+    // essa tabela semeia-a com exatamente os valores deste ficheiro, por isso
+    // o simulador comporta-se como antes enquanto ninguém tocar na página.
     'imt_hpp_continente' => [
         ['limit' => 106346.0, 'rate' => 0.0, 'abate' => 0.0],
         ['limit' => 145470.0, 'rate' => 2.0, 'abate' => 2126.92],
@@ -67,4 +73,41 @@ return [
         ['limit' => 1150853.0, 'rate' => 6.0, 'abate' => null], // taxa única
         ['limit' => null, 'rate' => 7.5, 'abate' => null],      // taxa única
     ],
+
+    // Confirmação da tabela de IMT pela L&F. Enquanto for `false`, a página de
+    // resultados mostra o aviso "IMT e Imposto do Selo são ESTIMATIVAS, ainda
+    // por confirmar". Um administrador confirma a tabela na página de
+    // configuração e o aviso passa a "tabela confirmada pela L&F em <data>".
+    'imt_confirmed' => false,
+    'imt_confirmed_at' => null,
+
+    // ---------------------------------------------------------------- TAEG
+    //
+    // A TAEG é CALCULADA (taxa interna de rendibilidade dos fluxos do
+    // consumidor — ver CreditSimulatorService::taeg()), nunca escrita à mão.
+    // O que é configurável é: mostrá-la ou não, o exemplo representativo, e
+    // QUE encargos entram no cálculo.
+    'taeg_enabled' => true,
+
+    // Encargos incluídos no custo total do crédito. Os defaults seguem o
+    // DL 74-A/2017 (art. 15.º): entram os encargos do CRÉDITO conhecidos do
+    // mutuante; ficam de fora os custos notariais e os impostos da AQUISIÇÃO
+    // do imóvel (IMT e Selo verba 1.1), que se pagariam com ou sem crédito.
+    // A prestação (capital + juros) entra sempre — é o próprio crédito.
+    'taeg_charges' => [
+        'seguro_vida' => true,            // exigido para conceder o crédito
+        'custos_contratuais' => true,     // comissões bancárias (avaliação, dossier, formalização)
+        'dpa' => false,                   // custos notariais — excluídos por lei
+        'imposto_selo_credito' => true,   // Selo verba 17.1 sobre o capital mutuado
+        'impostos_aquisicao' => false,    // IMT + Selo verba 1.1 — custo da compra, não do crédito
+    ],
+
+    // Exemplo representativo (texto livre, mostrado junto aos resultados).
+    // Vazio por defeito: um exemplo errado é pior do que exemplo nenhum — o
+    // texto é escrito por quem responde pelo compliance.
+    'taeg_exemplo_representativo' => '',
+
+    // Vista "Até fim do empréstimo" / "Custo total da operação" na página
+    // PÚBLICA. O simulador interno mostra-a sempre.
+    'show_total_cost_public' => true,
 ];

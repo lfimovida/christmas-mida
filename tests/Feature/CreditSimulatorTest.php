@@ -435,6 +435,34 @@ class CreditSimulatorTest extends TestCase
      * responsabilidades (precedente do manual, LF-264) — incluindo a área do
      * CEO (grupo Gestão de Crédito).
      */
+    /**
+     * A4 — o caminho que interessa se o #240 for mergado ANTES do #195: sem a
+     * tabela `marketing_consents` o simulador não pode partir. O consentimento
+     * fica nas colunas do próprio lead, exatamente como antes, e a submissão
+     * chega ao fim. (Neste ramo a tabela ainda não existe — é o #195 que a
+     * cria — por isso este é o estado natural aqui.)
+     */
+    public function test_the_public_flow_survives_without_the_marketing_consent_register(): void
+    {
+        $this->assertFalse(
+            \Illuminate\Support\Facades\Schema::hasTable('marketing_consents'),
+            'a tabela do #195 já existe neste ramo — este teste deixou de cobrir o que diz cobrir'
+        );
+
+        $this->mockInsurerQuote();
+
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload([
+            'marketing_consent' => true,
+        ]))->assertRedirect(route('credit-simulator.public.results'));
+
+        $this->assertDatabaseHas('credit_simulation_leads', [
+            'email' => 'maria@example.com',
+            'marketing_consent' => 1,
+        ]);
+
+        $this->get(route('credit-simulator.public.results'))->assertOk();
+    }
+
     public function test_the_homepage_card_is_wired_into_every_role_file(): void
     {
         $dir = resource_path('js/Components/Homepage/Responsibilities');

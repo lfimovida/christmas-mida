@@ -5,9 +5,12 @@ namespace App\Http\Controllers;
 use App\Models\CreditSimulationLead;
 use App\Models\GeneralSetting;
 use App\Services\CreditSimulatorService;
+use App\Services\CreditSimulatorSettings;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 
@@ -31,6 +34,25 @@ class CreditSimulatorController extends Controller
     /** Campo-armadilha do formulário público (invisível para pessoas). */
     private const HONEYPOT_FIELD = 'website';
 
+    /**
+     * A REDAÇÃO EXATA mostrada ao lado da caixa de marketing. Vive aqui, é
+     * enviada para o React que a desenha, e é a mesma string que fica no
+     * registo de consentimentos — a prova do que a pessoa leu não pode
+     * depender de alguém se lembrar de sincronizar dois ficheiros.
+     */
+    public const MARKETING_CONSENT_TEXT = 'Aceito receber comunicações comerciais da Liberdade Financeira (opcional).';
+
+    /** `source` das linhas deste simulador no registo canónico (#195). */
+    public const MARKETING_CONSENT_SOURCE = 'credit_simulator';
+
+    public function __construct()
+    {
+        // LF-264 (A1/A2/A3) — a fonte de verdade dos valores regulatórios é a
+        // base de dados; isto puxa-os para a config do pedido, deixando o
+        // motor (CreditSimulatorService) a ler config como sempre leu.
+        CreditSimulatorSettings::apply();
+    }
+
     // ---------------------------------------------------------------- público
 
     public function publicShow()
@@ -38,6 +60,7 @@ class CreditSimulatorController extends Controller
         return Inertia::render('Public/SimularCredito', [
             'creditDisclosure' => $this->creditDisclosure(),
             'limits' => $this->simulationLimits(),
+            'marketingConsentText' => self::MARKETING_CONSENT_TEXT,
         ]);
     }
 
@@ -84,6 +107,8 @@ class CreditSimulatorController extends Controller
             $lead = CreditSimulationLead::create($attributes);
         }
 
+        $this->recordMarketingConsent($lead, (bool) $attributes['marketing_consent']);
+
         session([self::SESSION_KEY => [
             'lead_id' => $lead->id,
             'inputs' => $this->simulationInputs($validated),
@@ -121,6 +146,9 @@ class CreditSimulatorController extends Controller
             'scenarios' => $result['scenarios'],
             'insuranceUnavailable' => $result['insurance_unavailable'],
             'creditDisclosure' => $this->creditDisclosure(),
+            // A vista "Custo total da operação" é escondível SÓ aqui (decisão
+            // do Francisco 29/08); o simulador interno mostra-a sempre.
+            'display' => CreditSimulatorSettings::display(public: true),
         ]);
     }
 
@@ -137,6 +165,7 @@ class CreditSimulatorController extends Controller
         return Inertia::render('Simulate/CreditSimulator', [
             'prefill' => $prefill,
             'limits' => $this->simulationLimits(),
+            'display' => CreditSimulatorSettings::display(public: false),
         ]);
     }
 
@@ -220,6 +249,67 @@ class CreditSimulatorController extends Controller
             ->where('created_at', '>=', now()->subMinutes($minutes))
             ->latest('id')
             ->first();
+    }
+
+    /**
+     * A4 — o consentimento de marketing vai também para o registo canónico.
+     *
+     * `credit_simulation_leads.marketing_consent` continua a existir (é o que a
+     * equipa vê ao trabalhar o lead), mas quem responde a um pedido de
+     * cancelamento de subscrição pergunta a UMA tabela: `marketing_consents`.
+     * Sem esta linha, as pessoas que passam pelo simulador ficavam invisíveis
+     * ao fluxo de retirada de consentimento (#209).
+     *
+     * Escrevemos com o query builder, guardados por `Schema::hasTable`, por
+     * duas razões:
+     *  1) ORDEM DE MERGE: a tabela chega no #195. Enquanto não estiver mergado
+     *     o simulador não pode partir — degrada para "só as colunas do lead",
+     *     com registo em log, e passa a escrever no registo assim que a tabela
+     *     existir, sem mais nenhuma alteração de código;
+     *  2) `MarketingConsent::record()` do #195 grava a SUA redação; aqui grava-se
+     *     a redação efetivamente mostrada nesta página
+     *     (self::MARKETING_CONSENT_TEXT), que é o que dá valor probatório ao
+     *     registo.
+     *
+     * As recusas também são gravadas: valem como lista de supressão, tal como
+     * no #195 — assim uma submissão posterior não pode ser lida como um
+     * opt-in que nunca foi dado.
+     */
+    private function recordMarketingConsent(CreditSimulationLead $lead, bool $consented): void
+    {
+        try {
+            if (! Schema::hasTable('marketing_consents')) {
+                Log::info('Simulador de crédito: registo de consentimentos ausente (#195 por mergar) — consentimento fica nas colunas do lead.', [
+                    'lead_id' => $lead->id,
+                    'consentiu' => $consented,
+                ]);
+
+                return;
+            }
+
+            DB::table('marketing_consents')->insert([
+                'email' => $lead->email,
+                'name' => $lead->name,
+                'source' => self::MARKETING_CONSENT_SOURCE,
+                'consented' => $consented,
+                'consented_at' => $consented ? now() : null,
+                'consent_text' => self::MARKETING_CONSENT_TEXT,
+                'ip_address' => request()->ip(),
+                'user_agent' => Str::limit((string) request()->userAgent(), 500, ''),
+                'consentable_type' => $lead->getMorphClass(),
+                'consentable_id' => $lead->getKey(),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ]);
+        } catch (\Throwable $e) {
+            // Nunca partir a submissão por causa do registo: um lead que chega
+            // sem a linha de consentimento recupera-se, um lead que nunca
+            // chega não.
+            Log::error('Simulador de crédito: falha ao registar o consentimento de marketing', [
+                'lead_id' => $lead->id,
+                'motivo' => self::logSafe($e->getMessage()),
+            ]);
+        }
     }
 
     /**
