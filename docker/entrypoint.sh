@@ -87,30 +87,71 @@ if [ "$SHOULD_MIGRATE" = true ]; then
 else
     echo "[entrypoint] RUN_MIGRATIONS=false — a migrar é o contentor da app; este arranca sem migrar."
     # Don't start work against a half-migrated schema: wait (bounded) until the
-    # app container has finished. "Ran" must be present AND "Pending" absent — a
-    # missing migrations table produces neither, so we keep waiting instead of
-    # mistaking "table not found" for "nothing pending".
+    # app container has finished.
     #
-    # The match uses bash's own [[ == ]] on purpose. `printf ... | grep -q` looks
-    # equivalent but is NOT safe here: `grep -q` exits as soon as it matches,
-    # printf then dies of SIGPIPE (141), and `set -o pipefail` (line 2) makes the
-    # whole pipeline report 141 — so the condition would be FALSE exactly when it
-    # matched. `migrate:status` prints one line per migration (300+ here), far
-    # more than a pipe buffer holds, so this fired every time.
+    # HOW WE READ `migrate:status` — parse the STATUS COLUMN, never the blob.
+    # `migrate:status` prints one row per migration and the status word is the
+    # LAST whitespace-separated field of the row ("... [7] Ran" / "... Pending").
+    # So we COUNT ROWS whose final field is exactly `Ran` / exactly `Pending`.
+    #
+    # Substring matching on the whole output ([[ $out != *Pending* ]], or an
+    # equivalent grep) is NOT safe, and this is not hypothetical: four live
+    # migrations already carry the word in their NAME —
+    #   2025_11_21_074522_add_pending_side_to_proposals_table
+    #   2026_05_28_120000_rename_docs_submitted_stage_and_backfill_pending_validation
+    #   2026_05_28_170000_backfill_pending_side_from_stage
+    #   2026_06_15_130000_add_pending_side_manual_to_proposals
+    # A blob test survives them ONLY because those names are lowercase and the
+    # comparison is case-sensitive — a one-capital-letter margin that a future
+    # migration name (or `shopt -s nocasematch`) silently removes, and the
+    # scheduler would then wait out the whole window on every single boot. Same
+    # trap on the other side: `insu-Ran-ce` / `Ranking` would fake the `Ran`
+    # probe. A word-boundary regex (`\bPending\b`) narrows the hole but does not
+    # close it — a migration named `..._Pending_...` still fools it. The column
+    # is the only field that actually means "status", so read that.
+    #
+    # `--no-ansi` is required, not decorative: with colour on, the status word
+    # arrives wrapped in escape codes and the last field is no longer `Ran`.
+    # (migration_status_rows also strips escapes defensively, in case some future
+    # caller forces ANSI back on.)
+    #
+    # No `cmd | grep -q` anywhere in here, on purpose: `grep -q` exits at the
+    # first match, the writer dies of SIGPIPE (141), and `set -o pipefail`
+    # (line 2) makes the pipeline report 141 — the condition would be FALSE
+    # exactly when it matched. With 300+ migrations the output far exceeds the
+    # pipe buffer, so that fired on every boot. awk in a command substitution
+    # reads all of stdin and always exits 0; there is no pipeline to poison.
+    migration_status_rows() {
+        # $1 = status word to count. Reads $status_output from the caller.
+        awk -v want="$1" -v esc="$(printf '\033')" '
+            { line = $0; gsub(esc "\\[[0-9;]*[A-Za-z]", "", line); $0 = line }
+            $NF == want { n++ }
+            END { print n + 0 }
+        ' <<<"$status_output"
+    }
+
     echo "[entrypoint] à espera que as migrações terminem (máx. ${MIGRATION_WAIT_SECONDS}s)..."
     waited=0
+    migrations_done=false
     while [ "$waited" -lt "$MIGRATION_WAIT_SECONDS" ]; do
-        status_output="$(php artisan migrate:status --no-interaction 2>&1 || true)"
-        if [[ "$status_output" == *Ran* && "$status_output" != *Pending* ]]; then
+        status_output="$(php artisan migrate:status --no-interaction --no-ansi 2>&1 || true)"
+        ran_rows="$(migration_status_rows Ran)"
+        pending_rows="$(migration_status_rows Pending)"
+        # At least one Ran row AND zero Pending rows. The `Ran > 0` half matters
+        # on a fresh database: before the app creates the `migrations` table,
+        # `migrate:status` answers "Migration table not found." — zero rows of
+        # either kind, which must NOT be read as "nothing pending, go ahead".
+        if [ "$ran_rows" -gt 0 ] && [ "$pending_rows" -eq 0 ]; then
+            migrations_done=true
             break
         fi
         sleep "$MIGRATION_WAIT_INTERVAL"
         waited=$((waited + MIGRATION_WAIT_INTERVAL))
     done
-    if [ "$waited" -ge "$MIGRATION_WAIT_SECONDS" ]; then
-        echo "[entrypoint] AVISO: as migrações continuam pendentes ao fim de ${MIGRATION_WAIT_SECONDS}s — a arrancar mesmo assim."
+    if [ "$migrations_done" = true ]; then
+        echo "[entrypoint] migrações concluídas (esperámos ${waited}s, ${ran_rows} migrações aplicadas) — a arrancar."
     else
-        echo "[entrypoint] migrações concluídas (esperámos ${waited}s) — a arrancar."
+        echo "[entrypoint] AVISO: as migrações continuam pendentes ao fim de ${MIGRATION_WAIT_SECONDS}s — a arrancar mesmo assim."
     fi
 fi
 

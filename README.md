@@ -59,8 +59,17 @@ deixou, em produção, nove migrações registadas **duas vezes** na tabela `mig
 | Serviço | `RUN_MIGRATIONS` | Comportamento no arranque |
 | --- | --- | --- |
 | `app` | `"true"` | corre `migrate --force` e os seeders idempotentes |
-| `scheduler` | `"false"` | não migra; espera (até `MIGRATION_WAIT_SECONDS`, por omissão 300s, sondando de `MIGRATION_WAIT_INTERVAL` em `MIGRATION_WAIT_INTERVAL` segundos) que `migrate:status` deixe de acusar `Pending`, e depois arranca o `schedule:work` |
+| `scheduler` | `"false"` | não migra; espera (até `MIGRATION_WAIT_SECONDS`, por omissão 300s, sondando de `MIGRATION_WAIT_INTERVAL` em `MIGRATION_WAIT_INTERVAL` segundos) que o `migrate:status` não tenha **nenhuma linha com estado `Pending`** e tenha **pelo menos uma `Ran`**, e só depois arranca o `schedule:work` |
 
+- **A espera lê a COLUNA de estado, não o texto todo.** O `migrate:status --no-ansi` imprime uma linha
+  por migração e o estado é o **último campo** da linha; o entrypoint conta linhas cujo último campo é
+  exatamente `Ran` / exatamente `Pending`. Procurar a palavra `Pending` no output inteiro seria errado:
+  há quatro migrações reais com `pending` no **nome** (`add_pending_side_to_proposals_table`,
+  `rename_docs_submitted_stage_and_backfill_pending_validation`, `backfill_pending_side_from_stage`,
+  `add_pending_side_manual_to_proposals`) e só não partem o teste porque estão em minúsculas. Uma
+  migração futura chamada `..._Pending_...` faria o `scheduler` esperar a janela inteira **em todos os
+  arranques**. Ao mexer nisto, mantém-se a leitura por coluna e o `--no-ansi` (com cor, o último campo
+  deixa de ser `Ran`).
 - **Por omissão migra.** Variável não definida **ou vazia** ⇒ `true`. Isto é deliberado: nenhum ambiente
   pode ficar silenciosamente por migrar, e o Coolify passa uma variável de compose sem valor como
   **string vazia**, nunca como "não definida". Só `false`, `0`, `no` ou `off` (maiúsculas/minúsculas
