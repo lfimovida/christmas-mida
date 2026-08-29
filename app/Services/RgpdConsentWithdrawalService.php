@@ -205,11 +205,33 @@ class RgpdConsentWithdrawalService
         // flag, so the whole directory goes.
         \App\Http\Controllers\ProcessManagementController::purgeBankEmailAttachments($proposal);
 
+        // Rows that already ran (or were cancelled before) keep their audit
+        // skeleton — status, when — but not their text: the note is whatever
+        // the GC wrote about the client, the subject carries the holders' full
+        // name and NIF (LF-100095), and a failure `error` can name the
+        // client's own files — the dossier-incompleto message lists them
+        // (LF-1119). None of it may survive a withdrawal. This runs BEFORE the
+        // pending-rows cancellation so it cannot blank the RGPD marker that
+        // cancellation is about to write.
+        \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
+            ->where('status', '!=', 'pending')
+            ->update([
+                'note'    => self::PURGED_PLACEHOLDER,
+                'subject' => self::PURGED_PLACEHOLDER,
+                'error'   => null,
+            ]);
+
         // Nothing may still be queued to go out to a bank from a process whose
-        // consent was withdrawn.
+        // consent was withdrawn — and the queued text goes with it.
         \App\Models\ScheduledBankSend::where('proposal_id', $proposal->id)
             ->where('status', 'pending')
-            ->update(['status' => 'cancelled', 'attachments' => null, 'error' => 'Consentimento RGPD retirado.']);
+            ->update([
+                'status'      => 'cancelled',
+                'attachments' => null,
+                'error'       => 'Consentimento RGPD retirado.',
+                'note'        => self::PURGED_PLACEHOLDER,
+                'subject'     => self::PURGED_PLACEHOLDER,
+            ]);
     }
 
     /**
@@ -252,7 +274,10 @@ class RgpdConsentWithdrawalService
         // filenames (which do reach for the client's name) and is deliberately
         // absent from this list, so it is dropped like body_preview and
         // attachment_names already are.
-        $keepContextKeys = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories'];
+        // `failed` marks an attempt that never left (LF-1118) — a fact about
+        // the process's own plumbing, not about the person. Its sibling
+        // `failure_reason` can quote the raw SMTP dialogue, so it is dropped.
+        $keepContextKeys = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed'];
 
         $proposal->loadProposalDetails();
         $holderEmails = collect($proposal->proposalDetails?->accountHolders ?? [])
