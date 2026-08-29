@@ -79,3 +79,15 @@ Schedule::command('bancos:indice-numero-processo --quiet-when-ok')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// Retenção das mensagens WhatsApp por associar (LF-152 fase 2). A tabela de
+// espera guarda o número e o texto de quem escreveu sem que o processo o
+// reconheça — gente sem relação connosco e sem consentimento — e ninguém a lê
+// dentro do produto. Sem esta limpeza cresceria para sempre, em silêncio. A
+// janela está em services.whatsapp.unmatched_retention_days (90 dias).
+// Ver PurgeWhatsAppUnmatchedMessages e a LF-1132 (vista de administração).
+Schedule::command('whatsapp:purge-unmatched')
+    ->dailyAt('06:30')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();

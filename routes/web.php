@@ -694,11 +694,27 @@ Route::middleware('auth')->group(function () {
 // API routes for real estate leads (public, no auth required)
 Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
 
-// WhatsApp delivery-status webhook (LF-152, public — Meta signs its POSTs and we
-// verify the signature; the GET handshake echoes a verify-token challenge). CSRF
-// is excepted in bootstrap/app.php. Phase 2 inbound is out of scope here.
-Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify']);
-Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle']);
+// WhatsApp webhook (LF-152, public — Meta signs its POSTs and we verify the
+// signature; the GET handshake echoes a verify-token challenge). CSRF is
+// excepted in bootstrap/app.php. Phase 2 ingests inbound client messages here
+// as well as the delivery statuses of Phase 1.
+//
+// Both routes are throttled because both are reachable by anyone on the
+// internet and both do work before they can refuse: the POST hashes the whole
+// request body to check the signature, and the GET compares a token. Without a
+// limiter, a stranger could pin a worker per request all day for free.
+//
+// The sizes are set from Meta's real behaviour, not from caution. Meta batches
+// several messages into one POST and the L&F volume is a handful of credit
+// processes a day, so 300 requests/minute (5/s) is orders of magnitude above
+// anything Meta will ever send while still capping a flood; the GET handshake
+// happens a few times in a webhook's whole lifetime, so 30/minute is generous.
+// A throttled request gets a 429, which is a non-2xx — Meta's own retry policy
+// then redelivers it, so nothing is lost even if the ceiling is ever touched.
+Route::get('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'verify'])
+    ->middleware('throttle:30,1');
+Route::post('/webhooks/whatsapp', [\App\Http\Controllers\WhatsAppWebhookController::class, 'handle'])
+    ->middleware('throttle:300,1');
 
 Route::middleware('auth')->group(function () {
 

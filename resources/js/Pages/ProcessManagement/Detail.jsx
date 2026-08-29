@@ -3783,6 +3783,12 @@ function whatsappReplyHint(meta) {
             return `A janela de 24 horas fechou${meta?.window_expires_at_formatted ? ` (terminou a ${meta.window_expires_at_formatted})` : ''} — a Meta só permite agora o envio de modelos aprovados.${templateSuffix}`;
         case 'no_opt_in':
             return 'O titular desta conversa não tem o consentimento WhatsApp (RGPD) ativo. Ativa-o no cartão do titular para poderes responder.';
+        // A conversa foi aberta por um número que não é o contacto atual do
+        // titular — ou o contacto foi corrigido depois de o cliente escrever,
+        // ou a mensagem nunca foi do cliente. Responder por ali mandaria os
+        // dados do processo para o telemóvel errado.
+        case 'phone_mismatch':
+            return `O número que iniciou esta conversa não corresponde ao telefone do titular no processo, por isso a resposta está bloqueada — para não responder à pessoa errada. Confirma o contacto no cartão do titular.${templateSuffix}`;
         default:
             return null;
     }

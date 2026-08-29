@@ -67,4 +67,84 @@ class PhoneNumberTest extends TestCase
         // 10 un-prefixed digits: neither a PT national number (9) nor 351+9.
         $this->assertNull(PhoneNumber::toE164('1234567890'));
     }
+
+    /**
+     * The +351 is only ever INFERRED for a number that looks Portuguese.
+     *
+     * "612345678" is a perfectly ordinary Spanish mobile, and nine digits long
+     * like every PT number. Blanket-prefixing it produced "+351612345678" —
+     * which is not that person: it is either nobody or, worse, a real
+     * Portuguese subscriber who would then receive this client's messages, and
+     * whose own inbound messages would attach to that client's process.
+     */
+    public function test_a_nine_digit_number_that_is_not_portuguese_is_not_coerced_to_351(): void
+    {
+        $this->assertNull(PhoneNumber::toE164('612345678'));  // ES mobile
+        $this->assertNull(PhoneNumber::toE164('712345678'));  // no PT 7xx range
+        $this->assertNull(PhoneNumber::toE164('412345678'));  // no PT 4xx range
+        // 9x is a PT mobile only for x in 1/2/3/6.
+        $this->assertNull(PhoneNumber::toE164('945678901'));
+        $this->assertNull(PhoneNumber::toE164('905678901'));
+    }
+
+    public function test_every_real_pt_shape_still_normalises(): void
+    {
+        foreach (['912345678', '922345678', '932345678', '962345678'] as $mobile) {
+            $this->assertSame('+351' . $mobile, PhoneNumber::toE164($mobile), $mobile);
+        }
+        // Geographic landlines (21 Lisboa, 22 Porto, 253 Braga…) and the
+        // nomadic/VoIP 30/31 ranges.
+        foreach (['211234567', '221234567', '253123456', '301234567', '311234567'] as $landline) {
+            $this->assertSame('+351' . $landline, PhoneNumber::toE164($landline), $landline);
+        }
+    }
+
+    /**
+     * The same restraint applies to the "351…" shape typed without a "+": the
+     * country code is still being inferred from a prefix that could equally be
+     * the start of some other country's number.
+     */
+    public function test_an_unprefixed_351_number_must_also_look_portuguese(): void
+    {
+        $this->assertSame('+351912345678', PhoneNumber::toE164('351912345678'));
+        $this->assertNull(PhoneNumber::toE164('351612345678'));
+    }
+
+    /**
+     * A country code the caller stated explicitly is never second-guessed — we
+     * have no numbering plan for the rest of the world and must not pretend to.
+     */
+    public function test_an_explicit_country_code_is_trusted_even_when_it_is_not_pt(): void
+    {
+        $this->assertSame('+34612345678', PhoneNumber::toE164('+34 612 345 678'));
+        $this->assertSame('+34612345678', PhoneNumber::toE164('0034612345678'));
+    }
+
+    // ---- Meta's webhook sender (already country-code-qualified) ----------
+
+    public function test_meta_sender_digits_normalise_through_the_same_rules(): void
+    {
+        $this->assertSame('+351912345678', PhoneNumber::fromInternationalDigits('351912345678'));
+        $this->assertSame('+351912345678', PhoneNumber::fromInternationalDigits('+351912345678'));
+        // A foreign sender keeps his own country code — he is qualified, so no
+        // PT plan check applies.
+        $this->assertSame('+34612345678', PhoneNumber::fromInternationalDigits('34612345678'));
+    }
+
+    /**
+     * The '+' . ltrim() shortcut this replaces turned a "00"-prefixed sender
+     * into "+00351…" — a plausible-looking 14-digit string addressed to nobody.
+     */
+    public function test_meta_sender_with_the_00_access_prefix_is_not_mangled(): void
+    {
+        $this->assertSame('+351912345678', PhoneNumber::fromInternationalDigits('00351912345678'));
+    }
+
+    public function test_meta_sender_junk_returns_null(): void
+    {
+        $this->assertNull(PhoneNumber::fromInternationalDigits(null));
+        $this->assertNull(PhoneNumber::fromInternationalDigits(''));
+        $this->assertNull(PhoneNumber::fromInternationalDigits('abc'));
+        $this->assertNull(PhoneNumber::fromInternationalDigits('12'));
+    }
 }

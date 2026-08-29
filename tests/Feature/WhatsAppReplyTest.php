@@ -40,10 +40,18 @@ class WhatsAppReplyTest extends TestCase
         }
         BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
 
+        // A fresh wamid per call: the ledger's idempotency index is UNIQUE, so
+        // a stub that always answered the same id would make any test with two
+        // real sends fail on the constraint instead of on its own subject.
+        $sent = 0;
         Http::fake([
-            'graph.facebook.com/*' => Http::response([
-                'messages' => [['id' => 'wamid.REPLY1']],
-            ], 200),
+            'graph.facebook.com/*' => function () use (&$sent) {
+                $sent++;
+
+                return Http::response([
+                    'messages' => [['id' => 'wamid.REPLY' . $sent]],
+                ], 200);
+            },
         ]);
     }
 
@@ -199,6 +207,105 @@ class WhatsAppReplyTest extends TestCase
 
         $response->assertSessionHasErrors('whatsapp_reply');
         Http::assertNothingSent();
+    }
+
+    // ---- M-3b: the reply is addressed to the holder, not to the sender ----
+
+    /**
+     * The number on the process record is the authority, always.
+     *
+     * The inbound row's own phone is where the message CAME FROM; that is not
+     * the same question as where an answer should GO. Reading the destination
+     * off the inbound row meant a reply about a real credit process — amounts,
+     * documents, names — went back down whatever number wrote in.
+     */
+    public function test_the_reply_is_addressed_to_the_holders_number_on_file(): void
+    {
+        [$proposal, $holder] = $this->makeProcessWithHolder();
+        $this->addInbound($proposal, $holder, now()->subHour());
+
+        // The stored contact is free text; the send must still be E.164.
+        $holder->phone_number = '  912 345 678 ';
+        $holder->save();
+
+        $this->reply($this->makeUser('CreditManager'), $proposal)->assertSessionHasNoErrors();
+
+        Http::assertSent(fn ($request) => $request['to'] === '+351912345678');
+    }
+
+    /**
+     * The staff corrected the titular's phone after the client wrote in (or the
+     * inbound was never the client at all). Replying is refused outright rather
+     * than quietly redirected: Meta's 24h window belongs to the OLD number, so
+     * there is no lawful free-text channel to the new one either — a template
+     * send is the way back in.
+     */
+    public function test_a_reply_is_refused_when_the_inbound_number_is_no_longer_the_holders(): void
+    {
+        [$proposal, $holder] = $this->makeProcessWithHolder();
+        $this->addInbound($proposal, $holder, now()->subHour()); // from +351912345678
+
+        // Contact corrected on the process — a different handset entirely.
+        $holder->phone_number = '963 111 222';
+        $holder->save();
+
+        $response = $this->reply($this->makeUser('CreditManager'), $proposal);
+
+        $response->assertSessionHasErrors('whatsapp_reply');
+        $this->assertSame(0, WhatsAppMessage::where('direction', 'outbound')->count());
+        Http::assertNothingSent();
+        $this->assertSame('phone_mismatch', WhatsAppService::replyStateFor($proposal->fresh())['state']);
+    }
+
+    /**
+     * A titular whose phone we cannot normalise (a foreign number typed without
+     * its country code, say) has no reachable WhatsApp address — the opt-in
+     * gate must not be satisfiable by the number the message arrived from.
+     */
+    public function test_a_reply_is_refused_when_the_holders_phone_is_unusable(): void
+    {
+        [$proposal, $holder] = $this->makeProcessWithHolder();
+        $this->addInbound($proposal, $holder, now()->subHour());
+
+        $holder->phone_number = '612345678'; // ES mobile, no country code
+        $holder->save();
+
+        $this->reply($this->makeUser('CreditManager'), $proposal)
+            ->assertSessionHasErrors('whatsapp_reply');
+        Http::assertNothingSent();
+    }
+
+    // ---- L-12: a double-clicked reply is one WhatsApp ---------------------
+
+    /**
+     * Sending is a real-world side effect on the client's phone, so the guard
+     * belongs on the server rather than on the button's disabled state: the
+     * same text, to the same process, inside the dedupe window is ONE send.
+     */
+    public function test_the_same_reply_posted_twice_is_sent_once(): void
+    {
+        [$proposal, $holder] = $this->makeProcessWithHolder();
+        $this->addInbound($proposal, $holder, now()->subHour());
+        $actor = $this->makeUser('CreditManager');
+
+        $this->reply($actor, $proposal, 'Enviado, obrigado!')->assertSessionHasNoErrors();
+        $this->reply($actor, $proposal, 'Enviado, obrigado!')->assertSessionHasNoErrors();
+
+        $this->assertSame(1, WhatsAppMessage::where('direction', 'outbound')->count());
+        Http::assertSentCount(1);
+    }
+
+    /** A genuinely different message is never swallowed by the dedupe. */
+    public function test_a_different_reply_still_goes_out(): void
+    {
+        [$proposal, $holder] = $this->makeProcessWithHolder();
+        $this->addInbound($proposal, $holder, now()->subHour());
+        $actor = $this->makeUser('CreditManager');
+
+        $this->reply($actor, $proposal, 'Primeira.')->assertSessionHasNoErrors();
+        $this->reply($actor, $proposal, 'Segunda.')->assertSessionHasNoErrors();
+
+        $this->assertSame(2, WhatsAppMessage::where('direction', 'outbound')->count());
     }
 
     public function test_a_role_without_process_access_cannot_reply(): void

@@ -198,9 +198,27 @@ class WhatsAppService
     }
 
     /**
+     * The number a reply on this process must be delivered to: the titular's
+     * CURRENT phone on file, normalised.
+     *
+     * Never the inbound message's own sender number. The two are normally the
+     * same, and when they are not, the difference is the whole problem: the
+     * inbound number is whatever a stranger typed us from, or a number the
+     * client has since had corrected on the process by the credit team. Sending
+     * the reply back down the inbound number means a staff answer about a real
+     * credit process — amounts, documents, names — is delivered to whoever
+     * holds that handset today. The process record is the authority.
+     */
+    public static function replyPhoneFor(?\App\Models\AccountHolder $holder): ?string
+    {
+        return PhoneNumber::toE164($holder?->phone_number);
+    }
+
+    /**
      * Can the staff reply with free text right now, and if not, why not?
      * Returns ['state' => ..., 'window_expires_at' => ?Carbon]. States:
-     *   ok | disabled | not_configured | no_conversation | window_closed | no_opt_in
+     *   ok | disabled | not_configured | no_conversation | window_closed
+     *   | no_opt_in | phone_mismatch
      */
     public static function replyStateFor(Proposal $proposal): array
     {
@@ -221,12 +239,25 @@ class WhatsAppService
             return ['state' => 'window_closed', 'window_expires_at' => $expiresAt];
         }
 
-        // The RGPD opt-in gate applies to replies exactly as to template sends.
+        // The RGPD opt-in gate applies to replies exactly as to template sends,
+        // and it is asked about the holder's OWN phone — the number we would
+        // actually write to — not about whatever number wrote in.
         $holder = $lastInbound->account_holder_id
             ? \App\Models\AccountHolder::find($lastInbound->account_holder_id)
             : null;
-        if (! $holder || ! self::optInSatisfied((bool) $holder->whatsapp_opt_in, $lastInbound->phone)) {
+        if (! $holder || ! self::optInSatisfied((bool) $holder->whatsapp_opt_in, $holder->phone_number)) {
             return ['state' => 'no_opt_in', 'window_expires_at' => $expiresAt];
+        }
+
+        // The conversation was opened from a number that is no longer (or was
+        // never) the titular's. Replying is refused outright rather than
+        // quietly redirected: either the phone-matching attached a stranger to
+        // this process, or the team corrected the contact after the client
+        // wrote in — and in the second case Meta's 24h window belongs to the
+        // OLD number, so there is no lawful free-text channel to the new one
+        // either. A template send is the way back in.
+        if (self::replyPhoneFor($holder) !== PhoneNumber::toE164($lastInbound->phone)) {
+            return ['state' => 'phone_mismatch', 'window_expires_at' => $expiresAt];
         }
 
         return ['state' => 'ok', 'window_expires_at' => $expiresAt];

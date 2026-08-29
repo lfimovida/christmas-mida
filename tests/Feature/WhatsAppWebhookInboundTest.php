@@ -80,6 +80,20 @@ class WhatsAppWebhookInboundTest extends TestCase
         return [$proposal, $holder];
     }
 
+    /**
+     * A second, unrelated process + titular.
+     *
+     * Its job in most of these tests is to make the holder scan hydrate MORE
+     * THAN ONE row — see test_inbound_still_matches_when_several_titulares_exist
+     * for why that is the difference between a green suite and a dead endpoint.
+     */
+    private function makeOtherProcessWithHolder(string $phone = '963 111 222'): AccountHolder
+    {
+        [, $holder] = $this->makeProcessWithHolder($phone);
+
+        return $holder;
+    }
+
     /** POST the payload with a valid (or overridden) X-Hub-Signature-256. */
     private function postSigned(array $payload, ?string $signature = null)
     {
@@ -265,5 +279,183 @@ class WhatsAppWebhookInboundTest extends TestCase
             'message_type'  => 'image',
             'reason'        => 'unsupported_type',
         ]);
+    }
+
+    // ---- H-1: the holder scan must not lazy-load -------------------------
+
+    /**
+     * THE REGRESSION TEST FOR THE BUG THIS SUITE ORIGINALLY MISSED.
+     *
+     * Everything above creates exactly ONE titular, and that is precisely why
+     * they all passed against an endpoint that ingested nothing. Laravel arms
+     * Model::preventLazyLoading() (on outside production) only for models that
+     * came out of a hydrate of MORE THAN ONE row — Builder::hydrate() sets the
+     * per-model flag under `count($items) > 1`. With a single holder in the
+     * table the guard is dormant, so the controller's lazy
+     * `$holder->fundingProposal->proposal->id` quietly worked; with two, it
+     * throws LazyLoadingViolationException, the webhook's catch-all swallows
+     * it, and the 200 ack tells Meta never to retry. Every inbound message on
+     * dev and staging was lost, silently, 100% of the time.
+     *
+     * A real database always has more than one titular. So does this test.
+     */
+    public function test_inbound_still_matches_when_several_titulares_exist(): void
+    {
+        // Other people's processes — the reason the holder scan hydrates more
+        // than one model, exactly as production does.
+        $this->makeOtherProcessWithHolder('963 111 222');
+        $this->makeOtherProcessWithHolder('933 444 555');
+        [$proposal, $holder] = $this->makeProcessWithHolder('912 345 678');
+
+        $this->postSigned($this->inboundPayload('351912345678', 'wamid.MULTI', 'Bom dia.'))
+            ->assertOk();
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'wa_message_id'     => 'wamid.MULTI',
+            'direction'         => 'inbound',
+            'body'              => 'Bom dia.',
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+        ]);
+        // Nothing was quietly diverted to the holding table either.
+        $this->assertSame(0, WhatsAppUnmatchedMessage::count());
+    }
+
+    // ---- M-2: one bad message must not take the batch down ---------------
+
+    /**
+     * Meta batches several messages into one POST and never retries a call we
+     * acked. A single try/catch around the whole loop therefore turned one
+     * unlucky message into the permanent loss of every sibling that had not yet
+     * been reached. The bad message here is one whose body will not fit the
+     * column — the failure mode does not matter, only that it aborts its own
+     * ingestion and no one else's.
+     */
+    public function test_a_failing_message_does_not_discard_its_siblings(): void
+    {
+        $this->makeOtherProcessWithHolder();
+        [$proposal, $holder] = $this->makeProcessWithHolder('912 345 678');
+
+        $bad = ['from' => '351912345678', 'id' => 'wamid.BAD1', 'type' => 'text',
+                'text' => ['body' => str_repeat('x', 200000)]];
+        $good = ['from' => '351912345678', 'id' => 'wamid.GOOD1', 'type' => 'text',
+                 'text' => ['body' => 'Esta tem de chegar.']];
+
+        $payload = ['object' => 'whatsapp_business_account', 'entry' => [[
+            'id' => '123', 'changes' => [[
+                'field' => 'messages',
+                'value' => ['messaging_product' => 'whatsapp', 'messages' => [$bad, $good]],
+            ]],
+        ]]];
+
+        // Still a 200: Meta must not redeliver a payload we consumed.
+        $this->postSigned($payload)->assertOk();
+
+        $this->assertDatabaseMissing('whatsapp_messages', ['wa_message_id' => 'wamid.BAD1']);
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'wa_message_id'     => 'wamid.GOOD1',
+            'direction'         => 'inbound',
+            'body'              => 'Esta tem de chegar.',
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+        ]);
+    }
+
+    // ---- M-3a / L-9: phone coercion --------------------------------------
+
+    /**
+     * A nine-digit foreign number stored on a titular must never be read as a
+     * PT one: "612345678" is a Spanish mobile, and inventing "+351612345678"
+     * for it hands a stranger's inbound message to this client's process — and
+     * points the staff's replies at that stranger.
+     */
+    public function test_a_non_pt_number_on_file_is_never_coerced_into_a_match(): void
+    {
+        $this->makeOtherProcessWithHolder();
+        $this->makeProcessWithHolder('612345678');
+
+        $this->postSigned($this->inboundPayload('351612345678', 'wamid.ES', 'Hola?'))
+            ->assertOk();
+
+        $this->assertSame(0, WhatsAppMessage::count());
+        $this->assertDatabaseHas('whatsapp_unmatched_messages', [
+            'wa_message_id' => 'wamid.ES',
+            'reason'        => 'unmatched_phone',
+        ]);
+    }
+
+    /** The sender goes through the holder side's normaliser, "00" and all. */
+    public function test_a_sender_with_the_00_access_prefix_still_matches(): void
+    {
+        $this->makeOtherProcessWithHolder();
+        [$proposal] = $this->makeProcessWithHolder('912 345 678');
+
+        $this->postSigned($this->inboundPayload('00351912345678', 'wamid.ZZ', 'Olá'))
+            ->assertOk();
+
+        $this->assertDatabaseHas('whatsapp_messages', [
+            'wa_message_id' => 'wamid.ZZ',
+            'phone'         => '+351912345678',
+            'proposal_id'   => $proposal->id,
+        ]);
+    }
+
+    // ---- L-10: statuses belong to outbound rows only ---------------------
+
+    /**
+     * The wamid space is shared between the two directions and 'received' is
+     * not on the outbound ladder, so a status that reached an inbound row could
+     * only ever corrupt it.
+     */
+    public function test_a_status_never_touches_an_inbound_row(): void
+    {
+        $this->makeOtherProcessWithHolder();
+        [$proposal, $holder] = $this->makeProcessWithHolder('912 345 678');
+
+        $inbound = WhatsAppMessage::create([
+            'direction'         => 'inbound',
+            'wa_message_id'     => 'wamid.SHARED',
+            'phone'             => '+351912345678',
+            'body'              => 'Olá',
+            'status'            => 'received',
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+        ]);
+
+        $this->postSigned($this->statusPayload('wamid.SHARED', 'read'))->assertOk();
+        $this->assertSame('received', $inbound->fresh()->status);
+
+        $this->postSigned($this->statusPayload('wamid.SHARED', 'failed'))->assertOk();
+        $this->assertSame('received', $inbound->fresh()->status);
+    }
+
+    /** A status value Meta has not taught us is ignored, never written through. */
+    public function test_an_unknown_status_is_ignored(): void
+    {
+        [$proposal] = $this->makeProcessWithHolder();
+        $message = WhatsAppMessage::create([
+            'direction'     => 'outbound',
+            'wa_message_id' => 'wamid.OUT3',
+            'phone'         => '+351912345678',
+            'type_key'      => 'rgpd_consent_request',
+            'status'        => 'sent',
+            'proposal_id'   => $proposal->id,
+        ]);
+
+        $this->postSigned($this->statusPayload('wamid.OUT3', 'warped'))->assertOk();
+
+        $this->assertSame('sent', $message->fresh()->status);
+    }
+
+    // ---- L-8: the challenge echo ----------------------------------------
+
+    public function test_the_challenge_echo_is_length_capped_and_nosniffed(): void
+    {
+        $response = $this->get('/webhooks/whatsapp?hub_mode=subscribe&hub_verify_token=' . self::VERIFY_TOKEN
+            . '&hub_challenge=' . str_repeat('A', 500));
+
+        $response->assertOk();
+        $response->assertHeader('X-Content-Type-Options', 'nosniff');
+        $this->assertSame(128, strlen($response->getContent()));
     }
 }

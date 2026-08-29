@@ -96,6 +96,15 @@ return [
         'app_secret' => env('WHATSAPP_APP_SECRET'),
         // Token echoed back during Meta's webhook verification handshake (GET).
         'verify_token' => env('WHATSAPP_VERIFY_TOKEN'),
+        // How long an inbound message we could not attach to a process is kept
+        // in `whatsapp_unmatched_messages` before `whatsapp:purge-unmatched`
+        // deletes it. Those rows hold a stranger's phone number and whatever he
+        // typed, with no consent behind either, so the default is deliberately
+        // short: 90 days is long enough for someone to notice a client writing
+        // from a new number and fix the contact on the process, and short
+        // enough that the table never becomes a quiet archive of other people's
+        // messages. Raise it only with a reason.
+        'unmatched_retention_days' => (int) env('WHATSAPP_UNMATCHED_RETENTION_DAYS', 90),
         // Maps our notification type keys → Meta-approved template names. Only the
         // two Phase-1 client-facing types are wired; add more as templates are approved.
         'templates' => [

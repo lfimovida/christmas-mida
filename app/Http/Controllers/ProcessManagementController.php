@@ -4402,12 +4402,25 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * How long an identical WhatsApp reply to the same process is treated as a
+     * repeat of the one already sent (L-12). Long enough to swallow a double
+     * click or a retried request, short enough that a deliberate "sim" typed
+     * twice a minute apart still goes out twice.
+     */
+    private const WHATSAPP_REPLY_DEDUPE_SECONDS = 60;
+
+    /**
      * Staff free-text reply in the process's WhatsApp conversation (LF-152
      * Phase 2). Same audience gate as the other client-communication actions
      * on the detail page (RGPD resend / holder edits); the send itself re-runs
      * every Phase-1 gate inside WhatsAppService (feature flag, RGPD opt-in,
      * credentials) plus Meta's 24h customer-service-window rule — free text is
      * only allowed within 24h of the client's last inbound message.
+     *
+     * The reply is addressed to the titular's phone ON FILE, never to the
+     * inbound message's sender number — see WhatsAppService::replyPhoneFor for
+     * why that distinction is the difference between answering the client and
+     * answering a stranger.
      */
     public function sendWhatsAppReply(Request $request, $proposalId)
     {
@@ -4435,6 +4448,7 @@ class ProcessManagementController extends Controller
                 'no_conversation' => 'Ainda não há mensagens recebidas deste cliente — sem uma mensagem do cliente nas últimas 24 horas, a Meta só permite modelos aprovados' . ($templates ? " ({$templates})" : '') . '.',
                 'window_closed'   => 'A janela de 24 horas fechou — a Meta só permite agora modelos aprovados' . ($templates ? " ({$templates})" : '') . '.',
                 'no_opt_in'       => 'O titular desta conversa não tem o consentimento WhatsApp (RGPD) ativo.',
+                'phone_mismatch'  => 'O número que iniciou esta conversa já não corresponde ao telefone do titular no processo. Confirma o contacto no cartão do titular — fora disso, a Meta só permite modelos aprovados' . ($templates ? " ({$templates})" : '') . '.',
                 default           => 'Não é possível enviar a mensagem neste momento.',
             }]);
         }
@@ -4442,9 +4456,32 @@ class ProcessManagementController extends Controller
         $lastInbound = \App\Services\WhatsAppService::lastInboundFor($proposal);
         $holder = \App\Models\AccountHolder::find($lastInbound->account_holder_id);
 
+        // Belt and braces: replyStateFor already refused a mismatch, but the
+        // number we hand to the transport is resolved from the holder record
+        // here too, so no future caller can reintroduce $lastInbound->phone.
+        $replyPhone = \App\Services\WhatsAppService::replyPhoneFor($holder);
+        if ($replyPhone === null) {
+            return back()->withErrors(['whatsapp_reply' => 'O titular desta conversa não tem um telefone válido no processo.']);
+        }
+
+        // Idempotency: the same text, to the same process, within the dedupe
+        // window is treated as ONE send. A double-clicked "Enviar" (or a retried
+        // Inertia POST) otherwise put two identical WhatsApps on the client's
+        // phone and two rows in the ledger — the send is a real-world side
+        // effect, so the guard belongs on the server, not on the button's
+        // disabled state.
+        $duplicate = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
+            ->where('direction', 'outbound')
+            ->where('body', $validated['message'])
+            ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
+            ->exists();
+        if ($duplicate) {
+            return redirect()->back()->with('success', 'Mensagem WhatsApp enviada.');
+        }
+
         $message = \App\Services\WhatsAppService::sendText(
             (bool) $holder?->whatsapp_opt_in,
-            $lastInbound->phone,
+            $replyPhone,
             $validated['message'],
             $proposal,
             $holder?->id,
