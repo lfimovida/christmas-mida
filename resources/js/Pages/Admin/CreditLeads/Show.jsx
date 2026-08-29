@@ -1,8 +1,9 @@
 import { Head, Link, router } from "@inertiajs/react";
 import { useState } from "react";
-import { ArrowLeft, Trash2, ShieldCheck, ShieldOff } from "lucide-react";
+import { ArrowLeft, Trash2, ShieldCheck, ShieldOff, UserPlus, ChevronDown } from "lucide-react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
+import AssignLeadDialog from "./AssignLeadDialog";
 
 // LF-1131 — detalhe de uma lead: contactos, inputs da simulação de onde veio e
 // os consentimentos com a evidência que EXISTE (não inventamos prova que não
@@ -69,8 +70,19 @@ function ConsentRow({ label, granted }) {
     );
 }
 
-export default function CreditLeadShow({ auth, lead }) {
+// `canManage` = acesso total (CEO / SuperAdmin / Super Gestor(a) de Crédito).
+// Quem abre esta página por a lead lhe estar atribuída lê-a toda, mas não
+// atribui nem apaga — a atribuição é de quem distribui o trabalho.
+export default function CreditLeadShow({
+    auth,
+    lead,
+    canManage = false,
+    assignableUsers = [],
+    assignmentHistory = [],
+}) {
     const [confirming, setConfirming] = useState(false);
+    const [assigning, setAssigning] = useState(false);
+    const [historyExpanded, setHistoryExpanded] = useState(false);
     const [deleting, setDeleting] = useState(false);
 
     const confirmDelete = () => {
@@ -105,14 +117,26 @@ export default function CreditLeadShow({ auth, lead }) {
                                 <ArrowLeft className="w-4 h-4" />
                                 Voltar às leads
                             </Link>
-                            <button
-                                type="button"
-                                onClick={() => setConfirming(true)}
-                                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700"
-                            >
-                                <Trash2 className="w-4 h-4" />
-                                Apagar lead
-                            </button>
+                            {canManage && (
+                                <div className="flex flex-wrap gap-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setAssigning(true)}
+                                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-white font-semibold hover:opacity-90"
+                                    >
+                                        <UserPlus className="w-4 h-4" />
+                                        Atribuir
+                                    </button>
+                                    <button
+                                        type="button"
+                                        onClick={() => setConfirming(true)}
+                                        className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-red-600 text-white font-semibold hover:bg-red-700"
+                                    >
+                                        <Trash2 className="w-4 h-4" />
+                                        Apagar lead
+                                    </button>
+                                </div>
+                            )}
                         </div>
 
                         <div className="bg-white rounded-xl shadow p-6 mb-6">
@@ -145,6 +169,56 @@ export default function CreditLeadShow({ auth, lead }) {
                             </dl>
                         </div>
 
+                        {/* LF-1131 — atribuição: quem faz o follow-up, quem o
+                            decidiu e quando, mais o rasto completo de quem
+                            passou a lead a quem. Atribuir é dar acesso a dados
+                            pessoais, por isso não pode acontecer em silêncio. */}
+                        <div className="bg-white rounded-xl shadow p-6 mb-6">
+                            <h3 className="text-lg font-bold text-primary mb-4">Atribuição</h3>
+                            <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                                <Field label="Responsável">
+                                    {lead.assigned_user_name || (
+                                        <span className="text-gray-400">Por atribuir</span>
+                                    )}
+                                </Field>
+                                <Field label="Atribuída em">{formatDateTime(lead.assigned_at)}</Field>
+                                <Field label="Atribuída por">{lead.assigned_by_name || "—"}</Field>
+                            </dl>
+
+                            {assignmentHistory.length > 0 && (
+                                <div className="mt-4 border-t border-gray-100 pt-4">
+                                    <button
+                                        type="button"
+                                        onClick={() => setHistoryExpanded(!historyExpanded)}
+                                        aria-expanded={historyExpanded}
+                                        className="inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline"
+                                    >
+                                        Histórico de atribuições ({assignmentHistory.length})
+                                        <ChevronDown
+                                            className={`w-4 h-4 transition-transform ${historyExpanded ? "rotate-180" : ""}`}
+                                        />
+                                    </button>
+
+                                    {historyExpanded && (
+                                        <ul className="mt-3 space-y-3 max-h-52 overflow-y-auto">
+                                            {assignmentHistory.map((entry) => (
+                                                <li key={entry.id} className="border-l-2 border-gray-200 pl-3 text-sm">
+                                                    <div className="text-gray-900">
+                                                        {entry.from_user_name || "Por atribuir"} →{" "}
+                                                        <strong>{entry.to_user_name || "Por atribuir"}</strong>
+                                                    </div>
+                                                    <div className="text-xs text-gray-500">
+                                                        {formatDateTime(entry.created_at)}
+                                                        {entry.assigned_by_name ? ` · ${entry.assigned_by_name}` : ""}
+                                                    </div>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    )}
+                                </div>
+                            )}
+                        </div>
+
                         <div className="bg-white rounded-xl shadow p-6">
                             <h3 className="text-lg font-bold text-primary mb-4">Consentimentos</h3>
                             <div className="space-y-2">
@@ -167,6 +241,13 @@ export default function CreditLeadShow({ auth, lead }) {
                     </div>
                 </div>
             </AuthenticatedLayout>
+
+            <AssignLeadDialog
+                lead={lead}
+                users={assignableUsers}
+                isOpen={assigning}
+                onClose={() => setAssigning(false)}
+            />
 
             <DeleteConfirmationDialog
                 isOpen={confirming}

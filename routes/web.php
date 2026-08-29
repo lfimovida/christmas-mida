@@ -757,6 +757,10 @@ Route::middleware('auth')->group(function () {
         // Antes de /{lead} — "exportar" nunca pode ser lido como um id.
         Route::get('/exportar', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'export'])->name('admin.credit-leads.export');
         Route::get('/{lead}', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'show'])->whereNumber('lead')->name('admin.credit-leads.show');
+        // Atribuição (decisão do Francisco, 29/08): a Super Gestor(a) de Crédito
+        // distribui as leads. O acesso total é reconfirmado no controlador —
+        // este grupo também deixa passar quem só tem leads atribuídas.
+        Route::patch('/{lead}/atribuir', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'assign'])->whereNumber('lead')->name('admin.credit-leads.assign');
         Route::delete('/{lead}', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'destroy'])->whereNumber('lead')->name('admin.credit-leads.destroy');
     });
 

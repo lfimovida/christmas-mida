@@ -67,6 +67,14 @@ class HandleInertiaRequests extends Middleware
             'objectiveShortcuts' => $user && $request->routeIs('dashboard*')
                 ? app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($user)
                 : null,
+            // LF-1131 — o cartão "Leads do Simulador" aparece a quem o servidor
+            // deixa mesmo entrar: os papéis do CreditLeadsManagementAccess OU
+            // quem tem leads atribuídas (e nesse caso só vê as suas). O segundo
+            // caminho obriga a uma query, por isso só é calculado na homepage —
+            // a única página que desenha os cartões.
+            'creditLeadsVisible' => $user && $request->routeIs('homepage')
+                ? \App\Http\Middleware\CreditLeadsManagementAccess::canAccess($user)
+                : false,
         ];
     }
 }

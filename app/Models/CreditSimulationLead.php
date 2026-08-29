@@ -32,9 +32,60 @@ class CreditSimulationLead extends Model
         'term_years' => 'integer',
         'birth_date_1' => 'date',
         'birth_date_2' => 'date',
+        'assigned_at' => 'datetime',
     ];
 
     // -------------------------------------------------------------- LF-1131
+
+    /**
+     * A quem a lead está atribuída (null = "por atribuir").
+     *
+     * `assigned_user_id` está DELIBERADAMENTE fora do $fillable: a atribuição
+     * só se escreve pela ação `assign` do controlador, que valida o destinatário
+     * contra o conjunto de candidatos e deixa auditoria. Fillable, um
+     * mass-assign distraído noutro sítio dava acesso a dados pessoais a quem
+     * calhasse — porque estar atribuído É o que dá acesso (ver scopeVisibleTo).
+     */
+    public function assignedUser()
+    {
+        return $this->belongsTo(User::class, 'assigned_user_id');
+    }
+
+    public function assignedBy()
+    {
+        return $this->belongsTo(User::class, 'assigned_by');
+    }
+
+    /**
+     * Histórico de atribuições, mais recente primeiro.
+     */
+    public function assignments()
+    {
+        return $this->hasMany(CreditSimulationLeadAssignment::class, 'lead_id')
+            ->orderByDesc('created_at')
+            ->orderByDesc('id');
+    }
+
+    /**
+     * O caminho de acesso RESTRITO (decisão do Francisco, 29/08).
+     *
+     * Quem tem um dos papéis do CreditLeadsManagementAccess vê tudo. Quem não
+     * tem só vê as leads que lhe foram atribuídas — nunca a listagem inteira.
+     *
+     * Isto é um SCOPE e não mais um nome na lista de papéis precisamente porque
+     * a diferença é essa: o consultor a quem a Super Gestor(a) entrega uma lead
+     * não passa a ver as leads todas, passa a ver AQUELA. Alargar ALLOWED_ROLES
+     * para o deixar entrar dar-lhe-ia a base de dados de contactos inteira.
+     */
+    public function scopeVisibleTo(Builder $query, ?User $user): Builder
+    {
+        if (\App\Http\Middleware\CreditLeadsManagementAccess::hasFullAccess($user)) {
+            return $query;
+        }
+
+        // Sem utilizador, o id 0 não existe: o conjunto visível é vazio.
+        return $query->where('assigned_user_id', $user?->id ?? 0);
+    }
 
     /**
      * Pesquisa da listagem: nome, email ou telefone.
@@ -108,6 +159,13 @@ class CreditSimulationLead extends Model
             'term_years' => $this->term_years,
             'birth_date_1' => $this->birth_date_1?->format('Y-m-d'),
             'birth_date_2' => $this->birth_date_2?->format('Y-m-d'),
+            // Atribuição: quem faz o follow-up, quem o decidiu e quando. São
+            // nomes de utilizadores INTERNOS — não são dados do titular da
+            // lead, e por isso não mudam nada no que o RGPD obriga a apagar.
+            'assigned_user_id' => $this->assigned_user_id !== null ? (int) $this->assigned_user_id : null,
+            'assigned_user_name' => $this->assignedUser?->name,
+            'assigned_by_name' => $this->assignedBy?->name,
+            'assigned_at' => $this->assigned_at?->format('Y-m-d H:i:s'),
             'created_at' => $this->created_at?->format('Y-m-d H:i:s'),
             'updated_at' => $this->updated_at?->format('Y-m-d H:i:s'),
         ];

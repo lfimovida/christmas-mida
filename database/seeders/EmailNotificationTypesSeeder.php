@@ -92,6 +92,23 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-1131 — a Super Gestor(a) de Crédito atribuiu a lead a
+                // alguém. O destinatário muda a cada atribuição, por isso é
+                // user_related sobre assigned_user_id e não uma lista de papéis.
+                'key' => 'credit_simulation_lead_assigned',
+                'name' => 'Lead do Simulador Atribuída',
+                'description' => 'Quando uma lead do simulador de crédito é atribuída a um utilizador, avisa quem a recebeu.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_user_id',
+                ],
+            ],
+            [
                 'key' => 'proposal_status_changed',
                 'name' => 'Estado da Proposta Alterado',
                 'description' => 'Quando o estado de uma proposta é alterado',

@@ -3,10 +3,12 @@
 namespace Tests\Feature;
 
 use App\Models\CreditSimulationLead;
+use App\Models\CreditSimulationLeadAssignment;
 use App\Models\CreditSimulationLeadDeletion;
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
 use App\Models\User;
+use App\Notifications\CreditSimulationLeadAssignedNotification;
 use App\Notifications\NewCreditSimulationLeadNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Notification;
@@ -91,24 +93,26 @@ class CreditSimulationLeadAdminTest extends TestCase
     // ------------------------------------------------------------- permissões
 
     /**
-     * A lista de papéis vive no CreditLeadsManagementAccess. Estes são os que
-     * lá estão hoje — CEO e SuperAdmin.
+     * Acesso TOTAL — a lista vive no CreditLeadsManagementAccess::ALLOWED_ROLES.
+     * Decisão do Francisco (29/08): junta-se ao CEO e ao SuperAdmin a Super
+     * Gestor(a) de Crédito, que é `CreditManager` (ver RolesSeeder: "Super
+     * Gestor(a) de Crédito"), e NÃO `CreditTeamManager`, que é a Gestor(a) de
+     * Crédito e continua a depender de lhe atribuírem a lead.
      */
     public static function allowedRoles(): array
     {
-        return [['CEO'], ['SuperAdmin']];
+        return [['CEO'], ['SuperAdmin'], ['CreditManager']];
     }
 
     /**
-     * Papéis que HOJE não veem as leads. A Gestora de Crédito e o Diretor de
-     * Marketing estão aqui de propósito: enquanto a decisão não for tomada,
-     * não veem — e este teste é o que dá por isso se alguém os deixar entrar
-     * sem querer.
+     * Papéis SEM acesso por papel. Sem uma lead atribuída não veem nada — nem
+     * a Gestora de Crédito (CreditTeamManager) nem o consultor. É este teste
+     * que dá por isso se alguém os deixar entrar sem querer, e é a razão de o
+     * caminho do atribuído ser um scope e não mais um nome na lista.
      */
     public static function deniedRoles(): array
     {
         return [
-            ['CreditManager'],
             ['CreditTeamManager'],
             ['MarketingDirector'],
             ['FinancialDirector'],
@@ -245,6 +249,7 @@ class CreditSimulationLeadAdminTest extends TestCase
             'data_consent', 'privacy_consent', 'marketing_consent',
             'loan_amount', 'acquisition_value', 'term_years',
             'birth_date_1', 'birth_date_2',
+            'assigned_user_id', 'assigned_user_name', 'assigned_by_name', 'assigned_at',
             'created_at', 'updated_at',
         ];
 
@@ -409,6 +414,322 @@ class CreditSimulationLeadAdminTest extends TestCase
 
         $this->assertSame(1, CreditSimulationLead::count());
         Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 1);
+    }
+
+
+    // ----------------------------------------------------------- atribuição
+
+    /**
+     * A Super Gestor(a) de Crédito distribui: escolhe alguém, e fica registado.
+     */
+    public function test_a_super_credit_manager_can_assign_a_lead(): void
+    {
+        Notification::fake();
+        $lead = $this->makeLead();
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+
+        $this->actingAs($superGc)
+            ->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $consultant->id])
+            ->assertRedirect();
+
+        $lead->refresh();
+        $this->assertSame($consultant->id, $lead->assigned_user_id);
+        $this->assertSame($superGc->id, $lead->assigned_by);
+        $this->assertNotNull($lead->assigned_at);
+    }
+
+    /**
+     * Auditoria: de quem para quem, por quem, quando — no mesmo estilo do
+     * registo de apagamento e sem os dados pessoais do titular da lead.
+     */
+    public function test_assigning_writes_the_audit_line_without_the_lead_personal_data(): void
+    {
+        Notification::fake();
+        $lead = $this->makeLead(['name' => 'Maria Exemplo', 'email' => 'maria@example.com', 'phone' => '912345678']);
+        $ceo = $this->userWithRole('CEO');
+        $first = $this->userWithRole('Consultant');
+        $second = $this->userWithRole('CreditTeamManager');
+
+        $this->actingAs($ceo)->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $first->id]);
+        $this->actingAs($ceo)->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $second->id]);
+
+        $rows = CreditSimulationLeadAssignment::where('lead_id', $lead->id)->orderBy('id')->get();
+        $this->assertCount(2, $rows);
+
+        $this->assertNull($rows[0]->from_user_id);
+        $this->assertSame($first->id, $rows[0]->to_user_id);
+        $this->assertSame($first->name, $rows[0]->to_user_name);
+        $this->assertSame($ceo->id, $rows[0]->assigned_by);
+        $this->assertSame($ceo->name, $rows[0]->assigned_by_name);
+        $this->assertNotNull($rows[0]->created_at);
+
+        $this->assertSame($first->id, $rows[1]->from_user_id);
+        $this->assertSame($second->id, $rows[1]->to_user_id);
+
+        // O rasto da atribuição não pode reintroduzir os dados que o
+        // apagamento existe para tirar.
+        foreach ($rows as $row) {
+            $stored = json_encode($row->getAttributes(), JSON_UNESCAPED_UNICODE);
+            $this->assertStringNotContainsString('maria@example.com', $stored);
+            $this->assertStringNotContainsString('Maria Exemplo', $stored);
+            $this->assertStringNotContainsString('912345678', $stored);
+        }
+    }
+
+    public function test_a_lead_can_be_handed_back_to_unassigned(): void
+    {
+        Notification::fake();
+        $lead = $this->makeLead();
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $consultant->id]);
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => null]);
+
+        $lead->refresh();
+        $this->assertNull($lead->assigned_user_id);
+        $this->assertNull($lead->assigned_at);
+        $this->assertSame(2, CreditSimulationLeadAssignment::where('lead_id', $lead->id)->count());
+    }
+
+    /**
+     * Atribuir é dar acesso a dados pessoais: o destinatário tem de estar no
+     * conjunto de candidatos. Um id fora dele é recusado — senão um pedido
+     * forjado dava acesso a uma lead a qualquer conta da casa.
+     */
+    public function test_a_lead_cannot_be_assigned_to_someone_outside_the_candidate_set(): void
+    {
+        Notification::fake();
+        $lead = $this->makeLead();
+        $superGc = $this->userWithRole('CreditManager');
+        $marketing = $this->userWithRole('MarketingDirector');
+
+        $this->actingAs($superGc)
+            ->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $marketing->id])
+            ->assertSessionHasErrors('assigned_user_id');
+
+        $this->assertNull($lead->fresh()->assigned_user_id);
+        $this->assertSame(0, CreditSimulationLeadAssignment::where('lead_id', $lead->id)->count());
+    }
+
+    /**
+     * Os candidatos são consultores + Gestor(a)es de Crédito + a Super
+     * Gestor(a) — quem consegue mesmo trabalhar uma lead de crédito.
+     */
+    public function test_the_assignable_candidates_are_the_credit_facing_roles(): void
+    {
+        $this->makeLead();
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+        $gc = $this->userWithRole('CreditTeamManager');
+        $marketing = $this->userWithRole('MarketingDirector');
+
+        $this->actingAs($superGc)
+            ->get(route('admin.credit-leads.index'))
+            ->assertOk()
+            ->assertInertia(function (AssertableInertia $page) use ($consultant, $gc, $superGc, $marketing) {
+                $ids = array_column($page->toArray()['props']['assignableUsers'], 'id');
+                $this->assertContains($consultant->id, $ids);
+                $this->assertContains($gc->id, $ids);
+                $this->assertContains($superGc->id, $ids);
+                $this->assertNotContains($marketing->id, $ids);
+            });
+    }
+
+    // --------------------------------------------- acesso restrito (atribuído)
+
+    /**
+     * O ponto todo do caminho restrito: a pessoa a quem a lead foi atribuída
+     * vê a SUA lead — e só a sua. Nunca a listagem inteira.
+     */
+    public function test_the_assignee_sees_only_their_own_leads(): void
+    {
+        Notification::fake();
+        $mine = $this->makeLead(['name' => 'Lead Minha', 'email' => 'minha@example.com']);
+        $theirs = $this->makeLead(['name' => 'Lead Alheia', 'email' => 'alheia@example.com']);
+        $unassigned = $this->makeLead(['name' => 'Lead Sem Dono', 'email' => 'semdono@example.com']);
+
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+        $other = $this->userWithRole('CreditTeamManager');
+
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $mine->id), ['assigned_user_id' => $consultant->id]);
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $theirs->id), ['assigned_user_id' => $other->id]);
+
+        $this->actingAs($consultant)
+            ->get(route('admin.credit-leads.index'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Admin/CreditLeads/Index')
+                ->has('leads.data', 1)
+                ->where('leads.data.0.id', $mine->id)
+                // Sem acesso total: nem exporta, nem apaga, nem atribui.
+                ->where('canManage', false)
+                ->where('assignableUsers', []));
+
+        // Nem sequer com a pesquisa: o scope é aplicado antes dela.
+        $this->actingAs($consultant)
+            ->get(route('admin.credit-leads.index', ['search' => 'Lead']))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('leads.data', 1)
+                ->where('leads.data.0.id', $mine->id));
+
+        $this->assertSame(3, CreditSimulationLead::count());
+        $this->assertDatabaseHas('credit_simulation_leads', ['id' => $unassigned->id]);
+    }
+
+    public function test_the_assignee_can_open_their_own_lead_but_not_another(): void
+    {
+        Notification::fake();
+        $mine = $this->makeLead(['email' => 'minha@example.com']);
+        $theirs = $this->makeLead(['email' => 'alheia@example.com']);
+
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+        $other = $this->userWithRole('CreditTeamManager');
+
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $mine->id), ['assigned_user_id' => $consultant->id]);
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $theirs->id), ['assigned_user_id' => $other->id]);
+
+        $this->actingAs($consultant)
+            ->get(route('admin.credit-leads.show', $mine->id))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Admin/CreditLeads/Show'));
+
+        // Ter uma lead atribuída não é uma chave para as outras.
+        $this->actingAs($consultant)
+            ->get(route('admin.credit-leads.show', $theirs->id))
+            ->assertForbidden();
+    }
+
+    /**
+     * O caminho restrito é só de LEITURA das suas: exportar, apagar e atribuir
+     * continuam a exigir acesso total.
+     */
+    public function test_the_assignee_cannot_export_delete_or_reassign(): void
+    {
+        Notification::fake();
+        $lead = $this->makeLead();
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+        $another = $this->userWithRole('CreditTeamManager');
+
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $consultant->id]);
+
+        $this->actingAs($consultant)->get(route('admin.credit-leads.export'))->assertForbidden();
+        $this->actingAs($consultant)->delete(route('admin.credit-leads.destroy', $lead->id))->assertForbidden();
+        $this->actingAs($consultant)
+            ->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $another->id])
+            ->assertForbidden();
+
+        $this->assertDatabaseHas('credit_simulation_leads', ['id' => $lead->id]);
+        $this->assertSame($consultant->id, $lead->fresh()->assigned_user_id);
+    }
+
+    /**
+     * Sem papel e sem lead atribuída não há sequer porta: continua o redirect
+     * da homepage do middleware (o 403 é para quem JÁ está lá dentro e pede
+     * uma coisa que não é sua).
+     */
+    public function test_a_non_privileged_user_without_assignments_never_gets_in(): void
+    {
+        $lead = $this->makeLead();
+        $nobody = $this->userWithRole('Consultant');
+
+        $this->actingAs($nobody)->get(route('admin.credit-leads.index'))->assertRedirect(route('homepage'));
+        $this->actingAs($nobody)->get(route('admin.credit-leads.show', $lead->id))->assertRedirect(route('homepage'));
+        $this->actingAs($nobody)->get(route('admin.credit-leads.export'))->assertRedirect(route('homepage'));
+        $this->actingAs($nobody)
+            ->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $nobody->id])
+            ->assertRedirect(route('homepage'));
+
+        $this->assertNull($lead->fresh()->assigned_user_id);
+    }
+
+    public function test_guests_cannot_assign(): void
+    {
+        $lead = $this->makeLead();
+
+        $this->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => 1])
+            ->assertRedirect(route('login'));
+    }
+
+    /**
+     * O detalhe leva a atribuição e o seu histórico — sem isso a auditoria
+     * existiria mas ninguém a veria.
+     */
+    public function test_the_detail_page_shows_the_assignment_and_its_history(): void
+    {
+        Notification::fake();
+        $lead = $this->makeLead();
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $consultant->id]);
+
+        $this->actingAs($superGc)
+            ->get(route('admin.credit-leads.show', $lead->id))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('lead.assigned_user_id', $consultant->id)
+                ->where('lead.assigned_user_name', $consultant->name)
+                ->where('lead.assigned_by_name', $superGc->name)
+                ->where('canManage', true)
+                ->has('assignmentHistory', 1)
+                ->where('assignmentHistory.0.to_user_name', $consultant->name)
+                ->where('assignmentHistory.0.assigned_by_name', $superGc->name));
+    }
+
+    // ---------------------------------------------- email de atribuição (gated)
+
+    public function test_the_assignee_is_notified_and_the_actor_is_not(): void
+    {
+        Notification::fake();
+        $lead = $this->makeLead();
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $consultant->id]);
+
+        Notification::assertSentTo($consultant, CreditSimulationLeadAssignedNotification::class);
+        Notification::assertNotSentTo($superGc, CreditSimulationLeadAssignedNotification::class);
+    }
+
+    /**
+     * Regra da casa: nenhum email escapa às Definições de Email. Desligado o
+     * tipo, a atribuição acontece na mesma — o email é best effort.
+     */
+    public function test_no_assignment_email_goes_out_when_the_setting_is_disabled(): void
+    {
+        Notification::fake();
+        $lead = $this->makeLead();
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+
+        $type = EmailNotificationType::where('key', 'credit_simulation_lead_assigned')->firstOrFail();
+        EmailNotificationSetting::where('email_notification_type_id', $type->id)
+            ->update(['is_enabled' => false]);
+
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $consultant->id]);
+
+        Notification::assertNothingSent();
+        $this->assertSame($consultant->id, $lead->fresh()->assigned_user_id);
+    }
+
+    public function test_unassigning_notifies_nobody(): void
+    {
+        Notification::fake();
+        $lead = $this->makeLead();
+        $superGc = $this->userWithRole('CreditManager');
+        $consultant = $this->userWithRole('Consultant');
+
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => $consultant->id]);
+        Notification::assertSentToTimes($consultant, CreditSimulationLeadAssignedNotification::class, 1);
+
+        $this->actingAs($superGc)->patch(route('admin.credit-leads.assign', $lead->id), ['assigned_user_id' => null]);
+        Notification::assertSentToTimes($consultant, CreditSimulationLeadAssignedNotification::class, 1);
     }
 
     // -------------------------------------------------------- retenção (hook)

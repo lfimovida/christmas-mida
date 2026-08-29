@@ -1,3 +1,4 @@
+import { usePage } from "@inertiajs/react";
 import ResponsibilityContainer from "../../ResponsibilityContainer";
 import DashboardCard from "../../ResponsibilityCards/Dashboard";
 import CustomerSupportCard from "../../ResponsibilityCards/CustomerSupport";
@@ -29,6 +30,8 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
 
     const isAdministrativeCoordinator = userRole === 'AdministrativeCoordinator';
 
+    const canSeeCreditLeads = usePage().props.creditLeadsVisible;
+
     return (
         <ResponsibilityContainer isOpen={isOpen}>
             {<DashboardCard
@@ -47,10 +50,11 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
             {isCEO && <PostTrainingFollowupCard />}
-            {/* LF-1131 — mesma condição que o servidor impõe
-                (CreditLeadsManagementAccess: CEO/SuperAdmin). Se a lista de
-                papéis lá mudar, esta condição muda com ela. */}
-            {isCEO && <CreditLeadsCard />}
+            {/* LF-1131 — a condição é a do SERVIDOR, partilhada como
+                `creditLeadsVisible` (CreditLeadsManagementAccess::canAccess):
+                os papéis com acesso total OU quem tem leads atribuídas. Assim
+                deixa de haver duas listas de papéis a divergir uma da outra. */}
+            {canSeeCreditLeads && <CreditLeadsCard />}
         </ResponsibilityContainer>
     );
 }

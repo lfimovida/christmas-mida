@@ -1,9 +1,10 @@
 import { Head, Link, router } from "@inertiajs/react";
 import { useState } from "react";
-import { Users, Search, Download, Eye, Trash2 } from "lucide-react";
+import { Users, Search, Download, Eye, Trash2, UserPlus } from "lucide-react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
+import AssignLeadDialog from "./AssignLeadDialog";
 
 // LF-1131 — listagem das leads do simulador de crédito público. Antes disto a
 // tabela era write-only: nada lia, exportava ou apagava os dados recolhidos no
@@ -33,9 +34,19 @@ const formatMoney = (value) => {
     })} €`;
 };
 
-export default function CreditLeadsIndex({ auth, leads, filters = {} }) {
+// `canManage` vem do servidor (acesso total: CEO / SuperAdmin / Super Gestor(a)
+// de Crédito). Quem chega aqui pelo caminho restrito — porque tem leads
+// atribuídas — vê só as suas e não exporta, não apaga e não atribui.
+export default function CreditLeadsIndex({
+    auth,
+    leads,
+    filters = {},
+    canManage = false,
+    assignableUsers = [],
+}) {
     const [search, setSearch] = useState(filters.search || "");
     const [leadToDelete, setLeadToDelete] = useState(null);
+    const [leadToAssign, setLeadToAssign] = useState(null);
     const [deleting, setDeleting] = useState(false);
 
     const submitSearch = (event) => {
@@ -85,18 +96,30 @@ export default function CreditLeadsIndex({ auth, leads, filters = {} }) {
                                 <Users className="w-7 h-7" />
                                 Leads do Simulador
                             </h1>
-                            <a
-                                href={route("admin.credit-leads.export", search ? { search } : {})}
-                                className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-white font-semibold hover:opacity-90"
-                            >
-                                <Download className="w-4 h-4" />
-                                Exportar CSV
-                            </a>
+                            {canManage && (
+                                <a
+                                    href={route("admin.credit-leads.export", search ? { search } : {})}
+                                    className="inline-flex items-center gap-2 px-4 py-2 rounded-lg bg-primary text-white font-semibold hover:opacity-90"
+                                >
+                                    <Download className="w-4 h-4" />
+                                    Exportar CSV
+                                </a>
+                            )}
                         </div>
 
                         <p className="mb-6 text-sm text-gray-600">
-                            Contactos deixados no simulador público. Apagar uma lead serve o
-                            direito ao esquecimento (RGPD) e fica registado.
+                            {canManage ? (
+                                <>
+                                    Contactos deixados no simulador público. Apagar uma lead serve o
+                                    direito ao esquecimento (RGPD) e fica registado, tal como cada
+                                    atribuição.
+                                </>
+                            ) : (
+                                <>
+                                    As leads do simulador que lhe foram atribuídas. Só vê estas — a
+                                    listagem completa é da Super Gestora de Crédito.
+                                </>
+                            )}
                         </p>
 
                         <form onSubmit={submitSearch} className="mb-6 flex flex-wrap gap-2 items-center">
@@ -139,13 +162,14 @@ export default function CreditLeadsIndex({ auth, leads, filters = {} }) {
                                             <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Montante</th>
                                             <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Prazo</th>
                                             <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Marketing</th>
+                                            <th className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">Responsável</th>
                                             <th className="px-4 py-3 text-right text-xs font-semibold text-gray-500 uppercase">Ações</th>
                                         </tr>
                                     </thead>
                                     <tbody className="divide-y divide-gray-100">
                                         {rows.length === 0 ? (
                                             <tr>
-                                                <td colSpan={8} className="px-4 py-10 text-center text-gray-500">
+                                                <td colSpan={9} className="px-4 py-10 text-center text-gray-500">
                                                     {filters.search
                                                         ? "Nenhuma lead corresponde à pesquisa."
                                                         : "Ainda não entrou nenhuma lead pelo simulador."}
@@ -171,6 +195,13 @@ export default function CreditLeadsIndex({ auth, leads, filters = {} }) {
                                                             {lead.marketing_consent ? "Sim" : "Não"}
                                                         </span>
                                                     </td>
+                                                    <td className="px-4 py-3 text-sm whitespace-nowrap">
+                                                        {lead.assigned_user_name ? (
+                                                            <span className="font-medium text-gray-900">{lead.assigned_user_name}</span>
+                                                        ) : (
+                                                            <span className="text-gray-400">Por atribuir</span>
+                                                        )}
+                                                    </td>
                                                     <td className="px-4 py-3 text-right whitespace-nowrap">
                                                         <Link
                                                             href={route("admin.credit-leads.show", lead.id)}
@@ -180,15 +211,28 @@ export default function CreditLeadsIndex({ auth, leads, filters = {} }) {
                                                             <Eye className="w-4 h-4" />
                                                             Ver
                                                         </Link>
-                                                        <button
-                                                            type="button"
-                                                            onClick={() => setLeadToDelete(lead)}
-                                                            className="inline-flex items-center gap-1 px-2 py-1 text-sm text-red-600 hover:underline"
-                                                            title="Apagar lead"
-                                                        >
-                                                            <Trash2 className="w-4 h-4" />
-                                                            Apagar
-                                                        </button>
+                                                        {canManage && (
+                                                            <>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setLeadToAssign(lead)}
+                                                                    className="inline-flex items-center gap-1 px-2 py-1 text-sm text-primary hover:underline"
+                                                                    title="Atribuir lead"
+                                                                >
+                                                                    <UserPlus className="w-4 h-4" />
+                                                                    Atribuir
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => setLeadToDelete(lead)}
+                                                                    className="inline-flex items-center gap-1 px-2 py-1 text-sm text-red-600 hover:underline"
+                                                                    title="Apagar lead"
+                                                                >
+                                                                    <Trash2 className="w-4 h-4" />
+                                                                    Apagar
+                                                                </button>
+                                                            </>
+                                                        )}
                                                     </td>
                                                 </tr>
                                             ))
@@ -217,6 +261,13 @@ export default function CreditLeadsIndex({ auth, leads, filters = {} }) {
                     </div>
                 </div>
             </AuthenticatedLayout>
+
+            <AssignLeadDialog
+                lead={leadToAssign}
+                users={assignableUsers}
+                isOpen={!!leadToAssign}
+                onClose={() => setLeadToAssign(null)}
+            />
 
             <DeleteConfirmationDialog
                 isOpen={!!leadToDelete}
