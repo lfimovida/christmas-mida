@@ -668,10 +668,12 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         return;
                                     }
 
-                                    // Store result data with simulation_id
+                                    // Store result data with simulation_id + public token (LF-100143: the
+                                    // contact-preference call authenticates with the token, not the id).
                                     const resultDataWithId = {
                                         ...result.data,
-                                        simulation_id: result.simulation_id || null
+                                        simulation_id: result.simulation_id || null,
+                                        simulation_token: result.simulation_token || null
                                     };
                                     
                                     // Validate and adjust fracionamento if needed
@@ -1057,8 +1059,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                     </div>
                 )}
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_id && isPublic && (
-                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            {isResult && resultData && resultData.simulation_token && isPublic && (
+                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
             )}
         </>
     );

@@ -2,7 +2,10 @@ import { useState, useEffect } from "react";
 import Modal from "@/Components/Modal";
 import { Button } from "@headlessui/react";
 
-export default function ContactPreferenceModal({ simulationId, onClose }) {
+// LF-100143 — a preferência de contacto é agora autenticada pelo public_token
+// da própria simulação (o padrão de publico/docs/{token} e publico/rgpd/{token}),
+// e já não pelo id da linha, que qualquer pessoa podia percorrer.
+export default function ContactPreferenceModal({ simulationToken, onClose }) {
     const [show, setShow] = useState(false);
     const [loading, setLoading] = useState(false);
 
@@ -16,7 +19,7 @@ export default function ContactPreferenceModal({ simulationId, onClose }) {
     }, []);
 
     const handleResponse = async (wantsContact) => {
-        if (!simulationId) {
+        if (!simulationToken) {
             setShow(false);
             if (onClose) onClose();
             return;
@@ -24,7 +27,7 @@ export default function ContactPreferenceModal({ simulationId, onClose }) {
 
         setLoading(true);
         try {
-            await window.axios.post(route('simulations.update-contact', simulationId), {
+            await window.axios.post(route('simulations.update-contact', simulationToken), {
                 wants_contact: wantsContact,
             });
 
