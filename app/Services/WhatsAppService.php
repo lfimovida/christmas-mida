@@ -332,8 +332,14 @@ class WhatsAppService
                 ->timeout(15)
                 ->post("https://graph.facebook.com/{$version}/{$phoneNumberId}/messages", [
                     'messaging_product' => 'whatsapp',
+                    // Stated rather than left to Meta's default, exactly as on
+                    // the template path (see buildTemplatePayload).
+                    'recipient_type'    => 'individual',
                     'to'                => $phone,
                     'type'              => 'text',
+                    // preview_url stays false on purpose: a staff reply about a
+                    // credit process must not make Meta fetch and render a
+                    // preview card of whatever URL happens to be in the text.
                     'text'              => ['preview_url' => false, 'body' => $body],
                 ]);
 
