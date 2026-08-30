@@ -646,12 +646,19 @@ export default function ClientSubmittedDocsCard({
             preserveScroll: true,
             // Stage, badges and the approval timestamp all change — refetch.
             preserveState: false,
-            onSuccess: () => handleToast({
-                message: validation?.ready === 'approve'
-                    ? 'Documentação aprovada. Cliente foi notificado.'
-                    : 'Documentação devolvida ao cliente. Cliente foi notificado.',
-                type: 'success',
-            }),
+            // Read the outcome off the server flash instead of composing it
+            // here. Whether the client's email actually went out is only known
+            // server-side, and a message written locally could only ever guess
+            // — it used to guess "Cliente foi notificado." every time, including
+            // when nothing was sent.
+            onSuccess: (page) => {
+                const flash = page?.props?.flash || {};
+                if (flash.warning) {
+                    handleToast({ message: flash.warning, type: 'warning' });
+                } else if (flash.success) {
+                    handleToast({ message: flash.success, type: 'success' });
+                }
+            },
             onError: (errors) => handleToast({ message: errors?.docs_validate || 'Não foi possível concluir a validação', type: 'error' }),
             onFinish: () => setFinalizing(false),
         });

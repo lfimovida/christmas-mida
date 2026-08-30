@@ -685,20 +685,33 @@ class ProcessManagementController extends Controller
             $ok = \App\Services\FundingDocumentRequestService::reject(
                 $proposal,
                 Auth::user(),
-                $this->buildRejectionNote($summary['rejected_items'])
+                $this->buildRejectionNote($summary['rejected_items']),
+                $clientNotified
             );
 
-            return $ok
+            if (!$ok) {
+                return back()->withErrors(['docs_validate' => 'Não foi possível devolver a documentação.']);
+            }
+
+            // The devolução happened either way — but it restarted the 30-day
+            // prazo and re-armed o cancelamento automático, and the note is the
+            // only thing telling the client what to correct. If the email did
+            // not go out, say so instead of claiming otherwise.
+            return $clientNotified
                 ? back()->with('success', 'Documentação devolvida ao cliente. Cliente foi notificado.')
-                : back()->withErrors(['docs_validate' => 'Não foi possível devolver a documentação.']);
+                : back()->with('warning', 'Documentação devolvida ao cliente, mas NÃO foi possível enviar o email — verifica o email do 1.º titular. O prazo de 30 dias recomeçou: contacta o cliente e usa "Reenviar email de devolução".');
         }
 
         if ($summary['ready'] === 'approve') {
-            $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user());
+            $ok = \App\Services\FundingDocumentRequestService::approve($proposal, Auth::user(), $clientNotified);
 
-            return $ok
+            if (!$ok) {
+                return back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
+            }
+
+            return $clientNotified
                 ? back()->with('success', 'Documentação aprovada. Cliente foi notificado.')
-                : back()->withErrors(['docs_validate' => 'Não foi possível aprovar a documentação.']);
+                : back()->with('warning', 'Documentação aprovada, mas NÃO foi possível enviar o email ao cliente — verifica o email do 1.º titular.');
         }
 
         if (!$proposal->docs_submitted_at) {

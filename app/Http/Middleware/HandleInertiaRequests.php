@@ -48,6 +48,12 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
+                // "The action went through, but not everything it normally
+                // implies did" — e.g. a devolução that was recorded while the
+                // client's email failed validation. Without this channel such a
+                // case had to choose between lying (success) or reporting a
+                // failure that did not happen (error).
+                'warning' => $request->session()->get('warning'),
                 // Which banks a partial send reached and which it did not, so
                 // the box can untick the ones that already have the documents
                 // instead of letting a retry send to them twice.

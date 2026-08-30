@@ -259,9 +259,17 @@ class FundingDocumentRequestService
      * Staff approved the submitted documentation. Closes the validation cycle:
      * stage moves to "Documentos Aprovados", a positive notification fires to
      * the client. Clears any previous rejection state.
+     *
+     * The return value only says whether the state change happened. Whether the
+     * client actually received the email is a separate outcome and comes back in
+     * $clientNotified — the address can fail validation, or the send can throw,
+     * without any of that stopping the approval. Callers that put a message on
+     * screen must read $clientNotified before claiming the client was told.
      */
-    public static function approve(Proposal $proposal, ?\App\Models\User $approver = null): bool
+    public static function approve(Proposal $proposal, ?\App\Models\User $approver = null, ?bool &$clientNotified = null): bool
     {
+        $clientNotified = false;
+
         if (!$proposal->docs_submitted_at) {
             return false; // client hasn't submitted yet — nothing to approve
         }
@@ -309,6 +317,7 @@ class FundingDocumentRequestService
                     $proposal,
                     $firstHolder->email
                 );
+                $clientNotified = true;
             }
         } catch (\Throwable $e) {
             Log::warning('Failed to send funding_documents_approved notification', [
@@ -325,9 +334,20 @@ class FundingDocumentRequestService
      * forwarded to the client by email, the upload page becomes editable
      * again, and the proposal rolls back to "Documentos requisitados" so the
      * client can fix the flagged items and re-submit.
+     *
+     * The return value only says whether the state change happened. Whether the
+     * note actually reached the client is a separate outcome and comes back in
+     * $clientNotified: notifyRejection() gives up silently when the first
+     * holder's address does not validate. That distinction matters more here
+     * than anywhere else in the flow — the rejection restarts the 30-day window
+     * and re-arms auto-cancellation, so a client who never got the note is on a
+     * cancellation clock he cannot see. Callers that put a message on screen
+     * must read $clientNotified before claiming the client was told.
      */
-    public static function reject(Proposal $proposal, \App\Models\User $rejecter, string $note): bool
+    public static function reject(Proposal $proposal, \App\Models\User $rejecter, string $note, ?bool &$clientNotified = null): bool
     {
+        $clientNotified = false;
+
         if (!$proposal->docs_submitted_at) {
             return false; // nothing to reject
         }
@@ -362,7 +382,7 @@ class FundingDocumentRequestService
             ]);
         }
 
-        self::notifyRejection($proposal, $note);
+        $clientNotified = self::notifyRejection($proposal, $note);
 
         return true;
     }
