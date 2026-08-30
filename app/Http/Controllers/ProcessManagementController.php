@@ -442,6 +442,14 @@ class ProcessManagementController extends Controller
         );
 
         if (!$ok) {
+            // sent_at foi carimbado acima, ANTES do envio. Deixá-lo posto num
+            // envio falhado é a mesma mentira que ProposalRgpdConsent::
+            // dispatchForHolder() já desfaz: a etapa não avança (a excepção
+            // aborta a mudança) mas o detalhe do processo passaria a mostrar
+            // "Aguarda assinatura" de um pedido que nunca saiu. O registo
+            // durável do envio anterior, se houve, fica em proposal_email_logs.
+            $consent->update(['sent_at' => null]);
+
             Log::warning('Manual RGPD resend failed', [
                 'proposal_id' => $proposal->id,
                 'consent_id'  => $consent->id,

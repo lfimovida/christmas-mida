@@ -111,7 +111,10 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
             <div className="flex items-center gap-2">
                 <span>{isEmailInvalid || isSuperseded ? '⚠️' : '🟡'}</span>
                 {isEmailInvalid ? (
-                    <span>Email inválido — corrige os dados acima e reenvia.</span>
+                    // O pedido pode não ter saído por o endereço ser inválido
+                    // ou por avaria de envio (LF-100145) — a cópia não culpa o
+                    // email, porque nem sempre é ele o responsável.
+                    <span>O pedido não foi enviado — confirma o email acima e reenvia.</span>
                 ) : isSuperseded ? (
                     <span>Email alterado — pedido anterior obsoleto.</span>
                 ) : (
@@ -5125,7 +5128,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {idx > 0 ? ' ' : ''}
                                 <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
                                 {c.status === 'email_invalid'
-                                    ? ' — email inválido, o pedido não foi enviado.'
+                                    ? ' — o pedido não foi enviado; confirma o email e reenvia.'
                                     : ' — email alterado, o pedido anterior está obsoleto.'}
                             </span>
                         ))}
