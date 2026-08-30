@@ -38,6 +38,12 @@ class DocsInvalidateValidatedDocTest extends TestCase
 
     private User $creditManager;
 
+    /** Gestora de Crédito a quem o processo está atribuído (credit_manager_id). */
+    private User $ownerGc;
+
+    /** Outra Gestora de Crédito, sem qualquer ligação ao processo. */
+    private User $otherGc;
+
     protected function setUp(): void
     {
         parent::setUp();
@@ -49,6 +55,16 @@ class DocsInvalidateValidatedDocTest extends TestCase
 
         $this->creditManager = User::factory()->create();
         $this->creditManager->assignRole('CreditManager');
+
+        // O par owner/other é o que torna o âmbito por processo observável: o
+        // CreditManager é autoridade GLOBAL e canManageDocsValidation() devolve
+        // true antes sequer de chegar a proposalAssignedToGc(). Só com duas
+        // CreditTeamManager — uma atribuída, outra não — é que esse ramo corre.
+        $this->ownerGc = User::factory()->create();
+        $this->ownerGc->assignRole('CreditTeamManager');
+
+        $this->otherGc = User::factory()->create();
+        $this->otherGc->assignRole('CreditTeamManager');
     }
 
     // ——— Fixtures ———
@@ -57,7 +73,7 @@ class DocsInvalidateValidatedDocTest extends TestCase
      * Processo com a documentação aprovada e já em etapa avançada: um documento
      * submetido e aprovado por slot obrigatório, docs_approved_at carimbado.
      */
-    private function makeApprovedProcess(string $stage = 'Simulação de Bancos Enviada'): Proposal
+    private function makeApprovedProcess(string $stage = 'Simulação de Bancos Enviada', ?User $gc = null): Proposal
     {
         $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
         if (!$status) {
@@ -69,10 +85,20 @@ class DocsInvalidateValidatedDocTest extends TestCase
             ])->save();
         }
 
+        // Com uma GC atribuída, o criador é um consultor à parte: assim o
+        // vínculo ao processo é SÓ o credit_manager_id, e proposalAssignedToGc()
+        // não passa por acaso pelo ramo creator_id/assigned_id.
+        $creator = $this->creditManager;
+        if ($gc) {
+            $creator = User::factory()->create();
+            $creator->assignRole('Consultant');
+        }
+
         $proposal = Proposal::create([
             'business_sector_id'   => 2,
             'proposal_status_id'   => $status->id,
-            'creator_id'           => $this->creditManager->id,
+            'creator_id'           => $creator->id,
+            'credit_manager_id'    => $gc?->id,
             'stage'                => $stage,
             'priority'             => 'media',
             'docs_request_token'   => Str::random(64),
@@ -270,6 +296,77 @@ class DocsInvalidateValidatedDocTest extends TestCase
 
         $this->assertSame('approved', $doc->fresh()->review_status);
         $this->assertNotNull($proposal->fresh()->docs_approved_at);
+    }
+
+    /**
+     * A GC A QUEM O PROCESSO ESTÁ ATRIBUÍDO invalida — é o caso de uso da
+     * feature. Sem este teste, a recusa abaixo passaria à mesma com a
+     * autorização toda em baixo (recusar tudo também dá 403).
+     */
+    public function test_the_assigned_gc_can_invalidate_on_her_own_process(): void
+    {
+        $proposal = $this->makeApprovedProcess('Simulação de Bancos Enviada', $this->ownerGc);
+        $doc = $this->anyApprovedDoc($proposal);
+
+        $this->actingAs($this->ownerGc)
+            ->post("/processos/{$proposal->id}/docs/invalidar", [
+                'document_id' => $doc->id,
+                'note'        => 'A certidão permanente está caducada — envie a atualizada.',
+            ])
+            ->assertRedirect()
+            ->assertSessionHasNoErrors();
+
+        $this->assertSame('rejected', $doc->fresh()->review_status);
+        $this->assertSame($this->ownerGc->id, $doc->fresh()->reviewed_by);
+        $this->assertNull($proposal->fresh()->docs_approved_at);
+        $this->assertSame('Documentos requisitados', $proposal->fresh()->stage);
+    }
+
+    /**
+     * O ramo que NENHUM teste executava: uma CreditTeamManager de outra equipa.
+     *
+     * `canManageDocsValidation()` devolve true de imediato para
+     * CreditManager/CEO (autoridade global) — com só esses no fixture,
+     * `proposalAssignedToGc()` nunca chega a correr e apagá-lo não partia nada.
+     *
+     * O que está em jogo não é uma leitura indevida: invalidar envia ao cliente
+     * o email de "documentos devolvidos", recua a etapa para «Documentos
+     * requisitados» e REABRE o relógio de 30 dias do cancelamento automático —
+     * ou seja, um ator errado põe a contagem decrescente a correr no cliente de
+     * outra pessoa.
+     */
+    public function test_a_gc_from_another_team_cannot_invalidate(): void
+    {
+        $proposal = $this->makeApprovedProcess('Simulação de Bancos Enviada', $this->ownerGc);
+        $doc = $this->anyApprovedDoc($proposal);
+        $windowStart = $proposal->docs_request_sent_at;
+
+        $this->actingAs($this->otherGc)
+            ->post("/processos/{$proposal->id}/docs/invalidar", [
+                'document_id' => $doc->id,
+                'note'        => 'Tentativa a partir de outra equipa.',
+            ])->assertForbidden();
+
+        $proposal = $proposal->fresh();
+
+        // Nada do ciclo documental se mexeu…
+        $this->assertSame('approved', $doc->fresh()->review_status);
+        $this->assertNotNull($proposal->docs_approved_at);
+        $this->assertSame('Simulação de Bancos Enviada', $proposal->stage);
+
+        // …o relógio dos 30 dias NÃO recomeçou…
+        $this->assertTrue(
+            $proposal->docs_request_sent_at->eq($windowStart),
+            'A janela de 30 dias não pode ser reaberta por quem não gere o processo.'
+        );
+
+        // …e o cliente não recebeu email nenhum.
+        $this->assertSame(
+            0,
+            ProposalEmailLog::where('proposal_id', $proposal->id)
+                ->where('email_type_key', 'funding_documents_rejected')->count(),
+            'Uma recusa de autorização não pode notificar o cliente.'
+        );
     }
 
     public function test_terminal_stages_refuse_the_invalidation(): void
