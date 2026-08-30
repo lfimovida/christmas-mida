@@ -74,6 +74,43 @@ Additional testing DB data:
 
 ### Deploy
 
+**Coolify / Docker — quem corre as migrações (LF-100121)**
+
+No stack de contentores (`docker-compose.yml`) os serviços `app` e `scheduler` são construídos a partir
+da MESMA imagem e partilham o mesmo `docker/entrypoint.sh`; o `scheduler` só troca o `command`. Como
+arrancam ao mesmo tempo, ambos corriam `php artisan migrate` contra a mesma base de dados — e a corrida
+deixou, em produção, nove migrações registadas **duas vezes** na tabela `migrations` (lotes 76/76 e
+78/79), incluindo `move_documents_to_private_disk`, que chegou a executar duas vezes.
+
+**Regra: exatamente UM contentor migra.** Isso é decidido pela variável `RUN_MIGRATIONS`:
+
+| Serviço | `RUN_MIGRATIONS` | Comportamento no arranque |
+| --- | --- | --- |
+| `app` | `"true"` | corre `migrate --force` e os seeders idempotentes |
+| `scheduler` | `"false"` | não migra; espera (até `MIGRATION_WAIT_SECONDS`, por omissão 300s, sondando de `MIGRATION_WAIT_INTERVAL` em `MIGRATION_WAIT_INTERVAL` segundos) que o `migrate:status` não tenha **nenhuma linha com estado `Pending`** e tenha **pelo menos uma `Ran`**, e só depois arranca o `schedule:work` |
+
+- **A espera lê a COLUNA de estado, não o texto todo.** O `migrate:status --no-ansi` imprime uma linha
+  por migração e o estado é o **último campo** da linha; o entrypoint conta linhas cujo último campo é
+  exatamente `Ran` / exatamente `Pending`. Procurar a palavra `Pending` no output inteiro seria errado:
+  há quatro migrações reais com `pending` no **nome** (`add_pending_side_to_proposals_table`,
+  `rename_docs_submitted_stage_and_backfill_pending_validation`, `backfill_pending_side_from_stage`,
+  `add_pending_side_manual_to_proposals`) e só não partem o teste porque estão em minúsculas. Uma
+  migração futura chamada `..._Pending_...` faria o `scheduler` esperar a janela inteira **em todos os
+  arranques**. Ao mexer nisto, mantém-se a leitura por coluna e o `--no-ansi` (com cor, o último campo
+  deixa de ser `Ran`).
+- **Por omissão migra.** Variável não definida **ou vazia** ⇒ `true`. Isto é deliberado: nenhum ambiente
+  pode ficar silenciosamente por migrar, e o Coolify passa uma variável de compose sem valor como
+  **string vazia**, nunca como "não definida". Só `false`, `0`, `no` ou `off` (maiúsculas/minúsculas
+  indiferentes) desligam.
+- Se o tempo de espera do `scheduler` esgotar, ele arranca à mesma com um `AVISO` no log — um contentor
+  nunca fica pendurado à espera.
+- Não se usa `php artisan migrate --isolated`: o lock atómico vive na cache store e o
+  `config/cache.php` tem `CACHE_STORE` a apontar para `database` por omissão, logo o lock precisa da
+  tabela `cache_locks`… que é criada por uma migração. Numa base de dados nova é o ovo e a galinha.
+
+Ao acrescentar um novo serviço que reutilize esta imagem (worker de filas, tarefa pontual, etc.),
+**tem de levar `RUN_MIGRATIONS: "false"` explicitamente**.
+
 **Local (Development):**
 1. Build the frontend: `npm run build`
 2. Commit and push the build folder: `git add public/build && git commit -m "Build frontend" && git push origin main`

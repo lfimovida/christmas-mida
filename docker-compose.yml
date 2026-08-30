@@ -15,6 +15,10 @@ services:
         VITE_SENTRY_TRACES_SAMPLE_RATE: ${VITE_SENTRY_TRACES_SAMPLE_RATE}
     restart: unless-stopped
     environment:
+      # Migrações (LF-100121): exatamente UM contentor migra — este. O scheduler
+      # partilha o mesmo ENTRYPOINT e arranca ao mesmo tempo, por isso opta por
+      # não migrar (RUN_MIGRATIONS: "false" no bloco dele, mais abaixo).
+      RUN_MIGRATIONS: "true"
       # App
       APP_NAME: ${APP_NAME}
       APP_ENV: ${APP_ENV}
@@ -109,6 +113,10 @@ services:
     restart: unless-stopped
     command: php artisan schedule:work
     environment:
+      # Migrações (LF-100121): quem migra é o contentor `app`. Este espera (com
+      # limite de tempo) que não haja migrações pendentes e só depois arranca o
+      # scheduler, para não correr tarefas contra um esquema meio migrado.
+      RUN_MIGRATIONS: "false"
       APP_NAME: ${APP_NAME}
       APP_ENV: ${APP_ENV}
       APP_KEY: ${APP_KEY}
