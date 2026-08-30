@@ -42,6 +42,58 @@ class PhoneNumberTest extends TestCase
         $this->assertSame('+351912345678', PhoneNumber::toE164('351912345678'));
     }
 
+    /**
+     * The formats that actually arrive from the wizard's free-text field, in
+     * one place. Whatever a client types, the Meta Cloud API only ever accepts
+     * one form, so every one of these has to land on the same E.164 string.
+     */
+    public function test_the_real_world_pt_formats_all_collapse_to_one_e164_string(): void
+    {
+        $written = [
+            '912345678',
+            '912 345 678',
+            '912-345-678',
+            '912.345.678',
+            '91 23 45 678',
+            '+351912345678',
+            '+351 912 345 678',
+            '(+351) 912 345 678',
+            '00351912345678',
+            '00 351 912 345 678',
+            '351912345678',
+            '351 912 345 678',
+            "  912345678  ",
+            "912\t345\t678",
+        ];
+
+        foreach ($written as $raw) {
+            $this->assertSame('+351912345678', PhoneNumber::toE164($raw), var_export($raw, true));
+        }
+    }
+
+    /**
+     * And the inputs that must NOT be guessed at. A phone field that a client
+     * used as a notes field is the common case, and inventing a number from it
+     * would send this client's credit-process links to a stranger.
+     */
+    public function test_free_text_that_is_not_a_number_is_refused_rather_than_guessed(): void
+    {
+        $junk = [
+            'sem número',
+            'n/a',
+            'ver email',
+            '---',
+            '+',
+            '00',
+            '912 345 67',        // 8 digits — one short
+            '912 345 6789',      // 10 digits — one too many
+        ];
+
+        foreach ($junk as $raw) {
+            $this->assertNull(PhoneNumber::toE164($raw), var_export($raw, true));
+        }
+    }
+
     public function test_foreign_qualified_number_is_preserved(): void
     {
         // A number that already carries a (non-PT) country code is kept as-is.
