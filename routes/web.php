@@ -119,10 +119,24 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/simular/saude-rvs', [SimulateController::class, 'simulateHealthPublicRVS'])->name('simulate-health-rvs-public');
     Route::post('/simular/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
 
-    // Public view to check simulations
-    Route::match(['get', 'post'], '/simulacoes', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
+    // Public view to check simulations.
+    // LF-100143 — the lookup takes an email/phone, is unauthenticated and
+    // CSRF-exempt, and so is directly enumerable: throttled per session with a
+    // deliberate global ceiling (limiters live in AppServiceProvider).
+    Route::match(['get', 'post'], '/simulacoes', [SimulateController::class, 'publicSimulations'])
+        ->middleware('throttle:public-simulation-lookup')
+        ->name('simulations.public');
+    // Opened from the lookup above: by id, gated on that session's grant, so
+    // the lookup never has to hand out the permanent token.
+    Route::get('/simulacoes/consulta/{id}', [SimulateController::class, 'viewPublicSimulationFromLookup'])
+        ->whereNumber('id')
+        ->name('simulations.public.lookup-view');
     Route::get('/simulacoes/{token}', [SimulateController::class, 'viewPublicSimulation'])->name('simulation.view.public');
-    Route::post('/simulacoes/{id}/atualizar-contacto', [SimulateController::class, 'updateContactPreference'])->name('simulations.update-contact');
+    // LF-100143 — the simulation's public_token is now the proof of ownership;
+    // this used to take the row id and check nothing at all.
+    Route::post('/simulacoes/{token}/atualizar-contacto', [SimulateController::class, 'updateContactPreference'])
+        ->middleware('throttle:public-simulation-contact')
+        ->name('simulations.update-contact');
 
     // RGPD consent (token-based, no auth)
     Route::get('/rgpd/{token}', [\App\Http\Controllers\RgpdConsentController::class, 'show'])->name('public.rgpd.show');
@@ -685,8 +699,10 @@ Route::middleware('auth')->group(function () {
     });
 });
 
-// API routes for real estate leads (public, no auth required)
-Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
+// (LF-100143) The duplicate registration of POST /api/real-estate/leads that
+// used to sit here was byte-identical to the one at the top of this file; the
+// last registration silently won, which made the endpoint's real middleware
+// hard to read. Removed — the single public registration above is the live one.
 
 Route::middleware('auth')->group(function () {
 

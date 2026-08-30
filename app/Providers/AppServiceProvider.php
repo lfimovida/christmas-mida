@@ -39,6 +39,42 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
 
+        // LF-100143 — as duas superfícies públicas de simulações. O grupo
+        // `publico` não declara middleware nenhum e ambas estão isentas de CSRF
+        // (bootstrap/app.php), por isso são alcançáveis com um único `curl` e
+        // trivialmente scriptáveis. A consulta aceita um telemóvel, e o espaço
+        // dos 9 dígitos dos telemóveis PT é enumerável.
+        //
+        // Três baldes, porque nenhum deles chega sozinho:
+        //  - SESSÃO: aperta o utilizador real e o atacante que guarda cookies,
+        //    sem o meter no mesmo balde que o resto do mundo. Contorna-se
+        //    simplesmente não guardando cookies.
+        //  - IP: o balde normal. ATENÇÃO: este mesmo boot() chama, mais abaixo,
+        //    Request::setTrustedProxies(['*']) — o X-Forwarded-For é aceite de
+        //    QUALQUER origem, ou seja hoje request->ip() é controlado pelo
+        //    cliente e este balde contorna-se rodando o cabeçalho. Fica porque
+        //    apanha o caso normal, e deixa de ser contornável quando LF-1129
+        //    corrigir os trusted proxies.
+        //  - GLOBAL: chave constante, logo NÃO falsificável. É o único teto que
+        //    um enumerador não consegue contornar, e é essa a sua razão de ser.
+        //    Custo assumido: quem martelar o endpoint tira a consulta a toda a
+        //    gente durante um minuto — numa página self-service de baixíssimo
+        //    tráfego isso é preferível a distribuir tokens e PII.
+        $sessionBucket = fn (Request $request, string $prefix) => $prefix.':'.
+            ($request->hasSession() ? $request->session()->getId() : $request->ip());
+
+        RateLimiter::for('public-simulation-lookup', fn (Request $request) => [
+            Limit::perMinute(10)->by($sessionBucket($request, 'sim-lookup')),
+            Limit::perMinute(60)->by('sim-lookup-ip:'.$request->ip()),
+            Limit::perMinute(200)->by('sim-lookup-global'),
+        ]);
+
+        RateLimiter::for('public-simulation-contact', fn (Request $request) => [
+            Limit::perMinute(10)->by($sessionBucket($request, 'sim-contact')),
+            Limit::perMinute(60)->by('sim-contact-ip:'.$request->ip()),
+            Limit::perMinute(200)->by('sim-contact-global'),
+        ]);
+
         // Implicitly grant "Super Admin" role all permissions
         // This works in the app by using gate-related functions like auth()->user->can() and @can()
         Gate::before(function ($user, $ability) {

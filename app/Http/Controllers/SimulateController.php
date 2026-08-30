@@ -1483,7 +1483,36 @@ class SimulateController extends Controller
         }
     }
 
+    /**
+     * Session key holding the ids this browser session is allowed to open from
+     * the "Consultar Simulações" lookup. See publicSimulations() below.
+     */
+    private const LOOKUP_GRANT_SESSION_KEY = 'public_simulation_lookup_grants';
+
     // Public view methods
+
+    /**
+     * "Consultar Simulações" — public lookup by email and/or phone (LF-100143).
+     *
+     * This endpoint is unauthenticated, CSRF-exempt (bootstrap/app.php) and the
+     * `publico` group carries no auth, so anything returned here is returned to
+     * whoever asks. It used to answer with the raw Eloquent models, and
+     * Simulation has no $hidden — so every hit shipped form_data (NIF, data de
+     * nascimento, profissão, respostas de saúde), api_response and, worst of
+     * all, public_token: the credential that opens the simulation for good.
+     * A 9-digit PT mobile space is enumerable, so that was a credential vending
+     * machine.
+     *
+     * Two changes:
+     *  1. An explicit projection — only the four fields the listing renders.
+     *     No token, no form_data, no api_response. The projection is the fix;
+     *     the model's $hidden is only defence in depth behind it.
+     *  2. The "Ver detalhes" link no longer carries the permanent token. The
+     *     matched ids are recorded in THIS browser session and the detail page
+     *     is opened by id through viewPublicSimulationFromLookup(). The token
+     *     keeps working for the links we email out; it just never crosses this
+     *     boundary any more.
+     */
     public function publicSimulations(Request $request)
     {
         if ($request->isMethod('post')) {
@@ -1510,13 +1539,50 @@ class SimulateController extends Controller
 
             $simulations = $query->orderBy('created_at', 'desc')->get();
 
+            // Grant this session the right to open exactly these simulations,
+            // accumulating across searches so an earlier result stays clickable.
+            if ($request->hasSession()) {
+                $granted = array_values(array_unique(array_merge(
+                    (array) $request->session()->get(self::LOOKUP_GRANT_SESSION_KEY, []),
+                    $simulations->pluck('id')->all()
+                )));
+                $request->session()->put(self::LOOKUP_GRANT_SESSION_KEY, $granted);
+            }
+
             return response()->json([
                 'success' => true,
-                'simulations' => $simulations,
+                'simulations' => $simulations->map(fn (Simulation $simulation) => [
+                    'id'                 => $simulation->id,
+                    'simulation_type'    => $simulation->simulation_type,
+                    'premium_fractioned' => $simulation->premium_fractioned,
+                    'created_at'         => $simulation->created_at?->toIso8601String(),
+                ])->all(),
             ]);
         }
 
         return Inertia::render('Simulations/PublicIndex');
+    }
+
+    /**
+     * Detail page reached from the lookup above — by id, gated on the session
+     * grant that the lookup wrote. Same view as the tokenized link; the point
+     * is only that the caller never has to be handed the permanent token.
+     */
+    public function viewPublicSimulationFromLookup(Request $request, $id)
+    {
+        $granted = $request->hasSession()
+            ? (array) $request->session()->get(self::LOOKUP_GRANT_SESSION_KEY, [])
+            : [];
+
+        abort_unless(in_array((int) $id, array_map('intval', $granted), true), 404);
+
+        $simulation = Simulation::where('id', $id)
+            ->where('is_public', true)
+            ->firstOrFail();
+
+        return Inertia::render('Simulations/PublicView', [
+            'simulation' => $simulation,
+        ]);
     }
 
     public function viewPublicSimulation($token)
@@ -1553,6 +1619,11 @@ class SimulateController extends Controller
             }
 
             $simulations = $query->orderBy('created_at', 'desc')->paginate(20);
+            // The backoffice list links to the public page, so staff need the
+            // token here. It is opted back in deliberately — Simulation hides
+            // public_token by default since LF-100143 — and this branch is
+            // already behind auth + the role checks above.
+            $simulations->getCollection()->each->makeVisible('public_token');
         } else {
             // My simulations: linked to authenticated user
             $simulations = Simulation::where('user_id', Auth::id())
@@ -1630,16 +1701,31 @@ class SimulateController extends Controller
     }
 
     /**
-     * Update contact preference for a simulation
-     * Can be called by anyone (public or authenticated)
+     * "Deseja ser contactado?" — answered by the client straight after a public
+     * simulation, with no login (LF-100143).
+     *
+     * Ownership is proved by the simulation's own public_token, the same way
+     * publico/docs/{token}, publico/escolha/{token} and publico/rgpd/{token}
+     * do it: the token is the URL segment and the record is re-resolved from
+     * it on every mutation. Before, the route took the row id and the body was
+     * `Simulation::findOrFail($id)` — no token, no ownership, not even scoped
+     * to is_public — so walking sequential ids flipped wants_contact on any
+     * simulation, and every false->true flip fired a lead_wants_contact staff
+     * email. Forged lead alerts, and staff phoning people who never asked.
+     *
+     * Setting it back to FALSE stays allowed: only the token holder gets here
+     * now, and "Não, obrigado" is the modal's other button.
      */
-    public function updateContactPreference(Request $request, $id)
+    public function updateContactPreference(Request $request, string $token)
     {
         $request->validate([
             'wants_contact' => 'required|boolean',
         ]);
 
-        $simulation = Simulation::findOrFail($id);
+        $simulation = Simulation::where('public_token', $token)
+            ->where('is_public', true)
+            ->firstOrFail();
+
         $oldWantsContact = $simulation->wants_contact;
         $simulation->wants_contact = $request->wants_contact;
         $simulation->save();
