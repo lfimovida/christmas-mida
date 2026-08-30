@@ -119,13 +119,18 @@ Route::group(['prefix' => 'publico'], function () {
     Route::post('/simular/saude-rvs', [SimulateController::class, 'simulateHealthPublicRVS'])->name('simulate-health-rvs-public');
     Route::post('/simular/acidentes-pessoais', [SimulateController::class, 'simulatePersonalAccidentsPublic'])->name('simulate-personal-accidents-public');
 
-    // Public view to check simulations.
-    // LF-100143 — the lookup takes an email/phone, is unauthenticated and
-    // CSRF-exempt, and so is directly enumerable: throttled per session with a
-    // deliberate global ceiling (limiters live in AppServiceProvider).
-    Route::match(['get', 'post'], '/simulacoes', [SimulateController::class, 'publicSimulations'])
+    // Public view to check simulations. The GET is just the search page and is
+    // NOT throttled — reloading a page must never earn a 429. Only the POST
+    // does the lookup, and only the POST is enumerable, so only it is limited.
+    // (Both verbs keep the same URL, so route('simulations.public') still
+    // generates the address the page POSTs to.)
+    Route::get('/simulacoes', [SimulateController::class, 'publicSimulations'])->name('simulations.public');
+    // LF-100143 — takes an email/phone, unauthenticated and CSRF-exempt, so it
+    // is directly enumerable: throttled per session, per IP and under a global
+    // ceiling (limiters live in AppServiceProvider).
+    Route::post('/simulacoes', [SimulateController::class, 'publicSimulations'])
         ->middleware('throttle:public-simulation-lookup')
-        ->name('simulations.public');
+        ->name('simulations.public.search');
     // Opened from the lookup above: by id, gated on that session's grant, so
     // the lookup never has to hand out the permanent token.
     Route::get('/simulacoes/consulta/{id}', [SimulateController::class, 'viewPublicSimulationFromLookup'])

@@ -1489,6 +1489,9 @@ class SimulateController extends Controller
      */
     private const LOOKUP_GRANT_SESSION_KEY = 'public_simulation_lookup_grants';
 
+    /** Cap on that list, so a long-lived session cannot grow without bound. */
+    private const LOOKUP_GRANT_LIMIT = 100;
+
     // Public view methods
 
     /**
@@ -1541,12 +1544,16 @@ class SimulateController extends Controller
 
             // Grant this session the right to open exactly these simulations,
             // accumulating across searches so an earlier result stays clickable.
+            // Capped: the newest grants are the ones worth keeping.
             if ($request->hasSession()) {
                 $granted = array_values(array_unique(array_merge(
                     (array) $request->session()->get(self::LOOKUP_GRANT_SESSION_KEY, []),
                     $simulations->pluck('id')->all()
                 )));
-                $request->session()->put(self::LOOKUP_GRANT_SESSION_KEY, $granted);
+                $request->session()->put(
+                    self::LOOKUP_GRANT_SESSION_KEY,
+                    array_slice($granted, -self::LOOKUP_GRANT_LIMIT)
+                );
             }
 
             return response()->json([
