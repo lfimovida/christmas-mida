@@ -161,11 +161,21 @@ export function simParseNumOrNull(v) {
 }
 
 // Parse a PT-formatted number ("1.234,56 €", "3", "3,5") into a float.
+//
+// "1.500" (só pontos, em grupos de três) são MIL E QUINHENTOS, não 1,5. As GCs
+// escrevem células assim à mão — é por isso que FineReportWriter::mapNumber
+// carrega a mesma heurística. Sem ela, a mesma célula valia 1.500,00€ no email
+// e 1,50€ nesta página: todas as colunas de dinheiro do mapa são texto na base
+// de dados, por isso a correção depende inteiramente de os parsers coincidirem.
+// "1.5" (um só dígito depois do ponto) não corresponde ao padrão e continua a
+// ser o decimal 1,5.
 export function simParseNum(v) {
     if (v == null || v === "") return 0;
     if (typeof v === "number") return v;
     let s = String(v).trim().replace(/[€\s]/g, "");
-    if (s.includes(",") && s.includes(".")) {
+    if (/^-?\d{1,3}(\.\d{3})+$/.test(s)) {
+        s = s.replace(/\./g, "");
+    } else if (s.includes(",") && s.includes(".")) {
         s = s.replace(/\./g, "").replace(",", ".");
     } else if (s.includes(",")) {
         s = s.replace(",", ".");

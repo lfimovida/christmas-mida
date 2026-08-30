@@ -625,6 +625,35 @@ class FineReportWriterTest extends TestCase
     }
 
     /**
+     * Dentro do MESMO documento, a escritura e a prestação eram lidas por
+     * regras diferentes: escrituraCell() tinha a heurística de milhares
+     * ("1.500" = mil e quinhentos, porque as GCs escrevem células assim),
+     * monthlyTotal() não. A mesma célula valia 1.500,00€ numa linha e 1,50€
+     * noutra, no mesmo email.
+     */
+    public function test_every_map_cell_of_one_document_is_parsed_by_the_same_rule(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, [
+            'bank_name'         => 'CGD',
+            'prestacao'         => '1.500',
+            'seguro_vida'       => '40,00',
+            'multirriscos'      => '20,00',
+            'outras_obrigacoes' => '1.500',
+            // despesas_totais VAZIO de propósito: obriga monthlyTotal a
+            // recalcular a partir das parcelas — o caminho onde divergia.
+        ]);
+
+        $captured = new \stdClass();
+        $result = (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+
+        // Escritura: "1.500" lido como milhares, como sempre foi.
+        $this->assertStringContainsString('1.500,00€', $captured->user);
+        // E o total mensal recalculado usa a MESMA leitura: 1500 + 40 + 20.
+        $this->assertSame(1560.0, $result['recommendation']['monthly_total']);
+    }
+
+    /**
      * O âmbito do número, dito por extenso. O relatório soma Custos
      * Contratuais + DPA; a página do cliente soma essas duas MAIS o IMT/Selo,
      * sob a palavra "escritura" nas duas. Com CC 202,80 + DPA 915,00 + IMT/Selo

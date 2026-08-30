@@ -272,14 +272,14 @@ class FineReportWriter
      */
     private function monthlyTotal(array $bank): ?float
     {
-        $despesas = FineFieldMapper::parseNumber($bank['despesas_totais'] ?? null);
+        $despesas = $this->mapNumber($bank['despesas_totais'] ?? null);
         if ($despesas !== null && $despesas > 0) {
             return $despesas;
         }
 
         // Recurring monthly parts only — NO outras_obrigacoes / custos_operacao.
         $parts = array_map(
-            fn ($key) => FineFieldMapper::parseNumber($bank[$key] ?? null) ?? 0.0,
+            fn ($key) => $this->mapNumber($bank[$key] ?? null) ?? 0.0,
             ['prestacao', 'seguro_vida', 'multirriscos'],
         );
         $sum = array_sum($parts);
@@ -418,7 +418,7 @@ PROMPT;
             '',
         ];
 
-        $currentPrestacao = $current ? FineFieldMapper::parseNumber($current['prestacao'] ?? null) : null;
+        $currentPrestacao = $current ? $this->mapNumber($current['prestacao'] ?? null) : null;
 
         if ($isTransfer && $current !== null) {
             $lines[] = 'SITUAÇÃO ATUAL DO CLIENTE (coluna «ATUAL» do mapa — o empréstimo que o cliente tem hoje, NÃO é uma proposta):';
@@ -438,7 +438,7 @@ PROMPT;
             // Pre-computed savings vs the current instalment (rule 5): the model
             // never does arithmetic. Only a real, positive saving is stated.
             if ($isTransfer && $currentPrestacao !== null) {
-                $prestacao = FineFieldMapper::parseNumber($bank['prestacao'] ?? null);
+                $prestacao = $this->mapNumber($bank['prestacao'] ?? null);
                 if ($prestacao !== null && $prestacao < $currentPrestacao) {
                     $lines[] = '    Poupança mensal face à prestação atual (calculada pelo sistema): '
                         . $this->money($currentPrestacao - $prestacao)
@@ -595,8 +595,8 @@ PROMPT;
      */
     private function escrituraTotalLabel(array $bank): string
     {
-        $hasCustos = $this->escrituraCell($bank['outras_obrigacoes'] ?? null) !== null;
-        $hasDpa = $this->escrituraCell($bank['custos_operacao'] ?? null) !== null;
+        $hasCustos = $this->mapNumber($bank['outras_obrigacoes'] ?? null) !== null;
+        $hasDpa = $this->mapNumber($bank['custos_operacao'] ?? null) !== null;
 
         $components = match (true) {
             $hasCustos && $hasDpa => 'Custos Contratuais + DPA, JÁ SOMADO pelo sistema',
@@ -620,8 +620,8 @@ PROMPT;
      */
     private function escrituraTotal(array $bank): ?string
     {
-        $custos = $this->escrituraCell($bank['outras_obrigacoes'] ?? null);
-        $dpa = $this->escrituraCell($bank['custos_operacao'] ?? null);
+        $custos = $this->mapNumber($bank['outras_obrigacoes'] ?? null);
+        $dpa = $this->mapNumber($bank['custos_operacao'] ?? null);
 
         if ($custos === null && $dpa === null) {
             return null;
@@ -633,14 +633,27 @@ PROMPT;
     }
 
     /**
-     * Parse one escritura cell for the subtotal. parseNumber alone reads a
-     * dot-only-grouped hand-typed cell ("1.500") as the EN decimal 1.5 — a
-     * wrong subtotal the provenance guard would then bless while rejecting the
-     * true total. Mirror numberCandidates' thousands heuristic: a dot-only
-     * separator matching the grouping pattern (optionally with a trailing €)
-     * is PT grouped thousands, never a decimal.
+     * THE parser for a map cell inside this writer. One parser, not two.
+     *
+     * FineFieldMapper::parseNumber alone reads a dot-only-grouped hand-typed
+     * cell ("1.500") as the EN decimal 1.5. This adds numberCandidates'
+     * thousands heuristic: a dot-only separator matching the PT grouping
+     * pattern (optionally with a trailing €) is grouped thousands, never a
+     * decimal. The heuristic exists because such cells are real — the GCs type
+     * them (PR #233 review F1) — so it is kept, not dropped.
+     *
+     * It used to apply ONLY to the escritura subtotal, which meant that inside
+     * ONE document the escritura and the prestação were parsed by different
+     * rules: a "1.500" cell was 1.500,00€ on the escritura line and 1,50€ on
+     * the monthly total. Every map cell this writer turns into a number now
+     * goes through here.
+     *
+     * Still divergent, deliberately, and reported rather than changed:
+     * FineFieldMapper::parseNumber keeps the plain reading, because in the FINE
+     * EXTRACTION path the ambiguity is resolved upstream by numberCandidates
+     * over the PDF text, and changing it would move numbers in the extractor.
      */
-    private function escrituraCell($raw): ?float
+    private function mapNumber($raw): ?float
     {
         if (is_string($raw) && preg_match('/^\s*(\d{1,3}(?:\.\d{3})+)\s*€?\s*$/u', $raw, $m)) {
             return (float) str_replace('.', '', $m[1]);
