@@ -46,13 +46,26 @@ class WhatsAppService
         return $optIn === true && PhoneNumber::toE164($rawPhone) !== null;
     }
 
-    /** Does the admin toggle route this notification type through WhatsApp? */
+    /**
+     * Does the admin toggle route this notification type through WhatsApp?
+     *
+     * Two conditions, not one. `channel` says WHERE the notification goes, but
+     * `is_enabled` says WHETHER it goes at all — it is the master switch on
+     * /admin/definicoes-email and EmailNotificationService already refuses to
+     * send an email for a disabled type. A disabled type whose stored channel
+     * is still 'whatsapp'/'both' (reachable: enable → pick a channel → disable,
+     * since the channel selector is only rendered while enabled) must not keep
+     * messaging clients through the back door.
+     */
     public static function channelAllows(string $typeKey): bool
     {
         $setting = EmailNotificationType::where('key', $typeKey)->first()?->setting;
-        $channel = $setting->channel ?? 'email';
 
-        return in_array($channel, ['whatsapp', 'both'], true);
+        if (! $setting || ! $setting->is_enabled) {
+            return false;
+        }
+
+        return in_array($setting->channel ?? 'email', ['whatsapp', 'both'], true);
     }
 
     /** Meta-approved template name mapped to a notification type key. */
@@ -359,6 +372,15 @@ class WhatsAppService
     {
         $payload = [
             'messaging_product' => 'whatsapp',
+            // Documented as a required body parameter by Meta's /messages
+            // reference (allowed values: individual | group). It defaults to
+            // "individual" when omitted, but we state it rather than rely on a
+            // default we cannot see change.
+            'recipient_type'    => 'individual',
+            // E.164 WITH the leading "+". Meta's phone-number-formats page is
+            // explicit that the plus sign is supported and recommended, and
+            // that omitting it may make Meta prepend OUR business country code
+            // to the recipient — i.e. misdeliver the message.
             'to'                => $phone,
             'type'              => 'template',
             'template'          => [
