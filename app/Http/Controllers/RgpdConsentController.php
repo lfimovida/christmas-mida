@@ -58,6 +58,10 @@ class RgpdConsentController extends Controller
             // True when the client actively pressed "Recusar" (ip captured).
             // False when the cron timeout set rejected_at automatically.
             'rejectedExplicit' => $consent->rejected_ip !== null,
+            // A titular added to a process already under way (LF-100084):
+            // his refusal does NOT close the process (see reject() above), so
+            // the page must not tell him the proposal was refused.
+            'isLateAddition' => $consent->isLateAddition(),
         ]);
     }
 
@@ -233,7 +237,18 @@ class RgpdConsentController extends Controller
         if ($consent->isPending()) {
             $rejectedStatusId = ProposalStatus::where('slug', 'funding-rgpd-rejected')->value('id');
 
-            DB::transaction(function () use ($consent, $request, $rejectedStatusId) {
+            // A titular added to a process already under way (LF-100084) must
+            // not be able to close it with a single click. Behind him can sit
+            // months of work — the 1st titular's consent, his documents, an
+            // approved documentation — and "Recusado RGPD" is terminal: it
+            // locks editing and no stage endpoint accepts it as a target, so
+            // the gestor(a) could not undo it from the UI. His refusal is
+            // recorded and parked instead: the process stays where it is,
+            // held by the ordinary consent gate, and the gestor(a) decides
+            // (normally by removing the titular again).
+            $isLateAddition = $consent->isLateAddition();
+
+            DB::transaction(function () use ($consent, $request, $rejectedStatusId, $isLateAddition) {
                 $consent->update([
                     'rejected_at'         => now(),
                     'rejected_ip'         => $request->ip(),
@@ -241,7 +256,24 @@ class RgpdConsentController extends Controller
                 ]);
 
                 $proposal = $consent->proposal;
-                if ($proposal && $rejectedStatusId) {
+                if (!$proposal) {
+                    return;
+                }
+
+                if ($isLateAddition) {
+                    ProposalStatusHistory::create([
+                        'proposal_id'        => $proposal->id,
+                        'proposal_status_id' => $proposal->proposal_status_id,
+                        'user_id'            => $consent->consultant_id,
+                        'description'        => 'O titular acrescentado a meio do processo (' . $consent->client_name
+                            . ') recusou o RGPD. O processo NÃO foi encerrado — remove o titular para retomar,'
+                            . ' ou corrige os dados dele e envia um novo pedido.',
+                    ]);
+
+                    return;
+                }
+
+                if ($rejectedStatusId) {
                     $proposal->proposal_status_id = $rejectedStatusId;
                     $proposal->stage = 'Recusado RGPD';
                     $proposal->save();
@@ -263,7 +295,9 @@ class RgpdConsentController extends Controller
                         'client_name'     => $consent->client_name,
                         'proposal_id'     => $consent->proposal_id,
                         'proposal_number' => $consent->proposal?->number,
-                        'reason'          => 'client_explicit',
+                        // A refusal by a titular added mid-process refuses HIM,
+                        // not the process — the template says so.
+                        'reason'          => $isLateAddition ? 'late_addition_explicit' : 'client_explicit',
                     ],
                     $consent->proposal,
                     $consent->client_email
@@ -288,7 +322,7 @@ class RgpdConsentController extends Controller
                         'proposal_number' => $consent->proposal?->number,
                         'sent_at'         => optional($consent->sent_at)->format('Y-m-d H:i'),
                         'rejected_at'     => optional($consent->fresh()->rejected_at)->format('Y-m-d H:i'),
-                        'reason'          => 'client_explicit',
+                        'reason'          => $isLateAddition ? 'late_addition_explicit' : 'client_explicit',
                     ],
                     $consent->proposal
                 );
@@ -301,7 +335,11 @@ class RgpdConsentController extends Controller
 
             // Warn co-holders who already signed that the process was closed.
             // The refusing consent is unsigned, so it's naturally excluded.
-            if ($consent->proposal) {
+            //
+            // Skipped for a titular added mid-process: the process was NOT
+            // closed, so telling the 1st titular it was would be false — and
+            // he would read it as losing work he has already done.
+            if ($consent->proposal && !$isLateAddition) {
                 $signed = $consent->proposal->proposalRgpdConsents()
                     ->whereNotNull('signed_at')
                     ->whereNull('rejected_at')

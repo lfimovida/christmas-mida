@@ -15,7 +15,7 @@
 import React, { useMemo, useState, useRef } from 'react';
 import { router } from '@inertiajs/react';
 import { FaChevronDown, FaEye, FaExclamationTriangle, FaEnvelope, FaSpinner, FaPlus } from 'react-icons/fa';
-import { Trash2 } from 'lucide-react';
+import { ExternalLink, Trash2 } from 'lucide-react';
 import axios from 'axios';
 import { handleToast } from '@/Components/toast';
 import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
@@ -28,6 +28,11 @@ const STATUS = {
     approved:      { label: 'Aprovado',      dot: 'bg-green-500', badge: 'bg-green-100 text-green-700' },
     rejected:      { label: 'Rejeitado',     dot: 'bg-red-500',   badge: 'bg-red-100 text-red-500' },
     nao_submetido: { label: 'Não submetido', dot: 'bg-amber-400', badge: 'bg-red-500 text-white' },
+    // Documento OPCIONAL por entregar: nunca bloqueia a submissão nem a aprovação
+    // (LF-119, ex.: "Escritura do imóvel" na Transferência). Não pode vestir o
+    // vermelho de "Não submetido" de um obrigatório em falta — usa um estilo
+    // neutro para o gestor perceber logo que não está à espera de nada.
+    nao_submetido_opcional: { label: 'Opcional — não entregue', dot: 'bg-gray-300', badge: 'bg-gray-100 text-gray-500' },
     // Identification collected at registration that is not a Cartão de Cidadão:
     // on file, outside the validation cycle, so it carries no verdict.
     // Identification kept on file / staff uploads outside the cycle. Only the
@@ -394,8 +399,16 @@ export default function ClientSubmittedDocsCard({
     // The identification row is a presentation split, not a checklist category —
     // counting it would make the client owe one document more than he does.
     const checklistCats = useMemo(() => allCats.filter((c) => !c.identityOnlyRow), [allCats]);
-    const totalCats = checklistCats.length;
-    const validatedCats = checklistCats.filter((c) => c.category_status === 'approved').length;
+    // Um documento OPCIONAL por entregar não é uma categoria pendente: nunca
+    // bloqueia a aprovação, por isso não pode inflacionar o denominador "X/Y"
+    // (senão lia-se 6/7 com tudo o que é obrigatório já validado). Assim que é
+    // entregue passa a ter um estado real e volta a contar como as outras.
+    const countableCats = useMemo(
+        () => checklistCats.filter((c) => !(c.is_required === false && c.category_status === 'nao_submetido')),
+        [checklistCats],
+    );
+    const totalCats = countableCats.length;
+    const validatedCats = countableCats.filter((c) => c.category_status === 'approved').length;
     const allFiles = useMemo(() => allCats.flatMap((c) => c.activeFiles), [allCats]);
     const totalFiles = allFiles.length;
 
@@ -500,13 +513,29 @@ export default function ClientSubmittedDocsCard({
     const selectedIds = [...selected];
     const clearSelection = () => setSelected(new Set());
 
+    // LF-1088: the bulk bar only exists once the GC has actually picked
+    // something. Standing there permanently with "0/12 Selecionados" and four
+    // disabled buttons, it read as broken chrome — and it is the first thing
+    // above the table, so it pushed the documents themselves down the page.
+    // Ticking the first checkbox brings it in; clearing the last takes it away.
+    const showBulkBar = selectable && selectedIds.length > 0;
+
     // The client is only told about the documentation once nothing is left to
     // validate, so every per-document action asks the fresh page state whether
     // the cycle just closed and, if so, offers to notify. Returns true when the
     // dialog took over, so the caller skips its toast — a toast sliding in under
     // an open dialog reads as two competing messages.
+    //
+    // "Nothing left" is the whole point of the pending check. One rejection is
+    // enough to ENABLE the devolution (LF-352) but not to propose it: confirming
+    // nulls docs_submitted_at, re-stamps docs_request_sent_at — restarting the
+    // client's 30 days — rolls the stage back and emails him. Offering that
+    // after the first of twelve verdicts invites the documentation to go back
+    // with eleven files never opened. While anything is still pending the
+    // header button is the only way in, and it is a deliberate click.
     const offerFinalize = (page) => {
-        if (!page?.props?.docsValidation?.ready) return false;
+        const fresh = page?.props?.docsValidation;
+        if (!fresh?.ready || fresh.pending > 0) return false;
         setFinalizeOpen(true);
         return true;
     };
@@ -599,7 +628,7 @@ export default function ClientSubmittedDocsCard({
         for (const item of (validation?.rejected_items || [])) {
             const note = (item.note || '').trim();
             const holder = (item.holder || '').trim();
-            const key = `${note} ${holder}`;
+            const key = `${note}\u0000${holder}`;
             if (!groups.has(key)) {
                 groups.set(key, { note, holder, order: item.holder_order ?? Number.MAX_SAFE_INTEGER, labels: [] });
             }
@@ -667,9 +696,16 @@ export default function ClientSubmittedDocsCard({
         setDownloadOpen(false);
     };
 
+    // The bank send is reachable with nothing ticked (it lives in the header,
+    // not in the selection bar), so an empty selection means the whole set —
+    // which is what "enviar a documentação para os bancos" means at this stage,
+    // where every file on the process is approved. SendToBanksModal refuses an
+    // empty document list, so passing the selection straight through would open
+    // a dialog that cannot send. Ticking boxes narrows the send to those files.
     const bulkSendToBanks = () => {
-        if (!selectedIds.length) return;
-        if (onSendToBanks) { onSendToBanks(selectedIds); return; }
+        const ids = selectedIds.length ? selectedIds : bulkIds;
+        if (!ids.length) return;
+        if (onSendToBanks) { onSendToBanks(ids); return; }
         handleToast({ message: 'Selecione os bancos na secção respetiva', type: 'info' });
     };
 
@@ -718,6 +754,23 @@ export default function ClientSubmittedDocsCard({
 
     const btnGold = 'rounded-full bg-accent px-4 py-2 text-xs font-bold text-white hover:bg-accent-hover disabled:opacity-60 transition-colors';
 
+    // LF-1110: atalho estático para o portal Hapi (serviço externo, sem
+    // SSO/deep-link), pedido na reunião L&F de 27/08. Vive no cabeçalho da
+    // secção de documentos e abre em novo separador. Visível em qualquer fase
+    // do processo — antes da submissão o bloco de ações (showDocsChrome) não
+    // existe, por isso o botão é definido uma vez e rendido nos dois ramos.
+    const hapiPortalLink = (
+        <a
+            href="https://lfimovida.recolhadedocumentos.pt"
+            target="_blank"
+            rel="noopener noreferrer"
+            title="Abre o portal Hapi num novo separador"
+            className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-4 py-2 text-xs font-bold text-gray-700 hover:bg-gray-50 transition-colors shrink-0"
+        >
+            <ExternalLink size={13} className="text-accent" /> Portal Hapi
+        </a>
+    );
+
     return (
         <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
             {/* Cabeçalho */}
@@ -743,7 +796,7 @@ export default function ClientSubmittedDocsCard({
                         </p>
                     )}
                 </div>
-                {showDocsChrome && (
+                {showDocsChrome ? (
                     <div className="text-right">
                         {isReturned ? (
                             <>
@@ -763,6 +816,7 @@ export default function ClientSubmittedDocsCard({
                             </>
                         )}
                         <div className="mt-2 flex flex-wrap gap-2 justify-end">
+                            {hapiPortalLink}
                             {/* One way in, three tabs. Submissions, devolutions and
                                 downloads all open the same dialog on a different tab,
                                 so a button each was three doors to one room — and the
@@ -806,8 +860,12 @@ export default function ClientSubmittedDocsCard({
                                         : `Lembrar cliente (${missingDocuments.length} em falta)`}
                                 </button>
                             )}
-                            {/* Only shows once every document carries a verdict — this
-                                is the step that notifies the client. */}
+                            {/* The step that notifies the client. Approving still
+                                requires every document validated and no slot
+                                missing; devolving needs only one rejection
+                                (LF-352) and stays available for the rest of the
+                                review, which is why it is a button and not
+                                something the panel opens by itself. */}
                             {canManage && validation?.ready && (
                                 <button
                                     type="button"
@@ -821,6 +879,26 @@ export default function ClientSubmittedDocsCard({
                                     {validation.ready === 'approve' ? '✓ Concluir e aprovar' : 'Devolver ao cliente'}
                                 </button>
                             )}
+                            {/* O envio aos bancos vive aqui, e não na barra de
+                                seleção: desde a LF-1088 essa barra só existe
+                                depois de a GC marcar uma checkbox, e era a
+                                única porta para este passo — uma GC que volta
+                                ao processo com um rascunho guardado não via
+                                sinal nenhum dele. Sem seleção envia o conjunto
+                                todo; marcar documentos restringe o envio a
+                                esses. */}
+                            {canSendToBanks && (
+                                <button
+                                    type="button"
+                                    onClick={bulkSendToBanks}
+                                    title={hasBankSendDraft
+                                        ? 'Há um rascunho guardado — a nota e os bancos são recuperados ao abrir.'
+                                        : 'Sem documentos marcados envia a documentação toda; marca documentos para enviar só esses.'}
+                                    className={btnGold}
+                                >
+                                    {hasBankSendDraft ? 'Continuar rascunho de envio' : 'Enviar para os bancos'}
+                                </button>
+                            )}
                         </div>
                         {/* Quando saiu o último lembrete — só interessa enquanto o
                             cliente ainda deve documentos. */}
@@ -830,6 +908,10 @@ export default function ClientSubmittedDocsCard({
                             </p>
                         )}
                     </div>
+                ) : (
+                    // Antes da submissão não há bloco de ações — o atalho para o
+                    // portal Hapi rende sozinho, encostado à direita do cabeçalho.
+                    hapiPortalLink
                 )}
             </div>
 
@@ -851,11 +933,12 @@ export default function ClientSubmittedDocsCard({
                 </div>
             )}
 
-            {/* Bulk action bar. Each action gates itself: validating only while
-                the cycle is open, downloading whenever the user may see the
-                documents, and sending to the banks only in "Documentos
-                Aprovados" before the bank-communication box exists. */}
-            {selectable && (
+            {/* Bulk action bar — only the genuinely multi-select actions live
+                here, since LF-1088 hid the whole bar until something is ticked:
+                validating (while the cycle is open) and downloading. The bank
+                send moved up to the header, where it is reachable with an empty
+                selection. Each action still gates itself on its own permission. */}
+            {showBulkBar && (
                 <div className="rounded-t-xl bg-neutral-700 px-4 py-3 flex flex-wrap items-center gap-2">
                     <span className="text-white font-semibold text-sm mr-2">{selectedIds.length}/{totalFiles} Selecionados</span>
                     <div className="flex flex-wrap gap-2 sm:ml-auto">
@@ -890,19 +973,8 @@ export default function ClientSubmittedDocsCard({
                             </>
                         )}
                         {canDownload && (
-                            <button type="button" onClick={bulkDownload} disabled={!selectedIds.length} className={btnGold}>
+                            <button type="button" onClick={bulkDownload} className={btnGold}>
                                 Download seleção
-                            </button>
-                        )}
-                        {canSendToBanks && (
-                            <button
-                                type="button"
-                                onClick={bulkSendToBanks}
-                                disabled={!selectedIds.length}
-                                title={hasBankSendDraft ? 'Há um rascunho guardado — a nota e os bancos são recuperados ao abrir.' : undefined}
-                                className={btnGold}
-                            >
-                                {hasBankSendDraft ? 'Continuar rascunho de envio' : 'Enviar para os bancos'}
                             </button>
                         )}
                     </div>
@@ -912,7 +984,7 @@ export default function ClientSubmittedDocsCard({
             {/* Cabeçalho de colunas. Selecionar só faz sentido enquanto há algo
                 para validar — devolvida ao cliente, a lista é de leitura. */}
             {showDocsChrome && (
-                <div className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${selectable ? '' : 'rounded-t-xl bg-white'}`}>
+                <div className={`flex items-center gap-3 px-4 py-3 border-b border-gray-200 ${showBulkBar ? '' : 'rounded-t-xl bg-white'}`}>
                     {selectable && (
                         <input
                             type="checkbox"
@@ -978,6 +1050,10 @@ export default function ClientSubmittedDocsCard({
                     // files themselves must render, so "not submitted" only means
                     // the empty presentation when there is truly nothing to show.
                     const notSubmitted = cat.category_status === 'nao_submetido' && cat.activeFiles.length === 0;
+                    // LF-119: um documento opcional por entregar é um estado
+                    // benigno — não pinta de vermelho nem conta como pendente.
+                    const isOptional = cat.is_required === false;
+                    const isOptionalEmpty = notSubmitted && isOptional;
 
                     // Before submission the identification gets its own presentation:
                     // one slot per side, with upload on whichever is missing. Outside
@@ -1012,7 +1088,9 @@ export default function ClientSubmittedDocsCard({
                                 {/* With no submission chrome there is no status to
                                     announce: the identification came from the agent, it
                                     is not "por validar" waiting on anyone. */}
-                                {showDocsChrome && (notSubmitted ? (
+                                {showDocsChrome && (isOptionalEmpty ? (
+                                    <span className="w-2.5 h-2.5 rounded-full shrink-0 bg-gray-300" />
+                                ) : notSubmitted ? (
                                     <FaExclamationTriangle className="text-amber-400 text-sm shrink-0" />
                                 ) : (
                                     <span className={`w-2.5 h-2.5 rounded-full shrink-0 ${s.dot}`} />
@@ -1023,7 +1101,9 @@ export default function ClientSubmittedDocsCard({
                                     className="flex flex-1 items-center gap-2 text-left min-w-0"
                                 >
                                     <span className="font-semibold text-sm truncate">
-                                        {cat.title}{!notSubmitted && cat.activeFiles.length > 0 ? ` (${cat.activeFiles.length})` : ''}
+                                        {cat.title}
+                                        {isOptional ? <span className="font-normal text-gray-300"> (opcional)</span> : ''}
+                                        {!notSubmitted && cat.activeFiles.length > 0 ? ` (${cat.activeFiles.length})` : ''}
                                     </span>
                                 </button>
 
@@ -1032,7 +1112,7 @@ export default function ClientSubmittedDocsCard({
                                        no cabeçalho, e o email lista tudo o que
                                        falta de uma vez. */
                                     <div className="flex items-center gap-2 shrink-0">
-                                        <StatusBadge status="nao_submetido" />
+                                        <StatusBadge status={isOptionalEmpty ? 'nao_submetido_opcional' : 'nao_submetido'} />
                                     </div>
                                 ) : (
                                     <button type="button" onClick={() => toggleCollapse(catKey)} className="shrink-0 p-1">
@@ -1118,7 +1198,7 @@ export default function ClientSubmittedDocsCard({
                         </div>
                     );
                 })}
-                {totalCats === 0 && (
+                {checklistCats.length === 0 && (
                     <p className="text-sm text-gray-400 italic py-6 text-center">
                         {showDocsChrome
                             ? 'Sem documentos pedidos para este processo.'
@@ -1385,6 +1465,18 @@ export default function ClientSubmittedDocsCard({
                                         submeter — o cliente pode enviá-los na mesma altura.</>
                                     )}
                                 </p>
+                                {/* A devolução deixou de exigir veredicto em tudo
+                                    (LF-352), por isso pode ser confirmada a meio da
+                                    revisão. Quando isso acontece a GC tem de o ver:
+                                    os documentos por validar ficam por rever e o
+                                    prazo do cliente recomeça do zero. */}
+                                {validation.pending > 0 && (
+                                    <p className="text-sm text-amber-900 rounded-lg border border-amber-300 bg-amber-50 px-3 py-2 mb-3">
+                                        Ainda há <strong>{validation.pending}</strong> documento{validation.pending === 1 ? '' : 's'} por
+                                        validar. Ao devolver agora, {validation.pending === 1 ? 'esse documento fica' : 'esses documentos ficam'}{' '}
+                                        por rever, o cliente recebe apenas os motivos acima e os <strong>30 dias</strong> do prazo recomeçam.
+                                    </p>
+                                )}
                                 <div className="max-h-52 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 mb-3 space-y-2">
                                     {rejectedPreview.map((row, i) => (
                                         <div key={i} className="text-xs">
@@ -1527,6 +1619,10 @@ export function OtherDocumentsCard({
     existingDocuments = [],
     canUpload = true,
     canDelete = true,
+    // LF-253: quando falso (Consultor), o card mostra só o upload — a lista de
+    // "Documentos carregados" fica escondida, para o consultor poder submeter
+    // sem ver os documentos do processo.
+    canView = true,
     // What each category already holds, so an upload can warn instead of silently
     // piling on. Identification is singled out: it is stored encrypted and split
     // by side, and re-uploading a side replaces it rather than adding.
@@ -1853,8 +1949,9 @@ export function OtherDocumentsCard({
                         </div>
                     )}
 
-                    {/* Documentos já carregados como "outros" (anexos livres). */}
-                    {existingDocuments.length > 0 && (
+                    {/* Documentos já carregados como "outros" (anexos livres).
+                        LF-253: escondido de quem só pode submeter (canView=false). */}
+                    {canView && existingDocuments.length > 0 && (
                         <div className="mt-5">
                             <p className="text-xs font-bold text-gray-400 uppercase tracking-wide mb-2">Documentos carregados</p>
                             <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">
