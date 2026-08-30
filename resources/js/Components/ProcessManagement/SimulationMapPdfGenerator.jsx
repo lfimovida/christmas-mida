@@ -53,6 +53,11 @@ const styles = StyleSheet.create({
     marginBottom: 10,
     color: '#FFB100',
   },
+  tableCaveat: {
+    fontSize: 7,
+    color: '#555555',
+    marginTop: 5,
+  },
   tableHeader: {
     flexDirection: 'row',
     backgroundColor: '#FFB100',
@@ -148,6 +153,11 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
               {processId && (
                 <Text style={styles.dateSection}>Processo N° GC {processId}</Text>
               )}
+              {/* LF-1090 / anotação #29: a identificação do cenário só sai no
+                  PDF quando o processo tem mais do que um cenário preenchido —
+                  quem chama passa scenarioName=null nos processos de cenário
+                  único (tudo o que não é transferência, tipicamente), onde
+                  "cenário" não quer dizer nada para o cliente. */}
               {scenarioName ? (
                 <Text style={styles.dateSection}>Cenário: {scenarioName}</Text>
               ) : null}
@@ -222,6 +232,14 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
                   ))}
                 </View>
               ))}
+
+              {/* Ressalva da vista "Até fim do empréstimo" (#190 review H-2): o
+                  total assume a mensalidade do período inicial mantida até ao
+                  fim do prazo. O PDF vai para o cliente, por isso o pressuposto
+                  viaja com o número. */}
+              {view.caveat ? (
+                <Text style={styles.tableCaveat}>{view.caveat}</Text>
+              ) : null}
             </View>
           ))}
 
@@ -253,19 +271,33 @@ export const useSimulationMapPdfGenerator = ({ processId, scenarioName, loanAmou
     return `mapa_simulacoes${processStr}${scenarioStr}_${dateStr}.pdf`;
   };
 
+  // Gera o PDF como Blob (usado no download e ao anexar ao email do cliente).
+  const buildBlob = async () =>
+    await pdf(
+      <SimulationMapDocument
+        views={views}
+        scenarioName={scenarioName}
+        loanAmount={loanAmount}
+        processId={processId}
+        logoUrl="/img/logo.png"
+      />
+    ).toBlob();
+
+  // Devolve o PDF (Blob) sem descarregar — para anexar ao relatório do cliente.
+  const getPdfBlob = async () => {
+    try {
+      return await buildBlob();
+    } catch (error) {
+      console.error('Erro ao gerar o PDF do mapa:', error);
+      return null;
+    }
+  };
+
   // Função para baixar o PDF (regenerado a cada clique — os dados mudam com a edição/cenário)
   const handleDownloadPdf = async () => {
     setIsGenerating(true);
     try {
-      const blob = await pdf(
-        <SimulationMapDocument
-          views={views}
-          scenarioName={scenarioName}
-          loanAmount={loanAmount}
-          processId={processId}
-          logoUrl="/img/logo.png"
-        />
-      ).toBlob();
+      const blob = await buildBlob();
 
       saveAs(blob, getFilename());
 
@@ -286,7 +318,7 @@ export const useSimulationMapPdfGenerator = ({ processId, scenarioName, loanAmou
     }
   };
 
-  return { handleDownloadPdf, isGenerating };
+  return { handleDownloadPdf, getPdfBlob, getFilename, isGenerating };
 };
 
 export default useSimulationMapPdfGenerator;

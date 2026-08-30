@@ -4,6 +4,7 @@ namespace App\Models;
 
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class Lead extends Model
@@ -309,6 +310,22 @@ class Lead extends Model
             ->whereIn('pool_state', ['pool', 'resgatada']);
     }
 
+    /**
+     * A lead that belongs to nobody: no owner and no assigned consultant. These
+     * are visible to EVERY user (Ricardo, 26/08) — a lead captured from the
+     * public site has neither, and a lead nobody can see is a lead nobody works.
+     */
+    public function isUnowned(): bool
+    {
+        return $this->owner_id === null && $this->assigned_consultant_id === null;
+    }
+
+    /** Query scope counterpart of isUnowned(). */
+    public function scopeUnowned($query)
+    {
+        return $query->whereNull('owner_id')->whereNull('assigned_consultant_id');
+    }
+
     /** How many active (not won/lost) pool leads a consultant currently holds. */
     public static function activePoolLeadCount(int $userId): int
     {
@@ -333,16 +350,32 @@ class Lead extends Model
      */
     public function distributeTo(int $consultantId, ?int $byId = null, bool $enforceCap = true): void
     {
-        if ($enforceCap && ! self::canHoldMorePoolLeads($consultantId)) {
-            throw new \DomainException('Máximo de leads ativas atingido para este consultor.');
-        }
-
         $wasResgatada = $this->isResgatada();
 
-        $this->assigned_consultant_id = $consultantId;
-        $this->pool_state = 'distributed';
-        $this->distributed_at = now();
-        $this->save();
+        // Wrap the cap check + assignment in a transaction and take a row-level
+        // lock on the target's active pool leads, so two simultaneous "apanhar"
+        // requests can't both pass a stale count and push the consultant over the
+        // MAX_ACTIVE_POOL_LEADS cap (check-then-act race). Best-effort backstop —
+        // the application-level check in the controller still runs first.
+        DB::transaction(function () use ($consultantId, $enforceCap) {
+            if ($enforceCap) {
+                $activeCount = static::query()
+                    ->where('assigned_consultant_id', $consultantId)
+                    ->where('pool_state', 'distributed')
+                    ->whereNotIn('status', ['ganho', 'perdido'])
+                    ->lockForUpdate()
+                    ->count();
+
+                if ($activeCount >= self::MAX_ACTIVE_POOL_LEADS) {
+                    throw new \DomainException('Máximo de leads ativas atingido para este consultor.');
+                }
+            }
+
+            $this->assigned_consultant_id = $consultantId;
+            $this->pool_state = 'distributed';
+            $this->distributed_at = now();
+            $this->save();
+        });
 
         $this->logActivity('distributed', $byId, null, [
             'to_id' => $consultantId,
@@ -359,7 +392,11 @@ class Lead extends Model
      */
     public function recordAttempt(string $outcome, ?int $authorId = null, ?string $note = null): bool
     {
-        $this->attempt_count = (int) $this->attempt_count + 1;
+        // Atomic DB-level increment (SET attempt_count = attempt_count + 1) so
+        // concurrent attempts can't clobber each other with a stale read; it also
+        // syncs the in-memory value for the MAX_ATTEMPTS check below.
+        $this->increment('attempt_count');
+
         if ($this->first_attempt_at === null) {
             $this->first_attempt_at = now();
         }
@@ -378,8 +415,13 @@ class Lead extends Model
             'attempt' => $this->attempt_count,
         ]);
 
-        $isPoolLead = $this->pool_state === 'distributed'
-            && in_array(self::normaliseSource($this->source), ['centro_lf'], true);
+        // Whether this lead came out of the central pool is a fact about its
+        // POOL STATE, never about `source` — `source` is an editable field on
+        // the detail screen, so keying on it let a consultant switch "Origem"
+        // to Pessoais and put the lead permanently beyond recovery. Now that
+        // public captures land in the pool too, they are covered by the same
+        // rule: only leads that were actually distributed can be recovered.
+        $isPoolLead = $this->pool_state === 'distributed';
 
         if ($outcome === 'nao_atendeu'
             && $this->attempt_count >= self::MAX_ATTEMPTS

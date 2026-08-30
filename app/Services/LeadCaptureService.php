@@ -107,6 +107,16 @@ class LeadCaptureService
                 'real_estate_lead_id' => $data['real_estate_lead_id'] ?? null,
                 'proposal_id' => $data['proposal_id'] ?? null,
             ]);
+            // A captured lead nobody is responsible for goes into the central
+            // pool, so every user sees it on the board and any consultant can
+            // take it (capped like any other pool lead). Without this it sat at
+            // pool_state 'none' with no owner and no assignee — visible only to
+            // the company-wide roles, which is nobody who actually works leads.
+            // A real-estate capture already carries the property's agent, so it
+            // has an owner and stays out of the pool.
+            if (! $lead->assigned_consultant_id) {
+                $lead->pool_state = 'pool';
+            }
             // Set through the mutator so phone/phone_normalized are normalised.
             $lead->phone = $phone;
             $lead->save();

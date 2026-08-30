@@ -190,7 +190,7 @@ export default function CCUpload({ auth, previousRoute, titulars = [], ccUploadM
                     )}
                 </div>
 
-                <div className="inline-flex mt-8 gap-2">
+                <div className="flex flex-wrap mt-8 gap-2">
                     <BackButton previousRoute={previousRoute} />
                     <SecondaryButton type="button" onClick={handleSaveDraft} disabled={isSubmitting}>
                         Guardar Rascunho

@@ -47,6 +47,7 @@
         "clsx": "^2.1.1",
         "date-fns": "^4.1.0",
         "dayjs": "^1.11.13",
+        "dompurify": "3.4.13",
         "file-saver": "^2.0.5",
         "json-server": "^0.17.4",
         "jszip": "^3.10.1",

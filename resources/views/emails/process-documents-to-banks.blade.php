@@ -1,31 +1,119 @@
-<!DOCTYPE html>
-<html lang="pt">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Processo de crédito {{ $processNumber }}</title>
-</head>
-<body style="margin:0;padding:0;background:#f4f4f5;font-family:Arial,Helvetica,sans-serif;color:#1f2937;">
-    <div style="max-width:600px;margin:0 auto;padding:24px;">
-        <div style="background:#ffffff;border-radius:12px;padding:28px;">
-            <h1 style="font-size:18px;color:#0b1f3a;margin:0 0 4px;">Grupo L&amp;F — Gestão de Crédito</h1>
-            <p style="font-size:13px;color:#6b7280;margin:0 0 20px;">
-                Processo de crédito <strong>{{ $processNumber }}</strong>@if($clientName) · Cliente: <strong>{{ $clientName }}</strong>@endif
+@extends('emails.layouts.gold-email')
+
+@section('title', 'Processo de crédito ' . $processNumber . ' — Documentação')
+@section('preheader', 'Documentação do processo de crédito ' . $processNumber . ' para análise')
+
+@section('content')
+    {{-- ============ TÍTULO (XD "Documentos do Processo para Banco") ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Financiamento</span></p>
+            <p style="margin: 0; color: #000000; font-size: 20px; font-weight: 900;">Documentos do Processo</p>
+        </td>
+    </tr>
+
+    {{-- ============ NÚMERO DO PROCESSO — pill dourado, como no XD ============ --}}
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" width="100%">
+                <tr>
+                    <td align="center" style="background-color: #E2A90C; border-radius: 999px; padding: 14px 28px; color: #000000; font-size: 22px; font-weight: 900;">
+                        {{ $processNumber }}
+                    </td>
+                </tr>
+            </table>
+            @if ($clientName)
+                <p style="margin: 10px 0 0; color: #000000; font-size: 13px;">Cliente: <strong>{{ $clientName }}</strong></p>
+            @endif
+        </td>
+    </tr>
+
+    {{-- ============ AVISO DO SISTEMA (LF-1095) ============
+         Texto escrito pela própria L&F, usado como está. Fica no topo do corpo
+         e não no assunto: o assunto tem de continuar curto o suficiente para
+         sobreviver a reencaminhamentos, e isto é um parágrafo. A frase sobre a
+         devolução automática só aparece quando a auto-resposta existir mesmo
+         (config services.bank_email.auto_reply_enabled) — prometer uma
+         devolução que ninguém faz seria mentir a quem responde. --}}
+    @if (!empty($keepSubjectNotice))
+    <tr>
+        <td style="padding: 18px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FCF3DA; border: 1px solid #E2A90C; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 14px 20px; color: #5A4300; font-size: 13px; line-height: 1.6;">
+                        <span style="font-weight: 900;">Aviso do Sistema:</span>
+                        Para que a sua simulação seja recebida e associada corretamente a este cliente, por favor
+                        responda diretamente a este email <strong>sem alterar o assunto</strong>.
+                        @if (config('services.bank_email.auto_reply_enabled'))
+                            Emails sem o Nome e o NIF dos titulares do processo no assunto serão devolvidos automaticamente.
+                        @endif
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+    @endif
+
+    {{-- ============ SAUDAÇÃO ============ --}}
+    <tr>
+        <td style="padding: 22px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
+            <p style="margin: 0 0 12px;">Exmos. Senhores <strong>({{ $bankName }})</strong>,</p>
+        </td>
+    </tr>
+
+    {{-- ============ O PEDIDO (L&F 19/08) ============
+         O primeiro email com a documentação tem de dizer ao gestor bancário o
+         que se espera dele. Sem esta frase seguia a documentação e mais nada, e
+         a simulação ficava à espera de um pedido que ninguém tinha feito. Não
+         aparece nos lembretes nem nos envios seguintes — o pedido já foi
+         feito, e repeti-lo em cada anexo novo lia-se como insistência. --}}
+    @if (!empty($asksForSimulations))
+    <tr>
+        <td style="padding: 18px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
+            <p style="margin: 0 0 12px;">
+                Enviamos em anexo a documentação deste processo de crédito
+                <strong>para que possam analisá-la e enviar-nos a vossa simulação de financiamento</strong>.
             </p>
-
-            <p style="font-size:14px;margin:0 0 12px;">Exmos. Senhores ({{ $bankName }}),</p>
-
-            <div style="font-size:14px;line-height:1.6;white-space:pre-wrap;background:#f9fafb;border:1px solid #eef0f2;border-radius:8px;padding:16px;margin:0 0 20px;">{{ $noteText }}</div>
-
-            <p style="font-size:14px;line-height:1.6;margin:0 0 20px;">
-                Em anexo seguem os documentos do processo para análise.
+            <p style="margin: 0;">
+                Agradecemos que, em resposta a este email, nos façam chegar a
+                <strong>FINE / simulação</strong> com as condições que conseguem apresentar. Ficamos ao
+                dispor para qualquer esclarecimento ou documento adicional que precisem.
             </p>
+        </td>
+    </tr>
+    @endif
 
-            <hr style="border:none;border-top:1px solid #eef0f2;margin:24px 0;">
-            <p style="font-size:12px;color:#9ca3af;margin:0;">
-                GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA
-            </p>
-        </div>
-    </div>
-</body>
-</html>
+    {{-- ============ NOTA DA GESTORA ============ --}}
+    <tr>
+        <td style="padding: 4px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px; background-color: #F7F7F7;">
+                <tr>
+                    <td style="padding: 16px 20px; color: #000000; font-size: 14px; line-height: 1.7; white-space: pre-wrap;">{{ $noteText }}</td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+
+    {{-- ============ ANEXOS (só quando o email leva mesmo o ZIP — o lembrete
+         diário não anexa nada) ============ --}}
+    @if (!empty($hasAttachment))
+    <tr>
+        <td style="padding: 18px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #FCF3DA; border-radius: 12px;">
+                <tr>
+                    <td style="padding: 14px 20px; color: #7A5B00; font-size: 13px; line-height: 1.6;">
+                        <span style="font-weight: 900;">📎 Em anexo:</span> os documentos do processo para análise.
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
+    @endif
+
+    {{-- ============ DESPEDIDA ============ --}}
+    <tr>
+        <td style="padding: 20px 32px 0; color: #000000; font-size: 14px; line-height: 1.6;">
+            <p style="margin: 0;">Com os melhores cumprimentos,<br><strong>Gestão de Crédito — Grupo L&amp;F</strong></p>
+        </td>
+    </tr>
+@endsection

@@ -44,16 +44,21 @@ export default function Report({ auth, stageCounts, summary, period, byConsultan
                     </Link>
                 </div>
 
-                {/* Summary tiles */}
-                <div className="mt-6 grid grid-cols-2 lg:grid-cols-5 gap-3">
-                    <StatCard label="Total" value={summary.total} />
-                    <StatCard label="Em curso" value={summary.em_curso} />
-                    <StatCard label="Ganhas" value={summary.ganho} />
-                    <StatCard label="Perdidas" value={summary.perdido} />
+                {/* Summary tiles — same four KPI buckets as the dashboard Leads
+                    tab (XD "KPIs Principais"), plus Perdidas and the rate. */}
+                <div className="mt-6 grid grid-cols-2 lg:grid-cols-6 gap-3">
+                    <StatCard label="Total de Leads" value={summary.total} />
+                    <StatCard
+                        label="Leads Novas (sem 1º contacto)"
+                        value={summary.novas}
+                    />
+                    <StatCard label="Leads em Tratamento" value={summary.tratamento} />
+                    <StatCard label="Leads Convertidas" value={summary.ganho} />
+                    <StatCard label="Leads Perdidas" value={summary.perdido} />
                     <StatCard
                         label="Taxa de conversão"
                         value={`${summary.conversion_rate}%`}
-                        hint="Ganhas / total"
+                        hint="Convertidas / total"
                     />
                 </div>
 

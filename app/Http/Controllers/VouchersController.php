@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\Voucher;
 use App\Models\User;
+use App\Services\DocumentStorageService;
 use App\Services\PdfCompressionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -47,7 +48,7 @@ class VouchersController extends Controller
                 'name' => $voucher->name,
                 'path' => $voucher->path,
                 'size' => $voucher->size,
-                'url' => $voucher->url,
+                'url' => $voucher->path ? route('vouchers.download', $voucher->id) : null,
                 'user_id' => $voucher->user_id,
                 'user' => $voucher->user ? $voucher->user->name : null,
                 'created_at' => $voucher->created_at->format('Y-m-d H:i:s'),
@@ -77,8 +78,10 @@ class VouchersController extends Controller
             abort(403, 'Não tem permissão para descarregar este voucher.');
         }
 
-        // Check if file exists
-        if (!Storage::disk('public')->exists($voucher->path)) {
+        // Serve from whichever disk holds it — private since LF-100089, public
+        // for rows documents:move-to-private has not reached.
+        $disk = DocumentStorageService::diskFor($voucher->path);
+        if (!$disk) {
             abort(404, 'Ficheiro não encontrado.');
         }
 
@@ -91,7 +94,7 @@ class VouchersController extends Controller
             $downloadName .= '.' . $extension;
         }
 
-        return Storage::disk('public')->download($voucher->path, $downloadName);
+        return Storage::disk($disk)->download($voucher->path, $downloadName);
     }
 
     /**
@@ -117,7 +120,7 @@ class VouchersController extends Controller
                 'name' => $voucher->name,
                 'path' => $voucher->path,
                 'size' => $voucher->size,
-                'url' => $voucher->url,
+                'url' => $voucher->path ? route('vouchers.download', $voucher->id) : null,
                 'user_id' => $voucher->user_id,
                 'user' => $voucher->user ? $voucher->user->name : null,
                 'created_at' => $voucher->created_at->format('Y-m-d H:i:s'),
@@ -173,14 +176,17 @@ class VouchersController extends Controller
             }
         }
 
-        $path = $file->store('vouchers', 'public');
-        $url = asset('storage/' . $path);
+        // PRIVATE disk (LF-100089): a vale is issued to a named person and was
+        // readable at /storage/vouchers/{hash} by anyone. download() below is
+        // the only way in, and it already checks owner-or-admin.
+        $path = DocumentStorageService::storePersonalFile($file, 'vouchers');
 
         Voucher::create([
             'name' => $validated['name'] ?? $file->getClientOriginalName(),
             'path' => $path,
             'size' => $fileSize,
-            'url' => $url,
+            // Not web-served any more; payloads emit the authenticated route.
+            'url' => null,
             'user_id' => $validated['user_id'],
             'created_by' => Auth::id(),
         ]);
@@ -202,7 +208,7 @@ class VouchersController extends Controller
                 'id' => $voucher->id,
                 'name' => $voucher->name,
                 'user_id' => $voucher->user_id,
-                'url' => $voucher->url,
+                'url' => $voucher->path ? route('vouchers.download', $voucher->id) : null,
             ],
             'users' => $users,
         ]);
@@ -226,10 +232,8 @@ class VouchersController extends Controller
 
         // Update file if provided
         if ($request->hasFile('file')) {
-            // Delete old file
-            if ($voucher->path && Storage::disk('public')->exists($voucher->path)) {
-                Storage::disk('public')->delete($voucher->path);
-            }
+            // Delete old file (either disk — legacy rows are public)
+            DocumentStorageService::deleteFile($voucher->path);
 
             $file = $request->file('file');
             $fileSize = $file->getSize();
@@ -245,11 +249,8 @@ class VouchersController extends Controller
                 }
             }
 
-            $path = $file->store('vouchers', 'public');
-            $url = asset('storage/' . $path);
-
-            $voucher->path = $path;
-            $voucher->url = $url;
+            $voucher->path = DocumentStorageService::storePersonalFile($file, 'vouchers');
+            $voucher->url = null;
             $voucher->size = $fileSize;
         }
 
@@ -271,10 +272,8 @@ class VouchersController extends Controller
     {
         $voucher = Voucher::findOrFail($id);
 
-        // Delete file
-        if ($voucher->path && Storage::disk('public')->exists($voucher->path)) {
-            Storage::disk('public')->delete($voucher->path);
-        }
+        // Delete file (either disk — legacy rows are public)
+        DocumentStorageService::deleteFile($voucher->path);
 
         $voucher->delete();
 

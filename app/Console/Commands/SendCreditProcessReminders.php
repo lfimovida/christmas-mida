@@ -36,6 +36,18 @@ class SendCreditProcessReminders extends Command
     public const DOCS_WINDOW_DAYS = 30;
     public const DOCS_REMINDER_DAYS = [5, 10, 15, 20, 25, 26, 27, 28, 29, 30];
 
+    /**
+     * Partial submissions outlive the 30-day window: docs:check-expired never
+     * cancels a process the client already sent something to, so the reminders
+     * carry on weekly instead of falling silent. Capped — past three months an
+     * extra email is not what unblocks the process.
+     */
+    public const DOCS_PARTIAL_TAIL_EVERY_DAYS = 7;
+    public const DOCS_PARTIAL_LAST_DAY = 90;
+
+    /** Stages where the client can still upload into the docs link. */
+    private const DOCS_PENDING_STAGES = ['Documentos requisitados', 'Documentos em validação'];
+
     /** Stages where the process is closed — never remind. */
     private const TERMINAL_STAGES = ['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'];
 
@@ -124,14 +136,15 @@ class SendCreditProcessReminders extends Command
 
     private function sendDocsReminders(?int $proposalId): int
     {
-        // Only while the ball is on the client's side: docs requested but not
-        // (re)submitted nor approved. A rejection rolls docs_submitted_at back
-        // to null, so the remaining schedule resumes automatically.
+        // Only while the ball is on the client's side: documents requested and
+        // not yet approved. A partial submission counts — the client submitted
+        // some slots and still owes the rest, which is precisely when he is
+        // most likely to forget. A rejection rolls docs_submitted_at back to
+        // null, so the remaining schedule resumes automatically.
         $proposals = Proposal::query()
-            ->where('stage', 'Documentos requisitados')
+            ->whereIn('stage', self::DOCS_PENDING_STAGES)
             ->whereNotNull('docs_request_sent_at')
             ->whereNotNull('docs_request_token')
-            ->whereNull('docs_submitted_at')
             ->whereNull('docs_approved_at')
             ->when($proposalId, fn ($q) => $q->where('id', $proposalId))
             ->get();
@@ -139,8 +152,9 @@ class SendCreditProcessReminders extends Command
         $sent = 0;
         foreach ($proposals as $proposal) {
             try {
+                $isPartial = $proposal->docs_submitted_at !== null;
                 $day = (int) $proposal->docs_request_sent_at->copy()->startOfDay()->diffInDays(today());
-                if (!in_array($day, self::DOCS_REMINDER_DAYS, true)) {
+                if (!$this->isDocsReminderDay($day, $isPartial)) {
                     continue;
                 }
 
@@ -161,30 +175,22 @@ class SendCreditProcessReminders extends Command
                     continue;
                 }
 
-                $summary = null;
-                try {
-                    $summary = $proposal->fundingDocumentSlotSummary();
-                } catch (\Throwable $e) {
-                    // Progress counts are a nice-to-have in the email body only.
+                // What the credit team has actually received (submittedOnly):
+                // a file sitting on the link but never submitted has not
+                // reached anyone, so it still counts as missing — the email
+                // says so explicitly through has_pending_uploads.
+                $missing = $proposal->fundingMissingDocumentSlots(true);
+
+                // The client completed the set and the team simply hasn't
+                // closed the validation yet — nothing left to ask him for.
+                if ($isPartial && empty($missing)) {
+                    continue;
                 }
 
                 $ok = EmailNotificationService::send(
                     'funding_documents_reminder',
-                    [
-                        'client_name'       => $firstHolder->name,
-                        'financing_type'    => $details?->financing_type,
-                        'upload_url'        => route('public.docs.show', ['token' => $proposal->docs_request_token]),
-                        'rgpd_withdraw_url' => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
-                        'proposal_id'       => $proposal->id,
-                        'reminder_day'      => $day,
-                        'reminder_window'   => 'docs',
-                        'days_left'         => max(0, self::DOCS_WINDOW_DAYS - $day),
-                        'is_final_day'      => $day >= self::DOCS_WINDOW_DAYS,
-                        'deadline_date'     => $proposal->docs_request_sent_at->copy()->addDays(self::DOCS_WINDOW_DAYS)->format('d-m-Y'),
-                        'documents_filled'  => $summary['filled'] ?? null,
-                        'documents_total'   => $summary['total'] ?? null,
-                        '_dedupe_key'       => $dedupeKey,
-                    ],
+                    self::documentsReminderPayload($proposal, $firstHolder, $details, $day, $isPartial, $missing)
+                        + ['_dedupe_key' => $dedupeKey],
                     $proposal,
                     $firstHolder->email
                 );
@@ -202,5 +208,119 @@ class SendCreditProcessReminders extends Command
         }
 
         return $sent;
+    }
+
+    /**
+     * Whether day N of the docs window is a reminder day.
+     *
+     * Nothing submitted → the original schedule, which stops at day 30 because
+     * docs:check-expired cancels the process at day 31. With a partial
+     * submission there is no expiry, so the schedule keeps going weekly rather
+     * than leaving the client in silence with documents still owed.
+     */
+    private function isDocsReminderDay(int $day, bool $isPartial): bool
+    {
+        if (in_array($day, self::DOCS_REMINDER_DAYS, true)) {
+            return true;
+        }
+
+        return $isPartial
+            && $day > self::DOCS_WINDOW_DAYS
+            && $day <= self::DOCS_PARTIAL_LAST_DAY
+            && ($day - self::DOCS_WINDOW_DAYS) % self::DOCS_PARTIAL_TAIL_EVERY_DAYS === 0;
+    }
+
+    /**
+     * Split docs_last_rejection_note into display lines.
+     *
+     * buildRejectionNote() writes one bullet per (holder, justification); the
+     * leading marker is dropped here because the template renders its own gold
+     * bullet, the same way it renders the missing-documents list.
+     *
+     * The strip is a /u regex, not ltrim(): ltrim's character list is a set of
+     * BYTES, and "\u{2022}" is three of them (E2 80 A2) — the same E2 80 that
+     * opens the em dash these lines are full of ("Joao Silva — Recibos: ...").
+     * A holder-less line starting with one would have been eaten.
+     */
+    public static function rejectionNoteLines(?string $note): array
+    {
+        return collect(preg_split('/\r\n|\r|\n/', (string) $note))
+            ->map(fn ($line) => trim(preg_replace('/^[\x{2022}\s]+/u', '', trim($line))))
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * The funding_documents_reminder payload, shared by this command and the
+     * staff-triggered reminder on the proposal detail page so both channels
+     * always send exactly the same email.
+     *
+     * With a partial submission the deadline copy must not fire: the process is
+     * no longer subject to automatic cancellation, so promising the client it
+     * expires tomorrow would be false. days_left is nulled and is_final_day
+     * forced off; the template picks the "partial" variant from is_partial.
+     *
+     * A returned process is a third case. Its slots all still hold a file — a
+     * rejected upload is a filled slot — so the missing list comes back empty
+     * and the template used to fall back to "aguarda a submissao dos
+     * documentos", asking a client who already sent everything to send it
+     * again, right next to a deadline threat that never said what to fix.
+     * is_returned + rejection_lines carry the corrections the devolution email
+     * already asked for, so every reminder in that window repeats them.
+     */
+    public static function documentsReminderPayload(
+        Proposal $proposal,
+        $firstHolder,
+        $details,
+        int $day,
+        bool $isPartial,
+        array $missing
+    ): array {
+        $summary = $proposal->fundingDocumentSlotSummary(true);
+
+        // The deadline copy is only true when the process actually matches
+        // docs:check-expired's own filter. Anything else — a partial
+        // submission, or a stage moved by hand — must not be told it expires
+        // tomorrow. Note this is NOT simply !$isPartial: a devolution nulls
+        // docs_submitted_at and restarts the window, so a returned process is
+        // back on the expiring track and the warning is honest again.
+        $canExpire = $proposal->stage === 'Documentos requisitados'
+            && $proposal->docs_submitted_at === null;
+
+        // The documentation was sent back and has not come in again. reject()
+        // nulls docs_submitted_at, so this is exactly the window between the
+        // devolution and the next submission — the same one $canExpire covers.
+        $isReturned = $proposal->docs_last_rejection_at !== null
+            && $proposal->docs_submitted_at === null;
+
+        return [
+            'client_name'         => $firstHolder->name,
+            'financing_type'      => $details?->financing_type,
+            'upload_url'          => route('public.docs.show', ['token' => $proposal->docs_request_token]),
+            'rgpd_withdraw_url'   => ProposalRgpdConsent::withdrawUrlForProposal($proposal),
+            'proposal_id'         => $proposal->id,
+            'reminder_day'        => $day,
+            'reminder_window'     => 'docs',
+            'days_left'           => $canExpire ? max(0, self::DOCS_WINDOW_DAYS - $day) : null,
+            'is_final_day'        => $canExpire && $day >= self::DOCS_WINDOW_DAYS,
+            'can_expire'          => $canExpire,
+            'is_partial'          => $isPartial,
+            'is_returned'         => $isReturned,
+            // The stored note verbatim, one entry per justification — the same
+            // text the devolution email carried.
+            'rejection_lines'     => $isReturned
+                ? self::rejectionNoteLines($proposal->docs_last_rejection_note)
+                : [],
+            'deadline_date'       => $canExpire
+                ? $proposal->docs_request_sent_at?->copy()->addDays(self::DOCS_WINDOW_DAYS)->format('d-m-Y')
+                : null,
+            'documents_filled'    => $summary['filled'],
+            'documents_total'     => $summary['total'],
+            'missing_documents'   => array_map(fn ($slot) => $slot['label'], $missing),
+            // Files uploaded on the link but never submitted: the team has not
+            // received them, so they show as missing — this tells him why.
+            'has_pending_uploads' => $proposal->hasPendingFundingUploads(),
+        ];
     }
 }
