@@ -47,7 +47,12 @@ services:
       SESSION_DOMAIN: ${SESSION_DOMAIN}
       CACHE_STORE: ${CACHE_STORE}
       CACHE_PREFIX: ${CACHE_PREFIX}
+      # LF-100160 — TEM de ser `sync`. Não há serviço de worker nesta stack
+      # (só app/scheduler/db) e todas as notificações implementam ShouldQueue:
+      # com um driver de filas a sério, TODOS os emails param, em silêncio.
+      # Ver README.md → Deploy antes de mexer.
       QUEUE_CONNECTION: ${QUEUE_CONNECTION}
+      QUEUE_WORKER_RUNNING: ${QUEUE_WORKER_RUNNING}
       BROADCAST_CONNECTION: ${BROADCAST_CONNECTION}
       FILESYSTEM_DISK: ${FILESYSTEM_DISK}
       # Logging
@@ -134,7 +139,11 @@ services:
       SESSION_DRIVER: ${SESSION_DRIVER}
       CACHE_STORE: ${CACHE_STORE}
       CACHE_PREFIX: ${CACHE_PREFIX}
+      # LF-100160 — ver a nota no serviço `app` acima. O scheduler dispara as
+      # notificações dos comandos agendados (lembretes, bancos); sem `sync`
+      # também elas ficam por entregar.
       QUEUE_CONNECTION: ${QUEUE_CONNECTION}
+      QUEUE_WORKER_RUNNING: ${QUEUE_WORKER_RUNNING}
       FILESYSTEM_DISK: ${FILESYSTEM_DISK}
       MAIL_MAILER: ${MAIL_MAILER}
       MAIL_HOST: ${MAIL_HOST}

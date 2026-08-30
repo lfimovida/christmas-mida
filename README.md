@@ -74,6 +74,37 @@ Additional testing DB data:
 
 ### Deploy
 
+#### ⚠️ `QUEUE_CONNECTION=sync` é obrigatório (LF-100160)
+
+**Não mudar `QUEUE_CONNECTION` para `database`, `redis` ou `sqs` sem antes pôr um
+worker de filas a correr.** Se o fizeres, a plataforma deixa de enviar emails —
+todos — e não há erro, nem log, nem sinal nenhum de que algo se partiu.
+
+Porquê: todas as notificações estendem `App\Notifications\BaseNotification`, que
+`implements ShouldQueue`. Esta instalação **não tem worker**: o
+`docker-compose.yml` levanta apenas `app`, `scheduler` e `db`, e não existe
+`queue:work` no `Dockerfile`, em `docker/`, no `deploy.sh` nem no
+`routes/console.php`. O driver `sync` executa o job "em fila" inline, no próprio
+pedido — é só por isso que o email sai. Com um driver a sério, os jobs ficam
+numa tabela (ou Redis/SQS) que nenhum processo consome.
+
+Verificar o estado a qualquer momento:
+
+```bash
+php artisan about        # secção "Filas (LF-100160)"
+```
+
+**Se algum dia for acrescentado um worker:**
+
+1. Acrescentar um serviço ao `docker-compose.yml` com
+   `command: php artisan queue:work --tries=3` (mesma imagem e mesmas env vars
+   que o `app`, incluindo as de mail) e `restart: unless-stopped`.
+2. Só então mudar `QUEUE_CONNECTION` para o driver escolhido.
+3. Definir `QUEUE_WORKER_RUNNING=true` — sem isto, o `App\Support\QueueWorkerGuard`
+   escreve um log de nível `error` (que vai para o Sentry) no arranque.
+4. Rever a deteção de falhas de envio do PR #249: só funciona porque, com `sync`,
+   as exceções do envio sobem inline no pedido. Com um worker, essa deteção tem
+   de passar a ouvir o evento `NotificationFailed`.
 **Coolify / Docker — quem corre as migrações (LF-100121)**
 
 No stack de contentores (`docker-compose.yml`) os serviços `app` e `scheduler` são construídos a partir
