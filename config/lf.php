@@ -18,6 +18,19 @@ return [
         'SouthCoordinator' => ''
     ],
 
+    // Instante a partir do qual TODOS os pontos de criação de processo passaram
+    // a despachar consentimentos RGPD (o consentimento por titular entrou a
+    // 22/05/2026; o último ponto de entrada, o formulário público de
+    // Financiamento, só a 01/06, em main a 02/06 — usa-se uma semana de folga
+    // para cobrir o intervalo até ao deploy).
+    //
+    // Lido UMA vez, pela migração 2026_08_30_090000, para marcar
+    // proposals.rgpd_consent_flow_exempt nos processos genuinamente anteriores
+    // ao fluxo. Em runtime ninguém compara datas: lê-se a coluna. Ajustar aqui
+    // (ou por LF_RGPD_CONSENT_FLOW_LIVE_AT) ANTES de correr a migração se os
+    // dados de produção disserem outra coisa.
+    'rgpd_consent_flow_live_at' => env('LF_RGPD_CONSENT_FLOW_LIVE_AT', '2026-06-08 00:00:00'),
+
     // Seconds between counted visits to the same feature by the same user
     // (CountFeatureVisit). Keeps an F5 burst from inflating the "Navegar por
     // objetivo" ranking. Set to 0 locally to test without waiting.

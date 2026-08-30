@@ -36,6 +36,7 @@ class Proposal extends Model
         'bank_choice_sent_at' => 'datetime',
         'bank_selected_at' => 'datetime',
         'banks_responded_by' => 'integer',
+        'rgpd_consent_flow_exempt' => 'boolean',
     ];
 
     /**
@@ -505,26 +506,40 @@ class Proposal extends Model
     }
 
     /**
-     * Whether RGPD is CURRENTLY fully accepted for this proposal: there is at
-     * least one active (non-superseded) consent, every active consent is signed,
-     * and none is rejected/withdrawn. Mirrors the "pendingCount === 0" check in
-     * RgpdConsentController::accept(), but also fails when a previously-signed
-     * consent was later withdrawn (rejected_at set) — so it can gate any action
-     * that must never run without a live consent (e.g. (re)sending the documents
-     * request). Returns false the moment consent lapses, even if docs_request_token
-     * lingers from an earlier acceptance.
+     * Whether this process PREDATES the RGPD consent flow and therefore has no
+     * consent to wait for.
+     *
+     * This is the one place that answers "legacy or broken?", and it answers it
+     * from an explicit column, never from the absence of consent rows. Absence
+     * covers two opposite cases — a process older than the flow, and a process
+     * whose consent dispatch silently no-opped (see
+     * ProposalRgpdConsent::dispatchForProposal(), which returns false and
+     * creates nothing when the proposal has no details or no holders) — and
+     * reading absence as "legacy" opened every RGPD gate for the second case.
+     *
+     * proposals.rgpd_consent_flow_exempt is set once, by the backfill in
+     * 2026_08_30_090000_add_rgpd_consent_flow_exempt_to_proposals: true for the
+     * processes created before the flow was wired into all three creation paths
+     * AND actually without consents. Nothing created afterwards can become
+     * legacy, so a missing consent now fails CLOSED — same default as
+     * rgpdFullyAccepted(), which always got this right.
      */
+    public function predatesRgpdConsentFlow(): bool
+    {
+        return (bool) $this->rgpd_consent_flow_exempt;
+    }
+
     /**
      * Whether this funding process is managed by the online RGPD/docs flow.
-     * The modern flow always creates one ProposalRgpdConsent per holder at the
-     * start, so a process with zero consents is a legacy one (predates the
-     * system) and is managed manually — including the docs stages, which are
-     * otherwise system-owned. Used to relax the auto-managed-stage lock for
-     * legacy processes.
+     * Everything is, except the explicitly-marked legacy processes that predate
+     * it — those are managed manually, including the docs stages that are
+     * otherwise system-owned, so the auto-managed-stage lock is relaxed for
+     * them. A post-flow process still missing its consents is NOT legacy: it is
+     * broken, and must stay inside the flow (and inside its gates).
      */
     public function isManagedByOnlineDocsFlow(): bool
     {
-        return $this->proposalRgpdConsents()->exists();
+        return !$this->predatesRgpdConsentFlow();
     }
 
     /**
@@ -542,8 +557,19 @@ class Proposal extends Model
      * email was corrected) counts as pending: nothing signed is on file for
      * him, so a fresh request has to go out before the process moves.
      *
-     * Legacy proposals with no consent row at all predate the consent flow and
-     * cannot have one, so they return empty and are never blocked.
+     * Zero consent rows is NOT "nobody is pending". It used to be read that
+     * way, and that was the bug: dispatchForProposal() creates nothing and
+     * returns false whenever the proposal has no details or no holders, so a
+     * process could reach production life with no consent on file and be
+     * treated exactly like a pre-flow legacy one — advanceable to «Escriturado»
+     * by staff, and open to the public upload page for the client's CC, payslips
+     * and bank statements, with no RGPD ever recorded.
+     *
+     * Only processes explicitly marked as predating the flow
+     * (predatesRgpdConsentFlow(), backed by proposals.rgpd_consent_flow_exempt)
+     * return empty on no rows. For every other process the absence of consents
+     * means EVERY titular is pending — the same fail-closed default
+     * rgpdFullyAccepted() has always used on identical input.
      *
      * The single source of truth behind the stage gate, the public documents
      * page and the detail page, so the three cannot disagree about whether
@@ -554,7 +580,11 @@ class Proposal extends Model
         $consents = $this->proposalRgpdConsents()->get();
 
         if ($consents->isEmpty()) {
-            return [];
+            if ($this->predatesRgpdConsentFlow()) {
+                return [];
+            }
+
+            return $this->holderNamesWithoutAnyConsent();
         }
 
         return $consents
@@ -571,6 +601,25 @@ class Proposal extends Model
     }
 
     /**
+     * Every titular of a process that has no consent row at all — they are all
+     * pending, by definition. Falls back to a generic label when the process has
+     * no holders either (the very shape that makes dispatchForProposal() no-op),
+     * because the callers read "empty array" as "clear to proceed" and such a
+     * process must never be clear.
+     */
+    private function holderNamesWithoutAnyConsent(): array
+    {
+        $this->loadProposalDetails();
+        $details = $this->proposalDetails;
+
+        $names = $details instanceof FundingProposal
+            ? $details->accountHolders()->pluck('name')->filter()->values()->all()
+            : [];
+
+        return $names !== [] ? $names : ['titular sem consentimento registado'];
+    }
+
+    /**
      * Whether the client's documents flow has to stay shut because a titular
      * has not consented yet. Scoped to processes actually managed by the online
      * flow — a legacy process has no consent to wait for and must keep working.
@@ -581,6 +630,19 @@ class Proposal extends Model
             && $this->pendingRgpdHolderNames() !== [];
     }
 
+    /**
+     * Whether RGPD is CURRENTLY fully accepted for this proposal: there is at
+     * least one active (non-superseded) consent, every active consent is signed,
+     * and none is rejected/withdrawn. Mirrors the "pendingCount === 0" check in
+     * RgpdConsentController::accept(), but also fails when a previously-signed
+     * consent was later withdrawn (rejected_at set) — so it can gate any action
+     * that must never run without a live consent (e.g. (re)sending the documents
+     * request). Returns false the moment consent lapses, even if docs_request_token
+     * lingers from an earlier acceptance.
+     *
+     * (Este docblock estava órfão no topo do bloco RGPD, colado a
+     * isManagedByOnlineDocsFlow(); volta para o método que descreve.)
+     */
     public function rgpdFullyAccepted(): bool
     {
         $consents = $this->proposalRgpdConsents()->whereNull('superseded_at')->get();
