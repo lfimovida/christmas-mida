@@ -60,5 +60,22 @@ return [
         ['name' => "Morte por Acidente de Circulação", "mandatory" => false, 'rv_code' => 5],
         ['name' => "Invalidez Total e Permanente 60%", "mandatory" => false, 'rv_code' => 27],
         ['name' => "Invalidez Total e Permanente 65%", "mandatory" => false, 'rv_code' => 26],
-    ]
+    ],
+
+    // Instante a partir do qual o consentimento RGPD passou a ser POR TITULAR
+    // (5a47935f6, em main a 22/05/2026 17:51 WEST). Antes disso o fluxo criava
+    // UM consentimento, do 1.º titular, e mais nenhum — por isso um processo
+    // com dois titulares dessa janela tem, de propósito, uma única linha.
+    //
+    // Lido por Proposal::pendingRgpdHolderNames() (via
+    // holderNamesWithoutConsentRow) para NÃO exigir uma linha por titular aos
+    // processos anteriores ao regime por titular. A data é o único sinal que
+    // distingue esses processos da avaria LF-100147 — a forma dos dados é
+    // idêntica nos dois casos.
+    //
+    // Usa-se 08/06/2026, a mesma fronteira "o fluxo RGPD já estava todo em
+    // produção" adotada no PR #202, e não 22/05: dá folga para o intervalo
+    // entre o commit em main e o deploy. Alargar a data protege processos
+    // antigos; encurtá-la apanha mais processos avariados.
+    'rgpd_per_holder_consent_live_at' => env('LF_RGPD_PER_HOLDER_CONSENT_LIVE_AT', '2026-06-08 00:00:00'),
 ];

@@ -368,8 +368,17 @@ class ProcessManagementController extends Controller
      * - No consent → create + send.
      * - Pending (sent, unsigned, not rejected) without confirm flag → 422.
      * - Pending with confirm flag → bump sent_at and resend email.
-     * - Signed → 422 (no need to resend).
+     * - Signed BY EVERY TITULAR → 422 (no need to resend).
      * - Rejected → 422 (terminal; new proposal required).
+     *
+     * LF-100147: the request goes to EVERY titular, not just the 1st. Creating
+     * a single consent here while Proposal::pendingRgpdHolderNames() requires
+     * one per titular would leave every two-titular process moved by hand
+     * permanently stuck at «RGPD enviado», so the two changes are one fix.
+     * The per-holder work is delegated to ProposalRgpdConsent::dispatchForHolder(),
+     * the same routine the creation flow and the "adicionar 2.º titular" flow
+     * use — it reuses a live consent, replaces a superseded one, leaves a
+     * decided one alone, and nulls sent_at when the email does not leave.
      */
     private function handleRgpdResendOnStageChange(Proposal $proposal, Request $request): void
     {
@@ -377,10 +386,19 @@ class ProcessManagementController extends Controller
             ->latest('id')
             ->first();
 
-        if ($latestConsent && $latestConsent->signed_at) {
+        // "Already accepted" is a property of the PROCESS, not of the newest
+        // row. Keyed on the newest row, a process whose 1.º titular had signed
+        // rejected this send — which is precisely the send that would have
+        // created the missing 2.º titular's consent (LF-100147).
+        if ($latestConsent && $proposal->pendingRgpdHolderNames() === []) {
+            $signedAt = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                ->whereNotNull('signed_at')
+                ->latest('signed_at')
+                ->value('signed_at');
+
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'O cliente já aceitou o RGPD em '
-                    . $latestConsent->signed_at->format('d/m/Y H:i')
+                    . ($signedAt ? $signedAt->format('d/m/Y H:i') : 'data desconhecida')
                     . '. Não é necessário reenviar.',
             ]);
         }
@@ -403,8 +421,8 @@ class ProcessManagementController extends Controller
         }
 
         $proposal->loadProposalDetails();
-        $firstHolder = $proposal->proposalDetails?->accountHolders?->firstWhere('first_holder', true)
-            ?? $proposal->proposalDetails?->accountHolders?->first();
+        $holders = $proposal->proposalDetails?->accountHolders ?? collect();
+        $firstHolder = $holders->firstWhere('first_holder', true) ?? $holders->first();
 
         if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
@@ -412,39 +430,39 @@ class ProcessManagementController extends Controller
             ]);
         }
 
-        if ($latestConsent) {
-            $latestConsent->update(['sent_at' => now()]);
-            $consent = $latestConsent->fresh();
-        } else {
-            $consent = \App\Models\ProposalRgpdConsent::create([
-                'proposal_id'       => $proposal->id,
-                'account_holder_id' => $firstHolder->id,
-                'consultant_id'     => Auth::id() ?? $proposal->creator_id,
-                'client_email'      => $firstHolder->email,
-                'client_name'       => $firstHolder->name,
-                'sent_at'           => now(),
-            ]);
+        // Um pedido por titular. Um titular com email inválido (ou cujo envio
+        // falha) fica com sent_at a null e aparece na ficha do processo como
+        // "Enviar novo pedido" — mesma convenção do resto do fluxo; não trava
+        // o envio aos restantes.
+        $anyEmailSent = false;
+
+        foreach ($holders as $holder) {
+            try {
+                $consent = \App\Models\ProposalRgpdConsent::dispatchForHolder(
+                    $proposal,
+                    $holder,
+                    Auth::id() ?? $proposal->creator_id
+                );
+
+                // Um consentimento já assinado/recusado é devolvido intacto e
+                // sem email — o sent_at antigo não conta como envio desta vez.
+                if ($consent->sent_at !== null
+                    && $consent->signed_at === null
+                    && $consent->rejected_at === null) {
+                    $anyEmailSent = true;
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Manual RGPD resend failed for holder', [
+                    'proposal_id' => $proposal->id,
+                    'holder_id'   => $holder->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
         }
 
-        $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
-        $ok = \App\Services\EmailNotificationService::send(
-            'rgpd_consent_request',
-            [
-                'client_name'        => $consent->client_name,
-                'consultant_name'    => $proposal->creator?->name,
-                'financing_type'     => $proposal->proposalDetails?->financing_type,
-                'signing_url'        => $signingUrl,
-                'rgpd_withdraw_url'  => $signingUrl,
-                'proposal_id'        => $proposal->id,
-            ],
-            $proposal,
-            $consent->client_email
-        );
-
-        if (!$ok) {
+        if (!$anyEmailSent) {
             Log::warning('Manual RGPD resend failed', [
                 'proposal_id' => $proposal->id,
-                'consent_id'  => $consent->id,
             ]);
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'Não foi possível enviar o pedido de RGPD ao cliente. Verifique a configuração de email ou tente novamente.',
