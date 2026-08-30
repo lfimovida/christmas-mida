@@ -382,4 +382,51 @@ class RecruitmentDirectorAccessTest extends TestCase
         $this->assertFalse(Gate::forUser($this->director)->allows('delete', $another));
         $this->assertTrue(Gate::forUser($this->academyDirector)->allows('delete', $another));
     }
+
+    // ---- SCOPE BYPASS: the sibling academy-documents route ------------------
+
+    /**
+     * A candidate's identity documents (CC, certidão de registo criminal…) carry
+     * academy_specific = true, so they are ALSO reachable through
+     * AcademyDocumentsController::view/download. That controller treats
+     * Coordinator/NationalCoordinator/OperationsDirector/AdministrativeCoordinator
+     * as "top management" who see every academy_specific document — which would
+     * hand any of those director-tier roles a policy-free read of ANY candidate's
+     * certidão de registo criminal by enumerating document ids, defeating the
+     * scoped viewDocuments ability. The candidate route must exclude candidate_id
+     * so these docs are served ONLY through the scoped documents.view path.
+     */
+    public function test_candidate_docs_are_not_readable_through_the_academy_documents_route(): void
+    {
+        $coordinator = $this->userWithRole('Coordinator'); // out of scope, no link to candidate
+        $candidate = $this->makeCandidate(['owner_id' => $this->director->id]);
+
+        $this->actingAs($this->director)
+            ->post(route('academy.candidates.upload-document', $candidate->id), [
+                'file' => UploadedFile::fake()->create('certidao.pdf', 100, 'application/pdf'),
+                'document_type' => 'certidao_criminal',
+            ])
+            ->assertRedirect();
+
+        $document = Document::where('candidate_id', $candidate->id)->first();
+        $this->assertNotNull($document);
+
+        // The scoped path already denies an unrelated director-tier user.
+        $this->actingAs($coordinator)
+            ->get(route('documents.view', $document->id))
+            ->assertForbidden();
+
+        // The academy-documents path must NOT be a back door: a candidate doc is
+        // not an academy training document and must 404 here regardless of role.
+        // (JSON requests so the framework returns the bare 404 status rather than
+        // rendering the Inertia Private404 page, which needs a built Vite manifest
+        // the test environment does not have.)
+        $this->actingAs($coordinator)
+            ->getJson(route('academy.documents.view', $document->id))
+            ->assertNotFound();
+
+        $this->actingAs($coordinator)
+            ->getJson(route('academy.documents.download', $document->id))
+            ->assertNotFound();
+    }
 }

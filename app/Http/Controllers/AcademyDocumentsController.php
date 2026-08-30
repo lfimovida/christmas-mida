@@ -389,7 +389,14 @@ class AcademyDocumentsController extends Controller
     {
         try {
             $user = Auth::user();
+            // Candidate identity documents (CC, certidão de registo criminal…) also
+            // carry academy_specific=true but are NOT academy training material.
+            // They are served only through the scoped documents.view path
+            // (DocumentsController → AcademyCandidatePolicy::viewDocuments); excluding
+            // candidate_id here keeps this route from becoming a policy-free back door
+            // for the "top management" tier below. Mirrors index()/traineeDocuments().
             $document = Document::where('academy_specific', true)
+                ->whereNull('candidate_id')
                 ->with('assignedUsers')
                 ->findOrFail($id);
 
@@ -435,6 +442,10 @@ class AcademyDocumentsController extends Controller
                 'X-Content-Type-Options' => 'nosniff',
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
+        } catch (\Illuminate\Database\Eloquent\ModelNotFoundException $e) {
+            // No such academy document (e.g. a candidate doc excluded above) —
+            // a genuine 404, not a server error.
+            abort(404, 'Documento não encontrado.');
         } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
             // Let genuine 403/404 responses through instead of masking them as 500.
             throw $e;
@@ -451,7 +462,10 @@ class AcademyDocumentsController extends Controller
     public function download($id)
     {
         $user = Auth::user();
+        // See view(): candidate identity documents are excluded here so they are
+        // served only through the scoped documents.download path, never this one.
         $document = Document::where('academy_specific', true)
+            ->whereNull('candidate_id')
             ->with('assignedUsers')
             ->findOrFail($id);
 
