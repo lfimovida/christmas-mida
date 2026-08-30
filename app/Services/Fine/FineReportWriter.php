@@ -375,9 +375,13 @@ ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
    apenas para os bancos com valor no mapa. O N€ de cada banco é EXATAMENTE o
    valor da linha "Valor aproximado a pagar de Escritura" desse banco — já vem
    somado pelo sistema; NUNCA o calcules tu a partir das parcelas (regra 7).
-   Se essa linha não existir para um banco, omite esse banco da lista. E, se
-   constar do mapa, uma nota dos impostos (IMT e Imposto do Selo) sobre o
-   valor de aquisição.
+   Se essa linha não existir para um banco, omite esse banco da lista. O
+   rótulo dessa linha diz QUAIS as parcelas que entraram na soma: se disser
+   "APENAS ...", NÃO afirmes nem sugiras que o valor cobre a outra parcela.
+   Esse valor NÃO inclui IMT nem Imposto do Selo. Se constar do mapa, os
+   impostos (IMT e Imposto do Selo) sobre o valor de aquisição vão numa frase
+   À PARTE, como valor adicional — nunca somados ao de Escritura nem descritos
+   como se já lá estivessem dentro.
 5. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
    junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2). Se o
    valor diferir entre bancos, indica cada valor.
@@ -538,8 +542,14 @@ PROMPT;
                 // labelled input: the model quotes a provided number (rule 7),
                 // and — because the guard's allowed-set is exactly the numbers in
                 // this prompt — the draft passes.
-                self::ESCRITURA_TOTAL_LABEL => $this->escrituraTotal($bank),
-                'Impostos IMT + Imposto do Selo (sobre o valor de aquisição)' => $bank['impostos_escritura'] ?? null,
+                // H2: o rótulo diz o que foi REALMENTE somado. O subtotal
+                // degrada graciosamente (só uma das células → é essa a soma),
+                // mas o rótulo não degradava com ele: com o DPA ausente do mapa
+                // o email dizia "Custos Contratuais + DPA: 202,80€" — cerca de
+                // 915€ a menos do que o cliente precisa de levar ao notário,
+                // apresentados como o valor completo.
+                $this->escrituraTotalLabel($bank) => $this->escrituraTotal($bank),
+                'Impostos IMT + Imposto do Selo (sobre o valor de aquisição — NÃO incluídos no valor de Escritura acima)' => $bank['impostos_escritura'] ?? null,
             ];
         }
 
@@ -551,10 +561,54 @@ PROMPT;
     /**
      * The one per-bank escritura number the real reports quote (LF-1126). Label
      * says "calculada pelo sistema" so the model treats it like the pre-computed
-     * poupança: a number to quote, never to derive.
+     * difference: a number to quote, never to derive.
+     *
+     * The label is BUILT PER COLUMN (escrituraTotalLabel), because the subtotal
+     * degrades: with only one of the two cells in the map, the sum is that one
+     * cell, and a label naming both would overstate what the number covers.
      */
-    public const ESCRITURA_TOTAL_LABEL =
-        'Valor aproximado a pagar de Escritura (custo único — Custos Contratuais + DPA, JÁ SOMADO pelo sistema)';
+    private const ESCRITURA_TOTAL_PREFIX = 'Valor aproximado a pagar de Escritura (custo único — ';
+
+    /** Excluded from this subtotal on purpose — see escrituraTotalLabel(). */
+    private const ESCRITURA_TOTAL_SUFFIX = '; NÃO inclui IMT nem Imposto do Selo, que vão na sua própria linha)';
+
+    /** Backwards-compatible name for the both-components label. */
+    public const ESCRITURA_TOTAL_LABEL = self::ESCRITURA_TOTAL_PREFIX
+        . 'Custos Contratuais + DPA, JÁ SOMADO pelo sistema'
+        . self::ESCRITURA_TOTAL_SUFFIX;
+
+    /**
+     * The label that describes what was ACTUALLY summed for this column.
+     *
+     * Two things it now says that it did not:
+     *  - H2: which components went in. escrituraTotal() degrades to whatever
+     *    exists (a deliberate behaviour, pinned by
+     *    FineReportWriterTest::test_lf1126_escritura_subtotal_single_component_and_absence),
+     *    but the label always claimed "Custos Contratuais + DPA". With the DPA
+     *    missing from the map the email said "Escritura: 202,80€" while the
+     *    client actually needs ~915€ more at the notary.
+     *  - Scope: this subtotal EXCLUDES IMT/Imposto do Selo, while the client
+     *    page's "Custos de escritura, impostos incluídos (uma vez)" includes
+     *    them. On CC 202,80 + DPA 915,00 + IMT/Selo 8.500,00 that is 1.117,80€
+     *    in the email and 9.617,80€ on the page — both defensible, nothing
+     *    reconciling them. Each side now names its own scope.
+     */
+    private function escrituraTotalLabel(array $bank): string
+    {
+        $hasCustos = $this->escrituraCell($bank['outras_obrigacoes'] ?? null) !== null;
+        $hasDpa = $this->escrituraCell($bank['custos_operacao'] ?? null) !== null;
+
+        $components = match (true) {
+            $hasCustos && $hasDpa => 'Custos Contratuais + DPA, JÁ SOMADO pelo sistema',
+            $hasCustos => 'APENAS Custos Contratuais; o DPA não consta do mapa, por isso NÃO está incluído',
+            $hasDpa => 'APENAS o DPA; os Custos Contratuais não constam do mapa, por isso NÃO estão incluídos',
+            // Sem nenhuma das células escrituraTotal() devolve null e a linha
+            // nem sequer é emitida; o rótulo completo é o valor por omissão.
+            default => 'Custos Contratuais + DPA, JÁ SOMADO pelo sistema',
+        };
+
+        return self::ESCRITURA_TOTAL_PREFIX . $components . self::ESCRITURA_TOTAL_SUFFIX;
+    }
 
     /**
      * Pre-computed per-column escritura subtotal: Custos Contratuais

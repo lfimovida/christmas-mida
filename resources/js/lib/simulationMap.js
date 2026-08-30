@@ -314,7 +314,14 @@ export function simBuildView(scenario, viewKey) {
     const totalRows = viewKey === "final"
         ? [
             buildTotalRow("Despesas recorrentes (período completo)", SIM_RECURRING_FINAL_KEYS, i => simRecurringTotalOrNull(scenario, i, "final"), false),
-            buildTotalRow("Custos de escritura (uma vez)", SIM_ESCRITURA_TOTAL_KEYS, i => simOnetimeTotalOrNull(scenario, i), false),
+            // "impostos incluídos" é literal e é preciso dizê-lo: esta soma
+            // inclui o IMT + Imposto do Selo, ao contrário do "Valor
+            // aproximado a pagar de Escritura" do relatório por email
+            // (FineReportWriter), que só junta Custos Contratuais + DPA. Com
+            // CC 202,80 + DPA 915,00 + IMT/Selo 8.500,00 são 1.117,80€ ali e
+            // 9.617,80€ aqui — a mesma palavra, ~8.500€ de diferença. Cada
+            // lado passa a nomear o seu âmbito.
+            buildTotalRow("Custos de escritura, impostos incluídos (uma vez)", SIM_ESCRITURA_TOTAL_KEYS, i => simOnetimeTotalOrNull(scenario, i), false),
             buildTotalRow("Custo total da operação", simTotalKeysForView("final"), i => simTotalValueOrNull(scenario, i, "final"), true),
         ]
         : [

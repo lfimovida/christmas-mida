@@ -3202,7 +3202,11 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                             </div>
                             <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-2" style={gridStyle}>
                                 <div className="text-[10px] sm:text-xs md:text-sm font-semibold text-gray-600 flex items-center">
-                                    Custos de escritura (uma vez)
+                                    {/* "impostos incluídos" é literal: inclui IMT + Selo,
+                                        ao contrário do "Valor aproximado a pagar de
+                                        Escritura" do relatório por email, que só soma
+                                        Custos Contratuais + DPA. */}
+                                    Custos de escritura, impostos incluídos (uma vez)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
                                     <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
