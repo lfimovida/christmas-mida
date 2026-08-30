@@ -229,17 +229,21 @@ class RgpdEmailLogPurgeTest extends TestCase
             'requested_capital' => 100000,
         ]);
 
-        (new AccountHolder())->forceFill([
+        $holder = (new AccountHolder())->forceFill([
             'funding_proposal_id' => $details->id,
             'name'                => 'Joana Martins',
             'email'               => 'joana@teste.pt',
             'phone_number'        => '912345678',
             'first_holder'        => true,
-        ])->save();
+        ]);
+        $holder->save();
 
         $consent = new ProposalRgpdConsent();
         $consent->forceFill([
             'proposal_id'  => $proposal->id,
+            // O portão conta titulares, não linhas (LF-100147); em produção
+            // nenhuma via de criação deixa este campo a null.
+            'account_holder_id' => $holder->id,
             'client_name'  => 'Joana Martins',
             'client_email' => 'joana@teste.pt',
             'client_nif'   => '245678913',
