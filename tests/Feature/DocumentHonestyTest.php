@@ -15,11 +15,15 @@ use Database\Seeders\EmailNotificationTypesSeeder;
 use Database\Seeders\FundingRequiredDocumentsSeeder;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\UploadedFile;
+use Illuminate\Support\Facades\Storage;
 use Illuminate\Support\Str;
 use Tests\TestCase;
 
 /**
  * LF-100146 — the app must not report something it did not do.
+ *
+ * Two separate lies had shipped, each with a real consequence:
  *
  *  - The devolução ("Documentação devolvida ao cliente. Cliente foi
  *    notificado.") was printed off a bare `return true`, with the notification
@@ -27,6 +31,13 @@ use Tests\TestCase;
  *    email left the building, yet the GC read that the client had been told —
  *    while reject() had restarted the 30-day window and re-armed the automatic
  *    cancellation. The client sat on a deadline he never heard about.
+ *
+ *  - A client upload whose bytes never reached the private disk still produced
+ *    a Document row. The private disk carries 'throw' => false, so a failed
+ *    write comes back as `false` instead of an exception and the upload
+ *    controller's try/catch never fired. The phantom row filled its slot,
+ *    satisfied the mandatory Cartão de Cidadão gate and let the process be
+ *    submitted as complete.
  */
 class DocumentHonestyTest extends TestCase
 {
@@ -208,6 +219,69 @@ class DocumentHonestyTest extends TestCase
         $this->assertTrue(
             $proposal->fresh()->docs_request_sent_at->greaterThan(now()->subMinute()),
             'O prazo de 30 dias recomeça — a alternativa era cancelar o processo quase de imediato.'
+        );
+    }
+
+    // ——— ③ A file that never reached disk must not become a document ———
+
+    /**
+     * Swaps the private disk for one whose put() fails the way the real disk
+     * fails on a full or unwritable volume: returning false, not throwing,
+     * because 'throw' => false is set for that disk in config/filesystems.php.
+     */
+    private function failPrivateDiskWrites(): void
+    {
+        $real = Storage::disk('private');
+        $failing = \Mockery::mock($real)->makePartial();
+        $failing->shouldReceive('put')->andReturn(false);
+
+        Storage::set('private', $failing);
+    }
+
+    public function test_an_upload_whose_write_fails_creates_no_document_and_reports_the_error(): void
+    {
+        $proposal = $this->makeProcess('joao@teste.pt', submitted: false);
+        $holder = $this->firstHolder($proposal);
+        $ccReq = $this->ccRequirement();
+
+        $this->failPrivateDiskWrites();
+
+        $response = $this->post("/publico/docs/{$proposal->docs_request_token}/upload", [
+            'required_document_id' => $ccReq->id,
+            'account_holder_id'    => $holder->id,
+            'cc_side'              => 'front',
+            'file'                 => UploadedFile::fake()->create('cc-frente.pdf', 120, 'application/pdf'),
+        ]);
+
+        $response->assertSessionHasErrors('file');
+
+        $this->assertSame(
+            0,
+            Document::where('proposal_id', $proposal->id)->count(),
+            'Um ficheiro que não chegou ao disco não pode deixar um documento na base de dados.'
+        );
+    }
+
+    public function test_a_failed_upload_does_not_satisfy_the_mandatory_cc_gate(): void
+    {
+        $proposal = $this->makeProcess('joao@teste.pt', submitted: false);
+        $holder = $this->firstHolder($proposal);
+        $ccReq = $this->ccRequirement();
+
+        $this->failPrivateDiskWrites();
+
+        foreach (['front', 'back'] as $side) {
+            $this->post("/publico/docs/{$proposal->docs_request_token}/upload", [
+                'required_document_id' => $ccReq->id,
+                'account_holder_id'    => $holder->id,
+                'cc_side'              => $side,
+                'file'                 => UploadedFile::fake()->create("cc-{$side}.pdf", 120, 'application/pdf'),
+            ]);
+        }
+
+        $this->assertFalse(
+            $proposal->fresh()->ccRequirementMet(),
+            'O Cartão de Cidadão obrigatório não pode ser dado por entregue com documentos fantasma.'
         );
     }
 }

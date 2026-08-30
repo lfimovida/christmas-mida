@@ -152,9 +152,33 @@ class FundingDocumentRequestService
         $fileContents = file_get_contents($file->getRealPath());
         $encryptedContents = Crypt::encrypt($fileContents);
 
-        Storage::disk('private')->put($path, $encryptedContents);
+        // The private disk is configured with 'throw' => false, so a failed
+        // write comes back as a plain false instead of an exception (Laravel
+        // swallows UnableToWriteFile / UnableToSetVisibility there; only
+        // directory-creation failures still surface on their own). Ignoring
+        // that return is how a Document row could be created for a file that
+        // never reached disk — the slot then showed a name and a timestamp,
+        // "Submeter" unlocked, ccRequirementMet() counted the phantom row so the
+        // mandatory Cartão de Cidadão gate passed, staff were told the client
+        // had submitted everything, and the GC opening the file got a 404.
+        if (Storage::disk('private')->put($path, $encryptedContents) === false) {
+            throw new \RuntimeException("Failed to write funding document to the private disk at {$path}");
+        }
+
+        // The chmod stops being silenced, but deliberately does NOT fail the
+        // upload. By this point the bytes are on disk and the document is real:
+        // refusing it would delete a stored file and tell the client his upload
+        // failed, which is the same kind of untruth this fix exists to remove.
+        // The 0600 is defence in depth here — the contents are encrypted and the
+        // disk is outside the web root — so a filesystem that cannot apply it
+        // deserves a visible log, not a broken upload path.
         $fullPath = Storage::disk('private')->path($path);
-        @chmod($fullPath, 0600);
+        if (!@chmod($fullPath, 0600)) {
+            Log::warning('Stored funding document but could not restrict its permissions to 0600', [
+                'proposal_id' => $proposal->id,
+                'path'        => $path,
+            ]);
+        }
 
         return Document::create([
             'name'                          => $file->getClientOriginalName(),
