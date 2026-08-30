@@ -45,34 +45,54 @@ class AppServiceProvider extends ServiceProvider
         // trivialmente scriptáveis. A consulta aceita um telemóvel, e o espaço
         // dos 9 dígitos dos telemóveis PT é enumerável.
         //
-        // Três baldes, porque nenhum deles chega sozinho:
-        //  - SESSÃO: aperta o utilizador real e o atacante que guarda cookies,
-        //    sem o meter no mesmo balde que o resto do mundo. Contorna-se
-        //    simplesmente não guardando cookies.
-        //  - IP: o balde normal. ATENÇÃO: este mesmo boot() chama, mais abaixo,
-        //    Request::setTrustedProxies(['*']) — o X-Forwarded-For é aceite de
-        //    QUALQUER origem, ou seja hoje request->ip() é controlado pelo
-        //    cliente e este balde contorna-se rodando o cabeçalho. Fica porque
-        //    apanha o caso normal, e deixa de ser contornável quando LF-1129
-        //    corrigir os trusted proxies.
-        //  - GLOBAL: chave constante, logo NÃO falsificável. É o único teto que
-        //    um enumerador não consegue contornar, e é essa a sua razão de ser.
-        //    Custo assumido: quem martelar o endpoint tira a consulta a toda a
-        //    gente durante um minuto — numa página self-service de baixíssimo
-        //    tráfego isso é preferível a distribuir tokens e PII.
+        // IMPORTANTE, sobre a chave dos baldes (LF-100138): request->ip() NÃO é
+        // o IP do visitante. Este boot() chama, mais abaixo,
+        // Request::setTrustedProxies(['*'], ...) — e o '*' do Symfony é lido
+        // como um IP/CIDR literal, não como wildcard:
+        //     IpUtils::checkIp('203.0.113.9', '*')         === false
+        //     IpUtils::checkIp('203.0.113.9', '0.0.0.0/0') === true
+        // Ou seja não se confia em proxy nenhum, o X-Forwarded-For é ignorado, e
+        // request->ip() devolve o REMOTE_ADDR — o IP do contentor do Traefik,
+        // IGUAL PARA TODOS OS VISITANTES DO MUNDO (não há middleware
+        // TrustProxies em lado nenhum que o volte a derivar).
+        //
+        // A consequência é contra-intuitiva e é a razão dos números abaixo: um
+        // balde "por IP" apertado NÃO é uma proteção por cliente, é um balde
+        // único global — com 60/min, o 11.º visitante legítimo do planeta dentro
+        // da janela levava 429. Por isso o balde por IP fica FOLGADO, na mesma
+        // ordem de grandeza que o simulador de crédito já usa (300/600), e só
+        // serve para apanhar um martelo. Não apertar até LF-1129 (#241) aterrar;
+        // aí request->ip() passa a ser o IP real do cliente e este balde torna-se
+        // pela primeira vez uma proteção por cliente, valendo a pena revê-lo.
+        //
+        // Os três baldes, então:
+        //  - SESSÃO (10/min): é o que molda o utilizador real e o atacante que
+        //    guarda cookies. Contorna-se simplesmente não guardando cookies.
+        //  - IP (300/min): hoje coincide com o balde global (ver acima).
+        //    Deliberadamente folgado. Passa a ser por cliente após LF-1129.
+        //  - GLOBAL (600/min): chave constante, logo o único que um enumerador
+        //    não consegue rodar. É o teto de verdade, posto ACIMA do balde por
+        //    IP para que, depois do LF-1129, seja o martelo por cliente a bater
+        //    primeiro e o global a apanhar só varreduras distribuídas.
+        //
+        // Nota de proporção: depois da projeção explícita em
+        // publicSimulations(), enumerar telemóveis já quase não paga — a
+        // resposta deixou de levar public_token, form_data e api_response. Estes
+        // limites são defesa em profundidade, não o controlo principal, e é por
+        // isso que se erra para o lado da disponibilidade.
         $sessionBucket = fn (Request $request, string $prefix) => $prefix.':'.
             ($request->hasSession() ? $request->session()->getId() : $request->ip());
 
         RateLimiter::for('public-simulation-lookup', fn (Request $request) => [
             Limit::perMinute(10)->by($sessionBucket($request, 'sim-lookup')),
-            Limit::perMinute(60)->by('sim-lookup-ip:'.$request->ip()),
-            Limit::perMinute(200)->by('sim-lookup-global'),
+            Limit::perMinute(300)->by('sim-lookup-ip:'.$request->ip()),
+            Limit::perMinute(600)->by('sim-lookup-global'),
         ]);
 
         RateLimiter::for('public-simulation-contact', fn (Request $request) => [
             Limit::perMinute(10)->by($sessionBucket($request, 'sim-contact')),
-            Limit::perMinute(60)->by('sim-contact-ip:'.$request->ip()),
-            Limit::perMinute(200)->by('sim-contact-global'),
+            Limit::perMinute(300)->by('sim-contact-ip:'.$request->ip()),
+            Limit::perMinute(600)->by('sim-contact-global'),
         ]);
 
         // Implicitly grant "Super Admin" role all permissions

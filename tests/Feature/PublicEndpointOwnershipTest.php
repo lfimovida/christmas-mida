@@ -245,11 +245,13 @@ class PublicEndpointOwnershipTest extends TestCase
     {
         $this->simulation();
 
-        // Feature-test requests do not carry a session cookie forward, so each
-        // call lands in a fresh session bucket; what this exercises is the
-        // per-IP ceiling (60/min), which is the one that caps a scripted
-        // enumeration of the PT mobile space.
-        for ($i = 0; $i < 60; $i++) {
+        // Feature-test requests do not carry a session cookie forward, so every
+        // call lands in a fresh session bucket and the 10/min session limit
+        // never fires here. What this pins down is the deliberately slack
+        // hammer bucket (300/min): request->ip() is the Traefik container IP
+        // for every visitor (see the LF-100138 note in AppServiceProvider), so
+        // this is the ceiling a scripted enumeration actually meets today.
+        for ($i = 0; $i < 300; $i++) {
             $this->postJson('/publico/simulacoes', ['phone' => '912345678'])->assertOk();
         }
 
