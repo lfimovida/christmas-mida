@@ -21,6 +21,93 @@ class SimulateController extends Controller
     private ?string $lastApiErrorType = null;
 
     /**
+     * Simulator fields that may be written to the log by value.
+     *
+     * Everything else a simulator submits — name, NIF, date of birth,
+     * profession and the health questionnaire — is the data subject's personal
+     * data, and the health answers are special-category data under Art. 9 RGPD.
+     * laravel.log has its own retention, its own backups and its own readers,
+     * and nothing in it is reachable by the RGPD purge routine, so the request
+     * body must never be logged. The fields below are quote parameters that
+     * describe the product asked for rather than the person asking: they carry
+     * the diagnostic value without carrying the data subject.
+     */
+    private const LOGGABLE_SIMULATION_FIELDS = [
+        'amount',
+        'capital',
+        'deadLine',
+        'numberOfInsurances',
+        'parcel',
+        'paymentType',
+        'planId',
+        'productId',
+        'risk18value',
+        'risk52Value',
+        'risks',
+        'valorPretendido',
+        'version',
+    ];
+
+    /**
+     * Describe a simulation payload for the log without carrying the data
+     * subject: the field names present, plus the values of the allowlist above.
+     *
+     * Keys are logged because "which fields did the browser actually send"
+     * answers most integration questions on its own; values are not, unless the
+     * field is on the allowlist and holds a scalar (or a flat list of scalars,
+     * as `risks` does).
+     */
+    private function simulationLogContext(array $data, array $extra = []): array
+    {
+        $keys = array_map('strval', array_keys($data));
+        sort($keys);
+
+        $values = [];
+        foreach (self::LOGGABLE_SIMULATION_FIELDS as $field) {
+            if (!array_key_exists($field, $data)) {
+                continue;
+            }
+
+            $value = $data[$field];
+
+            if ($value === null || is_scalar($value)) {
+                $values[$field] = $value;
+            } elseif (is_array($value) && $value === array_filter($value, 'is_scalar')) {
+                $values[$field] = $value;
+            }
+        }
+
+        return array_merge([
+            'fields'      => $keys,
+            'field_count' => count($keys),
+            'values'      => $values,
+        ], $extra);
+    }
+
+    /**
+     * Describe an insurer API response without dumping its body: a quote
+     * response echoes back the insured person's details, so only the status,
+     * the outcome and the response's top-level shape are logged. When a call
+     * fails the caller still logs the parsed error message, which is the part
+     * with the diagnostic value.
+     */
+    private function apiResponseLogContext($response, $data = null): array
+    {
+        $context = [
+            'status' => $response->status(),
+            'ok'     => $response->successful(),
+        ];
+
+        if (is_array($data)) {
+            $keys = array_map('strval', array_keys($data));
+            sort($keys);
+            $context['response_fields'] = $keys;
+        }
+
+        return $context;
+    }
+
+    /**
      * Validate NIF (Portuguese or foreign)
      * Portuguese NIF: exactly 9 digits
      * Foreign NIF: 5-20 alphanumeric characters
@@ -264,7 +351,7 @@ class SimulateController extends Controller
      */
     private function getSimulationResultForVP($formData, $token)
     {
-        Log::info("VP FORMDATA:", $formData);
+        Log::info("VP form data received", $this->simulationLogContext($formData));
 
         // Build payload matching exactly the working format from Postman tests
         // Working payload uses NUMBERS for: capital, deadLine, parcel, paymentType, risks
@@ -283,7 +370,7 @@ class SimulateController extends Controller
                 $date = new \DateTime($formData['birthDay1Insurance']);
                 $filteredFormData['birthDay1Insurance'] = $date->format('Y-m-d\TH:i:s.000\Z');
             } catch (\Exception $e) {
-                Log::warning("Invalid date format for birthDay1Insurance: " . $formData['birthDay1Insurance']);
+                Log::warning("Invalid date format for birthDay1Insurance (value withheld: date of birth)");
             }
         }
 
@@ -294,7 +381,7 @@ class SimulateController extends Controller
                     $date = new \DateTime($formData['birthDay2Insurance']);
                     $filteredFormData['birthDay2Insurance'] = $date->format('Y-m-d\TH:i:s.000\Z');
                 } catch (\Exception $e) {
-                    Log::warning("Invalid date format for birthDay2Insurance: " . $formData['birthDay2Insurance']);
+                    Log::warning("Invalid date format for birthDay2Insurance (value withheld: date of birth)");
                 }
             }
         }
@@ -320,7 +407,10 @@ class SimulateController extends Controller
                 $date = new \DateTime($formData['date']);
                 $filteredFormData['date'] = $date->format('Y-m-d\TH:i:s.000\Z');
             } catch (\Exception $e) {
-                Log::warning("Invalid date format for date: " . $formData['date']);
+                // Passed as context, not concatenated: Monolog JSON-encodes the
+                // context array, so a newline in the submitted value cannot
+                // forge a log line.
+                Log::warning("Invalid date format for date", ['date' => $formData['date']]);
             }
         }
 
@@ -347,7 +437,7 @@ class SimulateController extends Controller
                 if ($risk18value >= 10 && $risk18value <= 50) {
                     $filteredFormData['risk18value'] = $risk18value;
                 } else {
-                    Log::warning("VP: risk18value out of range (10-50): " . $risk18value);
+                    Log::warning("VP: risk18value out of range (10-50)", ['risk18value' => $risk18value]);
                     // Still include it, let API validate
                     $filteredFormData['risk18value'] = $risk18value;
                 }
@@ -385,12 +475,12 @@ class SimulateController extends Controller
                         } elseif ($percent === 100) {
                             $filteredFormData['risk52Value'] = 5;
                         } else {
-                            Log::warning("VP: Invalid risk52Value: " . $percentValue);
+                            Log::warning("VP: Invalid risk52Value", ['risk52Value' => $percentValue]);
                             // Still send it, let API validate
                             $filteredFormData['risk52Value'] = $risk52Code;
                         }
                     } else {
-                        Log::warning("VP: Invalid risk52Value format: " . $percentValue);
+                        Log::warning("VP: Invalid risk52Value format", ['risk52Value' => $percentValue]);
                         // Still send it, let API validate
                         $filteredFormData['risk52Value'] = $risk52Code;
                     }
@@ -414,16 +504,15 @@ class SimulateController extends Controller
             $finalPayload['deadLine'] = (int)$finalPayload['deadLine'];
         }
 
-        // Log the final payload to verify it matches working format
-        Log::info("VP Filtered Data (Final Payload):", $finalPayload);
-        $jsonPayload = json_encode($finalPayload, JSON_PRETTY_PRINT);
-        Log::info("VP Payload JSON: " . $jsonPayload);
-
-        // Verify deadLine is a number in JSON (not a string)
-        if (isset($finalPayload['deadLine'])) {
-            $deadLineInJson = json_encode($finalPayload['deadLine']);
-            Log::info("VP deadLine JSON representation: " . $deadLineInJson . " (should be a number, not quoted)");
-        }
+        // Log the shape of the final payload to verify it matches the working
+        // format. The payload itself holds the insured person's details, so it
+        // is described rather than dumped; deadLine's JSON type is the one thing
+        // this block was actually built to check, and it survives below.
+        Log::info("VP final payload built", $this->simulationLogContext($finalPayload, [
+            'deadLine_json_type' => isset($finalPayload['deadLine'])
+                ? get_debug_type($finalPayload['deadLine'])
+                : null,
+        ]));
 
         $url = "https://sims.realvidaseguros.pt/sims/fulllife/8/{$version}";
         Log::info("VP API URL: " . $url);
@@ -433,14 +522,13 @@ class SimulateController extends Controller
                 ->asJson()
                 ->post($url, $finalPayload);
 
-            Log::info("VP API Response Status: " . $response->status());
-            Log::info("VP API Response Body: " . $response->body());
-
             if ($response->successful()) {
                 $data = $response->json();
-                Log::info("VP API Success Data:", $data);
+                Log::info("VP API Response", $this->apiResponseLogContext($response, $data));
                 return $data;
             }
+
+            Log::info("VP API Response", $this->apiResponseLogContext($response));
 
             // Parse error response and detect specific error type for richer frontend feedback
             $responseBody = $response->body();
@@ -460,7 +548,7 @@ class SimulateController extends Controller
      */
     private function getSimulationResultForHealth($formData, $token)
     {
-        Log::info("Health FORMDATA:", $formData);
+        Log::info("Health form data received", $this->simulationLogContext($formData));
 
         // Fields to filter out
         $keysToRemove = ["policyHolderNIF"];
@@ -502,7 +590,7 @@ class SimulateController extends Controller
             $payload['valorPretendido'] = $amount;
         }
 
-        Log::info("Health Payload:", $payload);
+        Log::info("Health payload built", $this->simulationLogContext($payload));
 
         $url = 'https://sims.realvidaseguros.pt/sims/health/aggregate/ext';
         try {
@@ -510,14 +598,13 @@ class SimulateController extends Controller
                 ->asJson()
                 ->post($url, $payload);
 
-            Log::info("Health API Response Status: " . $response->status());
-            Log::info("Health API Response Body: " . $response->body());
-
             if ($response->successful()) {
                 $data = $response->json();
-                Log::info("Health API Success Data:", $data);
+                Log::info("Health API Response", $this->apiResponseLogContext($response, $data));
                 return $data;
             }
+
+            Log::info("Health API Response", $this->apiResponseLogContext($response));
 
             // Parse error response
             $errorMessage = $this->parseApiError($response->body());
@@ -544,7 +631,7 @@ class SimulateController extends Controller
      */
     private function getSimulationResultForPersonalAccidents($formData, $token)
     {
-        Log::info("Personal Accidents FORMDATA:", $formData);
+        Log::info("Personal Accidents form data received", $this->simulationLogContext($formData));
 
         // Transform data according to API requirements (QuoteRequestV2Dto structure)
         $payload = [];
@@ -555,7 +642,7 @@ class SimulateController extends Controller
                 $date = new \DateTime($formData['birthday']);
                 $payload['birthday'] = $date->format('Y-m-d\TH:i:s.000\Z');
             } catch (\Exception $e) {
-                Log::warning("Invalid date format for birthday: " . $formData['birthday']);
+                Log::warning("Invalid date format for birthday (value withheld: date of birth)");
                 throw new \Exception('Invalid birthday date format. Expected ISO 8601 date-time format.');
             }
         } else {
@@ -592,7 +679,7 @@ class SimulateController extends Controller
             if ($professionCode >= 1 && $professionCode <= 999) {
                 $payload['professionCode'] = $professionCode;
             } else {
-                Log::warning("professionCode out of valid range (1-999): " . $professionCode);
+                Log::warning("professionCode out of valid range (1-999) (value withheld: profession)");
             }
         }
 
@@ -608,7 +695,11 @@ class SimulateController extends Controller
             $payload['quoteQuestions'] = [];
         }
 
-        Log::info("Personal Accidents Payload (QuoteRequestV2Dto):", $payload);
+        // The QuoteRequestV2Dto carries quoteQuestions — the health questionnaire,
+        // Art. 9 RGPD data — so only its shape is logged, never its contents.
+        Log::info("Personal Accidents payload built (QuoteRequestV2Dto)", $this->simulationLogContext($payload, [
+            'quote_question_count' => is_array($payload['quoteQuestions'] ?? null) ? count($payload['quoteQuestions']) : 0,
+        ]));
 
         $url = 'https://sims.realvidaseguros.pt/sims/apg/quote';
         try {
@@ -616,25 +707,23 @@ class SimulateController extends Controller
                 throw new \Exception('Authentication token is required but was not provided');
             }
 
-            Log::info("Personal Accidents API Request", [
+            Log::info("Personal Accidents API Request", $this->simulationLogContext($payload, [
                 'url' => $url,
-                'payload' => $payload,
                 'token_present' => !empty($token),
                 'token_length' => $token ? strlen($token) : 0
-            ]);
+            ]));
 
             $response = Http::withToken($token)
                 ->asJson()
                 ->post($url, $payload);
 
-            Log::info("Personal Accidents API Response Status: " . $response->status());
-            Log::info("Personal Accidents API Response Body: " . $response->body());
-
             if ($response->successful()) {
                 $data = $response->json();
-                Log::info("Personal Accidents API Success Data:", $data);
+                Log::info("Personal Accidents API Response", $this->apiResponseLogContext($response, $data));
                 return $data;
             }
+
+            Log::info("Personal Accidents API Response", $this->apiResponseLogContext($response));
 
             // Parse error response
             $responseBody = $response->body();
@@ -735,7 +824,7 @@ class SimulateController extends Controller
     // POST endpoints
     public function simulateVP(Request $request)
     {
-        Log::info("VP Simulation Request:", $request->all());
+        Log::info("VP Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
         $nifError = $this->validateNIF(
@@ -775,7 +864,7 @@ class SimulateController extends Controller
 
     public function simulateHealth(Request $request)
     {
-        Log::info("Health Simulation Request:", $request->all());
+        Log::info("Health Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
         $nifError = $this->validateNIF(
@@ -812,7 +901,7 @@ class SimulateController extends Controller
 
     public function simulateVH(Request $request)
     {
-        Log::info("VH Simulation Request:", $request->all());
+        Log::info("VH Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
         $nifError = $this->validateNIF(
@@ -1015,7 +1104,7 @@ class SimulateController extends Controller
 
     public function simulatePersonalAccidents(Request $request)
     {
-        Log::info("Personal Accidents Simulation Request:", $request->all());
+        Log::info("Personal Accidents Simulation Request", $this->simulationLogContext($request->all()));
 
         try {
             $token = $this->getRVToken('personal-accidents');
@@ -1216,7 +1305,7 @@ class SimulateController extends Controller
     // Public POST endpoints
     public function simulateVPPublic(Request $request)
     {
-        Log::info("VP Public Simulation Request:", $request->all());
+        Log::info("VP Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
         $nifError = $this->validateNIF(
@@ -1264,7 +1353,7 @@ class SimulateController extends Controller
 
     public function simulateVHPublic(Request $request)
     {
-        Log::info("VH Public Simulation Request:", $request->all());
+        Log::info("VH Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
         $nifError = $this->validateNIF(
@@ -1323,7 +1412,7 @@ class SimulateController extends Controller
 
     public function simulateHealthPublic(Request $request)
     {
-        Log::info("Health Public Simulation Request:", $request->all());
+        Log::info("Health Public Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
         $nifError = $this->validateNIF(
@@ -1369,7 +1458,7 @@ class SimulateController extends Controller
 
     public function simulateHealthRVS(Request $request)
     {
-        Log::info("Health RVS Simulation Request:", $request->all());
+        Log::info("Health RVS Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
         $nifError = $this->validateNIF(
@@ -1406,7 +1495,7 @@ class SimulateController extends Controller
 
     public function simulateHealthPublicRVS(Request $request)
     {
-        Log::info("Health Public RVS Simulation Request:", $request->all());
+        Log::info("Health Public RVS Simulation Request", $this->simulationLogContext($request->all()));
 
         // Validate NIF if provided
         $nifError = $this->validateNIF(
@@ -1452,7 +1541,7 @@ class SimulateController extends Controller
 
     public function simulatePersonalAccidentsPublic(Request $request)
     {
-        Log::info("Personal Accidents Public Simulation Request:", $request->all());
+        Log::info("Personal Accidents Public Simulation Request", $this->simulationLogContext($request->all()));
 
         try {
             $token = $this->getRVToken('personal-accidents');
