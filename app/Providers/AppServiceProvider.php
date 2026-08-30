@@ -10,6 +10,8 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\Event;
+use App\Support\QueueWorkerGuard;
+use Illuminate\Foundation\Console\AboutCommand;
 
 
 class AppServiceProvider extends ServiceProvider
@@ -34,6 +36,16 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // LF-100160 — QUEUE_CONNECTION=sync é uma dependência de produção.
+        // Sem worker de filas, um driver de filas a sério faz com que NENHUM
+        // email seja entregue, em silêncio. Isto grita (log `error` → Sentry)
+        // em vez de bloquear; ver App\Support\QueueWorkerGuard.
+        QueueWorkerGuard::check();
+
+        AboutCommand::add('Filas (LF-100160)', fn () => [
+            'Worker' => QueueWorkerGuard::aboutLine(),
+        ]);
+
         Model::preventLazyLoading(! app()->isProduction());
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
