@@ -12,6 +12,22 @@ class ProposalRgpdConsent extends Model
 
     protected $guarded = [];
 
+    /**
+     * Atributos ocultos na serialização (toArray/toJson, payloads Inertia, respostas API).
+     *
+     * O IP e o user-agent com que o titular assinou ou recusou o consentimento são prova
+     * de auditoria: ficam na base de dados, mas não têm de sair para browser nenhum. Hoje
+     * todos os leitores (RgpdConsentController, ProcessManagementController) mapeiam campo
+     * a campo e apenas testam `rejected_ip !== null`, pelo que isto é defesa em profundidade
+     * contra uma futura regressão que passe o modelo inteiro para uma prop.
+     */
+    protected $hidden = [
+        'signed_ip',
+        'signed_user_agent',
+        'rejected_ip',
+        'rejected_user_agent',
+    ];
+
     protected $casts = [
         'sent_at' => 'datetime',
         'signed_at' => 'datetime',
