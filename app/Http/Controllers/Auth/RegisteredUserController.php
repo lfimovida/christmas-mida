@@ -22,12 +22,27 @@ class RegisteredUserController extends Controller
      */
     public function create(): Response
     {
-        $user_role = auth()->user()->getRoleNames()->first();
-        if ($user_role != 'SuperAdmin') {
-            abort(404);
-        }
+        $this->authorizeRegistrar();
 
         return Inertia::render('Auth/Register', ['roles' => Role::all()]);
+    }
+
+    /**
+     * Both verbs of this route are reserved to SuperAdmin.
+     *
+     * The route already carries 'role:SuperAdmin' middleware; this second layer keeps the
+     * guard attached to the controller so it survives the route being re-registered
+     * elsewhere without that middleware.
+     *
+     * Uses hasRole() rather than getRoleNames()->first(): the latter collapses a multi-role
+     * user down to whichever role the relation happens to return first, which would refuse a
+     * genuine SuperAdmin who also holds another role (see LF-100140).
+     */
+    private function authorizeRegistrar(): void
+    {
+        if (!auth()->user()?->hasRole('SuperAdmin')) {
+            abort(404);
+        }
     }
 
     /**
@@ -37,6 +52,8 @@ class RegisteredUserController extends Controller
      */
     public function store(Request $request)
     {
+        $this->authorizeRegistrar();
+
         $roles_names  = Role::all()->map(function ($role) {
             return $role->name;
         });
@@ -46,7 +63,10 @@ class RegisteredUserController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'required|string|email|max:255|unique:' . User::class,
             'password' => ['required', 'confirmed', Rules\Password::defaults()],
-            'role' => 'required', Rule::in($roles_names),
+            // Was `'role' => 'required', Rule::in($roles_names)` — a stray comma that put the
+            // Rule::in under numeric key 0, so it validated a non-existent field "0" and the
+            // role was never checked against the role list at all.
+            'role' => ['required', Rule::in($roles_names)],
             'register_date' => 'required'
         ]);
 
