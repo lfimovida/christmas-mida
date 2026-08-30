@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\BankFine;
+use App\Models\FundingSimulationMap;
 use App\Models\Proposal;
 use App\Services\EmailNotificationService;
 use App\Services\SimulationMapService;
@@ -70,6 +71,12 @@ class BankChoiceController extends Controller
             $clientScenarios = [];
         }
 
+        // Quando o mapa foi gravado pela última vez — é a data a que os números
+        // desta página dizem respeito (M1). As linhas são apagadas e recriadas a
+        // cada gravação, por isso o máximo de updated_at é a última edição.
+        $mapUpdatedAt = FundingSimulationMap::where('proposal_id', $proposal->id)->max('updated_at');
+        $mapUpdatedAt = $mapUpdatedAt ? \Illuminate\Support\Carbon::parse($mapUpdatedAt) : null;
+
         // Legacy single-scenario props kept alongside the list so nothing that
         // still reads them breaks: the default (sent) scenario and its fines.
         // NOTE: when the scenario the GC sent is not publishable (empty), it is
@@ -84,7 +91,21 @@ class BankChoiceController extends Controller
             'processNumber'         => $proposal->number ?: ('GC ' . $proposal->id),
             'clientName'            => $firstHolder?->name,
             'financingType'         => $details?->financing_type,
-            'analysisDate'          => $proposal->bank_choice_sent_at?->format('d-m-Y'),
+            // M1 — a página lê o mapa AO VIVO, e o mapa é apagado-e-recriado a
+            // cada gravação automática da GC; o link não expira. Rotular esses
+            // números com a data de ENVIO ("Data de Análise") afirmava que eram
+            // os do PDF que seguiu no email, e podiam já não ser.
+            //
+            // Decisão: continuar a mostrar os valores ATUAIS (é contra eles que
+            // a escolha é validada do lado do servidor, e é a versão que a GC já
+            // corrigiu), mas dizer isso — a data de envio como data de envio, a
+            // data dos números como data dos números, e um aviso quando as duas
+            // divergem.
+            'sentAt'                => $proposal->bank_choice_sent_at?->format('d-m-Y'),
+            'figuresAsOf'           => $mapUpdatedAt?->format('d-m-Y H:i'),
+            'figuresChangedSinceSent' => $mapUpdatedAt !== null
+                && $proposal->bank_choice_sent_at !== null
+                && $mapUpdatedAt->greaterThan($proposal->bank_choice_sent_at),
             // Todos os cenários preenchidos (LF-100112). O cliente alterna entre eles.
             'scenarios'             => $clientScenarios,
             'defaultScenarioIndex'  => $client['defaultPosition'],

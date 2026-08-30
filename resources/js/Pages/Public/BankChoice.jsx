@@ -35,7 +35,14 @@ export default function BankChoice({
     processNumber,
     clientName = null,
     financingType = null,
-    analysisDate = null,
+    // M1 — a página lê o mapa AO VIVO e o mapa muda a cada gravação da GC.
+    // `sentAt` é a data em que o relatório foi ENVIADO; `figuresAsOf` a data a
+    // que os números desta página dizem respeito. Eram a mesma etiqueta ("Data
+    // de Análise", com a data de envio), o que afirmava que estes números eram
+    // os do PDF que o cliente tem no email — e podiam já não ser.
+    sentAt = null,
+    figuresAsOf = null,
+    figuresChangedSinceSent = false,
     // LF-100112: todos os cenários preenchidos chegam ao cliente. `scenarios` é
     // a lista; `defaultScenarioIndex` a aba mostrada primeiro (a que a GC
     // enviou). Os props antigos `scenario`/`scenarioLabel`/`finesByBank`
@@ -185,9 +192,14 @@ export default function BankChoice({
                                     Nome Completo: <strong>{clientName}</strong>
                                 </span>
                             )}
-                            {analysisDate && (
+                            {sentAt && (
                                 <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
-                                    Data de Análise: <strong>{analysisDate}</strong>
+                                    Relatório enviado a: <strong>{sentAt}</strong>
+                                </span>
+                            )}
+                            {figuresAsOf && (
+                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                    Valores atualizados a: <strong>{figuresAsOf}</strong>
                                 </span>
                             )}
                         </div>
@@ -207,6 +219,21 @@ export default function BankChoice({
                     {!selectedBankName && isClosed && (
                         <div className="mt-6 bg-gray-100 border border-gray-200 rounded-xl px-4 py-3">
                             <p className="text-sm text-gray-600">Este processo já foi concluído — a escolha já não está disponível.</p>
+                        </div>
+                    )}
+                    {/* M1 — o mapa foi editado depois do email. Esta página
+                        mostra sempre os valores atuais (é contra eles que a
+                        escolha é validada), e é isso que se diz, em vez de os
+                        apresentar debaixo da data de envio como se fossem os
+                        do PDF anexo. */}
+                    {figuresChangedSinceSent && (
+                        <div className="mt-6 bg-amber-50 border border-amber-300 rounded-xl px-4 py-3">
+                            <p className="text-sm text-amber-900">
+                                As simulações foram atualizadas pela tua Gestora de Crédito depois de te enviarmos o
+                                relatório{sentAt ? <> de <strong>{sentAt}</strong></> : null}. Esta página mostra sempre
+                                os valores mais recentes{figuresAsOf ? <> (a <strong>{figuresAsOf}</strong>)</> : null},
+                                por isso podem ser diferentes dos do PDF que recebeste por email — são estes que valem.
+                            </p>
                         </div>
                     )}
                     {errors?.bank_name && (

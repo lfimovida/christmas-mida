@@ -377,6 +377,44 @@ class BankChoiceScenariosTest extends TestCase
             );
     }
 
+    // -- M1: the figures are dated as what they are --------------------------
+
+    public function test_the_page_dates_the_figures_and_the_send_separately(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                // A data de envio continua lá — mas como data de envio.
+                ->where('sentAt', $proposal->bank_choice_sent_at->format('d-m-Y'))
+                // E os números têm a sua própria data.
+                ->has('figuresAsOf')
+                ->where('figuresChangedSinceSent', false)
+            );
+    }
+
+    public function test_a_map_edited_after_the_send_says_so(): void
+    {
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+        ]);
+
+        // O envio foi ontem; a GC voltou a gravar o mapa hoje (o mapa é
+        // apagado-e-recriado a cada gravação automática).
+        $proposal->forceFill(['bank_choice_sent_at' => now()->subDay()])->save();
+        FundingSimulationMap::where('proposal_id', $proposal->id)->update(['updated_at' => now()]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('figuresChangedSinceSent', true)
+                ->where('sentAt', now()->subDay()->format('d-m-Y'))
+            );
+    }
+
     // -- M2: a renumbered scenario is never silently substituted -------------
 
     public function test_a_deleted_sent_scenario_shows_the_unavailable_state(): void
