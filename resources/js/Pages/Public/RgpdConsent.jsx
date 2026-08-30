@@ -2,7 +2,7 @@ import { useState } from "react";
 import { useForm } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 
-export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit }) {
+export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, isLateAddition }) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
@@ -292,12 +292,16 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                             </h1>
                             <p className="mx-auto mb-2 max-w-lg leading-relaxed text-neutral-700">
                                 {rejectedExplicit
-                                    ? "A tua recusa do consentimento RGPD foi registada. A proposta foi recusada."
+                                    ? (isLateAddition
+                                        ? "A tua recusa do consentimento RGPD foi registada. Não vais ser incluído neste processo de financiamento."
+                                        : "A tua recusa do consentimento RGPD foi registada. A proposta foi recusada.")
                                     : "Este pedido de consentimento já expirou. A proposta foi automaticamente recusada."}
                             </p>
                             <p className="mx-auto max-w-lg leading-relaxed text-neutral-700">
-                                Se mudaste de ideias e ainda pretendes prosseguir, contacta o teu
-                                consultor para iniciar um novo processo.
+                                {isLateAddition
+                                    ? "Se foi engano e ainda queres entrar neste financiamento, fala com o consultor — ele volta a enviar-te o pedido."
+                                    : (<>Se mudaste de ideias e ainda pretendes prosseguir, contacta o teu
+                                consultor para iniciar um novo processo.</>)}
                             </p>
                             {rejectedAt && (
                                 <p className="mt-6 text-sm text-neutral-400">

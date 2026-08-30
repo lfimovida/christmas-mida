@@ -1,0 +1,381 @@
+// BankChoice.jsx — página pública "Simulações e Comparações" (LF-100065).
+//
+// O cliente chega pelo link do email do relatório, compara os bancos do
+// cenário que a GC enviou (vistas Mensal / Anual / Até ao fim do empréstimo,
+// as mesmas fórmulas do mapa interno via @/lib/simulationMap), abre a FINE de
+// cada banco, seleciona uma coluna e confirma "Avançar com a escolha do banco
+// X". A confirmação regista a escolha e o processo avança para "Banco
+// Selecionado". Depois de confirmada, a página fica em modo leitura — mudanças
+// passam pela Gestora de Crédito.
+import React, { useMemo, useState } from "react";
+import { router, usePage } from "@inertiajs/react";
+import SeoHead from "@/Components/SeoHead";
+import ApplicationLogo from "@/Components/ApplicationLogo";
+import GuestFooter from "@/Components/Guest/GuestFooter";
+import { SIM_VIEWS, simBuildView, simScenarioFromBackend } from "@/lib/simulationMap";
+
+// Nomes de exibição — o mapa guarda os bancos em maiúsculas.
+const DISPLAY = {
+    BANKINTER: "Bankinter",
+    SANTANDER: "Santander",
+    NOVOBANCO: "Novobanco",
+    MILLENNIUM: "Millennium",
+    ABANCA: "Abanca",
+    EUROBIC: "EuroBic",
+    ATUAL: "Atual",
+};
+const displayBank = (name) => DISPLAY[String(name || "").toUpperCase()] || name;
+
+// As MESMAS quatro vistas do mapa de simulações interno (1º Mês / Mensal /
+// Anual / Até fim do empréstimo), com as mesmas fórmulas — o cliente vê
+// exatamente o que a GC vê no detalhe do processo.
+
+export default function BankChoice({
+    token,
+    processNumber,
+    clientName = null,
+    financingType = null,
+    analysisDate = null,
+    scenario = null,
+    scenarioLabel = null,
+    finesByBank = {},
+    selectedBankName = null,
+    selectedAt = null,
+    isClosed = false,
+    pseudoBank = "ATUAL",
+}) {
+    const { errors } = usePage().props;
+    const [view, setView] = useState("primeiroMes");
+    const [picked, setPicked] = useState(null); // bank_name da coluna selecionada
+    const [confirmOpen, setConfirmOpen] = useState(false);
+    const [busy, setBusy] = useState(false);
+
+    // Estado do editor a partir do payload do backend (mesma conversão do mapa
+    // interno) e tabela totalmente calculada para a vista ativa.
+    const scenarioState = useMemo(
+        () => (scenario ? simScenarioFromBackend(scenario, scenario.loan_amount || "") : null),
+        [scenario]
+    );
+    const table = useMemo(
+        () => (scenarioState ? simBuildView(scenarioState, view) : null),
+        [scenarioState, view]
+    );
+
+    const banks = table?.banks || [];
+    const locked = !!selectedBankName || isClosed;
+    // A coluna realçada: a escolha registada, ou a seleção em curso.
+    const highlighted = selectedBankName || picked;
+
+    // "ATUAL" é a coluna da situação atual do cliente, nunca uma opção a
+    // escolher. A comparação é insensível a maiúsculas: o backend recusa a
+    // escolha por comparação em maiúsculas, por isso uma coluna gravada como
+    // "Atual" ficaria clicável aqui e rejeitada do outro lado.
+    const isPseudoBank = (bank) =>
+        String(bank || "").trim().toUpperCase() === String(pseudoBank || "").trim().toUpperCase();
+    const selectable = (bank) => !locked && !isPseudoBank(bank);
+
+    const confirmChoice = () => {
+        setConfirmOpen(false);
+        setBusy(true);
+        router.post(route("public.bank-choice.choose", { token }), { bank_name: picked }, {
+            preserveScroll: true,
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const colCls = (bank) =>
+        highlighted === bank
+            ? selectedBankName
+                ? "bg-green-100"
+                : "bg-[#E2A90C]/25"
+            : "";
+
+    return (
+        <div className="min-h-screen bg-[#E6E6E6] flex flex-col font-sans">
+            <SeoHead title="Simulações e Comparações — Grupo L&F" />
+
+            <div className="flex-1 w-full px-4 py-8 sm:py-12">
+                <div className="mx-auto w-full max-w-6xl rounded-[20px] bg-white shadow-[0_12px_40px_rgba(0,0,0,0.08)] px-5 sm:px-10 py-8 sm:py-10">
+                    {/* Cabeçalho: título à esquerda, dados do processo à direita (XD). */}
+                    <div className="flex flex-col lg:flex-row lg:items-start lg:justify-between gap-6">
+                        <div>
+                            <div className="mb-5">
+                                <ApplicationLogo className="h-10" />
+                            </div>
+                            <div className="inline-block bg-[#E2A90C] px-5 py-2 rounded-r-full -ml-5 sm:-ml-10 pl-5 sm:pl-10">
+                                <h1 className="text-white font-black text-xl sm:text-2xl">Simulações e Comparações</h1>
+                            </div>
+                            <h2 className="text-black font-black text-lg sm:text-2xl mt-4 max-w-md">
+                                Escolhe o banco onde preferes fazer o teu empréstimo:
+                            </h2>
+                        </div>
+                        <div className="flex flex-col items-start lg:items-end gap-2">
+                            {financingType && (
+                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">{financingType}</span>
+                            )}
+                            <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                Número do Processo: <strong>{processNumber}</strong>
+                            </span>
+                            {clientName && (
+                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                    Nome Completo: <strong>{clientName}</strong>
+                                </span>
+                            )}
+                            {analysisDate && (
+                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                    Data de Análise: <strong>{analysisDate}</strong>
+                                </span>
+                            )}
+                        </div>
+                    </div>
+
+                    {/* Estado: escolha registada / processo concluído. */}
+                    {selectedBankName && (
+                        <div className="mt-6 flex items-center gap-2 bg-green-50 border border-green-200 rounded-xl px-4 py-3">
+                            <span className="w-2.5 h-2.5 rounded-full bg-green-500 shrink-0" />
+                            <p className="text-sm text-green-800">
+                                A tua escolha — <strong>{displayBank(selectedBankName)}</strong> — foi registada
+                                {selectedAt ? <> em <strong>{selectedAt}</strong></> : null}. A nossa equipa vai avançar com o processo.
+                                Para alterares a escolha, contacta a tua Gestora de Crédito.
+                            </p>
+                        </div>
+                    )}
+                    {!selectedBankName && isClosed && (
+                        <div className="mt-6 bg-gray-100 border border-gray-200 rounded-xl px-4 py-3">
+                            <p className="text-sm text-gray-600">Este processo já foi concluído — a escolha já não está disponível.</p>
+                        </div>
+                    )}
+                    {errors?.bank_name && (
+                        <div className="mt-6 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
+                            <p className="text-sm text-red-700">{errors.bank_name}</p>
+                        </div>
+                    )}
+
+                    {!scenario || banks.length === 0 ? (
+                        <div className="mt-8 bg-gray-100 rounded-xl px-4 py-6 text-center">
+                            <p className="text-sm text-gray-600">
+                                As simulações ainda não estão disponíveis. A tua Gestora de Crédito entrará em contacto em breve.
+                            </p>
+                        </div>
+                    ) : (
+                        <>
+                            {/* Vistas */}
+                            <div className="flex flex-wrap gap-2 mt-8">
+                                {SIM_VIEWS.map((v) => (
+                                    <button
+                                        key={v.key}
+                                        type="button"
+                                        onClick={() => setView(v.key)}
+                                        className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${
+                                            view === v.key ? "bg-black text-white" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                        }`}
+                                    >
+                                        {v.label}
+                                    </button>
+                                ))}
+                            </div>
+
+                            {(table?.title || scenarioLabel) && (
+                                <div className="mt-4 flex flex-wrap items-center gap-2">
+                                    {table?.title && (
+                                        <p className="text-sm font-bold text-gray-700">{table.title}</p>
+                                    )}
+                                    {/* O cenário só é nomeado quando existe mais do que um
+                                        preenchido — num processo de cenário único não há
+                                        "cenários" a mostrar (LF-1090). */}
+                                    {scenarioLabel && (
+                                        <span className="text-xs font-bold text-[#7A5B00] bg-[#E2A90C]/20 rounded-full px-3 py-1">
+                                            {scenarioLabel}
+                                        </span>
+                                    )}
+                                </div>
+                            )}
+
+                            {/* Tabela comparativa — clicar numa coluna seleciona o banco. */}
+                            {/* Largura mínima como no mapa interno: com muitos bancos a
+                                tabela ganha scroll horizontal em vez de espremer as
+                                colunas até partir (LF-1092). */}
+                            <div className="mt-3 overflow-x-auto">
+                                <table className="w-full border-separate min-w-[640px]" style={{ borderSpacing: "6px 6px" }}>
+                                    <thead>
+                                        <tr>
+                                            <th className="text-left text-sm font-black text-black px-2 py-2 min-w-[150px]">Bancos</th>
+                                            {banks.map((bank, bi) => (
+                                                <th key={bi} className="min-w-[110px]">
+                                                    <button
+                                                        type="button"
+                                                        disabled={!selectable(bank)}
+                                                        onClick={() => setPicked(bank)}
+                                                        className={`w-full rounded-lg px-3 py-2 text-sm font-black transition-colors ${
+                                                            highlighted === bank
+                                                                ? selectedBankName
+                                                                    ? "bg-green-600 text-white"
+                                                                    : "bg-[#E2A90C] text-black"
+                                                                : isPseudoBank(bank)
+                                                                    ? "bg-gray-200 text-gray-500"
+                                                                    : "bg-gray-100 text-gray-800 hover:bg-[#E2A90C]/40"
+                                                        } ${selectable(bank) ? "cursor-pointer" : "cursor-default"}`}
+                                                    >
+                                                        {displayBank(bank)}
+                                                    </button>
+                                                </th>
+                                            ))}
+                                        </tr>
+                                    </thead>
+                                    <tbody>
+                                        {table.expenseRows.map((row, i) => (
+                                            <tr key={`e${i}`}>
+                                                <td className="text-sm text-gray-700 px-2 py-1.5">{row.label}</td>
+                                                {row.values.map((val, j) => (
+                                                    <td key={j} className={`text-center text-sm text-gray-800 rounded-lg px-2 py-1.5 bg-gray-100 ${colCls(banks[j])}`}>
+                                                        {val || "—"}
+                                                    </td>
+                                                ))}
+                                            </tr>
+                                        ))}
+                                        {table.totalRows.map((row, i) => (
+                                            <tr key={`t${i}`}>
+                                                <td className={`text-sm px-2 py-1.5 ${row.highlight ? "font-black text-black" : "text-gray-700"}`}>{row.label}</td>
+                                                {row.values.map((val, j) => (
+                                                    <td
+                                                        key={j}
+                                                        className={`text-center text-sm rounded-lg px-2 py-2 ${
+                                                            row.highlight
+                                                                ? `font-black ${highlighted === banks[j] ? (selectedBankName ? "bg-green-600 text-white" : "bg-[#E2A90C] text-black") : "bg-[#E2A90C]/70 text-black"}`
+                                                                : `text-gray-800 bg-gray-100 ${colCls(banks[j])}`
+                                                        }`}
+                                                    >
+                                                        {val}
+                                                    </td>
+                                                ))}
+                                            </tr>
+                                        ))}
+                                        {table.rateRows.map((row, i) => (
+                                            <tr key={`r${i}`}>
+                                                <td className="text-sm text-gray-700 px-2 py-1.5">{row.label}</td>
+                                                {row.values.map((val, j) => (
+                                                    <td key={j} className={`text-center text-sm text-gray-800 rounded-lg px-2 py-1.5 bg-gray-100 ${colCls(banks[j])}`}>
+                                                        {val || "—"}
+                                                    </td>
+                                                ))}
+                                            </tr>
+                                        ))}
+                                        {/* FINE oficial por banco. A linha aparece SEMPRE: um
+                                            banco sem FINE associada mostra o estado por
+                                            extenso, em vez de desaparecer (ou de partir o
+                                            alinhamento da tabela) — LF-1092 / anotação #30. */}
+                                        <tr>
+                                            <td className="text-sm text-gray-700 px-2 py-1.5">FINE do banco</td>
+                                            {banks.map((bank, bi) => (
+                                                <td key={bi} className={`text-center rounded-lg px-2 py-1.5 bg-gray-100 ${colCls(bank)}`}>
+                                                    {finesByBank?.[bank] ? (
+                                                        <a
+                                                            href={route("public.bank-choice.fine", { token, fineId: finesByBank[bank] })}
+                                                            target="_blank"
+                                                            rel="noopener noreferrer"
+                                                            className="text-sm font-bold text-[#7A5B00] underline"
+                                                        >
+                                                            Ver FINE
+                                                        </a>
+                                                    ) : isPseudoBank(bank) ? (
+                                                        <span className="text-sm text-gray-400">—</span>
+                                                    ) : (
+                                                        <span className="text-xs text-gray-500">Sem FINE</span>
+                                                    )}
+                                                </td>
+                                            ))}
+                                        </tr>
+                                        {/* Seleciona a tua opção */}
+                                        {!locked && (
+                                            <tr>
+                                                <td className="text-sm font-black text-black px-2 py-2">Seleciona a tua opção</td>
+                                                {banks.map((bank, bi) => (
+                                                    <td key={bi} className="text-center px-2 py-2">
+                                                        {selectable(bank) ? (
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => setPicked(bank)}
+                                                                aria-label={`Selecionar ${displayBank(bank)}`}
+                                                                className="inline-flex items-center justify-center w-10 h-8 rounded-md bg-black"
+                                                            >
+                                                                <span className={`w-4 h-4 rounded-sm ${picked === bank ? "bg-[#E2A90C]" : "bg-white"}`} />
+                                                            </button>
+                                                        ) : (
+                                                            <span className="text-sm text-gray-400">—</span>
+                                                        )}
+                                                    </td>
+                                                ))}
+                                            </tr>
+                                        )}
+                                    </tbody>
+                                </table>
+                            </div>
+
+                            {/* Ressalva da vista "Até fim do empréstimo": o total é
+                                calculado mantendo a mensalidade do período inicial
+                                até ao fim do prazo (#190 review H-2). */}
+                            {table.caveat && (
+                                <p className="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mt-3">
+                                    {table.caveat}
+                                </p>
+                            )}
+
+                            {/* Confirmar */}
+                            {!locked && (
+                                <div className="flex justify-end mt-4">
+                                    <button
+                                        type="button"
+                                        disabled={!picked || busy}
+                                        onClick={() => setConfirmOpen(true)}
+                                        className="bg-[#E2A90C] text-black font-black text-sm sm:text-base rounded-full px-6 sm:px-8 py-3 disabled:opacity-40"
+                                    >
+                                        {/* Sem toUpperCase: o nome tem de sair como o design o escreve
+                                            (Bankinter, Santander) — igual à coluna e ao diálogo. */}
+                                        Avançar com a escolha do banco {picked ? displayBank(picked) : "…"}
+                                    </button>
+                                </div>
+                            )}
+                        </>
+                    )}
+
+                    {/* Disclaimer (XD) */}
+                    <p className="text-[11px] text-gray-500 mt-8">
+                        O nosso mapa de simulações serve apenas para fins ilustrativos e não substitui a informação oficial presente na FINE.
+                    </p>
+                </div>
+            </div>
+
+            <GuestFooter />
+
+            {/* Dialog de confirmação — nunca window.confirm. */}
+            {confirmOpen && (
+                <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => setConfirmOpen(false)}>
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
+                        <h3 className="text-lg font-black text-black mb-3">Confirmar a escolha?</h3>
+                        <p className="text-sm text-gray-600 mb-4">
+                            Vais avançar com o teu empréstimo no banco <strong>{displayBank(picked)}</strong>. A escolha fica
+                            registada e a nossa equipa é avisada — para a alterares depois, terás de contactar a tua Gestora de Crédito.
+                        </p>
+                        <div className="flex justify-end gap-2">
+                            <button
+                                type="button"
+                                onClick={() => setConfirmOpen(false)}
+                                className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50"
+                            >
+                                Cancelar
+                            </button>
+                            <button
+                                type="button"
+                                onClick={confirmChoice}
+                                disabled={busy}
+                                className="px-6 py-2 rounded-lg bg-[#E2A90C] text-black font-bold disabled:opacity-60"
+                            >
+                                Confirmar escolha
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}

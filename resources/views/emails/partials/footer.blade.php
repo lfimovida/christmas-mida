@@ -1,4 +1,10 @@
 {{-- ============ RODAPÉ — CONTACTOS ============ --}}
+@php
+    // LF-100134: nos emails de cliente de um processo de crédito, $footerContact
+    // traz os contactos da GC atribuída (por campo); em todos os outros emails a
+    // variável não vem e ficam os contactos genéricos da empresa.
+    $footerContact = ($footerContact ?? []) + config('mail.footer_contacts');
+@endphp
 <tr>
     <td style="padding: 24px 32px 0;">
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">
@@ -9,9 +15,9 @@
                     <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 0 8px;">
                         <tr>
                             <td style="padding-right: 8px; vertical-align: middle;"><img src="{{ asset('img/email/phone.png') }}" alt="Tel" width="18" style="display: block; width: 18px; height: auto; border: 0;"></td>
-                            <td style="padding-right: 18px; vertical-align: middle; color: #000000; font-size: 12px;">+351 912 653 866</td>
+                            <td style="padding-right: 18px; vertical-align: middle; color: #000000; font-size: 12px;">{{ $footerContact['phone'] }}</td>
                             <td style="padding-right: 8px; vertical-align: middle;"><img src="{{ asset('img/email/email.png') }}" alt="Email" width="18" style="display: block; width: 18px; height: auto; border: 0;"></td>
-                            <td style="vertical-align: middle; color: #000000; font-size: 12px;">financiamento@lfimovida.pt</td>
+                            <td style="vertical-align: middle; color: #000000; font-size: 12px;">{{ $footerContact['email'] }}</td>
                         </tr>
                     </table>
 

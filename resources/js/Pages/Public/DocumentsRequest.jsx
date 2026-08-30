@@ -42,7 +42,7 @@ const DOC_INSTRUCTIONS = {
     },
 };
 
-function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holderName, uploaded = [], onFile, disabled, ccSide = null, sideLabel = null, singleFile = false }) {
+function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holderName, uploaded = [], onFile, disabled, ccSide = null, sideLabel = null, singleFile = false, showRejections = false }) {
     const fileInputRef = useRef(null);
     const [isUploading, setIsUploading] = useState(false);
     const [removingId, setRemovingId] = useState(null);
@@ -130,64 +130,138 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
                 </div>
             ) : (
                 <div className="flex flex-col gap-2">
-                    {uploaded.map((f) => (
-                        <div key={f.id} className={`flex items-center justify-between gap-2 border rounded-md px-3 py-2 ${f.submitted === false ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200'}`}>
-                            <div className="flex items-center gap-2 min-w-0">
-                                <span>{f.submitted === false ? '🕒' : '✅'}</span>
-                                <span className={`text-sm truncate ${f.submitted === false ? 'text-amber-800' : 'text-green-800'}`} title={f.name}>
-                                    {f.name}
-                                    {f.is_identity && <span className="ml-1 text-xs text-green-700">· do início do processo</span>}
-                                    {f.submitted === false && <span className="ml-1 text-xs font-semibold">· por submeter</span>}
-                                </span>
-                            </div>
-                            <div className="flex items-center gap-3 flex-shrink-0">
-                                {confirmId === f.id ? (
-                                    <>
-                                        <span className="text-xs text-gray-600 whitespace-nowrap">Remover? É permanente.</span>
-                                        <button
-                                            type="button"
-                                            onClick={() => { setConfirmId(null); removeFile(f.id); }}
-                                            className="text-xs font-bold text-red-600 hover:text-red-700 whitespace-nowrap"
-                                        >
-                                            Sim
-                                        </button>
-                                        <button
-                                            type="button"
-                                            onClick={() => setConfirmId(null)}
-                                            className="text-xs text-gray-500 hover:text-gray-700 whitespace-nowrap"
-                                        >
-                                            Não
-                                        </button>
-                                    </>
-                                ) : (
-                                    <>
-                                        {f.view_url && (
-                                            <a
-                                                href={f.view_url}
-                                                target="_blank"
-                                                rel="noopener noreferrer"
-                                                className="text-xs font-semibold text-[#0a66c2] hover:underline whitespace-nowrap"
-                                                title="Abrir numa nova aba"
-                                            >
-                                                👁 Ver
-                                            </a>
-                                        )}
-                                        {!disabled && (
-                                            <button
-                                                type="button"
-                                                onClick={() => setConfirmId(f.id)}
-                                                className="text-xs text-red-600 hover:text-red-700 whitespace-nowrap disabled:opacity-50"
-                                                disabled={removingId === f.id}
-                                                title="Remover documento"
-                                            >
-                                                {removingId === f.id ? "A remover…" : "✕ Remover"}
-                                            </button>
-                                        )}
-                                    </>
+                    {uploaded.map((f) => {
+                    // A file the team sent back: it is the one the client has to
+                    // replace, so it says so on the file itself, with the reason,
+                    // instead of leaving him to match the note at the top of the
+                    // page against the list by hand. Only while the devolution is
+                    // open — after he re-submits, the page is no longer a
+                    // correction screen.
+                    const rejected = showRejections && f.review_status === 'rejected';
+                    const tone = rejected
+                        ? 'bg-red-50 border-red-300'
+                        : (f.submitted === false ? 'bg-amber-50 border-amber-200' : 'bg-green-50 border-green-200');
+
+                    // Once the credit team has approved a file, the client can no
+                    // longer delete it (deleteUpload refuses too) — it is a hard
+                    // delete that would take a finished verdict with it and tell
+                    // nobody. The wording stays neutral on purpose: the verdict is
+                    // not final until the cycle is closed, and a document approved
+                    // today can still be sent back before that, so telling the
+                    // client "aprovado" would be announcing a decision that can
+                    // change — and the process notifies him once, at the end.
+                    // Files the team filed through "Outros Documentos" are locked
+                    // the same way: the client emailed them to the GC in the first
+                    // place, so they arrive implicitly validated — removing one
+                    // here would silently undo the team's work (deleteUpload
+                    // refuses them server-side too).
+                    const lockedByTeam = f.review_status === 'approved' || f.staff_upload;
+
+                    // Rejected files put the actions on their own row: these
+                    // slots sit in a two-column grid, and "Remover e enviar
+                    // outro" next to the name squeezed the file name down to
+                    // "compro…" — exactly the thing the client needs to read to
+                    // know which file is being talked about.
+                    const actions = confirmId === f.id ? (
+                        <>
+                            <span className="text-xs text-gray-600 whitespace-nowrap">Remover? É permanente.</span>
+                            <button
+                                type="button"
+                                onClick={() => { setConfirmId(null); removeFile(f.id); }}
+                                className="text-xs font-bold text-red-600 hover:text-red-700 whitespace-nowrap"
+                            >
+                                Sim
+                            </button>
+                            <button
+                                type="button"
+                                onClick={() => setConfirmId(null)}
+                                className="text-xs text-gray-500 hover:text-gray-700 whitespace-nowrap"
+                            >
+                                Não
+                            </button>
+                        </>
+                    ) : (
+                        <>
+                            {f.view_url && (
+                                <a
+                                    href={f.view_url}
+                                    target="_blank"
+                                    rel="noopener noreferrer"
+                                    className="text-xs font-semibold text-[#0a66c2] hover:underline whitespace-nowrap"
+                                    title="Abrir numa nova aba"
+                                >
+                                    👁 Ver
+                                </a>
+                            )}
+                            {!disabled && !lockedByTeam && (
+                                <button
+                                    type="button"
+                                    // A rejected file skips the confirmation: removing it
+                                    // is precisely what the devolution asked the client to
+                                    // do, so "Remover? É permanente." second-guesses an
+                                    // instruction we gave him one line above. The step
+                                    // stays for every other file — those the client is
+                                    // deleting on his own initiative, where the team has
+                                    // not decided anything yet and the delete is a hard one.
+                                    onClick={() => (rejected ? removeFile(f.id) : setConfirmId(f.id))}
+                                    className={`whitespace-nowrap disabled:opacity-50 ${
+                                        rejected
+                                            ? 'rounded-md bg-red-600 px-2 py-1 text-xs font-bold text-white hover:bg-red-700'
+                                            : 'text-xs text-red-600 hover:text-red-700'
+                                    }`}
+                                    disabled={removingId === f.id}
+                                    title={rejected ? 'Remove este ficheiro e carrega o novo por baixo' : 'Remover documento'}
+                                >
+                                    {removingId === f.id ? "A remover…" : (rejected ? "Remover e enviar outro" : "✕ Remover")}
+                                </button>
+                            )}
+                        </>
+                    );
+
+                    return (
+                        <div key={f.id} className={`flex flex-col gap-1 border rounded-md px-3 py-2 ${tone}`}>
+                            <div className="flex items-center justify-between gap-2">
+                                <div className="flex items-center gap-2 min-w-0">
+                                    <span>{rejected ? '⚠️' : (f.submitted === false ? '🕒' : '✅')}</span>
+                                    <span className={`text-sm truncate ${rejected ? 'text-red-800 font-semibold' : (f.submitted === false ? 'text-amber-800' : 'text-green-800')}`} title={f.name}>
+                                        {f.name}
+                                        {f.is_identity && !rejected && <span className="ml-1 text-xs text-green-700">· do início do processo</span>}
+                                        {f.submitted === false && !rejected && <span className="ml-1 text-xs font-semibold">· por submeter</span>}
+                                    </span>
+                                </div>
+                                {!rejected && (
+                                    <div className="flex items-center gap-3 flex-shrink-0">{actions}</div>
                                 )}
                             </div>
+
+                            {/* Kept to one line: with every file approved this note
+                                repeats down the whole page. A single-file slot (the
+                                two sides of the CC) hides "+ Adicionar mais" once it
+                                holds a file, so pointing there would be a dead end —
+                                those say to talk to the consultant instead. */}
+                            {lockedByTeam && !disabled && (
+                                <p className="text-xs text-green-700 leading-snug">
+                                    {f.staff_upload && f.review_status !== 'approved'
+                                        ? 'Adicionado pela nossa equipa — não pode ser removido.'
+                                        : 'Em análise pela nossa equipa — já não pode ser removido.'}
+                                    {singleFile
+                                        ? ' Para o substituir, fala com o teu consultor.'
+                                        : ' Podes enviar outra versão em «+ Adicionar mais».'}
+                                </p>
+                            )}
+
+                            {rejected && (
+                                <>
+                                    <p className="text-xs font-bold text-red-800 uppercase tracking-wide">A corrigir</p>
+                                    {f.review_note && (
+                                        <p className="text-xs text-red-800 leading-snug">{f.review_note}</p>
+                                    )}
+                                    <div className="flex items-center justify-end gap-3 flex-wrap mt-1">{actions}</div>
+                                </>
+                            )}
                         </div>
-                    ))}
+                    );
+                    })}
 
                     {/* Single-file slots (CC frente/verso) only need one upload —
                         hide the upload button once a file is there. */}
@@ -229,9 +303,11 @@ function DocumentUploadSlot({ token, requiredDocId, holderId, holderLabel, holde
 export default function DocumentsRequest({
     token,
     financingType,
+    awaitingRgpd = false,
+    awaitingRgpdHolders = [],
     isSubmitted,
     isApproved,
-    wasRejected,
+    rejectionPending,
     canSubmit,
     hasPending,
     ccMissing,
@@ -279,7 +355,16 @@ export default function DocumentsRequest({
     // Lifecycle: the link stays editable until the staff approves. Partial
     // submissions don't lock it — the client can keep adding documents and
     // re-submit. Only approval makes the page final (read-only).
-    const inEditMode = !isApproved;
+    //
+    // A titular without RGPD also freezes it: we may not process his documents
+    // before he consents, and the backend refuses uploads and submissions
+    // while that is true, so the page must not offer them.
+    const inEditMode = !isApproved && !awaitingRgpd;
+
+    // "Maria Santos" / "Maria Santos e João Silva"
+    const awaitingNames = (awaitingRgpdHolders || []).length > 1
+        ? `${awaitingRgpdHolders.slice(0, -1).join(', ')} e ${awaitingRgpdHolders[awaitingRgpdHolders.length - 1]}`
+        : (awaitingRgpdHolders || [])[0];
 
     return (
         <div className="min-h-screen bg-[#E6E6E6] flex flex-col font-sans">
@@ -309,8 +394,10 @@ export default function DocumentsRequest({
 
                     <main className="w-full mt-8 sm:mt-10">
                 {/* Returned documentation — first thing a returning client sees, so
-                    they know right away what to fix. */}
-                {inEditMode && wasRejected && rejectionNote && (
+                    they know right away what to fix. Disappears once he submits
+                    again: telling him to correct what he has just sent reads as if
+                    the submission had not gone through. */}
+                {inEditMode && rejectionPending && rejectionNote && (
                     <div className="bg-orange-50 border-l-4 border-orange-500 rounded-lg p-4 mb-5">
                         <p className="text-sm font-bold text-orange-900">
                             ⚠️ A nossa equipa devolveu a tua documentação
@@ -356,6 +443,30 @@ export default function DocumentsRequest({
                     )
                 )}
 
+                {/* Waiting on a titular's RGPD — the page accepts nothing until
+                    then, so say so plainly instead of showing dead buttons.
+                    Sits above the approved banner because it can only happen
+                    on a process that is NOT approved. */}
+                {awaitingRgpd && (
+                    <div className="bg-blue-50 border border-blue-200 rounded-2xl p-8 text-center my-8">
+                        <p className="text-3xl mb-4">✍️</p>
+                        <h3 className="text-xl font-bold text-blue-800 mb-2">
+                            Falta a autorização de tratamento de dados
+                        </h3>
+                        <p className="text-blue-700 leading-relaxed">
+                            {awaitingNames ? (
+                                <>Estamos à espera que <strong>{awaitingNames}</strong> assine a autorização de tratamento de dados (RGPD), enviada por email.</>
+                            ) : (
+                                <>Estamos à espera que todos os titulares assinem a autorização de tratamento de dados (RGPD), enviada por email.</>
+                            )}
+                            {' '}Só depois disso podemos receber e tratar os documentos.
+                        </p>
+                        <p className="text-blue-700 text-sm mt-3">
+                            Os documentos que já nos enviaste estão guardados — não precisas de os voltar a carregar.
+                        </p>
+                    </div>
+                )}
+
                 {/* Approved — terminal positive state */}
                 {isApproved && (
                     <div className="bg-green-50 border border-green-200 rounded-2xl p-8 text-center my-8">
@@ -374,7 +485,7 @@ export default function DocumentsRequest({
                     editable, so this is a non-terminal banner above the upload
                     list (not a read-only end state). Turns amber when the client
                     has uploaded documents that haven't been submitted yet. */}
-                {!isApproved && isSubmitted && (
+                {!isApproved && !awaitingRgpd && isSubmitted && (
                     <div className={`rounded-2xl p-6 text-center my-6 border ${hasPending ? 'bg-amber-50 border-amber-200' : 'bg-blue-50 border-blue-200'}`}>
                         <p className="text-2xl mb-2">{hasPending ? '🕒' : '✅'}</p>
                         <h3 className={`text-lg font-bold mb-1 ${hasPending ? 'text-amber-900' : 'text-blue-800'}`}>
@@ -388,7 +499,10 @@ export default function DocumentsRequest({
                                 {missingSlots > 0 ? (
                                     <>Ainda podes <strong>adicionar os restantes</strong> abaixo e submetê-los quando quiseres.</>
                                 ) : (
-                                    <>Já entregaste tudo. Se precisares, ainda podes corrigir algum documento até à validação.</>
+                                    // Don't promise "corrigir": an approved document can no
+                                    // longer be removed — adding is what stays possible in
+                                    // every state until the documentation is approved.
+                                    <>Já entregaste tudo. Se precisares, ainda podes acrescentar documentos até à validação.</>
                                 )}</>
                             )}
                         </p>
@@ -465,26 +579,67 @@ export default function DocumentsRequest({
                                             <div className="grid sm:grid-cols-2 gap-3 mt-4">
                                                 {req.slots.map((slot, idx) => (
                                                     req.is_cc ? (
-                                                        // Cartão de Cidadão → two upload targets (frente/verso)
-                                                        // so they map straight to the staff identity section.
-                                                        ['front', 'back'].map((side) => (
-                                                            <DocumentUploadSlot
-                                                                key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
-                                                                token={token}
-                                                                requiredDocId={req.id}
-                                                                holderId={slot.holder_id}
-                                                                holderLabel={slot.holder_label}
-                                                                holderName={slot.holder_name}
-                                                                ccSide={side}
-                                                                sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
-                                                                singleFile={true}
-                                                                uploaded={(slot.uploaded || []).filter((u) =>
-                                                                    side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
+                                                        req.slots.length > 1 ? (
+                                                            // Dois titulares: uma COLUNA por titular — 1º à
+                                                            // esquerda, 2º à direita, como as secções
+                                                            // seguintes (Mapa BdP, Recibos) — com a frente e
+                                                            // o verso empilhados dentro da coluna do seu
+                                                            // titular (LF-1117). Antes, os quatro alvos
+                                                            // corriam em linha e os titulares ficavam
+                                                            // empilhados. Em ecrãs estreitos as colunas
+                                                            // empilham como as das outras secções.
+                                                            <div
+                                                                key={`${req.id}-${slot.holder_id || 'shared'}-${idx}`}
+                                                                className="flex flex-col gap-3"
+                                                            >
+                                                                {slot.holder_label && (
+                                                                    <p className="text-xs text-gray-500 font-medium">
+                                                                        {slot.holder_label}{slot.holder_name ? ` — ${slot.holder_name}` : ''}
+                                                                    </p>
                                                                 )}
-                                                                onFile={null}
-                                                                disabled={!inEditMode}
-                                                            />
-                                                        ))
+                                                                {['front', 'back'].map((side) => (
+                                                                    <DocumentUploadSlot
+                                                                        key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                        token={token}
+                                                                        requiredDocId={req.id}
+                                                                        holderId={slot.holder_id}
+                                                                        holderLabel={null}
+                                                                        holderName={null}
+                                                                        ccSide={side}
+                                                                        sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
+                                                                        singleFile={true}
+                                                                        uploaded={(slot.uploaded || []).filter((u) =>
+                                                                            side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
+                                                                        )}
+                                                                        onFile={null}
+                                                                        disabled={!inEditMode}
+                                                                        showRejections={inEditMode && rejectionPending}
+                                                                    />
+                                                                ))}
+                                                            </div>
+                                                        ) : (
+                                                            // Titular único: frente e verso lado a lado,
+                                                            // como sempre — não há segunda coluna a ganhar.
+                                                            ['front', 'back'].map((side) => (
+                                                                <DocumentUploadSlot
+                                                                    key={`${req.id}-${slot.holder_id || 'shared'}-${idx}-${side}`}
+                                                                    token={token}
+                                                                    requiredDocId={req.id}
+                                                                    holderId={slot.holder_id}
+                                                                    holderLabel={slot.holder_label}
+                                                                    holderName={slot.holder_name}
+                                                                    ccSide={side}
+                                                                    sideLabel={side === 'front' ? 'Frente do CC' : 'Verso do CC'}
+                                                                    singleFile={true}
+                                                                    uploaded={(slot.uploaded || []).filter((u) =>
+                                                                        side === 'front' ? (u.cc_side || 'front') === 'front' : u.cc_side === 'back'
+                                                                    )}
+                                                                    onFile={null}
+                                                                    disabled={!inEditMode}
+                                                                    showRejections={inEditMode && rejectionPending}
+                                                                />
+                                                            ))
+                                                        )
                                                     ) : (
                                                         <DocumentUploadSlot
                                                             key={`${req.id}-${slot.holder_id || 'shared'}-${idx}`}
@@ -496,6 +651,7 @@ export default function DocumentsRequest({
                                                             uploaded={slot.uploaded || []}
                                                             onFile={slot.on_file}
                                                             disabled={!inEditMode}
+                                                            showRejections={inEditMode && rejectionPending}
                                                         />
                                                     )
                                                 ))}

@@ -55,6 +55,13 @@ class Document extends Model
      * The system field/slot name this document fills (e.g. "Comprovativo de
      * Morada") when it was submitted into a funding required-document slot.
      * Null for ad-hoc documents that aren't tied to a slot.
+     *
+     * A two-sided document carries the side (LF-100077). Without it a rejected
+     * Cartão de Cidadão reached the client as "Cartão de Cidadão: está
+     * ilegível" with two files in the slot and no way to tell which of them to
+     * replace — the panel numbered them "(1)"/"(2)", which means nothing to
+     * whoever is reading the email. Single-sided documents are unaffected:
+     * document_side is null and the label is the plain title.
      */
     public function fieldLabel(): ?string
     {
@@ -64,10 +71,21 @@ class Document extends Model
         // Lazy loading is disabled app-wide (strict mode), so only touch the
         // relation when it was eager-loaded; otherwise read the title with an
         // explicit query. Keeps this safe regardless of how the doc was fetched.
-        if ($this->relationLoaded('fundingRequiredDocument')) {
-            return optional($this->fundingRequiredDocument)->title;
-        }
-        return FundingRequiredDocument::whereKey($this->funding_required_document_id)->value('title');
+        $title = $this->relationLoaded('fundingRequiredDocument')
+            ? optional($this->fundingRequiredDocument)->title
+            : FundingRequiredDocument::whereKey($this->funding_required_document_id)->value('title');
+
+        return $title === null ? null : $title . self::sideSuffix($this->document_side ?: $this->cc_side);
+    }
+
+    /** " (frente)" / " (verso)" / "" — how a side is named to the client. */
+    public static function sideSuffix(?string $side): string
+    {
+        return match ($side) {
+            'front' => ' (frente)',
+            'back'  => ' (verso)',
+            default => '',
+        };
     }
 
     /**
@@ -91,13 +109,22 @@ class Document extends Model
         ];
         $base = $labels[$this->identity_document_type ?? 'cc'] ?? 'Documento de Identificação';
 
-        $side = $this->document_side ?: $this->cc_side;
-        if ($side === 'front') {
-            $base .= ' (frente)';
-        } elseif ($side === 'back') {
-            $base .= ' (verso)';
-        }
-        return $base;
+        return $base . self::sideSuffix($this->document_side ?: $this->cc_side);
+    }
+
+    /**
+     * The URL a payload should hand the frontend for this document.
+     *
+     * Since LF-100089 no file-backed document has a web-served URL: the bytes
+     * live on the private disk and only the authenticated, authorization-checked
+     * `documents.view` route serves them. The stored `url` column survives only
+     * for the academy's external links (a row with no file, just an href) — and
+     * for legacy rows still holding an absolute /storage URL, which we ignore
+     * because that URL stops resolving once the file has been moved.
+     */
+    public function viewUrl(): ?string
+    {
+        return $this->path ? route('documents.view', $this->id) : $this->url;
     }
 
     /**

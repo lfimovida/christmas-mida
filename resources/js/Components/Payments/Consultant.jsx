@@ -137,7 +137,7 @@ export default function PaymentsConsultant({ resultados = { groups: {} } }) {
                     ))
                 ) : (
                     <div className="col-span-1 sm:col-span-2 lg:col-span-3 text-center text-gray-500 py-8">
-                        {searchQuery ? 'Nenhum resultado encontrado' : 'Nenhum usuário encontrado neste grupo'}
+                        {searchQuery ? 'Nenhum resultado encontrado' : 'Nenhum utilizador encontrado neste grupo'}
                     </div>
                 )}
             </div>
