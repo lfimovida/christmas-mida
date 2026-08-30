@@ -958,25 +958,21 @@ class StaffController extends Controller
 
         $allowed_roles_names = $this->getAllowedRolesToRegister();
 
-        // Debug logging
-        Log::info('=== STAFF UPDATE DEBUG ===');
-        Log::info('Request method: ' . $request->method());
-        Log::info('Content type: ' . $request->header('Content-Type'));
-        Log::info('Has photo file: ' . ($request->hasFile('photo') ? 'YES' : 'NO'));
-        Log::info('All request data:', $request->all());
-        Log::info('Individual fields:');
-        Log::info('  name: ' . ($request->input('name') ?? 'NULL'));
-        Log::info('  email: ' . ($request->input('email') ?? 'NULL'));
-        Log::info('  role: ' . ($request->input('role') ?? 'NULL'));
-        Log::info('  birth_date: ' . ($request->input('birth_date') ?? 'NULL'));
-        Log::info('  phone_number: ' . ($request->input('phone_number') ?? 'NULL'));
-        Log::info('  taxpayer_number: ' . ($request->input('taxpayer_number') ?? 'NULL'));
-        Log::info('  agent_code: ' . ($request->input('agent_code') ?? 'NULL'));
-        Log::info('  supervisor: ' . ($request->input('supervisor') ?? 'NULL'));
-        Log::info('  responsible_person: ' . ($request->input('responsible_person') ?? 'NULL'));
-        Log::info('  register_date: ' . ($request->input('register_date') ?? 'NULL'));
-        Log::info('  iban: ' . ($request->input('iban') ?? 'NULL'));
-        Log::info('=======================');
+        // Diagnostic only: which fields the form actually submitted, and how.
+        // The values are deliberately absent — this body carries the staff
+        // member's date of birth, NIF, phone number and IBAN, and laravel.log
+        // has its own retention, backups and readers.
+        $submittedFields = array_keys($request->except(['photo', '_token', '_method']));
+        sort($submittedFields);
+
+        Log::info('Staff update request', [
+            'staff_id'     => $id,
+            'method'       => $request->method(),
+            'content_type' => $request->header('Content-Type'),
+            'has_photo'    => $request->hasFile('photo'),
+            'fields'       => $submittedFields,
+            'role'         => $request->input('role'),
+        ]);
 
         $canEditAgentCodeForValidation = Auth::user()->hasAnyRole([
             'AdministrativeCoordinator',
