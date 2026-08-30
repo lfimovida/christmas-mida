@@ -368,4 +368,92 @@ class LeadPoolTest extends TestCase
 
         $this->assertSame($consultant->id, $lead->fresh()->assigned_consultant_id);
     }
+
+    // --- Security: another consultant's OWNED lead is invisible ---------
+    //
+    // The three tests below are the negative half of the visibility guards.
+    // Every other test in this file uses a pool/unowned lead, which reaches the
+    // viewer through availableInPool() / isAvailableInPool() and therefore never
+    // exercises the owner_id restriction at all. A lead owned by someone else AND
+    // outside the pool is the only fixture that does.
+
+    /** A lead owned by another consultant, deliberately NOT in the pool. */
+    private function foreignOwnedLead(User $owner, array $overrides = []): Lead
+    {
+        return Lead::create(array_merge([
+            'source' => 'centro_lf',
+            'name' => 'Lead do Outro Consultor',
+            'phone' => '919999999',
+            'interest' => 'seguro',
+            'status' => 'novo',
+            'owner_id' => $owner->id,
+            'assigned_consultant_id' => $owner->id,
+            // 'none', NOT null: pool_state is a NOT NULL enum. This keeps the
+            // lead out of the pool, so availableInPool() cannot short-circuit
+            // the owner_id check the way it does for every other fixture here.
+            'pool_state' => 'none',
+        ], $overrides));
+    }
+
+    public function test_a_consultant_never_sees_another_consultants_owned_lead(): void
+    {
+        // Guards applyScope(): dropping its whereIn('owner_id'/'assigned_consultant_id')
+        // would show every consultant the entire company lead pipeline.
+        $consultant = $this->makeUser('Consultant');
+        $other = $this->makeUser('Consultant');
+
+        $mine = $this->poolLead(['name' => 'Minha', 'phone' => '911111111']);
+        $theirs = $this->foreignOwnedLead($other);
+
+        $this->actingAs($consultant)
+            ->get(route('leads.index'))
+            ->assertInertia(function (AssertableInertia $page) use ($mine, $theirs) {
+                $ids = collect($page->toArray()['props']['leads'])->pluck('id')->all();
+
+                // Positive control: the pool lead IS on the board, so an empty
+                // board cannot be what makes this test pass.
+                $this->assertContains($mine->id, $ids, 'The pool lead should be visible on the board.');
+                $this->assertNotContains(
+                    $theirs->id,
+                    $ids,
+                    "Another consultant's owned lead leaked onto this consultant's board."
+                );
+            });
+    }
+
+    public function test_a_consultant_gets_403_on_another_consultants_owned_lead(): void
+    {
+        // Guards findScopedLead()'s abort(403), reached by show/assign/claim/
+        // distribute/recordAttempt/rescue. No other test executes that branch,
+        // because they all pass a pool or unowned lead that short-circuits first.
+        $consultant = $this->makeUser('Consultant');
+        $other = $this->makeUser('Consultant');
+        $lead = $this->foreignOwnedLead($other);
+
+        $this->actingAs($consultant)
+            ->get(route('leads.show', $lead->id))
+            ->assertForbidden();
+    }
+
+    public function test_a_consultant_report_excludes_another_consultants_owned_lead(): void
+    {
+        // Guards applyOwnedScope(), which had no coverage at all: it is a second,
+        // separate copy of the owner_id restriction feeding the /leads/relatorio
+        // KPIs, so the index test above would not catch its removal.
+        $consultant = $this->makeUser('Consultant');
+        $other = $this->makeUser('Consultant');
+
+        $this->foreignOwnedLead($other, ['status' => 'ganho']);
+        $this->foreignOwnedLead($other, ['name' => 'Outra', 'phone' => '919999998']);
+
+        $this->actingAs($consultant)
+            ->get(route('leads.report'))
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Leads/Report')
+                // The acting consultant owns nothing, so every KPI must be zero.
+                ->where('summary.total', 0)
+                ->where('summary.ganho', 0)
+                ->etc()
+            );
+    }
 }
