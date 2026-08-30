@@ -18,8 +18,24 @@ use Tests\TestCase;
  * `nullable|string` e depois lido sem `?? null` ao gravar o histórico, enquanto
  * as três leituras seguintes (notificações) já tinham a guarda.
  *
- * Mudar o estado de um processo de crédito sem escrever notas dava
- * `Undefined array key "notes"` → 500.
+ * CORREÇÃO DE REGISTO. As mensagens dos commits e553d2412 e 9143f2eee — e a
+ * versão anterior deste bloco — dizem que a falha se dava "quando o painel
+ * submete o formulário com a caixa de notas por tocar". É FALSO, e fica aqui
+ * corrigido; o histórico do git, por si só, induz em erro.
+ *
+ * ReviewFundingProposal.jsx é o único chamador desta rota (post() na linha 67) e
+ * usa o useForm do Inertia com `notes: ""` (linha 55) — a chave vai SEMPRE no
+ * pedido. O middleware global ConvertEmptyStringsToNull converte esse `""` em
+ * `null`, que continua a ser uma chave PRESENTE, portanto não há 500 nenhum a
+ * partir do painel. Medido: com notes='' o pedido segue e grava
+ * description = NULL.
+ *
+ * O defeito é LATENTE — alcançável só por um cliente que não seja a UI que
+ * OMITA a chave: sendo `nullable|string`, a regra é saltada quando a chave está
+ * ausente, e a ausência chega intacta à leitura.
+ *
+ * Corrigir a leitura, sozinho, não bastava: ver
+ * test_a_failed_deeded_change_leaves_no_partial_write abaixo.
  */
 class FundingStatusChangeWithoutNotesTest extends TestCase
 {
@@ -64,8 +80,9 @@ class FundingStatusChangeWithoutNotesTest extends TestCase
     }
 
     /**
-     * Sem a chave "notes" no payload — o que o painel envia quando a caixa de
-     * notas fica por tocar.
+     * Sem a chave "notes" no payload. NÃO é o que o painel envia (esse manda
+     * sempre a chave, no máximo a null) — é o que manda um cliente fora da UI,
+     * o único caminho por onde o defeito era alcançável.
      */
     public function test_changing_a_funding_status_without_notes_succeeds(): void
     {
@@ -90,6 +107,73 @@ class FundingStatusChangeWithoutNotesTest extends TestCase
         $this->assertNotNull($history, 'A mudança de estado tem de deixar linha no histórico.');
         $this->assertSame($next->id, $history->proposal_status_id);
         $this->assertNull($history->description);
+    }
+
+    /**
+     * LF-100155 — a guarda `?? null` no histórico não pode transformar uma
+     * falha atómica numa gravação a meio.
+     *
+     * Em `funding-deeded` há uma segunda leitura sem guarda — `deed_date`
+     * (:1641) — que só acontece DEPOIS de `$proposal->save()`. Sem transação,
+     * a guarda do `notes` apenas empurra o rebentamento para essa linha e o
+     * processo fica com estado "Escriturado" gravado, uma linha de histórico e
+     * ZERO financiamentos — e é esse estado que alimenta as comissões e o
+     * `fundings:audit-producers`.
+     *
+     * O pedido continua a falhar (a validação é que devia ter apanhado a chave
+     * ausente — ver o `presentOrRuleIsImplicit` das regras de closure), mas tem
+     * de falhar sem deixar rasto.
+     */
+    public function test_a_failed_deeded_change_leaves_no_partial_write(): void
+    {
+        Notification::fake();
+        $this->withoutExceptionHandling();
+
+        $current = $this->makeStatus('Aprovado', 'funding-approved');
+        $deeded  = $this->makeStatus('Escriturado', 'funding-deeded');
+        $proposal = $this->fundingProposal($current);
+
+        // Nem "notes" nem "deed_date" — as duas leituras sem guarda do método.
+        $payload = ['new_status' => $deeded->id];
+
+        $threw = false;
+        try {
+            $this->actingAs($this->creditManager())->post(
+                route('proposal.review-funding-specific-post', ['id' => $proposal->id]),
+                $payload
+            );
+        } catch (\Throwable $e) {
+            $threw = true;
+        }
+
+        $this->assertTrue($threw, 'A chave "deed_date" em falta continua a rebentar — é a validação que tem de a apanhar.');
+
+        $fresh = $proposal->fresh();
+
+        $observed = sprintf(
+            'estado="%s", histórico=%d linha(s), financiamentos=%d',
+            ProposalStatus::find($fresh->proposal_status_id)?->name,
+            $fresh->proposalStatusHistory()->count(),
+            DB::table('fundings')->where('proposal_id', $proposal->id)->count()
+        );
+
+        $this->assertSame(
+            $current->id,
+            $fresh->proposal_status_id,
+            "O estado não pode ficar \"Escriturado\" quando a escritura não chegou a ser criada — observado: {$observed}."
+        );
+
+        $this->assertSame(
+            0,
+            $fresh->proposalStatusHistory()->count(),
+            "Um pedido que falhou não pode deixar linha no histórico — observado: {$observed}."
+        );
+
+        $this->assertSame(
+            0,
+            DB::table('fundings')->where('proposal_id', $proposal->id)->count(),
+            "Nenhum financiamento devia ter sido criado — observado: {$observed}."
+        );
     }
 
     public function test_changing_a_funding_status_with_notes_stores_them(): void

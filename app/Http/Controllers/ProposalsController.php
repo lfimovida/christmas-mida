@@ -1176,22 +1176,98 @@ class ProposalsController extends Controller
 
         $oldStatus = $proposal->status;
         $policy = $existingPolicy; // Use existing policy if it exists
-        if ($newStatus->slug == 'insurance-approved' && !$existingPolicy) {
-            $policyNumber = $proposal->proposalDetails->insuranceType->rv_code . '/' . $validatedData['number'];
 
-            $policy = Policy::create([
-                'number' => $policyNumber,
-                'start_date' => Carbon::now(),
-                'base_api' => $validatedData['base_api'],
-                'complementary_api' => $validatedData['complementary_api'],
-                'insurance_type_id' => $proposal->proposalDetails->insurance_type_id,
-                'policy_status_id' => PolicyStatus::where('slug', 'active')->first()->id,
-                'payment_splitting_id' => $proposal->proposalDetails->payment_splitting_id,
-                'user_id' => $proposal->creator_id,
-                'proposal_id'  => $proposal->id,
-                'taxpayer_number' => $proposal->proposalDetails->policyHolder->taxpayer_number
-            ]);
+        // LF-100155 — everything that writes goes inside one transaction.
+        //
+        // `number`, `base_api` and `complementary_api` below are read straight
+        // out of $validatedData, and the rules that are meant to require them
+        // are closures. A closure rule is NOT implicit, so Laravel's
+        // presentOrRuleIsImplicit() skips it entirely when the key is absent
+        // from the request — an absent key reaches this code unvalidated. The
+        // policy is created here but the proposal's own status is only saved
+        // further down, so anything failing in between used to leave an
+        // ORPHANED Policy: the proposal never advanced, and every retry then
+        // hit `abort(403, 'Cannot edit proposal that already has a policy')`,
+        // stranding the process for good.
+        //
+        // Guarding each read with `?? null` instead would be worse, not better:
+        // `null` on `number` is exactly how a malformed "RV01/" policy number
+        // would get minted. The right shape is to keep failing loudly and leave
+        // nothing behind.
+        $policyWasCreated = false;
+        $policyNumber = null;
+        $pdeadsConsultant = null;
+        $pdeadsPoliciesCount = 0;
 
+        DB::transaction(function () use (
+            $proposal,
+            $newStatus,
+            $existingPolicy,
+            $validatedData,
+            &$policy,
+            &$policyWasCreated,
+            &$policyNumber,
+            &$pdeadsConsultant,
+            &$pdeadsPoliciesCount
+        ) {
+            if ($newStatus->slug == 'insurance-approved' && !$existingPolicy) {
+                $policyNumber = $proposal->proposalDetails->insuranceType->rv_code . '/' . $validatedData['number'];
+
+                $policy = Policy::create([
+                    'number' => $policyNumber,
+                    'start_date' => Carbon::now(),
+                    'base_api' => $validatedData['base_api'],
+                    'complementary_api' => $validatedData['complementary_api'],
+                    'insurance_type_id' => $proposal->proposalDetails->insurance_type_id,
+                    'policy_status_id' => PolicyStatus::where('slug', 'active')->first()->id,
+                    'payment_splitting_id' => $proposal->proposalDetails->payment_splitting_id,
+                    'user_id' => $proposal->creator_id,
+                    'proposal_id'  => $proposal->id,
+                    'taxpayer_number' => $proposal->proposalDetails->policyHolder->taxpayer_number
+                ]);
+                $policyWasCreated = true;
+
+                // Check if consultant reached 5 active policies (PDEADS eligibility - LF-030)
+                // Only the write happens here; the email is sent after commit.
+                try {
+                    $consultant = \App\Models\User::find($policy->user_id);
+                    if ($consultant && $consultant->hasRole('Consultant') && is_null($consultant->pdeads_eligible_at)) {
+                        $activePoliciesCount = \App\Models\Policy::where('user_id', $consultant->id)
+                            ->whereNull('cancel_date')
+                            ->count();
+
+                        if ($activePoliciesCount >= 5) {
+                            // Atomic update: only proceeds if pdeads_eligible_at is still null (race condition prevention)
+                            $updated = \App\Models\User::where('id', $consultant->id)
+                                ->whereNull('pdeads_eligible_at')
+                                ->update(['pdeads_eligible_at' => now()]);
+
+                            if ($updated) {
+                                $pdeadsConsultant = $consultant;
+                                $pdeadsPoliciesCount = $activePoliciesCount;
+                            }
+                        }
+                    }
+                } catch (\Exception $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to process PDEADS eligibility check: ' . $e->getMessage());
+                }
+            }
+
+            $proposal->proposal_status_id = $newStatus->id;
+            $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+                'proposal_status_id' => $newStatus->id,
+                'user_id' => auth()->user()->id,
+                'description' => $validatedData['notes'] ?? null
+            ]));
+
+            $proposal->save();
+        });
+
+        // Notifications are dispatched only once the transaction has committed.
+        // EmailNotificationService::send() swallows every exception internally,
+        // so it can never be the cause of a rollback — but sending from inside
+        // the transaction would announce a policy that could still be undone.
+        if ($policyWasCreated) {
             // Send policy created notification
             try {
                 \App\Services\EmailNotificationService::send('policy_created', [
@@ -1224,41 +1300,18 @@ class ProposalsController extends Controller
                 \Illuminate\Support\Facades\Log::warning('Failed to send policy created client notification: ' . $e->getMessage());
             }
 
-            // Check if consultant reached 5 active policies (PDEADS eligibility - LF-030)
-            try {
-                $consultant = \App\Models\User::find($policy->user_id);
-                if ($consultant && $consultant->hasRole('Consultant') && is_null($consultant->pdeads_eligible_at)) {
-                    $activePoliciesCount = \App\Models\Policy::where('user_id', $consultant->id)
-                        ->whereNull('cancel_date')
-                        ->count();
-
-                    if ($activePoliciesCount >= 5) {
-                        // Atomic update: only proceeds if pdeads_eligible_at is still null (race condition prevention)
-                        $updated = \App\Models\User::where('id', $consultant->id)
-                            ->whereNull('pdeads_eligible_at')
-                            ->update(['pdeads_eligible_at' => now()]);
-
-                        if ($updated) {
-                            \App\Services\EmailNotificationService::send('pdeads_eligible', [
-                                'consultant_name' => $consultant->name,
-                                'active_policies_count' => $activePoliciesCount,
-                                'eligible_since' => now()->format('d/m/Y'),
-                            ], $policy);
-                        }
-                    }
+            if ($pdeadsConsultant) {
+                try {
+                    \App\Services\EmailNotificationService::send('pdeads_eligible', [
+                        'consultant_name' => $pdeadsConsultant->name,
+                        'active_policies_count' => $pdeadsPoliciesCount,
+                        'eligible_since' => now()->format('d/m/Y'),
+                    ], $policy);
+                } catch (\Exception $e) {
+                    \Illuminate\Support\Facades\Log::warning('Failed to send PDEADS eligibility notification: ' . $e->getMessage());
                 }
-            } catch (\Exception $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to process PDEADS eligibility check: ' . $e->getMessage());
             }
         }
-        $proposal->proposal_status_id = $newStatus->id;
-        $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
-            'proposal_status_id' => $newStatus->id,
-            'user_id' => auth()->user()->id,
-            'description' => $validatedData['notes'] ?? null
-        ]));
-
-        $proposal->save();
 
         // Send email notification
         try {
@@ -1608,41 +1661,67 @@ class ProposalsController extends Controller
 
         $oldStatus = $proposal->status;
         $newStatus = ProposalStatus::where('id', $validatedData['new_status'])->first();
-        // LF-349: the number is assigned once and never changes. The form posts
-        // it back on every submit (the field is read-only and pre-filled), and a
-        // process that already carries a number has had it quoted to the client,
-        // to the bank and on its documents — so an already-numbered process keeps
-        // what it has, whatever the request says. Only a process that somehow
-        // reached this screen without one is numbered here.
-        if (!$proposal->number) {
-            $proposal->number = !empty($validatedData['number'])
-                ? $validatedData['number']
-                : Proposal::generateNumber();
-        }
-        $proposal->proposal_status_id = $newStatus->id;
-        $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
-            'proposal_status_id' => $newStatus->id,
-            'user_id' => auth()->user()->id,
-            'description' => $validatedData['notes'] ?? null
-        ]));
-        $proposal->save();
 
+        // LF-100155 — everything that writes goes inside one transaction.
+        //
+        // `deed_date` and `deed_amount` below are read straight out of
+        // $validatedData, and the rules that are meant to require them are
+        // closures. A closure rule is NOT implicit, so Laravel's
+        // presentOrRuleIsImplicit() skips it entirely when the key is absent
+        // from the request — an absent key reaches this code unvalidated. That
+        // read sits AFTER $proposal->save(), so without a transaction a request
+        // that dies there left the process on "Escriturado", with a history row
+        // and no funding at all — and that status is what feeds the commission
+        // engine and fundings:audit-producers.
+        //
+        // Guarding each read with `?? null` instead would be worse, not better:
+        // it would turn a loud failure into a deed silently dated today
+        // (Carbon::parse(null) === now()) for a null amount. The right shape is
+        // to keep failing loudly and leave nothing behind.
         $funding = null;
-        if ($newStatus->slug == 'funding-deeded') {
-            $funding = Funding::create([
-                // The process's own number, not the posted one: the financiamento
-                // and the processo must answer to the same reference (LF-349).
-                'number' => $proposal->number,
-                // Responsável → Criador, both gated on being able to earn. No
-                // confirmation dialog on this path (it is a single status change,
-                // not the financeira's bulk screen), so an unattributable process
-                // lands here silently and is picked up by fundings:audit-producers.
-                'user_id' => \App\Services\ProcessAssignmentService::fundingProducerId($proposal),
-                'deed_date' => Carbon::parse($validatedData['deed_date']),
-                'deed_amount' => $validatedData['deed_amount'],
-                'proposal_id'  => $proposal->id,
-            ]);
 
+        DB::transaction(function () use ($proposal, $newStatus, $validatedData, &$funding) {
+            // LF-349: the number is assigned once and never changes. The form posts
+            // it back on every submit (the field is read-only and pre-filled), and a
+            // process that already carries a number has had it quoted to the client,
+            // to the bank and on its documents — so an already-numbered process keeps
+            // what it has, whatever the request says. Only a process that somehow
+            // reached this screen without one is numbered here.
+            if (!$proposal->number) {
+                $proposal->number = !empty($validatedData['number'])
+                    ? $validatedData['number']
+                    : Proposal::generateNumber();
+            }
+            $proposal->proposal_status_id = $newStatus->id;
+            $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+                'proposal_status_id' => $newStatus->id,
+                'user_id' => auth()->user()->id,
+                'description' => $validatedData['notes'] ?? null
+            ]));
+            $proposal->save();
+
+            if ($newStatus->slug == 'funding-deeded') {
+                $funding = Funding::create([
+                    // The process's own number, not the posted one: the financiamento
+                    // and the processo must answer to the same reference (LF-349).
+                    'number' => $proposal->number,
+                    // Responsável → Criador, both gated on being able to earn. No
+                    // confirmation dialog on this path (it is a single status change,
+                    // not the financeira's bulk screen), so an unattributable process
+                    // lands here silently and is picked up by fundings:audit-producers.
+                    'user_id' => \App\Services\ProcessAssignmentService::fundingProducerId($proposal),
+                    'deed_date' => Carbon::parse($validatedData['deed_date']),
+                    'deed_amount' => $validatedData['deed_amount'],
+                    'proposal_id'  => $proposal->id,
+                ]);
+            }
+        });
+
+        // Notifications are dispatched only once the transaction has committed.
+        // EmailNotificationService::send() swallows every exception internally,
+        // so it can never be the cause of a rollback — but sending from inside
+        // the transaction would announce work that could still be undone.
+        if ($funding) {
             // Send funding created notification
             try {
                 \App\Services\EmailNotificationService::send('funding_created', [
