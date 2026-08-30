@@ -261,17 +261,33 @@ class Policy extends Model
             return 1;
         }
 
-        $correctedFrom = config('commissions.insurances.splitting_factor_corrected_from');
+        $cutover = self::splittingFactorCutover();
 
-        $useLegacy = $date !== null
-            && $correctedFrom !== null
-            && $date->lt(Carbon::parse($correctedFrom)->startOfDay());
+        $useLegacy = $date !== null && $cutover !== null && $date->lt($cutover);
 
         $factorsList = $useLegacy
             ? config('commissions.insurances.splitting_factor_for_comission_legacy')
             : config('commissions.insurances.splitting_factor_for_comission');
 
         return $factorsList[$this->paymentSplitting->name] ?? 1;
+    }
+
+    /**
+     * Data de corte do fator de fracionamento (início do dia).
+     *
+     * Deliberadamente NÃO memorizada: um valor em cache estático ignoraria
+     * silenciosamente qualquer config() alterada em runtime — uma armadilha
+     * para quem escreva testes futuros sobre código de dinheiro. O custo é
+     * desprezável face ao resto da geração de comissões.
+     *
+     * Devolve null se não estiver configurada, caso em que se usa sempre a
+     * tabela corrigida.
+     */
+    private static function splittingFactorCutover(): ?Carbon
+    {
+        $configured = config('commissions.insurances.splitting_factor_corrected_from');
+
+        return $configured === null ? null : Carbon::parse($configured)->startOfDay();
     }
 
     // -------------------------------------------------------
