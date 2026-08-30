@@ -237,6 +237,13 @@ const SimulationMapDocument = ({ views = [], scenarioName, loanAmount, processId
                   total assume a mensalidade do período inicial mantida até ao
                   fim do prazo. O PDF vai para o cliente, por isso o pressuposto
                   viaja com o número. */}
+              {/* Um total suprimido sai "-" na tabela; o motivo (que linha
+                  falta, em que coluna) viaja com ele. Sem isto o PDF que segue
+                  para o cliente apresentava um total incompleto sem o dizer. */}
+              {view.incompleteNote ? (
+                <Text style={styles.tableCaveat}>{view.incompleteNote}</Text>
+              ) : null}
+
               {view.caveat ? (
                 <Text style={styles.tableCaveat}>{view.caveat}</Text>
               ) : null}

@@ -106,6 +106,10 @@ class BankChoiceTest extends TestCase
                 'bank_name'      => $bank,
                 'prestacao'      => '350,00€',
                 'duracao'        => '30',
+                // As três parcelas do total mensal têm de estar preenchidas
+                // para a coluna ser COMPARÁVEL e o cenário publicável (H1).
+                'seguro_vida'    => '40,00€',
+                'multirriscos'   => '20,00€',
             ]);
         }
 

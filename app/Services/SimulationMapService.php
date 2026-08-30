@@ -146,6 +146,77 @@ class SimulationMapService
         return false;
     }
 
+    /**
+     * The columns a bank's RECURRING monthly total is made of — the headline
+     * comparison of the map ("Despesas Totais"). Mirrors SIM_TOTAL_KEYS in
+     * resources/js/lib/simulationMap.js.
+     */
+    private const RECURRING_TOTAL_COLUMNS = ['prestacao', 'seguro_vida', 'multirriscos'];
+
+    /**
+     * Whether one bank column can carry a COMPARABLE total: every component of
+     * the recurring monthly total is filled in.
+     *
+     * A blank cell is not a zero. The Seguro de Vida cell is deliberately left
+     * empty when the Real Vida SOAP quote fails (ProcessManagementController
+     * answers 422 and the GC fills it by hand), so a column missing it produced
+     * a total that looked cheaper than the column next to it by exactly the
+     * premium — 14.400€ on a 30-year loan — with nothing on the page saying so.
+     *
+     * A "0" typed by the GC IS a value ("this bank does not charge it") and
+     * keeps the column comparable: that is the deliberate escape hatch for a
+     * component that genuinely does not apply.
+     */
+    public static function bankColumnIsComparable(array $bank): bool
+    {
+        foreach (self::RECURRING_TOTAL_COLUMNS as $column) {
+            if (! array_key_exists($column, $bank)) {
+                return false;
+            }
+            if ($bank[$column] === null || trim((string) $bank[$column]) === '') {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /**
+     * May this scenario go to the CLIENT?
+     *
+     * Two conditions, and the second is the one LF-100112 was missing:
+     *  1. it carries a value of its own (scenarioHasAnyValue) — a blank tab, or
+     *     one holding only what it inherited from the process, never goes out;
+     *  2. at least ONE real bank column (the pseudo-bank "ATUAL" of a
+     *     transferência is context, never an option) is COMPARABLE.
+     *
+     * Without (2) a scenario where a single cell had been typed — say only the
+     * prestação — was published and the client was shown a bank-comparison
+     * table whose headline totals were all 0,00€, on the page where the choice
+     * of bank is legally recorded. A page that cannot compare anything is not a
+     * comparison: the client sees "as simulações ainda não estão disponíveis"
+     * and the GC completes the map, which is recoverable — an invented total is
+     * not.
+     */
+    public static function scenarioIsPublishable(array $scenario): bool
+    {
+        if (! self::scenarioHasAnyValue($scenario)) {
+            return false;
+        }
+
+        foreach ($scenario['banks'] ?? [] as $bank) {
+            $name = trim((string) ($bank['bank_name'] ?? ''));
+            if ($name === '' || BankNameMatcher::canonical($name) === BankNameMatcher::PSEUDO_BANK) {
+                continue;
+            }
+            if (self::bankColumnIsComparable($bank)) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     /** How many scenarios of this proposal actually carry values. */
     public static function filledScenarioCount(array $scenarios): int
     {
@@ -206,20 +277,20 @@ class SimulationMapService
      * client sees them all and switches between them — each already carrying
      * its own FINE-per-bank map and a display label.
      *
-     * Publication gate: scenarioHasAnyValue(), NOT scenarioIsFilled(). The two
-     * predicates answer different questions (see their docblocks). The display
-     * one ignores the legacy "valor_credito" column the current editor no
-     * longer writes, so a map filled before the columns changed reads as
-     * "empty" to it. But #190's send gate lets exactly that map be SENT, so
-     * gating the client page on scenarioIsFilled() locked the client out of a
-     * process the GC believed it had sent. The client page must use the SAME
-     * "may this go to the client?" predicate the send gate uses — otherwise the
-     * two disagree and the email points at a page that shows nothing.
+     * Publication gate: scenarioIsPublishable(), NOT scenarioIsFilled(). The
+     * display predicate ignores the legacy "valor_credito" column the current
+     * editor no longer writes, so a map filled before the columns changed reads
+     * as "empty" to it; gating the client page on it locked the client out of a
+     * process the GC believed it had sent.
+     *
+     * scenarioIsPublishable() is scenarioHasAnyValue() PLUS the requirement
+     * that at least one real bank column can produce a comparable total. Any
+     * single non-inherited cell used to be enough, which let a tab carrying
+     * only a prestação reach the client as a comparison table of 0,00€ totals.
      *
      * The GC stays in control of what is sent: it decides which scenarios to
      * fill and when to send the report. A blank tab (only the values inherited
-     * from the process) still never reaches the client — scenarioHasAnyValue()
-     * excludes it.
+     * from the process) still never reaches the client.
      *
      * LF-1090: a scenario is LABELLED only when more than one is publishable.
      * With a single publishable scenario there are no "scenarios" to name, so
@@ -236,7 +307,7 @@ class SimulationMapService
     {
         $filled = array_values(array_filter(
             self::scenariosFor($proposal),
-            fn ($s) => self::scenarioHasAnyValue($s)
+            fn ($s) => self::scenarioIsPublishable($s)
         ));
         $multiple = count($filled) > 1;
 

@@ -50,9 +50,14 @@ export default function BankChoice({
     selectedAt = null,
     isClosed = false,
     pseudoBank = "ATUAL",
+    // Vista aberta de início (a mesma ideia do defaultScenarioIndex: qual dos
+    // separadores abre primeiro). Por omissão a dos custos de escritura, como
+    // sempre; explícita para que a página possa ser renderizada e verificada em
+    // qualquer das vistas.
+    defaultView = "primeiroMes",
 }) {
     const { errors } = usePage().props;
-    const [view, setView] = useState("primeiroMes");
+    const [view, setView] = useState(defaultView);
     const [picked, setPicked] = useState(null); // bank_name da coluna selecionada
     const [confirmOpen, setConfirmOpen] = useState(false);
     const [busy, setBusy] = useState(false);
@@ -131,6 +136,12 @@ export default function BankChoice({
             onFinish: () => setBusy(false),
         });
     };
+
+    // As linhas em falta na coluna que o cliente está a escolher, na vista atual.
+    // A escolha não fica bloqueada — o cliente pode querer esse banco de qualquer
+    // forma — mas nunca se confirma uma escolha sem dizer que a comparação que a
+    // sustenta está incompleta.
+    const pickedMissing = (table?.incomplete || []).find(e => e.bank === picked)?.missing || [];
 
     const colCls = (bank) =>
         highlighted === bank
@@ -317,7 +328,19 @@ export default function BankChoice({
                                                                 : `text-gray-800 bg-gray-100 ${colCls(banks[j])}`
                                                         }`}
                                                     >
-                                                        {val}
+                                                        {/* Um total só aparece quando TODAS as parcelas de que
+                                                            depende estão preenchidas. Sem isso mostra-se "—" e
+                                                            diz-se o que falta: um "0,00€" aqui fazia um banco
+                                                            parecer mais barato do que outro por causa de uma
+                                                            célula por preencher. */}
+                                                        {val || (
+                                                            <span className="inline-flex flex-col items-center leading-tight">
+                                                                <span>—</span>
+                                                                <span className="text-[10px] font-normal">
+                                                                    total incompleto
+                                                                </span>
+                                                            </span>
+                                                        )}
                                                     </td>
                                                 ))}
                                             </tr>
@@ -386,6 +409,18 @@ export default function BankChoice({
                             {/* Ressalva da vista "Até fim do empréstimo": o total é
                                 calculado mantendo a mensalidade do período inicial
                                 até ao fim do prazo (#190 review H-2). */}
+                            {/* Colunas cujo total foi suprimido por lhe faltar uma
+                                parcela — dito por extenso, com o nome da linha em
+                                falta. Sem este aviso o cliente comparava um total
+                                completo com um total a que faltava, por exemplo, o
+                                Seguro de Vida (que fica em branco de propósito
+                                quando a cotação automática falha). */}
+                            {table.incompleteNote && (
+                                <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mt-3">
+                                    {table.incompleteNote}
+                                </p>
+                            )}
+
                             {table.caveat && (
                                 <p className="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mt-3">
                                     {table.caveat}
@@ -429,6 +464,14 @@ export default function BankChoice({
                             {activeLabel ? <> no cenário <strong>{activeLabel}</strong></> : null}. A escolha fica
                             registada e a nossa equipa é avisada — para a alterares depois, terás de contactar a tua Gestora de Crédito.
                         </p>
+                        {pickedMissing.length > 0 && (
+                            <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mb-4">
+                                Atenção: a comparação desta coluna está incompleta — falta{" "}
+                                <strong>{pickedMissing.join(", ")}</strong>. O custo total ainda não pode ser
+                                comparado com o dos outros bancos. Se preferires, fala primeiro com a tua
+                                Gestora de Crédito.
+                            </p>
+                        )}
                         <div className="flex justify-end gap-2">
                             <button
                                 type="button"

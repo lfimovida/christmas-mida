@@ -106,10 +106,21 @@ class BankChoiceScenariosTest extends TestCase
         return $proposal->fresh();
     }
 
-    /** A filled bank column (prestacao makes the scenario count as filled). */
+    /**
+     * A COMPARABLE bank column: every component of the recurring monthly total
+     * (prestação + seguro de vida + multirriscos) is filled in, plus the term.
+     * Anything less is not a comparison — see
+     * test_a_scenario_with_no_comparable_column_is_not_published().
+     */
     private function filledBank(string $name, string $prestacao = '350,00€'): array
     {
-        return ['bank_name' => $name, 'prestacao' => $prestacao, 'duracao' => '30'];
+        return [
+            'bank_name'    => $name,
+            'prestacao'    => $prestacao,
+            'duracao'      => '30',
+            'seguro_vida'  => '40,00€',
+            'multirriscos' => '20,00€',
+        ];
     }
 
     // -- Surfacing ----------------------------------------------------------
@@ -238,16 +249,16 @@ class BankChoiceScenariosTest extends TestCase
 
     // -- BLOCKER 1: legacy maps stay reachable ------------------------------
 
-    public function test_a_legacy_valor_credito_only_map_still_reaches_the_client(): void
+    public function test_a_legacy_map_with_real_numbers_still_reaches_the_client(): void
     {
-        // O único valor por banco é a coluna legada "Valor do crédito"
-        // (guardada em `mensalidade`) — o editor atual já não a escreve, mas o
-        // portão de envio do #190 deixa este mapa ser ENVIADO. A página do
-        // cliente tem de o mostrar, não escondê-lo.
+        // Mapa antigo: além da coluna legada "Valor do crédito" (guardada em
+        // `mensalidade`, que o editor atual já não escreve) traz as parcelas
+        // reais da comparação. O portão de envio do #190 deixa este mapa ser
+        // ENVIADO, por isso a página do cliente tem de o mostrar, não escondê-lo.
         $proposal = $this->makeProcess([
             ['index' => 0, 'banks' => [
-                ['bank_name' => 'CGD', 'mensalidade' => '150000,00€'],
-                ['bank_name' => 'BPI', 'mensalidade' => '148000,00€'],
+                array_merge($this->filledBank('CGD'), ['mensalidade' => '150000,00€']),
+                array_merge($this->filledBank('BPI'), ['mensalidade' => '148000,00€']),
             ]],
         ]);
 
@@ -262,6 +273,108 @@ class BankChoiceScenariosTest extends TestCase
         ])->assertRedirect()->assertSessionHasNoErrors();
 
         $this->assertSame('CGD', $proposal->fresh()->selected_bank_name);
+    }
+
+    // -- H1: a scenario that cannot be compared is never published ----------
+
+    public function test_a_scenario_with_no_comparable_column_is_not_published(): void
+    {
+        // Um mapa legado onde o ÚNICO valor por banco é a coluna legada "Valor
+        // do crédito": nenhuma parcela do total mensal está preenchida, por isso
+        // a página do cliente mostrava uma tabela de comparação cujos totais em
+        // destaque eram todos 0,00€. Não é uma comparação — não é publicável.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'banks' => [
+                ['bank_name' => 'CGD', 'mensalidade' => '150000,00€'],
+                ['bank_name' => 'BPI', 'mensalidade' => '148000,00€'],
+            ]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('scenarios', 0));
+
+        // E a escolha fecha-se com ela: nada foi apresentado para escolher.
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'CGD',
+            'scenario_index' => 0,
+        ])->assertSessionHasErrors('bank_name');
+
+        $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_a_scenario_with_only_a_prestacao_is_not_published(): void
+    {
+        // O caso que o LF-100112 alargou: bastava UMA célula não herdada para o
+        // cenário chegar ao cliente. Um separador com só a prestação escrita
+        // apresentava "Despesas Totais" a somar seguro de vida e multirriscos
+        // como se fossem zero.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+            ['index' => 1, 'type' => 'mista', 'banks' => [['bank_name' => 'BPI', 'prestacao' => '300,00€']]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('scenarios', 1)
+                ->where('scenarios.0.type', 'fixa')
+            );
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'BPI',
+            'scenario_index' => 1,
+        ])->assertSessionHasErrors('bank_name');
+    }
+
+    public function test_a_hand_typed_zero_keeps_a_column_comparable(): void
+    {
+        // Um 0 escrito pela GC é uma AFIRMAÇÃO ("este banco não cobra isto") e
+        // não pode ser confundido com uma célula por preencher — é a saída de
+        // emergência para uma parcela que genuinamente não se aplica.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [[
+                'bank_name'    => 'CGD',
+                'prestacao'    => '350,00€',
+                'duracao'      => '30',
+                'seguro_vida'  => '0,00€',
+                'multirriscos' => '0,00€',
+            ]]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->has('scenarios', 1));
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'CGD',
+            'scenario_index' => 0,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame('CGD', $proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_the_client_still_sees_a_column_whose_life_insurance_quote_failed(): void
+    {
+        // O cenário do incidente: a cotação SOAP da Real Vida falha para o BPI e
+        // a célula fica em branco de propósito, para a GC preencher à mão. O
+        // cenário continua publicável (o CGD é comparável) e a coluna do BPI
+        // continua a chegar ao cliente — o que muda é que o total dela não é
+        // apresentado como se fosse comparável (ver a suite JS).
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [
+                $this->filledBank('CGD'),
+                ['bank_name' => 'BPI', 'prestacao' => '340,00€', 'duracao' => '30', 'multirriscos' => '20,00€'],
+            ]],
+        ]);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->has('scenarios', 1)
+                ->where('scenarios.0.banks.1.bank_name', 'BPI')
+                ->where('scenarios.0.banks.1.seguro_vida', null)
+            );
     }
 
     public function test_a_process_with_no_map_renders_without_error(): void

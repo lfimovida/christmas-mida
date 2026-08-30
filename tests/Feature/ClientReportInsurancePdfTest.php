@@ -94,6 +94,10 @@ class ClientReportInsurancePdfTest extends TestCase
             'bank_name'      => 'CGD',
             'prestacao'      => '750,00€',
             'duracao'        => '30',
+            // Coluna comparável: sem as três parcelas do total mensal o portão
+            // de envio recusa o cenário (H1).
+            'seguro_vida'    => '40,00€',
+            'multirriscos'   => '20,00€',
         ]);
 
         return $proposal;

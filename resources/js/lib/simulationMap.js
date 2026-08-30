@@ -129,6 +129,31 @@ export function simRowsForView(viewKey) {
     return SIM_EXPENSE_ROWS.filter(r => r.kind !== "onetime");
 }
 
+// Uma célula NUNCA PREENCHIDA não é um zero.
+//
+// Todas as colunas de dinheiro do mapa são TEXTO na base de dados
+// (create_funding_simulation_maps_table): uma célula que ninguém preencheu vale
+// "", não "0". Somá-la como zero fazia a comparação entre bancos mentir. Quando
+// a cotação SOAP da Real Vida falha, o Seguro de Vida fica DELIBERADAMENTE em
+// branco para a GC preencher à mão (ProcessManagementController devolve 422), e
+// a coluna desse banco aparecia 14.400€ mais barata do que a do banco ao lado só
+// porque o segurador esteve em baixo. Idem para a Duração: sem prazo, o "Custo
+// total da operação" colapsava para os custos de escritura e o banco "ganhava"
+// por 80×. Nada na página avisava.
+//
+// Regra, daqui para a frente: EM BRANCO ≠ 0. Um 0 escrito pela GC continua a
+// valer zero — é uma AFIRMAÇÃO ("este banco não cobra isto") — mas o que não
+// existe não entra em total nenhum.
+export function simIsBlank(v) {
+    return v == null || String(v).trim() === "";
+}
+
+// Como simParseNum, mas devolve null quando a célula está VAZIA. É esta a
+// versão a usar em tudo o que alimenta um total.
+export function simParseNumOrNull(v) {
+    return simIsBlank(v) ? null : simParseNum(v);
+}
+
 // Parse a PT-formatted number ("1.234,56 €", "3", "3,5") into a float.
 export function simParseNum(v) {
     if (v == null || v === "") return 0;
@@ -154,20 +179,57 @@ export function simFmtPct(v) {
     return raw === "" ? "" : `${raw}%`;
 }
 
-// Computed value of an expense cell for a given view (1º mês / mensal / anual / final).
-export function simCellValue(scenario, key, kind, bankIdx, view) {
-    const base = simParseNum(scenario.expenses[key][bankIdx]);
+// Valor calculado de uma célula, para uma vista, ou NULL se a célula (ou algo
+// de que ela depende) estiver em branco. É a função-base: as versões numéricas
+// abaixo derivam desta.
+export function simCellValueOrNull(scenario, key, kind, bankIdx, view) {
+    const base = simParseNumOrNull(scenario.expenses?.[key]?.[bankIdx]);
+    if (base === null) return null;
     // Principal, duração e custos únicos da escritura não escalam com a vista
     // (o custo único é sempre o valor simples — uma vez, na escritura).
     if (kind === "principal" || kind === "duration" || kind === "onetime") return base;
     // Despesas mensais recorrentes (prestação + seguros):
     if (view === "anual") return base * 12;
-    if (view === "final") return base * 12 * simParseNum(scenario.expenses.duracao[bankIdx]);
+    if (view === "final") {
+        // Sem prazo não há "até ao fim do empréstimo" nenhum — nem sequer zero.
+        const duracao = simParseNumOrNull(scenario.expenses?.duracao?.[bankIdx]);
+        return duracao === null ? null : base * 12 * duracao;
+    }
     return base; // mensal
 }
 
-// Total das despesas recorrentes, escalado conforme a vista.
-export function simRecurringTotal(scenario, bankIdx, view) {
+// Compat numérica (0 em vez de null) para quem só precisa de um número.
+// NÃO usar no caminho dos totais — é aí que o 0 mente.
+export function simCellValue(scenario, key, kind, bankIdx, view) {
+    return simCellValueOrNull(scenario, key, kind, bankIdx, view) ?? 0;
+}
+
+// As linhas de despesa de que DEPENDE cada total. Uma célula em branco numa
+// destas linhas torna o total dessa coluna incomparável — e é isso, e não um
+// zero, que tem de aparecer.
+export const SIM_RECURRING_TOTAL_KEYS = SIM_TOTAL_KEYS;                       // mensal / anual
+export const SIM_RECURRING_FINAL_KEYS = [...SIM_TOTAL_KEYS, "duracao"];        // recorrentes × prazo
+export const SIM_ESCRITURA_TOTAL_KEYS = SIM_ONETIME_KEYS;                      // custos únicos
+
+/** As chaves de que depende o "grand total" de uma vista. */
+export function simTotalKeysForView(view) {
+    if (view === "primeiroMes") return SIM_ESCRITURA_TOTAL_KEYS;
+    if (view === "final") return [...SIM_RECURRING_FINAL_KEYS, ...SIM_ESCRITURA_TOTAL_KEYS];
+    return SIM_RECURRING_TOTAL_KEYS;
+}
+
+/** Rótulos das linhas em falta nesta coluna, de entre `keys` (vazio = completo). */
+export function simMissingLabels(scenario, bankIdx, keys) {
+    return keys
+        .filter(k => simIsBlank(scenario.expenses?.[k]?.[bankIdx]))
+        .map(k => SIM_EXPENSE_ROWS.find(r => r.key === k)?.label || k);
+}
+
+// Total das despesas recorrentes, escalado conforme a vista. NULL quando falta
+// alguma das parcelas (ou o prazo, na vista "final").
+export function simRecurringTotalOrNull(scenario, bankIdx, view) {
+    const keys = view === "final" ? SIM_RECURRING_FINAL_KEYS : SIM_RECURRING_TOTAL_KEYS;
+    if (simMissingLabels(scenario, bankIdx, keys).length > 0) return null;
     const num = (k) => simParseNum(scenario.expenses[k][bankIdx]);
     const recurring = SIM_TOTAL_KEYS.reduce((acc, k) => acc + num(k), 0);
     if (view === "anual") return recurring * 12;
@@ -175,19 +237,39 @@ export function simRecurringTotal(scenario, bankIdx, view) {
     return recurring; // mensal
 }
 
-// Soma dos custos únicos da escritura (uma vez — nunca ×12/duração).
-export function simOnetimeTotal(scenario, bankIdx) {
+// Soma dos custos únicos da escritura (uma vez — nunca ×12/duração). NULL
+// quando falta alguma das parcelas: um IMT por preencher são milhares de euros,
+// não zero.
+export function simOnetimeTotalOrNull(scenario, bankIdx) {
+    if (simMissingLabels(scenario, bankIdx, SIM_ESCRITURA_TOTAL_KEYS).length > 0) return null;
     return SIM_ONETIME_KEYS.reduce((acc, k) => acc + simParseNum(scenario.expenses[k][bankIdx]), 0);
 }
 
-// "Grand total" de uma vista (quando é preciso um único número):
+// "Grand total" de uma vista, ou NULL se não for comparável:
 //  - 1º mês  → só custos de escritura
 //  - período → recorrentes (período completo) + custos de escritura
 //  - mensal/anual → só recorrentes
+export function simTotalValueOrNull(scenario, bankIdx, view) {
+    if (view === "primeiroMes") return simOnetimeTotalOrNull(scenario, bankIdx);
+    if (view === "final") {
+        const recurring = simRecurringTotalOrNull(scenario, bankIdx, "final");
+        const onetime = simOnetimeTotalOrNull(scenario, bankIdx);
+        return recurring === null || onetime === null ? null : recurring + onetime;
+    }
+    return simRecurringTotalOrNull(scenario, bankIdx, view);
+}
+
+// Compat numérica dos totais (0 em vez de null). Mantidas porque há chamadores
+// que só querem um número (ex.: o valor gravado em `despesas_totais`); nenhuma
+// superfície visível ao cliente as usa.
+export function simRecurringTotal(scenario, bankIdx, view) {
+    return simRecurringTotalOrNull(scenario, bankIdx, view) ?? 0;
+}
+export function simOnetimeTotal(scenario, bankIdx) {
+    return simOnetimeTotalOrNull(scenario, bankIdx) ?? 0;
+}
 export function simTotalValue(scenario, bankIdx, view) {
-    if (view === "primeiroMes") return simOnetimeTotal(scenario, bankIdx);
-    if (view === "final") return simRecurringTotal(scenario, bankIdx, "final") + simOnetimeTotal(scenario, bankIdx);
-    return simRecurringTotal(scenario, bankIdx, view);
+    return simTotalValueOrNull(scenario, bankIdx, view) ?? 0;
 }
 
 // Build a fully-computed, string-formatted table for one view (used by the PDF).
@@ -198,23 +280,56 @@ export function simBuildView(scenario, viewKey) {
         label: viewKey === "final" && row.kind === "onetime"
             ? `${row.label} (uma vez, na escritura)`
             : row.label,
+        // "" numa célula em branco (o "—" é posto por quem desenha a tabela);
+        // NUNCA "0,00€", que era indistinguível de um zero escrito pela GC.
         values: scenario.banks.map((_, i) => {
-            const val = simCellValue(scenario, row.key, row.kind, i, viewKey);
-            return row.kind === "duration" ? (val ? String(val) : "") : simFmtMoney(val);
+            const val = simCellValueOrNull(scenario, row.key, row.kind, i, viewKey);
+            if (val === null) return "";
+            return row.kind === "duration" ? String(val) : simFmtMoney(val);
         }),
     }));
+
+    // Uma linha de total: valor formatado por coluna, "" onde não é comparável,
+    // e a lista das linhas em falta que o explicam (por coluna).
+    const buildTotalRow = (label, keys, compute, highlight) => {
+        const missing = scenario.banks.map((_, i) => simMissingLabels(scenario, i, keys));
+        return {
+            label,
+            highlight,
+            missing,
+            values: scenario.banks.map((_, i) => {
+                const val = compute(i);
+                return val === null ? "" : simFmtMoney(val);
+            }),
+        };
+    };
+
     // Total(s). No "período completo" a decomposição vem em 3 linhas.
     const totalRows = viewKey === "final"
         ? [
-            { label: "Despesas recorrentes (período completo)", values: scenario.banks.map((_, i) => simFmtMoney(simRecurringTotal(scenario, i, "final"))), highlight: false },
-            { label: "Custos de escritura (uma vez)", values: scenario.banks.map((_, i) => simFmtMoney(simOnetimeTotal(scenario, i))), highlight: false },
-            { label: "Custo total da operação", values: scenario.banks.map((_, i) => simFmtMoney(simTotalValue(scenario, i, "final"))), highlight: true },
+            buildTotalRow("Despesas recorrentes (período completo)", SIM_RECURRING_FINAL_KEYS, i => simRecurringTotalOrNull(scenario, i, "final"), false),
+            buildTotalRow("Custos de escritura (uma vez)", SIM_ESCRITURA_TOTAL_KEYS, i => simOnetimeTotalOrNull(scenario, i), false),
+            buildTotalRow("Custo total da operação", simTotalKeysForView("final"), i => simTotalValueOrNull(scenario, i, "final"), true),
         ]
         : [
-            { label: "Despesas Totais", values: scenario.banks.map((_, i) => simFmtMoney(simTotalValue(scenario, i, viewKey))), highlight: true },
+            buildTotalRow("Despesas Totais", simTotalKeysForView(viewKey), i => simTotalValueOrNull(scenario, i, viewKey), true),
         ];
     // Backward-compat: totalRow = grand-total values (última linha).
     const totalRow = totalRows[totalRows.length - 1].values;
+
+    // Colunas cujo total EM DESTAQUE não é comparável, e porquê. Quem desenha a
+    // tabela (página do cliente, PDF, editor da GC) usa isto para dizer que o
+    // total foi suprimido em vez de apresentar um número que não existe.
+    const highlightRow = totalRows[totalRows.length - 1];
+    const incomplete = scenario.banks
+        .map((bank, i) => ({ bank, missing: highlightRow.missing[i] }))
+        .filter(entry => entry.missing.length > 0);
+    const incompleteNote = incomplete.length > 0
+        ? "Total incompleto: " + incomplete
+            .map(e => `${e.bank} — falta ${e.missing.join(", ")}`)
+            .join("; ")
+            + ". Sem estes valores a comparação com os outros bancos não é possível; a tua Gestora de Crédito completa-a."
+        : null;
     // #190 review H-2 — a vista "Até fim do empréstimo" multiplica a mensalidade
     // do PERÍODO INICIAL por todo o prazo. Num cenário misto ou variável isso é
     // uma projeção à taxa de hoje, e é a linha em destaque da comparação: quem
@@ -232,7 +347,7 @@ export function simBuildView(scenario, viewKey) {
             values: scenario.banks.map((_, i) => (scenario.rates[row.key]?.[i]) || ""),
         }))
         .filter(row => row.values.some(v => String(v).trim() !== ""));
-    return { title: view.title, caveat, banks: scenario.banks, expenseRows, totalRows, totalRow, rateRows };
+    return { title: view.title, caveat, banks: scenario.banks, expenseRows, totalRows, totalRow, rateRows, incomplete, incompleteNote };
 }
 
 // Map a backend scenario (simulationScenarios prop) into editor state shape.
