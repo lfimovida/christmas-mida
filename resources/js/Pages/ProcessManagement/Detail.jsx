@@ -43,7 +43,11 @@ import {
     simFilledScenarioCount,
     simBankColumnIndex,
     simAppendBankColumn,
+    simBankCanonical,
+    simBankMatches,
+    simBankIsCurrentLoan,
 } from '@/lib/simulationMap';
+import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
@@ -2045,7 +2049,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [] }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], clientName = "", onRegisterFineAnalyzer = null, onFineAnalyzingChange = null }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -2221,49 +2225,136 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     // Tipos de cenário (LF-343) que ainda não existem no mapa.
     const missingScenarioTypes = SIM_SCENARIO_TYPES.filter(t => !scenarios.some(s => s.type === t.key));
 
-    // ---- FINE auto-analysis ----
-    // Upload a FINE PDF for one bank column, get a prefill suggestion back, and
-    // let the GC review + confirm it. Nothing touches the map until the GC
-    // applies the suggestion AND then saves — never a silent overwrite.
+    // ---- FINE auto-analysis (LF-1108: upload ÚNICO, sem coluna de destino) ----
+    // Um só ponto de upload (o "Adiciona mais FINES" em baixo, na caixa Bancos
+    // Mutuantes) corre a extração; a caixa de revisão ganha um dropdown de
+    // bancos com o MAIS PROVÁVEL pré-selecionado (BankNameMatcher sobre o
+    // mutuante extraído) e a GC pode corrigir antes de aplicar. Nothing touches
+    // the map until the GC applies the suggestion — never a silent overwrite.
     //
     // A FINE describes SEVERAL offers (LF-343): taxa variável 6M/12M, mista,
     // fixa, outros. The review is grouped per scenario and each group lands on
     // the map tab of that type, creating the tab when it does not exist yet.
     // Scenarios the FINE does not describe stay empty.
     const fineInputRef = useRef(null);
-    const [fineUploadBank, setFineUploadBank] = useState(null); // bank index being analysed
-    const [fineLoadingBank, setFineLoadingBank] = useState(null);
-    // { bankIndex, groups: [{ type, label, fields:[{col,label,bucket,proposed,current,confidence,low,checked}] }] }
+    const [fineAnalyzing, setFineAnalyzing] = useState(false);
+    // { bankName, options, suggestedBank, fineBankName, rawGroups, threshold,
+    //   groups: [{ type, label, fields:[{col,label,bucket,proposed,current,confidence,low,checked}] }] }
     const [fineReview, setFineReview] = useState(null);
 
-    const openFinePicker = (bankIndex) => {
-        setFineUploadBank(bankIndex);
+    const openFinePicker = () => {
         // Reset so re-selecting the same file re-triggers onChange.
         if (fineInputRef.current) fineInputRef.current.value = "";
         fineInputRef.current?.click();
     };
 
+    // O "Adiciona mais FINES" vive noutro cartão (BanksProcessCard); o picker, a
+    // extração e o modal de revisão vivem aqui, ao pé do mapa que preenchem.
+    // Regista-se o picker no pai a cada render (mesmo padrão do onRegisterPdf).
+    useEffect(() => {
+        if (onRegisterFineAnalyzer) onRegisterFineAnalyzer(openFinePicker);
+    });
+    useEffect(() => {
+        if (onFineAnalyzingChange) onFineAnalyzingChange(fineAnalyzing);
+    }, [fineAnalyzing]);
+
+    // Link to a known BankContact by an EXACT normalized-name match, not the
+    // lossy short-code (#187 review MED-4): bankShort() collapses everything
+    // outside its 9-entry map, so two different columns could resolve to the
+    // same code and submit against the wrong bank. The map columns are free
+    // text (no <select> to reuse), so exact bankNorm equality is the safe
+    // equivalent — no match simply sends no id (a free-text bank).
+    const fineContactIdFor = (bankName) => {
+        const contact = bankContacts.find((c) => bankNorm(c.bank_name) === bankNorm(bankName));
+        return contact?.id ? String(contact.id) : null;
+    };
+
+    // Reconstrói os grupos de campos da revisão para o banco ESCOLHIDO no
+    // dropdown — o "atual" de cada campo é o da coluna desse banco, por isso
+    // mudar a escolha tem de recalcular tudo (e repõe os checks por defeito).
+    const buildFineGroups = (rawGroups, bankName, threshold) => {
+        // H-1 (revisão #190): a coluna de destino resolve-se pelo NOME do
+        // banco, nunca pelo índice da aba onde a FINE foi analisada. Cada
+        // cenário tem a sua própria lista de colunas (adicionar/remover/
+        // renomear mexem só na aba ativa), por isso o índice 1 de uma aba
+        // pode ser outro banco na aba seguinte — e a oferta vinculativa
+        // acabava por baixo do nome errado, no mapa, no PDF e na página do
+        // cliente. -1 = o banco ainda não tem coluna nesse cenário; a coluna
+        // é criada ao aplicar.
+        // "Valor de Aquisição" and "Valor do empréstimo" are SEEDED on every
+        // scenario from the process itself (simBlankScenario / simScenarioFromBackend),
+        // so their cells are never empty. Treating a seed as "a value the GC typed"
+        // meant the FINE's real figures were dropped for every bank after the first
+        // — only the first FINE landed while the scenario still had no columns — and
+        // the map ended up comparing one real loan against the process placeholder
+        // on all the other banks. A cell still holding the seed is nobody's edit.
+        const seededFromProcess = {
+            valorAquisicao: defaultAcquisition ? simFmtMoney(simParseNum(defaultAcquisition)) : '',
+            valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) : '',
+        };
+        const isUntouchedSeed = (key, current) =>
+            Object.prototype.hasOwnProperty.call(seededFromProcess, key)
+            && seededFromProcess[key] !== ''
+            && String(current).trim() === String(seededFromProcess[key]).trim();
+
+        const buildFields = (mapped, targetScenario) => {
+            const col = targetScenario ? simBankColumnIndex(targetScenario, bankName) : -1;
+            return Object.entries(mapped || {}).map(([key, info]) => {
+                const meta = FINE_MAP_FIELDS[key] || { label: key, bucket: 'expenses' };
+                const current = (col >= 0 ? targetScenario?.[meta.bucket]?.[key]?.[col] : '') || '';
+                const conf = info.confidence;
+                return {
+                    col: key,
+                    label: meta.label,
+                    bucket: meta.bucket,
+                    proposed: info.value,
+                    current,
+                    confidence: conf,
+                    low: conf == null || conf < threshold,
+                    // Default: keep out fields that would overwrite a value the GC
+                    // already typed — those start unchecked so nothing is lost by
+                    // accident; empty cells, and cells still holding the process
+                    // seed, are pre-checked for convenience.
+                    checked: current === '' || current == null || isUntouchedSeed(key, current),
+                };
+            });
+        };
+
+        return rawGroups.map((group) => {
+            const existing = group.type ? scenariosRef.current.find(s => s.type === group.type) : (scenariosRef.current[activeIdx] || scenariosRef.current[0]);
+            return {
+                type: group.type || null,
+                label: group.label || (group.type ? simScenarioLabel({ type: group.type }, 0) : (activeScenario.name || 'Cenário atual')),
+                isNew: !!group.type && !existing,
+                fields: buildFields(group.mapped, existing),
+            };
+        }).filter(g => g.fields.length > 0);
+    };
+
+    // Banco escolhido no dropdown da revisão mudou: recalcular grupos + contacto.
+    const changeFineReviewBank = (bankName) => {
+        setFineReview(prev => prev ? {
+            ...prev,
+            bankName,
+            bankContactId: fineContactIdFor(bankName),
+            groups: buildFineGroups(prev.rawGroups, bankName, prev.threshold),
+        } : prev);
+    };
+
     const handleFineFileSelected = async (e) => {
         const file = e.target.files?.[0];
-        const bankIndex = fineUploadBank;
-        if (!file || bankIndex == null || !proposalId) return;
+        if (!file || !proposalId) return;
 
-        setFineLoadingBank(bankIndex);
+        setFineAnalyzing(true);
         try {
-            const bankName = banks[bankIndex] || '';
             const fd = new FormData();
             fd.append('fine', file);
             fd.append('scenario_index', String(activeIdx));
-            fd.append('bank_name', bankName);
-            // Link to a known BankContact by an EXACT normalized-name match, not the
-            // lossy short-code (#187 review MED-4): bankShort() collapses everything
-            // outside its 9-entry map, so two different columns could resolve to the
-            // same code and submit against the wrong bank. The map columns are free
-            // text (no <select> to reuse), so exact bankNorm equality is the safe
-            // equivalent — no match simply sends no id (a free-text bank).
-            const contact = bankContacts.find((c) => bankNorm(c.bank_name) === bankNorm(bankName));
-            const contactId = contact?.id ? String(contact.id) : '';
-            if (contactId) fd.append('bank_contact_id', contactId);
+            // As colunas do mapa seguem no pedido: a resposta traz a MAIS
+            // PROVÁVEL (mutuante da FINE × BankNameMatcher) para pré-selecionar.
+            for (const b of banks) {
+                if (b) fd.append('bank_options[]', b);
+            }
 
             // ANALYSE ONLY — this does NOT submit the FINE (no BankFine is created,
             // #187 review HIGH-1). Submission happens on confirm, in applyFineReview.
@@ -2278,78 +2369,47 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
             // plano como um único cenário sem tipo, aplicado à aba ativa.
             const rawGroups = (data?.scenarios?.length ? data.scenarios : [{ type: null, mapped: data?.mapped || {} }]);
 
-            // H-1 (revisão #190): a coluna de destino resolve-se pelo NOME do
-            // banco, nunca pelo índice da aba onde a FINE foi analisada. Cada
-            // cenário tem a sua própria lista de colunas (adicionar/remover/
-            // renomear mexem só na aba ativa), por isso o índice 1 de uma aba
-            // pode ser outro banco na aba seguinte — e a oferta vinculativa
-            // acabava por baixo do nome errado, no mapa, no PDF e na página do
-            // cliente. -1 = o banco ainda não tem coluna nesse cenário; a coluna
-            // é criada ao aplicar.
-            // "Valor de Aquisição" and "Valor do empréstimo" are SEEDED on every
-            // scenario from the process itself (simBlankScenario / simScenarioFromBackend),
-            // so their cells are never empty. Treating a seed as "a value the GC typed"
-            // meant the FINE's real figures were dropped for every bank after the first
-            // — only the first FINE landed while the scenario still had no columns — and
-            // the map ended up comparing one real loan against the process placeholder
-            // on all the other banks. A cell still holding the seed is nobody's edit.
-            const seededFromProcess = {
-                valorAquisicao: defaultAcquisition ? simFmtMoney(simParseNum(defaultAcquisition)) : '',
-                valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) : '',
-            };
-            const isUntouchedSeed = (key, current) =>
-                Object.prototype.hasOwnProperty.call(seededFromProcess, key)
-                && seededFromProcess[key] !== ''
-                && String(current).trim() === String(seededFromProcess[key]).trim();
+            const fineBankName = data?.fine_bank_name || '';
+            const suggestedBank = data?.suggested_bank || '';
 
-            const buildFields = (mapped, targetScenario) => {
-                const col = targetScenario ? simBankColumnIndex(targetScenario, bankName) : -1;
-                return Object.entries(mapped || {}).map(([key, info]) => {
-                    const meta = FINE_MAP_FIELDS[key] || { label: key, bucket: 'expenses' };
-                    const current = (col >= 0 ? targetScenario?.[meta.bucket]?.[key]?.[col] : '') || '';
-                    const conf = info.confidence;
-                    return {
-                        col: key,
-                        label: meta.label,
-                        bucket: meta.bucket,
-                        proposed: info.value,
-                        current,
-                        confidence: conf,
-                        low: conf == null || conf < threshold,
-                        // Default: keep out fields that would overwrite a value the GC
-                        // already typed — those start unchecked so nothing is lost by
-                        // accident; empty cells, and cells still holding the process
-                        // seed, are pre-checked for convenience.
-                        checked: current === '' || current == null || isUntouchedSeed(key, current),
-                    };
-                });
-            };
-
-            const groups = rawGroups.map((group) => {
-                const existing = group.type ? scenarios.find(s => s.type === group.type) : activeScenario;
-                return {
-                    type: group.type || null,
-                    label: group.label || (group.type ? simScenarioLabel({ type: group.type }, 0) : (activeScenario.name || 'Cenário atual')),
-                    isNew: !!group.type && !existing,
-                    fields: buildFields(group.mapped, existing),
-                };
-            }).filter(g => g.fields.length > 0);
+            // Opções do dropdown: as colunas do mapa (sem a coluna do
+            // empréstimo ATUAL — nem a pseudo-coluna nem uma renomeada tipo
+            // "BCP ATUAL": é o empréstimo atual do cliente numa Transferência,
+            // não um banco) e, quando a FINE é de um banco AINDA SEM coluna, a
+            // opção de criar essa coluna (o código curto do mutuante).
+            // applyFineReview já cria a coluna quando ela não existe no
+            // separador de destino.
+            const columnOptions = banks
+                .filter(b => b && !simBankIsCurrentLoan(b))
+                .map(b => ({ value: b, label: b, isNew: false }));
+            let newColumnOption = null;
+            if (fineBankName && !suggestedBank) {
+                const code = simBankCanonical(fineBankName);
+                if (code && !columnOptions.some(o => simBankMatches(o.value, code))) {
+                    newColumnOption = { value: code, label: `${code} (nova coluna)`, isNew: true };
+                }
+            }
+            const options = newColumnOption ? [...columnOptions, newColumnOption] : columnOptions;
+            // Pré-seleção: SÓ o banco sugerido pelo matcher. Sem sugestão fica
+            // por escolher (aviso âmbar, baixa confiança — a decisão é da GC):
+            // um mutuante ilegível/ruído de OCR pré-selecionava a sua própria
+            // "(nova coluna)" com um nome de lixo (revisão 28/08). A opção de
+            // nova coluna continua no dropdown, mas nunca pré-selecionada.
+            const initialBank = suggestedBank || '';
 
             // Always open the confirm dialog (even with zero prefillable fields):
             // that dialog is the ONLY place the FINE gets submitted, so the GC must
             // reach it to publish. Carry what submitAnalysedFine needs.
             setFineReview({
-                bankIndex,
-                bankName,
-                groups,
+                bankName: initialBank,
+                options,
+                suggestedBank,
+                fineBankName,
+                rawGroups,
+                threshold,
+                groups: buildFineGroups(rawGroups, initialBank, threshold),
                 extractionId: data?.extraction_id ?? null,
-                bankContactId: contactId || null,
-                // Aviso NÃO bloqueante: a FINE identifica um banco (Secção 1 —
-                // Mutuante) diferente do da coluna analisada. A comparação é feita
-                // no servidor (BankNameMatcher), canónica, para que "Banco
-                // Santander Totta, S.A." e a coluna "SANTANDER" não gerem aviso.
-                bankMismatch: !!data?.bank_mismatch,
-                fineBankName: data?.fine_bank_name || '',
+                bankContactId: initialBank ? fineContactIdFor(initialBank) : null,
             });
         } catch (err) {
             // Nothing was submitted (no BankFine on failure), so there is no list to
@@ -2360,8 +2420,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                 type: 'error',
             });
         } finally {
-            setFineLoadingBank(null);
-            setFineUploadBank(null);
+            setFineAnalyzing(false);
         }
     };
 
@@ -2378,7 +2437,10 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     const [fineSubmitting, setFineSubmitting] = useState(false);
     const applyFineReview = async () => {
         if (!fineReview || fineSubmitting) return;
-        const { bankIndex, bankName, groups, extractionId, bankContactId } = fineReview;
+        const { bankName, groups, extractionId, bankContactId } = fineReview;
+        // Sem banco escolhido não há coluna de destino — o botão está
+        // desativado, isto é só a rede de segurança.
+        if (!bankName) return;
 
         // Quantos separadores novos isto criou. Contado no ciclo abaixo, onde a
         // criação acontece de facto: contá-lo à cabeça passou a dar um número a
@@ -2403,6 +2465,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         // para um separador distinto — senão o segundo escrevia por cima do
         // primeiro e a segunda oferta do banco desaparecia.
         const usedIdx = new Set();
+        // LF-1127: quando um separador de destino JÁ tinha valores antes desta
+        // aplicação, avisa-se depois — só informativo, nada é bloqueado.
+        let targetHadValues = false;
+        // LF-1099: cada coluna preenchida pela FINE dispara a simulação
+        // automática do NOSSO seguro de vida (Real Vida) para essa coluna.
+        const autoQuoteTargets = [];
         for (const group of (groups || [])) {
             if (!group.fields.some(f => f.checked)) continue;
 
@@ -2438,17 +2506,38 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
             }
             usedIdx.add(idx);
 
+            // LF-1127: o aviso mede o separador ANTES desta aplicação.
+            if (simScenarioIsFilled(next[idx])) targetHadValues = true;
+
             const clone = JSON.parse(JSON.stringify(next[idx]));
             // H-1: a coluna é a do BANCO desta FINE dentro DESTE cenário. Se
             // este separador ainda não tem esse banco, cria-se a coluna em vez
-            // de escrever às cegas por cima da coluna de outro banco.
+            // de escrever às cegas por cima da coluna de outro banco. Uma FINE
+            // escreve SEMPRE numa única coluna por separador — a escolhida no
+            // dropdown de revisão (invariante verificado na LF-1127).
             let col = simBankColumnIndex(clone, bankName);
-            if (col < 0) col = simAppendBankColumn(clone, bankName || (activeScenario.banks[bankIndex] || ''));
+            if (col < 0) col = simAppendBankColumn(clone, bankName);
             for (const f of group.fields) {
                 if (!f.checked) continue;
                 if (clone[f.bucket] && clone[f.bucket][f.col]) {
                     clone[f.bucket][f.col][col] = f.proposed;
                 }
+            }
+            // Auto-simulação do seguro (LF-1099): com os dados ACABADOS de
+            // aplicar nesta coluna. Nunca por cima de um valor que a GC
+            // escreveu à mão (fonte vazia + célula preenchida) — recalcular é
+            // sempre possível pela ação discreta na célula.
+            const manualSeguro = String(clone.expenses.seguroVida?.[col] || '').trim() !== ''
+                && !(clone.expenses.seguroVidaFonte?.[col]);
+            if (!manualSeguro) {
+                autoQuoteTargets.push({
+                    idx,
+                    bankName,
+                    loan: clone.expenses.valorEmprestimo?.[col] || '',
+                    duracao: clone.expenses.duracao?.[col] || '',
+                    spread: clone.rates.spread?.[col] || '',
+                    euribor: clone.rates.euribor?.[col] || '',
+                });
             }
             next[idx] = clone;
             if (appliedIdx === null) appliedIdx = idx;
@@ -2460,6 +2549,20 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
             // já a seguir (ver pendingActiveIdxRef).
             pendingActiveIdxRef.current = { proposalId, idx: appliedIdx };
         }
+        if (targetHadValues) {
+            // LF-1127 — informativo apenas: nada foi apagado sem confirmação
+            // (os campos que sobrescrevem valores começam desmarcados), mas a
+            // GC deve saber que o separador não estava vazio.
+            handleToast({
+                message: 'Este separador já tinha valores anteriores',
+                description: 'Os campos assinalados na revisão substituíram os valores da coluna deste banco; os restantes ficaram como estavam.',
+                type: 'info',
+            });
+        }
+        // Dispara as cotações do seguro em fundo — o resultado cai nas células
+        // quando chegar; falhas mostram toast e a célula fica manual com
+        // "recalcular" (LF-1099).
+        runAutoLifeQuotes(autoQuoteTargets);
 
         // 2) SUBMIT the FINE — this is the explicit, confirmed publish (#187 review
         //    HIGH-1). Without a completed extraction to promote there is nothing to
@@ -2505,10 +2608,70 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
     };
 
     // ---- Seguro de vida: sempre o NOSSO (Excel linha 340) ----
-    // O valor da FINE do banco nunca é usado. Este botão corre a simulação Vida
-    // Habitação da Real Vida com a data de nascimento dos titulares do processo
-    // e o montante/prazo da coluna, e marca a célula como calculada por nós.
+    // O valor da FINE do banco nunca é usado. Desde a LF-1099 a simulação corre
+    // AUTOMATICAMENTE quando uma FINE preenche uma coluna (runAutoLifeQuotes);
+    // a ação discreta "recalcular" na célula é o caminho de recuperação quando
+    // a cotação falha ou a GC edita a célula à mão.
     const [lifeQuoteBank, setLifeQuoteBank] = useState(null);
+
+    // Cotações automáticas depois de aplicar uma FINE (LF-1099): uma por
+    // separador preenchido, sequenciais (o SOAP da Real Vida não gosta de
+    // rajadas). O resultado escreve-se pela IDENTIDADE do banco dentro do
+    // separador de destino — nunca por índice guardado, que podia já ter
+    // mudado quando a resposta chega.
+    const runAutoLifeQuotes = async (targets) => {
+        if (!proposalId || !targets?.length) return;
+        let quoted = 0;
+        let firstError = null;
+        for (const t of targets) {
+            try {
+                const { data } = await axios.post(route('process.simulate-life-insurance', { id: proposalId }), {
+                    loan_amount: t.loan,
+                    duracao: t.duracao,
+                    spread: t.spread,
+                    euribor: t.euribor,
+                });
+                setScenarios(prev => prev.map((s, i) => {
+                    if (i !== t.idx) return s;
+                    const clone = JSON.parse(JSON.stringify(s));
+                    const col = simBankColumnIndex(clone, t.bankName);
+                    if (col < 0) return s; // a coluna já não existe — não escrever às cegas
+                    // Reavaliado à CHEGADA da resposta, não só ao disparo: se a GC
+                    // escreveu um valor à mão durante a ida-e-volta ao segurador
+                    // (célula preenchida sem proveniência do simulador), a cotação
+                    // não escreve por cima — o invariante é "nunca sobre um valor
+                    // posto à mão", em qualquer momento.
+                    if (String(clone.expenses.seguroVida?.[col] || '').trim() !== ''
+                        && !(clone.expenses.seguroVidaFonte?.[col])) {
+                        return s;
+                    }
+                    clone.expenses.seguroVida[col] = data.value;
+                    if (!clone.expenses.seguroVidaFonte) clone.expenses.seguroVidaFonte = clone.banks.map(() => "");
+                    clone.expenses.seguroVidaFonte[col] = data.source;
+                    return clone;
+                }));
+                quoted += 1;
+            } catch (err) {
+                if (!firstError) {
+                    firstError = err?.response?.data?.message || 'Preencha à mão o valor do nosso seguro.';
+                }
+            }
+        }
+        if (quoted > 0) {
+            handleToast({
+                message: 'Seguro de vida simulado',
+                description: 'Calculado automaticamente pelo nosso simulador (Real Vida) para a coluna preenchida pela FINE.',
+                type: 'success',
+            });
+        }
+        if (firstError) {
+            handleToast({
+                message: 'Não foi possível simular o seguro de vida',
+                description: `${firstError} A célula fica para preencher à mão — ou use “recalcular” na linha Seguro de Vida.`,
+                type: 'error',
+            });
+        }
+    };
 
     const quoteLifeInsurance = async (bankIndex) => {
         if (!proposalId) return;
@@ -2715,13 +2878,48 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         views: SIM_PDF_VIEW_ORDER.map(key => simBuildView(activeScenario, key)),
     });
 
+    // PDF da simulação do Seguro de Vida (LF-1099): gerado do cenário ATIVO, só
+    // com as colunas cujo seguro foi calculado pelo NOSSO simulador
+    // (seguroVidaFonte). Sem nenhuma, devolve null — o relatório segue sem o
+    // anexo e o email não o promete. Nome no padrão dos anexos manuais das GCs
+    // ("…_TxMista3Anos_100000.pdf").
+    const getInsurancePdfBlob = async () => {
+        const scen = activeScenario;
+        const fontes = scen?.expenses?.seguroVidaFonte || [];
+        const rows = (scen?.banks || [])
+            .map((bank, i) => ({
+                bank,
+                capital: scen.expenses.valorEmprestimo?.[i] || '',
+                duracao: scen.expenses.duracao?.[i] || '',
+                premio: scen.expenses.seguroVida?.[i] || '',
+            }))
+            .filter((row, i) => fontes[i] && String(row.premio).trim() !== '');
+        if (!rows.length) return null;
+        const blob = await buildInsurancePdfBlob({
+            processNumber: processId,
+            clientName,
+            scenarioLabel: (filledScenarios > 1 || scen.type) ? scenarioLabels[activeIdx] : '',
+            rows,
+        });
+        if (!blob) return null;
+        return {
+            blob,
+            filename: insurancePdfFilename({
+                clientName,
+                scenarioLabel: scen.type ? scenarioLabels[activeIdx] : '',
+                capital: simParseNum(rows[0].capital),
+            }),
+        };
+    };
+
     // Expõe ao componente-pai a função que gera o PDF do mapa (Blob), para o
     // relatório ao cliente o poder anexar. Reregista a cada render para usar
-    // sempre o estado atual (cenário/edições).
+    // sempre o estado atual (cenário/edições). O gerador do PDF do seguro de
+    // vida (LF-1099) segue no mesmo registo.
     useEffect(() => {
         // The active scenario index rides along: the client report records it
         // so the public bank-choice page shows the scenario the GC sent.
-        if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx);
+        if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx, getInsurancePdfBlob);
     });
 
     const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
@@ -2847,6 +3045,9 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                         {banks.map((bank, index) => (
                             <div key={index} className="flex items-center justify-center">
                                 {canEdit ? (
+                                    /* LF-1108: os botões de análise de FINE por coluna saíram —
+                                       o upload de FINEs é ÚNICO, em baixo ("Adiciona mais
+                                       FINES"), e a extração sugere o banco na revisão. */
                                     <div className="flex flex-col items-stretch gap-1 w-full">
                                         <div className="flex items-center gap-1 w-full">
                                             <input
@@ -2866,21 +3067,6 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                                                 </button>
                                             )}
                                         </div>
-                                        {fineExtractionEnabled && proposalId && (
-                                            <button
-                                                type="button"
-                                                onClick={() => openFinePicker(index)}
-                                                disabled={fineLoadingBank != null}
-                                                title="Carregar a FINE deste banco e preencher automaticamente"
-                                                className="flex items-center justify-center gap-1 rounded-lg px-2 py-1 text-[9px] sm:text-[10px] md:text-xs font-medium text-primary bg-primary/10 hover:bg-primary/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                            >
-                                                {fineLoadingBank === index ? (
-                                                    <><FaSpinner className="animate-spin" /> A analisar…</>
-                                                ) : (
-                                                    <><FaFile /> Analisar FINE</>
-                                                )}
-                                            </button>
-                                        )}
                                     </div>
                                 ) : (
                                     <span className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 text-center">
@@ -2928,7 +3114,11 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
                                     />
                                     {/* Seguro de vida: calculado pelo NOSSO simulador (Real
-                                        Vida), nunca copiado da FINE do banco (linha 340). */}
+                                        Vida), nunca copiado da FINE do banco (linha 340).
+                                        LF-1099: a simulação corre sozinha quando uma FINE
+                                        preenche a coluna; aqui fica só o caminho de
+                                        recuperação — a ação discreta "recalcular" para
+                                        quando a cotação falhou ou a célula foi editada. */}
                                     {expense.key === 'seguroVida' && proposalId && (
                                         activeScenario.expenses.seguroVidaFonte?.[bankIndex] ? (
                                             <span
@@ -2942,10 +3132,10 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                                                 type="button"
                                                 onClick={() => quoteLifeInsurance(bankIndex)}
                                                 disabled={lifeQuoteBank != null}
-                                                title="Simular o nosso seguro de vida (Real Vida) com os dados do processo"
-                                                className="flex items-center justify-center gap-1 rounded-lg px-2 py-0.5 text-[9px] sm:text-[10px] font-medium text-primary bg-primary/10 hover:bg-primary/20 transition-colors disabled:opacity-50"
+                                                title="Recalcular o nosso seguro de vida (Real Vida) com os dados do processo e desta coluna"
+                                                className="self-center text-[9px] sm:text-[10px] text-gray-400 hover:text-primary underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
                                             >
-                                                {lifeQuoteBank === bankIndex ? (<><FaSpinner className="animate-spin" /> A simular…</>) : 'Simular o nosso seguro'}
+                                                {lifeQuoteBank === bankIndex ? (<><FaSpinner className="animate-spin" /> a simular…</>) : 'recalcular'}
                                             </button>
                                         )
                                     )}
@@ -3142,19 +3332,49 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                     <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] overflow-y-auto p-5 sm:p-6" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-start justify-between mb-1">
                             <h4 className="text-primary font-extrabold text-base sm:text-lg">
-                                Análise da FINE — {fineReview.bankName || banks[fineReview.bankIndex] || 'Banco'}
+                                Análise da FINE{fineReview.bankName ? ` — ${fineReview.bankName}` : ''}
                             </h4>
                             <button onClick={() => setFineReview(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
-                        {/* Banco da FINE ≠ banco da coluna. Só um aviso: a troca é por
-                            vezes intencional, por isso o "Aplicar" continua livre. */}
-                        {fineReview.bankMismatch && (
-                            <p className="text-[11px] sm:text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-3 py-2 mb-2">
-                                Esta FINE parece ser do <strong>«{fineReview.fineBankName}»</strong>, mas está a
-                                ser analisada na coluna <strong>«{fineReview.bankName || banks[fineReview.bankIndex]}»</strong>.
-                                Confirme que é a coluna certa.
-                            </p>
-                        )}
+
+                        {/* LF-1108 — o banco desta FINE. O mais provável (BankNameMatcher
+                            sobre o mutuante da Secção 1) vem pré-selecionado; a GC pode
+                            corrigir. Sem sugestão com confiança, fica por escolher. */}
+                        <div className="mb-3">
+                            <label className="block text-[11px] sm:text-xs font-semibold text-gray-700 mb-1">
+                                Banco desta FINE
+                            </label>
+                            <select
+                                value={fineReview.bankName || ''}
+                                onChange={(e) => changeFineReviewBank(e.target.value)}
+                                className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
+                            >
+                                <option value="">Escolher o banco…</option>
+                                {fineReview.options.map((o) => (
+                                    <option key={o.value} value={o.value}>{o.label}</option>
+                                ))}
+                            </select>
+                            {fineReview.suggestedBank ? (
+                                <p className="text-[10px] sm:text-[11px] text-gray-500 mt-1">
+                                    Banco detetado na FINE: <strong>{fineReview.fineBankName || fineReview.suggestedBank}</strong> — pré-selecionado automaticamente. Corrija se não for o certo.
+                                </p>
+                            ) : (
+                                <p className="text-[10px] sm:text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
+                                    {fineReview.fineBankName
+                                        ? <>A FINE identifica o mutuante <strong>«{fineReview.fineBankName}»</strong>, que não corresponde com confiança a nenhuma coluna do mapa — confirme a escolha do banco.</>
+                                        : <>Não foi possível identificar o banco desta FINE com confiança — escolha o banco manualmente.</>}
+                                </p>
+                            )}
+                            {/* Aviso NÃO bloqueante quando a escolha manual contradiz o
+                                mutuante da FINE — a troca é por vezes intencional. */}
+                            {fineReview.bankName && fineReview.fineBankName
+                                && !simBankMatches(fineReview.fineBankName, fineReview.bankName) && (
+                                <p className="text-[10px] sm:text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
+                                    Esta FINE parece ser do <strong>«{fineReview.fineBankName}»</strong>, mas vai ser
+                                    aplicada na coluna <strong>«{fineReview.bankName}»</strong>. Confirme que é o banco certo.
+                                </p>
+                            )}
+                        </div>
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-2">
                             {fineReview.groups.length > 0 ? (
                                 <>Valores extraídos automaticamente, um bloco por cenário descrito na FINE.
@@ -3238,7 +3458,8 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
                             </button>
                             <button
                                 onClick={applyFineReview}
-                                disabled={fineSubmitting}
+                                disabled={fineSubmitting || !fineReview.bankName}
+                                title={!fineReview.bankName ? 'Escolha primeiro o banco desta FINE' : undefined}
                                 className="bg-accent text-black px-5 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
                             >
                                 {fineSubmitting ? (<><FaSpinner className="animate-spin" /> A submeter…</>) : 'Aplicar e submeter FINE'}
@@ -3710,6 +3931,13 @@ function EmailLogCard({ logs = [] }) {
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
                                 </div>
+                                {/* Um envio que não saiu (LF-1118) não pode
+                                    ler-se como mais um email enviado. */}
+                                {log.failed && (
+                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700">
+                                        Falhou
+                                    </span>
+                                )}
                                 {/* Um lembrete disparado pela equipa não tem
                                     calendário, por isso só sai o dia. */}
                                 {(log.is_manual || log.reminder_day != null) && (
@@ -4028,7 +4256,7 @@ function GestorCell({ proposalId, bank, field, placeholder, type = "text", canMa
     );
 }
 
-function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false }) {
+function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null }) {
     const [showReport, setShowReport] = useState(false);
     const [body, setBody] = useState(clientReport?.body || "");
     const [busy, setBusy] = useState(false);
@@ -4172,6 +4400,18 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 if (blob) payload.map_pdf = new File([blob], 'mapa_simulacoes.pdf', { type: 'application/pdf' });
             } catch (e) { /* segue sem o mapa se falhar a geração */ }
         }
+        // LF-1099: PDF da simulação do Seguro de Vida (também gerado no
+        // browser, mesmo pipeline do mapa). null quando o cenário ativo não tem
+        // seguros calculados pelo nosso simulador — o email só menciona o anexo
+        // quando ele segue mesmo.
+        if (action === 'send' && getInsurancePdfBlob) {
+            try {
+                const ins = await getInsurancePdfBlob();
+                if (ins?.blob) {
+                    payload.insurance_pdf = new File([ins.blob], ins.filename || 'Simulacao_Seguro_de_Vida.pdf', { type: 'application/pdf' });
+                }
+            } catch (e) { /* segue sem o seguro se falhar a geração */ }
+        }
         router.post(route('process.client-report.save', { id: proposalId }), payload, {
             forceFormData: action === 'send',
             preserveScroll: true,
@@ -4254,11 +4494,23 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         </div>
                     ))}
                     {canManage && (
-                        <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="w-28 border-2 border-dashed border-accent/60 rounded-xl p-3 hover:bg-accent/5 transition-colors disabled:opacity-50">
+                        /* LF-1108 — upload ÚNICO de FINEs: com a extração ligada,
+                           este botão corre a análise automática (extração +
+                           sugestão do banco + revisão) através do picker do Mapa
+                           de Simulações; sem ela, mantém o upload direto antigo. */
+                        <button
+                            type="button"
+                            onClick={() => (onAnalyzeFine ? onAnalyzeFine() : fileRef.current?.click())}
+                            disabled={uploading || fineAnalyzing}
+                            title={onAnalyzeFine ? 'Carregar uma FINE: os valores são extraídos e o banco é sugerido automaticamente' : undefined}
+                            className="w-28 border-2 border-dashed border-accent/60 rounded-xl p-3 hover:bg-accent/5 transition-colors disabled:opacity-50"
+                        >
                             <div className="flex items-center justify-center h-14 mb-2 text-accent">
-                                {uploading ? <FaSpinner className="animate-spin w-8 h-8" /> : <FaPlus className="w-8 h-8" />}
+                                {(uploading || fineAnalyzing) ? <FaSpinner className="animate-spin w-8 h-8" /> : <FaPlus className="w-8 h-8" />}
                             </div>
-                            <div className="text-center text-xs font-semibold text-accent leading-tight">Adiciona<br />mais FINES</div>
+                            <div className="text-center text-xs font-semibold text-accent leading-tight">
+                                {fineAnalyzing ? <>A analisar<br />a FINE…</> : <>Adiciona<br />mais FINES</>}
+                            </div>
                             <div className="text-center text-[10px] text-accent/60">Pdf</div>
                         </button>
                     )}
@@ -5071,9 +5323,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     const fundingProposal = proposal?.fundingProposal || {};
     // Guarda a função que gera o PDF do mapa (registada pelo SimulationMapCard),
-    // para o relatório ao cliente o poder anexar.
+    // para o relatório ao cliente o poder anexar. O PDF do seguro de vida
+    // (LF-1099) e o picker de análise de FINEs (LF-1108) registam-se da mesma
+    // forma — vivem no SimulationMapCard, mas são disparados do BanksProcessCard.
     const mapPdfBlobRef = useRef(null);
     const mapScenarioIdxRef = useRef(0);
+    const insurancePdfBlobRef = useRef(null);
+    const fineAnalyzerRef = useRef(null);
+    const [fineAnalyzing, setFineAnalyzing] = useState(false);
     const detailsData = {
         financingType: fundingProposal.financing_type || "",
         notes: fundingProposal.notes || "",
@@ -5204,6 +5461,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const lastBankSendByName = useMemo(() => {
         const out = {};
         for (const log of (bankEmailLogs || [])) {
+            // A failed attempt (LF-1118) is not something the bank "heard".
+            if (log.failed) continue;
             if (log.bank_name && !out[log.bank_name]) out[log.bank_name] = log.sent_at_formatted;
         }
         return out;
@@ -6378,7 +6637,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {showSimulationMap && (
                         <section className="mb-6 sm:mb-8">
                             <div className="bg-white rounded-2xl shadow-below overflow-hidden">
+                                {/* key={proposal?.id}: navegar entre processos remonta o
+                                    cartão do zero — nenhum estado do mapa (cenários, refs
+                                    de auto-save, revisão de FINE) sobrevive a uma troca de
+                                    processo (endurecimento barato apurado na LF-1127). */}
                                 <SimulationMapCard
+                                    key={proposal?.id}
                                     processId={processId}
                                     proposalId={proposal?.id}
                                     initialScenarios={proposal?.simulationScenarios || []}
@@ -6388,9 +6652,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                     financingType={fundingProposal.financing_type || ""}
                                     defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
-                                    onRegisterPdf={(fn, idx) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; }}
+                                    onRegisterPdf={(fn, idx, insuranceFn) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; insurancePdfBlobRef.current = insuranceFn || null; }}
                                     fineExtractionEnabled={fineExtractionEnabled}
                                     bankContacts={bankContacts}
+                                    clientName={holder1Data.id ? (holder1Data.holderName || holder1Data.name || '') : ''}
+                                    onRegisterFineAnalyzer={(fn) => { fineAnalyzerRef.current = fn; }}
+                                    onFineAnalyzingChange={setFineAnalyzing}
                                 />
                                 {effectivePermissions.canSendToBanks && (
                                     <BanksProcessCard
@@ -6400,9 +6667,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         clientReport={clientReport}
                                         getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
                                         getActiveScenarioIndex={() => mapScenarioIdxRef.current ?? 0}
+                                        getInsurancePdfBlob={() => (insurancePdfBlobRef.current ? insurancePdfBlobRef.current() : null)}
                                         bankChoice={bankChoice}
                                         canManage={effectivePermissions.canSendToBanks}
                                         aiEnabled={fineExtractionEnabled}
+                                        onAnalyzeFine={fineExtractionEnabled && effectivePermissions.canEditSimulationMap ? () => fineAnalyzerRef.current?.() : null}
+                                        fineAnalyzing={fineAnalyzing}
                                     />
                                 )}
                             </div>
