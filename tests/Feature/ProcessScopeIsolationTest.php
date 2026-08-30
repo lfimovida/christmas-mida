@@ -25,6 +25,8 @@ use Tests\TestCase;
  * test turning red:
  *
  *   canViewProposalDocuments()  :1448  — `&& proposalAssignedToGc(...)`
+ *                                        (external users only — see the note
+ *                                        at the bottom of this docblock)
  *   canEditProposal('upload_document' / 'delete_document')  :266
  *   canManageDocsValidation()   :660
  *   getFilteredProposalsQuery() :177   — the CreditTeamManager branch
@@ -37,6 +39,48 @@ use Tests\TestCase;
  *
  * Shape copied from SimulationMapFineAccessTest: $ownerGc / $otherGc, assert
  * 403, and a matching in-scope case so "deny everything" cannot pass instead.
+ *
+ * ---------------------------------------------------------------------------
+ * READ THIS BEFORE QUOTING ANY OF THE DOWNLOAD TESTS BELOW.
+ *
+ * Document DOWNLOAD is NOT scoped today. An internal Gestora de Crédito CAN
+ * ZIP another team's client documentation. Verified against unmutated code on
+ * this branch:
+ *
+ *   is_interno = true   ->  download 200   delete 403  upload 403  finalize 403
+ *   is_interno = false  ->  download 403   delete 403  upload 403  finalize 403
+ *
+ * The cause is the last line of canViewProposalDocuments() (:1462),
+ * `return (bool) $user->is_interno;` — a yes/no about the USER, with no
+ * relation to the PROCESS being requested. It is reached whenever the
+ * `&& proposalAssignedToGc(...)` conjunct at :1448 does NOT match, so that
+ * conjunct only ever changes the answer for an EXTERNAL CreditTeamManager.
+ * In production GCs are internal, so in production the conjunct is dead code
+ * and the fallback decides.
+ *
+ * This matters for how the two download tests must be read:
+ *
+ *   - test_out_of_scope_external_gc_cannot_download_another_teams_documents()
+ *     pins is_interno=false ON PURPOSE. It is a genuine mutation test for the
+ *     :1448 conjunct — the external user is the only configuration in which
+ *     that conjunct is observable at all — but it is NOT evidence that a real
+ *     GC is refused. An earlier revision of this file made exactly that claim,
+ *     by name, while only ever exercising external users (User::factory()
+ *     leaves is_interno at its column default of false), which read as a
+ *     guarantee the application does not provide.
+ *
+ *   - test_internal_gc_downloading_another_teams_documents_is_an_open_hole()
+ *     is the production shape, and it is the honest one. It is marked
+ *     INCOMPLETE for as long as the hole is open, and starts passing on its
+ *     own the day the hole is closed.
+ *
+ * The fix belongs to PR #202 (claude/pkg-o-security), which turns that line
+ * into `return (bool) $user->is_interno
+ *          && $this->getFilteredProposalsQuery()->whereKey($proposal->id)->exists();`
+ * That is an application-behaviour change with consequences for other internal
+ * roles (TeamDirector, Coordinator, NationalCoordinator), so it is deliberately
+ * NOT made here: this file is tests-only.
+ * ---------------------------------------------------------------------------
  */
 class ProcessScopeIsolationTest extends TestCase
 {
@@ -59,12 +103,32 @@ class ProcessScopeIsolationTest extends TestCase
         Storage::fake('private');
     }
 
-    private function makeUser(string $role): User
+    /**
+     * $isInterno is REQUIRED on purpose. User::factory() leaves is_interno at
+     * the column default (false, see 2025_12_12_160010), i.e. "rede comercial",
+     * and several branches of canViewProposalDocuments()/canEditProposal() turn
+     * on exactly that flag. A test that takes the default silently picks the
+     * external world; every caller below therefore has to say which world it
+     * means, and staff roles (GC, Super Gestora, CEO) mean true.
+     */
+    private function makeUser(string $role, bool $isInterno): User
     {
-        $user = User::factory()->create();
+        $user = User::factory()->create(['is_interno' => $isInterno]);
         $user->assignRole($role);
 
         return $user;
+    }
+
+    /** A Gestora de Crédito as she exists in production: internal staff. */
+    private function makeInternalGc(): User
+    {
+        return $this->makeUser('CreditTeamManager', true);
+    }
+
+    /** A Consultant — rede comercial, external by definition. */
+    private function makeConsultant(): User
+    {
+        return $this->makeUser('Consultant', false);
     }
 
     private function makeCreditProposal(User $creator, ?User $gc = null): Proposal
@@ -109,16 +173,25 @@ class ProcessScopeIsolationTest extends TestCase
     // ---- canViewProposalDocuments (:1448) --------------------------------
 
     /**
-     * The bulk-download endpoint is the reachable face of
-     * canViewProposalDocuments. A Gestora de Crédito must not be able to ZIP
-     * another team's client documentation.
+     * NOT a guarantee that a real Gestora de Crédito is refused — see the note
+     * in the class docblock. This is the EXTERNAL case, and it is pinned
+     * external (is_interno=false) deliberately.
+     *
+     * What it buys: the `&& proposalAssignedToGc(...)` conjunct at :1448 is
+     * only observable on an external CreditTeamManager, because an internal one
+     * is waved through by the `return (bool) $user->is_interno` fallback at
+     * :1462 whether the conjunct matches or not. So this pair (out-of-scope 403
+     * / in-scope 200, both external) is what kills the mutation that deletes
+     * the conjunct. It says nothing about production, where GCs are internal;
+     * that case is
+     * test_internal_gc_downloading_another_teams_documents_is_an_open_hole().
      */
-    public function test_out_of_scope_gc_cannot_download_another_teams_documents(): void
+    public function test_out_of_scope_external_gc_cannot_download_another_teams_documents(): void
     {
-        $ownerGc = $this->makeUser('CreditTeamManager');
-        $otherGc = $this->makeUser('CreditTeamManager');
+        $ownerGc = $this->makeUser('CreditTeamManager', false);
+        $otherGc = $this->makeUser('CreditTeamManager', false);
 
-        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $ownerGc);
+        $proposal = $this->makeCreditProposal($this->makeConsultant(), $ownerGc);
         $document = $this->makeDocument($proposal);
 
         $this->actingAs($otherGc)
@@ -126,12 +199,17 @@ class ProcessScopeIsolationTest extends TestCase
             ->assertStatus(403);
     }
 
-    /** The same request, from the GC the process is actually assigned to. */
-    public function test_in_scope_gc_can_download_her_own_processs_documents(): void
+    /**
+     * The same request, from the external GC the process IS assigned to. Stops
+     * the test above from passing on a "deny every external user" rule: the
+     * only difference between the two is the assignment, so the 200 here can
+     * only come from the :1448 conjunct matching.
+     */
+    public function test_in_scope_external_gc_can_download_her_own_processs_documents(): void
     {
-        $ownerGc = $this->makeUser('CreditTeamManager');
+        $ownerGc = $this->makeUser('CreditTeamManager', false);
 
-        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $ownerGc);
+        $proposal = $this->makeCreditProposal($this->makeConsultant(), $ownerGc);
         $document = $this->makeDocument($proposal);
 
         $this->actingAs($ownerGc)
@@ -139,13 +217,84 @@ class ProcessScopeIsolationTest extends TestCase
             ->assertStatus(200);
     }
 
+    /**
+     * THE PRODUCTION SHAPE, AND AN OPEN SECURITY HOLE.
+     *
+     * A Gestora de Crédito is internal staff (is_interno = true). In that
+     * configuration she can download the complete client dossier — cartão de
+     * cidadão, recibos de vencimento, extratos bancários — of a credit process
+     * belonging to ANOTHER team, by changing the id in the URL of
+     * GET /processos/{id}/docs/download-selected.
+     *
+     * Cause: canViewProposalDocuments() (ProcessManagementController) ends at
+     * :1462 with `return (bool) $user->is_interno;`. downloadSelectedDocs()
+     * loads the proposal with no scope at all
+     * (Proposal::where('business_sector_id', 2)->findOrFail($proposalId)), so
+     * nothing else narrows it either. The per-process check at :1448 is skipped
+     * for exactly the users who have the flag.
+     *
+     * Fix: PR #202 (claude/pkg-o-security) replaces that line with
+     *   return (bool) $user->is_interno
+     *       && $this->getFilteredProposalsQuery()->whereKey($proposal->id)->exists();
+     * which is the same scope the process LIST and canEditProposal() already
+     * use. It is not applied here because this branch (#253) is tests-only and
+     * that change tightens access for other internal roles too — a product
+     * decision that belongs to #202's review, not to a test PR.
+     *
+     * This test is written to SELF-HEAL: the moment the hole is closed it stops
+     * being incomplete and becomes an ordinary passing regression test. Do not
+     * "fix" it by deleting it or by asserting 200 forever.
+     */
+    public function test_internal_gc_downloading_another_teams_documents_is_an_open_hole(): void
+    {
+        $ownerGc = $this->makeInternalGc();
+        $otherGc = $this->makeInternalGc();
+
+        $proposal = $this->makeCreditProposal($this->makeConsultant(), $ownerGc);
+        $document = $this->makeDocument($proposal);
+
+        $status = $this->actingAs($otherGc)
+            ->get("/processos/{$proposal->id}/docs/download-selected?ids={$document->id}")
+            ->getStatusCode();
+
+        if ($status === 403) {
+            // The hole is closed (PR #202 or equivalent has landed). From here
+            // on this is a plain regression test — leave it exactly as it is.
+            $this->assertSame(403, $status);
+
+            return;
+        }
+
+        $this->assertSame(
+            200,
+            $status,
+            'Unexpected status from the bulk-download endpoint for an out-of-scope '
+            . 'internal GC. This test knows about two answers: 403 (fixed) and 200 '
+            . '(the known hole). Anything else means the endpoint moved — re-read '
+            . 'canViewProposalDocuments() before touching this test.'
+        );
+
+        $this->markTestIncomplete(
+            'KNOWN SECURITY HOLE, NOT A FLAKE. An out-of-scope INTERNAL Gestora de '
+            . 'Credito downloaded another team\'s client documents and got HTTP 200. '
+            . 'Cause: ProcessManagementController::canViewProposalDocuments() ends '
+            . 'with `return (bool) $user->is_interno;` (~:1462), so the per-process '
+            . 'check `&& proposalAssignedToGc(...)` (~:1448) only ever refuses '
+            . 'EXTERNAL users, and downloadSelectedDocs() loads the proposal '
+            . 'unscoped. Fix lives in PR #202 (claude/pkg-o-security): '
+            . '`return (bool) $user->is_interno && $this->getFilteredProposalsQuery()'
+            . '->whereKey($proposal->id)->exists();`. When that merges this test '
+            . 'goes green on its own with no edit.'
+        );
+    }
+
     // ---- canEditProposal('upload_document' / 'delete_document') (:266) ----
 
     public function test_out_of_scope_gc_cannot_upload_a_document_to_another_teams_process(): void
     {
-        $ownerGc = $this->makeUser('CreditTeamManager');
-        $otherGc = $this->makeUser('CreditTeamManager');
-        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $ownerGc);
+        $ownerGc = $this->makeInternalGc();
+        $otherGc = $this->makeInternalGc();
+        $proposal = $this->makeCreditProposal($this->makeConsultant(), $ownerGc);
 
         $this->actingAs($otherGc)->post(
             route('process.upload-document', ['proposalId' => $proposal->id]),
@@ -160,8 +309,8 @@ class ProcessScopeIsolationTest extends TestCase
 
     public function test_in_scope_gc_can_upload_a_document_to_her_own_process(): void
     {
-        $ownerGc = $this->makeUser('CreditTeamManager');
-        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $ownerGc);
+        $ownerGc = $this->makeInternalGc();
+        $proposal = $this->makeCreditProposal($this->makeConsultant(), $ownerGc);
 
         $this->actingAs($ownerGc)->post(
             route('process.upload-document', ['proposalId' => $proposal->id]),
@@ -173,10 +322,10 @@ class ProcessScopeIsolationTest extends TestCase
 
     public function test_out_of_scope_gc_cannot_delete_another_teams_document(): void
     {
-        $ownerGc = $this->makeUser('CreditTeamManager');
-        $otherGc = $this->makeUser('CreditTeamManager');
+        $ownerGc = $this->makeInternalGc();
+        $otherGc = $this->makeInternalGc();
 
-        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $ownerGc);
+        $proposal = $this->makeCreditProposal($this->makeConsultant(), $ownerGc);
         $document = $this->makeDocument($proposal);
 
         $this->actingAs($otherGc)
@@ -189,9 +338,9 @@ class ProcessScopeIsolationTest extends TestCase
 
     public function test_in_scope_gc_can_delete_a_document_on_her_own_process(): void
     {
-        $ownerGc = $this->makeUser('CreditTeamManager');
+        $ownerGc = $this->makeInternalGc();
 
-        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $ownerGc);
+        $proposal = $this->makeCreditProposal($this->makeConsultant(), $ownerGc);
         $document = $this->makeDocument($proposal);
 
         $this->actingAs($ownerGc)
@@ -210,9 +359,9 @@ class ProcessScopeIsolationTest extends TestCase
      */
     public function test_out_of_scope_gc_cannot_finalize_another_teams_docs_validation(): void
     {
-        $ownerGc = $this->makeUser('CreditTeamManager');
-        $otherGc = $this->makeUser('CreditTeamManager');
-        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $ownerGc);
+        $ownerGc = $this->makeInternalGc();
+        $otherGc = $this->makeInternalGc();
+        $proposal = $this->makeCreditProposal($this->makeConsultant(), $ownerGc);
 
         $this->actingAs($otherGc)
             ->post(route('process.docs.finalize', ['proposalId' => $proposal->id]))
@@ -221,10 +370,10 @@ class ProcessScopeIsolationTest extends TestCase
 
     public function test_out_of_scope_gc_cannot_approve_selected_documents(): void
     {
-        $ownerGc = $this->makeUser('CreditTeamManager');
-        $otherGc = $this->makeUser('CreditTeamManager');
+        $ownerGc = $this->makeInternalGc();
+        $otherGc = $this->makeInternalGc();
 
-        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $ownerGc);
+        $proposal = $this->makeCreditProposal($this->makeConsultant(), $ownerGc);
         $document = $this->makeDocument($proposal);
 
         $this->actingAs($otherGc)->post(
@@ -244,8 +393,8 @@ class ProcessScopeIsolationTest extends TestCase
      */
     public function test_in_scope_gc_reaches_the_docs_validation_gate(): void
     {
-        $ownerGc = $this->makeUser('CreditTeamManager');
-        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'), $ownerGc);
+        $ownerGc = $this->makeInternalGc();
+        $proposal = $this->makeCreditProposal($this->makeConsultant(), $ownerGc);
 
         $this->actingAs($ownerGc)
             ->post(route('process.docs.finalize', ['proposalId' => $proposal->id]))
@@ -267,8 +416,8 @@ class ProcessScopeIsolationTest extends TestCase
     {
         $foreign = $this->seedForeignTenant(); // priority alta, "Documentos em validação"
 
-        $gc = $this->makeUser('CreditTeamManager');
-        $mine = $this->makeCreditProposal($this->makeUser('Consultant'), $gc);
+        $gc = $this->makeInternalGc();
+        $mine = $this->makeCreditProposal($this->makeConsultant(), $gc);
         // Deliberately a different stage AND a different priority from the
         // foreign process, so every counter on the page can tell them apart.
         $mine->priority = 'baixa';
@@ -317,8 +466,8 @@ class ProcessScopeIsolationTest extends TestCase
     {
         $this->seedForeignTenant();
 
-        $cm = $this->makeUser('CreditManager');
-        $mine = $this->makeCreditProposal($this->makeUser('Consultant'), $this->makeUser('CreditTeamManager'));
+        $cm = $this->makeUser('CreditManager', true);
+        $mine = $this->makeCreditProposal($this->makeConsultant(), $this->makeInternalGc());
         $mine->priority = 'baixa';
         $mine->save();
 
