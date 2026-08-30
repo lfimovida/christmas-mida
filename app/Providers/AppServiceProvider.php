@@ -95,6 +95,33 @@ class AppServiceProvider extends ServiceProvider
             Limit::perMinute(600)->by('sim-contact-global'),
         ]);
 
+        // LF-100143 — POST /api/real-estate/leads. Terceira superfície pública:
+        // o beacon que a página de detalhe do imóvel dispara quando o visitante
+        // carrega em "Contacta-me" (PropertyDetails.jsx). Não tem autenticação,
+        // grava uma linha em real_estate_leads por pedido e aterra no quadro de
+        // um consultor — sem limite nenhum, enche-se o CRM de lixo.
+        //
+        // Ao contrário das duas rotas acima, ESTA continua com CSRF (não está na
+        // lista de exceções do bootstrap/app.php) e é chamada por axios, ou seja
+        // tem sessão a sério — por isso o balde por sessão aqui é mesmo por
+        // cliente, e não uma formalidade.
+        //
+        // Mesma forma e mesmos números das duas anteriores, e pela mesma razão:
+        // enquanto o LF-1129 (#241) não aterrar, request->ip() é o IP do
+        // contentor do Traefik para toda a gente, portanto um balde "por IP"
+        // apertado é na prática um balde GLOBAL. Um `throttle:20,1` simples
+        // (que é por IP quando não há autenticação — ThrottleRequests::
+        // resolveRequestSignature) daria 20/min para o planeta inteiro: bastava
+        // alguém pedir um token CSRF e mandar 21 pedidos por minuto para calar a
+        // captação de leads do site todo, silenciosamente. Trocaríamos um CRM
+        // sujo (visível, recuperável) por leads perdidas (invisíveis). Daí o
+        // balde por sessão apertado + tetos por IP/global folgados.
+        RateLimiter::for('public-real-estate-lead', fn (Request $request) => [
+            Limit::perMinute(10)->by($sessionBucket($request, 'lead')),
+            Limit::perMinute(300)->by('lead-ip:'.$request->ip()),
+            Limit::perMinute(600)->by('lead-global'),
+        ]);
+
         // Implicitly grant "Super Admin" role all permissions
         // This works in the app by using gate-related functions like auth()->user->can() and @can()
         Gate::before(function ($user, $ability) {

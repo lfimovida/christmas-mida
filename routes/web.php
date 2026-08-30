@@ -63,8 +63,14 @@ Route::get('/copiar-link', function (\Illuminate\Http\Request $request) {
     return view('copy-link', ['url' => $url]);
 })->name('public.copy-link');
 
-// API routes for real estate leads (public, no auth required)
-Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store']);
+// API routes for real estate leads (public, no auth required). Throttled: a
+// public, unauthenticated capture endpoint must be rate-limited so it cannot be
+// used to flood the CRM / a consultant's board. The limiter is the named one in
+// AppServiceProvider, not a bare `throttle:N,1`, because a bare throttle is
+// keyed on request->ip() — which is Traefik's container IP for every visitor
+// until LF-1129 (#241) lands, i.e. one global bucket. See the note there.
+Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store'])
+    ->middleware('throttle:public-real-estate-lead');
 
 // Public document downloads (no auth) — only documents flagged is_public=true
 // are served here; anything else 404s. Used by the public property page so

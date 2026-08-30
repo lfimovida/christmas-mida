@@ -293,4 +293,48 @@ class PublicEndpointOwnershipTest extends TestCase
 
         $this->assertNull(RealEstateLead::sole()->agent_id);
     }
+
+    // ---------------------------------------------------------------------
+    // ③b the lead beacon is registered ONCE and is throttled
+    // ---------------------------------------------------------------------
+
+    /**
+     * On main this route was registered twice (routes/web.php L67 and L689).
+     * Laravel keeps the LAST registration, so the bottom one silently won and,
+     * both being bare, the endpoint had no rate limit at all. Pin both facts:
+     * one registration, and it carries the named limiter.
+     */
+    public function test_the_public_lead_route_is_registered_once_and_throttled(): void
+    {
+        $matches = collect(app('router')->getRoutes()->getRoutes())
+            ->filter(fn ($route) => $route->uri() === 'api/real-estate/leads'
+                && in_array('POST', $route->methods(), true));
+
+        $this->assertCount(1, $matches, 'POST /api/real-estate/leads must be registered exactly once');
+
+        $this->assertContains(
+            'throttle:public-real-estate-lead',
+            $matches->first()->gatherMiddleware(),
+            'the public lead endpoint must carry the named rate limiter'
+        );
+    }
+
+    public function test_public_lead_capture_is_throttled(): void
+    {
+        $house = $this->house(['agent_id' => null]);
+
+        // Same shape as the lookup test above: feature-test requests do not
+        // carry the session cookie forward, so each call lands in a fresh
+        // session bucket and the 10/min per-session limit never fires here.
+        // What this pins is the deliberately slack hammer bucket (300/min),
+        // which is the ceiling a scripted flood actually meets today — while
+        // request->ip() is Traefik's container IP for every visitor, that IP
+        // bucket IS the global one (see the LF-100143 note in
+        // AppServiceProvider for why it is slack on purpose).
+        for ($i = 0; $i < 300; $i++) {
+            $this->postJson('/api/real-estate/leads', ['house_id' => $house->id])->assertCreated();
+        }
+
+        $this->postJson('/api/real-estate/leads', ['house_id' => $house->id])->assertStatus(429);
+    }
 }
