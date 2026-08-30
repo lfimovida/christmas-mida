@@ -411,6 +411,30 @@ class CreditSimulatorController extends Controller
      * com registo em log. Se um dia a tabela existir sem a classe, ainda assim
      * se grava a linha pelo builder, que é melhor do que perder o registo.
      *
+     * H-D (2) — E ESSE BUILDER GERA OS TOKENS À MÃO.
+     *
+     * A janela em que o builder corre é estreita mas real: a tabela chega numa
+     * migração (#195/#209) e a classe chega no código (#209), e em produção as
+     * migrações são aplicadas à mão. Se a migração passar à frente do deploy do
+     * modelo, TODOS os opt-ins do simulador nessa janela nasciam sem token
+     * nenhum — não confirmáveis, não canceláveis, permanentemente inertes, e
+     * com um `Log::info` como única pista. Era o H-D outra vez, adiado em vez de
+     * resolvido.
+     *
+     * Por isso o caminho de recurso replica o `creating` do #209: gera os
+     * MESMOS dois tokens, na mesma coluna, com a mesma forma (`Str::random(64)`)
+     * e a mesma garantia de unicidade (sorteia até nenhuma linha ter aquele
+     * valor naquela coluna). Só as recusas continuam sem tokens, como no #209.
+     * O que se perde passa a ser APENAS o email de confirmação — e esse
+     * recupera-se depois (`marketing:backfill-consent-tokens --send`). O que NÃO
+     * se pode perder é o token de cancelamento de subscrição: é a peça com peso
+     * legal, a resposta a um pedido de remoção.
+     *
+     * As colunas do duplo opt-in podem ainda não existir: o #195 sozinho cria a
+     * tabela SEM elas e é o #209 que as acrescenta. Nessa forma intermédia
+     * grava-se o que a tabela aceita (perder a linha inteira seria pior) e o
+     * aviso diz o que falta; o comando de reparação completa-a depois.
+     *
      * As recusas também são gravadas: valem como lista de supressão, tal como
      * no #195 — assim uma submissão posterior não pode ser lida como um
      * opt-in que nunca foi dado. (Uma recusa nasce com `consented = false`, e o
@@ -456,11 +480,29 @@ class CreditSimulatorController extends Controller
                 return;
             }
 
-            Log::info('Simulador de crédito: modelo de consentimentos ausente — linha gravada sem os eventos do duplo opt-in.', [
-                'lead_id' => $lead->id,
-            ]);
+            // Caminho de recurso: a tabela existe, a classe não. Gera-se aqui o
+            // que o `creating` do #209 geraria, para a linha nascer reparável em
+            // vez de morta.
+            $tokens = $this->fallbackOptInTokens($consented);
+            $missing = $consented
+                ? array_values(array_diff(['token', 'unsubscribe_token'], array_keys($tokens)))
+                : [];
 
-            DB::table('marketing_consents')->insert($attributes + [
+            Log::warning(
+                'Simulador de crédito: a tabela marketing_consents existe mas a classe App\Models\MarketingConsent NÃO — '
+                .'a linha foi gravada pelo query builder, com os tokens gerados à mão e SEM o email de duplo opt-in. '
+                .'Causa provável: a migração do #195/#209 foi aplicada antes de o código do #209 ter sido publicado. '
+                .'Ação: publicar o código do #209 e correr `php artisan marketing:backfill-consent-tokens --send` '
+                .'para completar as linhas gravadas nesta janela.',
+                [
+                    'lead_id' => $lead->id,
+                    'consentiu' => $consented,
+                    'tokens_gerados' => array_keys($tokens),
+                    'colunas_em_falta' => $missing,
+                ]
+            );
+
+            DB::table('marketing_consents')->insert($attributes + $tokens + [
                 'created_at' => now(),
                 'updated_at' => now(),
             ]);
@@ -476,6 +518,54 @@ class CreditSimulatorController extends Controller
     }
 
     /**
+     * Os tokens que o `creating` do #209 poria nesta linha, gerados aqui porque
+     * no caminho de recurso não há modelo para os pôr.
+     *
+     * Espelha o `booted()` do #209 nas três coisas que contam:
+     *  - QUANDO: só um opt-in os recebe. Uma recusa nasce sem tokens (não há
+     *    nada a confirmar nem a cancelar) — como no #209.
+     *  - QUAIS: `token` (confirmação) e `unsubscribe_token` (cancelamento),
+     *    separados de propósito, para um scanner que siga o link de confirmação
+     *    não gastar também o de cancelamento.
+     *  - QUE FORMA: `Str::random(64)`, único na coluna.
+     *
+     * Uma coluna que ainda não exista é simplesmente omitida — ver
+     * recordMarketingConsent().
+     *
+     * @return array<string, string>
+     */
+    private function fallbackOptInTokens(bool $consented): array
+    {
+        if (! $consented) {
+            return [];
+        }
+
+        $tokens = [];
+
+        foreach (['token', 'unsubscribe_token'] as $column) {
+            if (Schema::hasColumn('marketing_consents', $column)) {
+                $tokens[$column] = self::freshMarketingConsentToken($column);
+            }
+        }
+
+        return $tokens;
+    }
+
+    /**
+     * O `MarketingConsent::freshToken()` do #209 sem o modelo: sorteia até o
+     * valor não existir naquela coluna. A coluna é única na base de dados, por
+     * isso isto é conveniência (evitar a exceção), não a garantia.
+     */
+    private static function freshMarketingConsentToken(string $column): string
+    {
+        do {
+            $token = Str::random(64);
+        } while (DB::table('marketing_consents')->where($column, $token)->exists());
+
+        return $token;
+    }
+
+    /**
      * Corre o motor: cota o seguro de vida no nosso simulador (RealVida) e
      * constrói os cenários. A cotação degrada graciosamente — SOAP em baixo ou
      * recusa do segurador nunca impedem a simulação, a linha fica "indicativo
@@ -484,7 +574,7 @@ class CreditSimulatorController extends Controller
      * Sem PII para além do necessário à cotação (datas de nascimento + capital
      * + prazo); nenhum dado do cliente passa por IA.
      *
-     * @param  array<string, float|false>  $cached cotações já resolvidas (sessão)
+     * @param  array<string, float|false>  $cached  cotações já resolvidas (sessão)
      * @return array{scenarios: array, insurance_unavailable: bool, quotes: array<string, float|false>}
      */
     private function runSimulation(CreditSimulatorService $simulator, RealVidaHabitacaoSimulator $insurer, array $inputs, array $cached = []): array
@@ -520,7 +610,7 @@ class CreditSimulatorController extends Controller
      *    quatro — com o segurador em baixo isto custa uma chamada, não quatro.
      *
      * @param  array<string, float|false>  $cached
-     * @return array<string, float|false>  false = "cotação tentada e indisponível"
+     * @return array<string, float|false> false = "cotação tentada e indisponível"
      */
     private function quoteScenarios(RealVidaHabitacaoSimulator $insurer, array $inputs, array $cached = []): array
     {

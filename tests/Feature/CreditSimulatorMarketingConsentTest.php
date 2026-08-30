@@ -7,6 +7,7 @@ use App\Models\CreditSimulationLead;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Schema;
 use Inertia\Testing\AssertableInertia;
 use Tests\Fixtures\MarketingConsentDouble;
@@ -280,6 +281,30 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         $consent = MarketingConsentDouble::firstOrFail();
         $this->assertTrue($consent->isPending());
         $this->assertFalse($consent->isActive());
+    }
+
+    /**
+     * O caminho normal é o do MODELO, não o de recurso. Com a classe presente
+     * não se toca no query builder — e portanto não sai o aviso que o caminho
+     * de recurso emite (ver CreditSimulatorConsentFallbackTest). Isto é o que
+     * separa as duas metades do H-D: a rede de segurança só se arma quando a
+     * classe falta.
+     */
+    public function test_the_model_path_does_not_fall_back(): void
+    {
+        $this->mockInsurer();
+
+        Log::spy();
+
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+
+        Log::shouldNotHaveReceived('warning');
+        Log::shouldNotHaveReceived('error');
+
+        // E os tokens vieram dos eventos do modelo, como sempre.
+        $row = DB::table('marketing_consents')->first();
+        $this->assertNotEmpty($row->token);
+        $this->assertNotEmpty($row->unsubscribe_token);
     }
 
     /** E o email de confirmação chega mesmo a ser pedido (evento `created`). */
