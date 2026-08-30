@@ -6613,6 +6613,13 @@ class ProcessManagementController extends Controller
         }
         $proposal->bank_choice_sent_at = now();
         $proposal->bank_choice_scenario_index = $scenarioIndex;
+        // M2: o índice é uma POSIÇÃO num array e o mapa é apagado-e-recriado a
+        // cada gravação automática, por isso apagar um separador renumera todos
+        // os de baixo. Guarda-se também QUE cenário foi enviado, para a página
+        // do cliente poder recusar-se a mostrar outro no mesmo índice.
+        $proposal->bank_choice_scenario_fingerprint = isset($chosen)
+            ? \App\Services\SimulationMapService::scenarioFingerprint($chosen)
+            : null;
         $proposal->save();
         $choiceUrl = route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]);
 

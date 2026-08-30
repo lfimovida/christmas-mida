@@ -49,11 +49,26 @@ class BankChoiceController extends Controller
         // map and a display label; `defaultPosition` is the tab shown first (the
         // one the GC sent — bank_choice_scenario_index). LF-1090: labels are set
         // only when there is more than one filled scenario.
+        $sentIndex = $proposal->bank_choice_scenario_index !== null ? (int) $proposal->bank_choice_scenario_index : null;
         $client = SimulationMapService::clientScenarios(
             $proposal,
-            $proposal->bank_choice_scenario_index !== null ? (int) $proposal->bank_choice_scenario_index : null
+            $sentIndex,
+            $proposal->bank_choice_scenario_fingerprint
         );
         $clientScenarios = $client['scenarios'];
+
+        // M2 — FAIL CLOSED. scenario_index is an ARRAY POSITION and the map is
+        // delete-and-recreate on every autosave, so deleting a tab renumbers
+        // everything below it: the index the link was sent with can be gone, or
+        // can now hold a DIFFERENT rate scenario. Falling back to another tab
+        // showed a client sent "Taxa fixa" someone else's numbers, and the
+        // choice validated against the substituted scenario, so it went
+        // through. When the sent scenario cannot be resolved we show nothing
+        // and say so.
+        $scenarioUnavailable = ! $client['sentResolved'];
+        if ($scenarioUnavailable) {
+            $clientScenarios = [];
+        }
 
         // Legacy single-scenario props kept alongside the list so nothing that
         // still reads them breaks: the default (sent) scenario and its fines.
@@ -81,6 +96,9 @@ class BankChoiceController extends Controller
             'selectedAt'            => $proposal->bank_selected_at?->format('d-m-Y H:i'),
             'isClosed'              => in_array($proposal->stage, self::TERMINAL_STAGES, true),
             'pseudoBank'            => self::PSEUDO_BANK,
+            // A simulação que o link identifica já não existe (ou já não é a
+            // mesma). A página diz isso por extenso em vez de mostrar outra.
+            'scenarioUnavailable'   => $scenarioUnavailable,
         ]);
     }
 
@@ -109,7 +127,23 @@ class BankChoiceController extends Controller
         // part of the choice. Only when the page could not name a scenario (an
         // old cached page) do we fall back to the union of all surfaced
         // scenarios. The pseudo-bank ("ATUAL") is never a valid choice.
-        $client = SimulationMapService::clientScenarios($proposal);
+        $sentIndex = $proposal->bank_choice_scenario_index !== null ? (int) $proposal->bank_choice_scenario_index : null;
+        $client = SimulationMapService::clientScenarios(
+            $proposal,
+            $sentIndex,
+            $proposal->bank_choice_scenario_fingerprint
+        );
+
+        // M2 — the same fail-closed rule as show(). If the scenario this link
+        // was sent with no longer resolves, the page is showing the unavailable
+        // state, so nothing legitimate can be confirmed from it — and a stale
+        // tab that posts anyway must not slip a substituted scenario through.
+        if (! $client['sentResolved']) {
+            return back()->withErrors([
+                'bank_name' => 'Esta simulação já não está disponível — contacta a tua Gestora de Crédito.',
+            ]);
+        }
+
         $chosenIndex = $data['scenario_index'] ?? null;
         $chosenIndex = $chosenIndex === null ? null : (int) $chosenIndex;
 

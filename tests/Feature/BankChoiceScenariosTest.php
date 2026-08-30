@@ -377,6 +377,99 @@ class BankChoiceScenariosTest extends TestCase
             );
     }
 
+    // -- M2: a renumbered scenario is never silently substituted -------------
+
+    public function test_a_deleted_sent_scenario_shows_the_unavailable_state(): void
+    {
+        // A GC enviou o cenário 1; entretanto apagou-o. O índice 1 já não
+        // existe, e a página mostrava o cenário da posição 0 como se fosse o
+        // enviado.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+        ], sentIndex: 1);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('scenarioUnavailable', true)
+                ->has('scenarios', 0)
+                ->where('scenario', null)
+            );
+
+        // E nada se confirma a partir dela.
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'CGD',
+            'scenario_index' => 0,
+        ])->assertSessionHasErrors('bank_name');
+
+        $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_a_renumbered_index_holding_a_different_scenario_is_refused(): void
+    {
+        // O caso perigoso: o índice AINDA EXISTE mas passou a ser outro produto.
+        // A GC enviou "Taxa fixa" no índice 1; apagou o separador de cima, e o
+        // que era "Taxa variável 6 meses" ficou com o índice 1. O cliente abria
+        // o link de uma taxa fixa e via uma variável — e a escolha era validada
+        // contra a substituta, por isso passava.
+        $proposal = $this->makeProcess([
+            ['index' => 1, 'type' => 'variavel_6m', 'banks' => [$this->filledBank('CGD')]],
+        ], sentIndex: 1);
+        $proposal->forceFill(['bank_choice_scenario_fingerprint' => 'type:fixa'])->save();
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('scenarioUnavailable', true)->has('scenarios', 0));
+
+        // Sem scenario_index (página em cache) também não passa: o link inteiro
+        // deixou de identificar uma simulação.
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name' => 'CGD',
+        ])->assertSessionHasErrors('bank_name');
+
+        $this->assertNull($proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_the_sent_scenario_still_there_is_shown_normally(): void
+    {
+        // Contraprova: com a impressão digital a bater certo nada muda.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'mista', 'banks' => [$this->filledBank('BPI')]],
+            ['index' => 1, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+        ], sentIndex: 1);
+        $proposal->forceFill(['bank_choice_scenario_fingerprint' => 'type:fixa'])->save();
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page
+                ->where('scenarioUnavailable', false)
+                ->has('scenarios', 2)
+                ->where('defaultScenarioIndex', 1)
+                ->where('scenario.type', 'fixa')
+            );
+
+        $this->post(route('public.bank-choice.choose', ['token' => $proposal->bank_choice_token]), [
+            'bank_name'      => 'CGD',
+            'scenario_index' => 1,
+        ])->assertRedirect()->assertSessionHasNoErrors();
+
+        $this->assertSame('CGD', $proposal->fresh()->selected_bank_name);
+    }
+
+    public function test_a_link_sent_before_the_fingerprint_existed_still_works(): void
+    {
+        // Retrocompatibilidade: sem impressão digital guardada só se verifica o
+        // índice — os links já enviados continuam a funcionar.
+        $proposal = $this->makeProcess([
+            ['index' => 0, 'type' => 'fixa', 'banks' => [$this->filledBank('CGD')]],
+        ], sentIndex: 0);
+        $this->assertNull($proposal->bank_choice_scenario_fingerprint);
+
+        $this->get(route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]))
+            ->assertOk()
+            ->assertInertia(fn (Assert $page) => $page->where('scenarioUnavailable', false)->has('scenarios', 1));
+    }
+
     public function test_a_process_with_no_map_renders_without_error(): void
     {
         $proposal = $this->makeProcess([]);

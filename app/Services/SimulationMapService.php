@@ -301,9 +301,13 @@ class SimulationMapService
      *                               it sent the report (bank_choice_scenario_index).
      *                               Used only to pick the initially-selected tab;
      *                               it never hides the other scenarios.
-     * @return array{scenarios: array<int, array>, defaultPosition: int}
+     * @param  string|null  $sentFingerprint  the fingerprint of that scenario at
+     *                               send time (bank_choice_scenario_fingerprint).
+     *                               When present it must still match, or the sent
+     *                               scenario counts as UNRESOLVED — see M2 below.
+     * @return array{scenarios: array<int, array>, defaultPosition: int, sentResolved: bool}
      */
-    public static function clientScenarios(Proposal $proposal, ?int $sentIndex = null): array
+    public static function clientScenarios(Proposal $proposal, ?int $sentIndex = null, ?string $sentFingerprint = null): array
     {
         $filled = array_values(array_filter(
             self::scenariosFor($proposal),
@@ -313,9 +317,18 @@ class SimulationMapService
 
         $scenarios = [];
         $defaultPosition = 0;
+        // M2: scenario_index is an ARRAY POSITION, and the map is
+        // delete-and-recreate on every autosave, so deleting a tab renumbers
+        // everything below it. "Not resolved" therefore covers two cases: the
+        // index is gone, and the index now holds a DIFFERENT scenario. Neither
+        // may silently fall back to another tab — see BankChoiceController.
+        $sentResolved = $sentIndex === null;
         foreach ($filled as $pos => $scenario) {
             if ($sentIndex !== null && $scenario['index'] === $sentIndex) {
-                $defaultPosition = $pos;
+                if ($sentFingerprint === null || $sentFingerprint === self::scenarioFingerprint($scenario)) {
+                    $defaultPosition = $pos;
+                    $sentResolved = true;
+                }
             }
             $scenarios[] = array_merge($scenario, [
                 // Só rotulamos o cenário quando há mais do que um publicável
@@ -325,7 +338,27 @@ class SimulationMapService
             ]);
         }
 
-        return ['scenarios' => $scenarios, 'defaultPosition' => $defaultPosition];
+        return ['scenarios' => $scenarios, 'defaultPosition' => $defaultPosition, 'sentResolved' => $sentResolved];
+    }
+
+    /**
+     * A stable-enough identity for one scenario: its rate type, or its free
+     * name when it has none (the "multiopções" scenarios of LF-303). Stored on
+     * the proposal when the report is sent so the page can tell "the scenario
+     * moved" from "a different scenario took its place".
+     *
+     * Not a hash of the numbers: the GC is allowed — and expected — to correct
+     * the figures after sending; what must not change under the client's feet
+     * is WHICH product the link points at.
+     */
+    public static function scenarioFingerprint(array $scenario): string
+    {
+        $type = trim((string) ($scenario['type'] ?? ''));
+        if ($type !== '') {
+            return 'type:' . $type;
+        }
+
+        return 'name:' . trim((string) ($scenario['name'] ?? ''));
     }
 
     /**

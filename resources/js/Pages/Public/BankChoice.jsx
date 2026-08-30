@@ -49,6 +49,10 @@ export default function BankChoice({
     selectedBankName = null,
     selectedAt = null,
     isClosed = false,
+    // A simulação que este link identifica já não existe (o separador foi
+    // apagado, ou aquele índice passou a ser outro cenário). Nunca se mostra
+    // outra no lugar dela — ver BankChoiceController::show (M2).
+    scenarioUnavailable = false,
     pseudoBank = "ATUAL",
     // Vista aberta de início (a mesma ideia do defaultScenarioIndex: qual dos
     // separadores abre primeiro). Por omissão a dos custos de escritura, como
@@ -211,7 +215,14 @@ export default function BankChoice({
                         </div>
                     )}
 
-                    {!activeScenario || banks.length === 0 ? (
+                    {scenarioUnavailable ? (
+                        <div className="mt-8 bg-amber-50 border border-amber-300 rounded-xl px-4 py-6 text-center">
+                            <p className="text-sm text-amber-900">
+                                Esta simulação já não está disponível — contacta-nos, por favor. A tua Gestora de
+                                Crédito volta a enviar-te a comparação atualizada.
+                            </p>
+                        </div>
+                    ) : !activeScenario || banks.length === 0 ? (
                         <div className="mt-8 bg-gray-100 rounded-xl px-4 py-6 text-center">
                             <p className="text-sm text-gray-600">
                                 As simulações ainda não estão disponíveis. A tua Gestora de Crédito entrará em contacto em breve.
