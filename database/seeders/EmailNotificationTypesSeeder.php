@@ -445,6 +445,20 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                'key' => 'funding_approved_client',
+                'name' => 'Crédito Aprovado (Cliente)',
+                'description' => 'Email ao cliente a avisar que o banco aprovou o crédito e que se segue a escritura.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'funding_deeded_client',
                 'name' => 'Financiamento Escriturado (Cliente)',
                 'description' => 'Email ao cliente a confirmar que o seu financiamento foi escriturado com sucesso.',
@@ -577,6 +591,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => ['AdministrativeCoordinator', 'FinancialDirector'],
                     'recipient_emails' => [],
                     'user_related_field' => 'user_id',
+                ],
+            ],
+            [
+                'key' => 'policy_created_client',
+                'name' => 'Seguro Ativo — Pedido de Feedback (Cliente)',
+                'description' => 'Email ao tomador do seguro quando a apólice é emitida, a pedir avaliação no Google.',
+                'category' => 'policies',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
                 ],
             ],
             [

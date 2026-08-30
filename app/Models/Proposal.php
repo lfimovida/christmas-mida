@@ -6,6 +6,7 @@ use App\Services\ProcessAssignmentService;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
 class Proposal extends Model
@@ -72,6 +73,29 @@ class Proposal extends Model
      * advanced/closed processes.
      */
     public const RGPD_PENDING_STAGES = ['Novo', 'RGPD enviado', 'RGPD Submetido'];
+
+    /**
+     * The documental window (LF-100081, L&F decision 20/08). The client has 30
+     * days from the document request to deliver a COMPLETE set; after that the
+     * process is cancelled automatically. This replaces the 90-day / 18-reminder
+     * calendar, which exempted partial submissions from the cancellation.
+     */
+    public const DOCS_WINDOW_DAYS = 30;
+
+    /**
+     * The deadline is the client's, so it is counted in his calendar days, not
+     * the server's. APP_TIMEZONE is UTC in every environment, and a document
+     * request sent at 00:30 Lisbon lands on the previous UTC date — counting in
+     * UTC would age the process by a day and cancel it early.
+     */
+    public const DOCS_WINDOW_TIMEZONE = 'Europe/Lisbon';
+
+    /**
+     * Stages where the documental clock still runs — the client owes documents,
+     * or the team is validating what he sent. Anything past these has left the
+     * documentation phase and must never be cancelled by docs:check-expired.
+     */
+    public const DOCS_WINDOW_STAGES = ['Documentos requisitados', 'Documentos em validação'];
 
     public static function pendingSideForStage(?string $stage): ?string
     {
@@ -158,8 +182,11 @@ class Proposal extends Model
      * Next process number: a bare sequence number ("5001", "5002", …).
      *
      * Was duplicated verbatim as a private method in ProcessManagementController
-     * and FinancialEscrituradosController; both now call this, as does the
-     * generate-proposal-number endpoint behind the "sugerir número" button.
+     * and FinancialEscrituradosController; both now call this. The
+     * generate-proposal-number endpoint that also called it is gone (LF-349):
+     * every credit process is numbered on creation and the backfill closed the
+     * historic gaps, so there was nothing left for the "Gerar número" button to
+     * generate.
      *
      * The sequence is GLOBAL and CONTINUOUS — it never resets, not monthly,
      * not yearly. Client decision 2026-08-10 (second iteration, same day):
@@ -172,24 +199,84 @@ class Proposal extends Model
      * there is no dot — and lifted to the 5000 floor, so the first number
      * under this scheme is 5001.
      *
-     * The read and the insert are not atomic, so two processes created in the
-     * same instant can compute the same number. Since LF-100095 the column
-     * carries a UNIQUE index — the `[LF-n]` token in a bank's subject line has
-     * to resolve to exactly one process — so that race is no longer a silent
-     * duplicate: it is a 1062 on the second insert. `performInsert()` below
+     * Concurrency: inside a transaction the max row is locked, so two callers
+     * cannot read the same max. Outside one the read and the insert are not
+     * atomic, so two processes created in the same instant can compute the same
+     * number. Since LF-349/LF-100095 the column carries a UNIQUE index — the
+     * `[LF-n]` token in a bank's subject line has to resolve to exactly one
+     * process — so that race is no longer a silent duplicate that stalls the
+     * sequence: it is a 1062 on the second insert. `performInsert()` below
      * catches it and regenerates, so the collision costs a retry instead of a
      * 500 in front of whoever was creating the process.
      */
     public static function generateNumber(): string
     {
-        $last = self::whereNotNull('number')
+        $query = self::whereNotNull('number')
             ->where('number', '!=', '')
-            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC")
-            ->first();
+            ->orderByRaw("CAST(SUBSTRING_INDEX(number, '.', -1) AS UNSIGNED) DESC");
+
+        if (DB::transactionLevel() > 0) {
+            $query->lockForUpdate();
+        }
+
+        $last = $query->first();
 
         $lastSeq = $last ? (int) Str::afterLast($last->number, '.') : 0;
 
         return (string) (max($lastSeq, self::NUMBER_SEQUENCE_FLOOR) + 1);
+    }
+
+    /**
+     * LF-349. Give a number to every credit process that has none.
+     *
+     * Numbering only happens on save (the hook above), so the 34 processes that
+     * existed before it was introduced — and were never touched since — carry a
+     * NULL number. The detail header falls back to the row id when the number is
+     * missing, which means those processes announce a database id as if it were
+     * their official reference: "N° GC 202" sitting next to a real "N° GC 5001".
+     * Two numbers from different universes, one of them made up.
+     *
+     * Oldest first, so the backfill order matches the order the processes were
+     * opened. Legacy LFS.mm.nnn numbers are deliberately left alone: they have
+     * been quoted to clients in emails and documents for a year.
+     *
+     * @return array<int, array{id: int, number: string}> what was (or would be) assigned
+     */
+    public static function backfillMissingNumbers(bool $dryRun = false): array
+    {
+        $assigned = [];
+
+        $pending = self::where('business_sector_id', ProcessAssignmentService::SECTOR_CREDIT)
+            ->where(fn ($q) => $q->whereNull('number')->orWhere('number', ''))
+            ->orderBy('created_at')
+            ->orderBy('id')
+            ->get();
+
+        // The sequence is read once and then advanced in memory, so a dry run
+        // previews exactly the numbers a real run would write.
+        $next = (int) self::generateNumber();
+
+        foreach ($pending as $proposal) {
+            $number = (string) $next++;
+
+            if (!$dryRun) {
+                // Straight to the database: saving the model would re-enter the
+                // saving() hook and re-sync pending_side off the stage, which is
+                // not this backfill's business.
+                //
+                // updated_at is pinned to itself so the backfill does not make
+                // every affected process look freshly modified the morning after
+                // the deploy — the GC sorts and scans by that column.
+                self::where('id', $proposal->id)->update([
+                    'number'     => $number,
+                    'updated_at' => DB::raw('updated_at'),
+                ]);
+            }
+
+            $assigned[] = ['id' => $proposal->id, 'number' => $number];
+        }
+
+        return $assigned;
     }
 
     /**
@@ -282,6 +369,44 @@ class Proposal extends Model
      */
     public function creditManager() {
         return $this->belongsTo(User::class, 'credit_manager_id');
+    }
+
+    /**
+     * Contactos (telefone + email) a mostrar nos emails de CLIENTE deste
+     * processo de crédito (LF-100134): os da Gestor(a) de Crédito ATRIBUÍDA
+     * (credit_manager_id — nunca o lookup estrutural legado), com fallback POR
+     * CAMPO para os contactos genéricos da empresa (config mail.footer_contacts)
+     * quando a GC não tem o campo preenchido, não há GC atribuída, ou o processo
+     * não é de crédito.
+     *
+     * Query explícita (não acesso lazy) porque preventLazyLoading está ativo
+     * fora de produção e o BaseNotification faz unsetRelations() antes da queue.
+     *
+     * @return array{phone: string, email: string}
+     */
+    public function footerContact(): array
+    {
+        $defaults = config('mail.footer_contacts');
+
+        $gc = (int) $this->business_sector_id === ProcessAssignmentService::SECTOR_CREDIT
+            ? $this->creditManager()->first()
+            : null;
+
+        // Re-verificação no momento do uso (mesmo padrão de
+        // creditManagerOnCreate): se a GC atribuída entretanto perdeu o papel
+        // de GC — p.ex. trocado para Inactive na desativação —, os contactos
+        // dela deixam de valer e caímos nos genéricos da empresa.
+        if ($gc && !ProcessAssignmentService::isValidCreditManagerTarget($gc)) {
+            $gc = null;
+        }
+
+        $phone = trim((string) ($gc?->phone_number ?? ''));
+        $email = trim((string) ($gc?->email ?? ''));
+
+        return [
+            'phone' => $phone !== '' ? $phone : $defaults['phone'],
+            'email' => $email !== '' ? $email : $defaults['email'],
+        ];
     }
 
     /**
@@ -402,6 +527,60 @@ class Proposal extends Model
         return $this->proposalRgpdConsents()->exists();
     }
 
+    /**
+     * Names of the titulares who do NOT currently have a signed, live RGPD
+     * consent — the ones blocking anything that needs consent from everyone.
+     * Empty means the process is clear to proceed.
+     *
+     * The unit is the TITULAR, not the consent row: each holder is judged by
+     * his own most recent non-superseded consent. Reading "the latest consent
+     * on the proposal" instead let a two-titular process through whenever the
+     * 1st titular signed after the 2nd was invited — which is the normal
+     * ordering once a 2.º titular is added mid-process (LF-100084).
+     *
+     * A holder with no live consent (his only row was superseded when his
+     * email was corrected) counts as pending: nothing signed is on file for
+     * him, so a fresh request has to go out before the process moves.
+     *
+     * Legacy proposals with no consent row at all predate the consent flow and
+     * cannot have one, so they return empty and are never blocked.
+     *
+     * The single source of truth behind the stage gate, the public documents
+     * page and the detail page, so the three cannot disagree about whether
+     * consent is complete.
+     */
+    public function pendingRgpdHolderNames(): array
+    {
+        $consents = $this->proposalRgpdConsents()->get();
+
+        if ($consents->isEmpty()) {
+            return [];
+        }
+
+        return $consents
+            ->groupBy('account_holder_id')
+            ->filter(function ($holderConsents) {
+                $active = $holderConsents->whereNull('superseded_at')->sortByDesc('id')->first();
+
+                return $active === null || $active->signed_at === null;
+            })
+            ->map(fn ($holderConsents) => $holderConsents->sortByDesc('id')->first()?->client_name)
+            ->filter()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Whether the client's documents flow has to stay shut because a titular
+     * has not consented yet. Scoped to processes actually managed by the online
+     * flow — a legacy process has no consent to wait for and must keep working.
+     */
+    public function documentsBlockedByPendingRgpd(): bool
+    {
+        return $this->isManagedByOnlineDocsFlow()
+            && $this->pendingRgpdHolderNames() !== [];
+    }
+
     public function rgpdFullyAccepted(): bool
     {
         $consents = $this->proposalRgpdConsents()->whereNull('superseded_at')->get();
@@ -427,11 +606,94 @@ class Proposal extends Model
             ->whereNotNull('funding_required_document_id');
     }
 
-    public function documentsSubmissionComplete(): bool
+    /**
+     * $slotSummary lets a caller that has just built the submitted-only summary
+     * hand it over instead of paying for it twice — the slot traversal is three
+     * queries. It must be a fundingDocumentSlotSummary(true) result.
+     */
+    public function documentsSubmissionComplete(?array $slotSummary = null): bool
     {
-        $summary = $this->fundingDocumentSlotSummary(true);
+        $summary = $slotSummary ?? $this->fundingDocumentSlotSummary(true);
 
         return $summary['total'] > 0 && $summary['filled'] === $summary['total'];
+    }
+
+    /**
+     * Which day of the 30-day documental window this process is on, counted in
+     * the client's calendar (Europe/Lisbon). Day 0 is the day the request went
+     * out; null when no request was ever sent.
+     */
+    public function docsWindowDay(): ?int
+    {
+        if (!$this->docs_request_sent_at) {
+            return null;
+        }
+
+        $tz = self::DOCS_WINDOW_TIMEZONE;
+
+        return (int) $this->docs_request_sent_at->copy()->setTimezone($tz)->startOfDay()
+            ->diffInDays(Carbon::now($tz)->startOfDay());
+    }
+
+    /** The last day of the window, as the client is told it in every email. */
+    public function docsWindowDeadline(): ?Carbon
+    {
+        if (!$this->docs_request_sent_at) {
+            return null;
+        }
+
+        return $this->docs_request_sent_at->copy()
+            ->setTimezone(self::DOCS_WINDOW_TIMEZONE)
+            ->startOfDay()
+            ->addDays(self::DOCS_WINDOW_DAYS);
+    }
+
+    /**
+     * Whether this process is on the track that ends in an automatic
+     * cancellation — the single condition docs:check-expired acts on and the
+     * reminder emails quote the deadline from, so the threat is never a bluff
+     * and never a surprise.
+     *
+     * A partial submission is INCLUDED (L&F decision 20/08 / PDF #13): sending
+     * four documents out of twelve does not buy more time. What stops the clock
+     * is a COMPLETE set of documentation sitting with the credit team — at that
+     * point nothing is owed and cancelling would punish the client for the
+     * team's own queue. Complete, note, however it got there: since the 19/08
+     * decision the GC files documents the client emailed her, and a process she
+     * completed on his behalf must not be cancelled for his silence.
+     *
+     * The exception to "complete stops the clock" is the devolution. A returned
+     * process has every slot full — a rejected upload is still a file in its
+     * slot — while the client owes corrections and the reminders are already
+     * warning him the process will be cancelled. Counting it as done would
+     * exempt exactly the processes those emails are threatening.
+     *
+     * Requires proposalDetails to be loaded (the slot count reads them).
+     *
+     * $slotSummary is passed through to documentsSubmissionComplete() by callers
+     * that already hold a fundingDocumentSlotSummary(true).
+     */
+    public function docsWindowExpires(?array $slotSummary = null): bool
+    {
+        $nothingOwed = $this->documentsSubmissionComplete($slotSummary) && !$this->docsReturnedToClient();
+
+        return in_array($this->stage, self::DOCS_WINDOW_STAGES, true)
+            && $this->docs_request_sent_at !== null
+            && $this->docs_approved_at === null
+            && !$nothingOwed;
+    }
+
+    /**
+     * Whether the documentation is currently back with the client for
+     * correction: it was returned and he has not submitted again since.
+     * reject() nulls docs_submitted_at, so any later submission is necessarily
+     * more recent than the devolution.
+     */
+    public function docsReturnedToClient(): bool
+    {
+        return $this->docs_last_rejection_at !== null
+            && ($this->docs_submitted_at === null
+                || $this->docs_submitted_at->lt($this->docs_last_rejection_at));
     }
 
     /**
@@ -700,9 +962,20 @@ class Proposal extends Model
      * not render must not be counted here, or the cycle could never be closed.
      *
      * 'ready' is the verdict the cycle is waiting for:
-     *   'reject'  — everything has a verdict and at least one was rejected;
+     *   'reject'  — at least one document was rejected;
      *   'approve' — everything has a verdict, none rejected, no required slot left;
      *   null      — nothing to close yet.
+     *
+     * The asymmetry between the two is deliberate (LF-352). Returning only
+     * needs ONE rejected document: what the client is told is "corrige isto",
+     * and a document nobody has looked at yet does not change that message. The
+     * old rule required a verdict on every file, so rejecting the documents of
+     * a single holder while the other holder's were still pending left the
+     * cycle unclosable — the GC saw "ainda há N documento(s) por validar" and
+     * the client never got the email with the reasons.
+     *
+     * Approving stays strict: closing the documentation as good while a file
+     * sits unjudged would approve documentation nobody read.
      */
     public function fundingValidationSummary(): array
     {
@@ -825,10 +1098,10 @@ class Proposal extends Model
         $missingSlots = max(0, $slots['total'] - $slots['filled']);
 
         $ready = null;
-        if ($this->docs_submitted_at && !$this->docs_approved_at && count($files) > 0 && $pending === 0) {
+        if ($this->docs_submitted_at && !$this->docs_approved_at && count($files) > 0) {
             if (count($rejectedItems) > 0) {
                 $ready = 'reject';
-            } elseif ($missingSlots === 0) {
+            } elseif ($pending === 0 && $missingSlots === 0) {
                 $ready = 'approve';
             }
         }

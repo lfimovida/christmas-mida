@@ -387,6 +387,14 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateAccountHolder'])
             ->name('process.update-holder');
 
+        // Add a 2.º titular to a process already running (LF-100084)
+        Route::post('/{proposalId}/holder', [\App\Http\Controllers\ProcessManagementController::class, 'addAccountHolder'])
+            ->name('process.add-holder');
+
+        // Undo that addition — only for a titular carrying added_at
+        Route::delete('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'removeAccountHolder'])
+            ->name('process.remove-holder');
+
         // DEV-ONLY reminder-day simulator (404s in production; see controller)
         Route::post('/{proposalId}/dev/simulate-reminder-day', [\App\Http\Controllers\DevReminderDebugController::class, 'simulateReminderDay'])
             ->name('process.dev.simulate-reminder-day');
@@ -480,6 +488,12 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
             ->name('process.client-report.save');
 
+        // LF-100091 — Mida escreve o relatório: gera um rascunho (coluna ai_draft,
+        // nunca por cima do body) a partir do mapa de simulações aprovado. Não
+        // envia nada; o "Enviar" da GC continua a ser o portão humano.
+        Route::post('/{id}/relatorio-cliente/rascunho-ia', [\App\Http\Controllers\ProcessManagementController::class, 'generateClientReportDraft'])
+            ->name('process.client-report.ai-draft');
+
         Route::patch('/{id}/funding-details', [\App\Http\Controllers\ProcessManagementController::class, 'updateFundingDetails'])
             ->name('process.update-funding-details');
 
@@ -522,9 +536,12 @@ Route::middleware('auth')->group(function () {
             ->name('process.update-credit-manager');
 
         // Associar/alterar/remover o Parceiro(a) de Negócio de um processo de
-        // crédito. Equipa de crédito (permissão validada no controller).
+        // crédito. Equipa de crédito em qualquer processo; o Consultor apenas no
+        // seu (LF-100085). O middleware não vê a proposta, por isso o scope do
+        // consultor é validado no controller — mesmo padrão da rota
+        // process.update-credit-manager acima.
         Route::post('/{id}/parceiro-negocio', [\App\Http\Controllers\ProcessManagementController::class, 'updateBusinessPartner'])
-            ->middleware('role:CreditManager,CEO,CreditTeamManager')
+            ->middleware('role:CreditManager,CEO,CreditTeamManager,Consultant')
             ->name('process.update-business-partner');
 
         Route::get('/assignable-users', [\App\Http\Controllers\ProcessManagementController::class, 'getAssignableUsers'])

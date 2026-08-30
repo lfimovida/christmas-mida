@@ -1,0 +1,113 @@
+import { useRef, useState } from "react";
+import { router } from "@inertiajs/react";
+import { handleToast } from "@/Components/toast";
+
+/**
+ * LF-249 — secção exclusiva para anexar UM documento importante ao processo,
+ * na emissão de todos os produtos. Slot único: carregar de novo substitui o
+ * anterior. O ficheiro fica em sessão (proposal.upload-important-doc) e é
+ * persistido como Document do processo na submissão da proposta.
+ */
+export default function ImportantDocumentUploader({ existingDocument = null }) {
+    const [file, setFile] = useState(existingDocument);
+    const [busy, setBusy] = useState(false);
+    const inputRef = useRef(null);
+
+    const pick = () => inputRef.current?.click();
+
+    const onSelect = (e) => {
+        const selected = e.target.files?.[0];
+        if (inputRef.current) inputRef.current.value = "";
+        if (!selected) return;
+
+        const allowed = ["application/pdf", "image/jpeg", "image/jpg", "image/png"];
+        const okExt = /\.(pdf|jpe?g|png)$/i.test(selected.name);
+        if (!allowed.includes(selected.type) && !okExt) {
+            handleToast({ message: "Formato inválido. Use PDF, JPG ou PNG.", type: "error" });
+            return;
+        }
+        if (selected.size > 16 * 1024 * 1024) {
+            handleToast({ message: "O ficheiro não pode exceder 16MB.", type: "error" });
+            return;
+        }
+
+        const formData = new FormData();
+        formData.append("file", selected);
+        setBusy(true);
+        router.post(route("proposal.upload-important-doc"), formData, {
+            forceFormData: true,
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => {
+                setFile({ name: selected.name, size: selected.size });
+                handleToast({ message: "Documento importante carregado com sucesso!", type: "success" });
+            },
+            onError: () => handleToast({ message: "Não foi possível carregar o documento.", type: "error" }),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    const remove = () => {
+        setBusy(true);
+        router.delete(route("proposal.delete-important-doc"), {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => {
+                setFile(null);
+                handleToast({ message: "Documento importante removido.", type: "success" });
+            },
+            onError: () => handleToast({ message: "Não foi possível remover o documento.", type: "error" }),
+            onFinish: () => setBusy(false),
+        });
+    };
+
+    return (
+        <div className="rounded-xl border border-gray-200 bg-white p-5">
+            <h3 className="text-primary uppercase font-bold text-base mb-1">Documento Importante</h3>
+            <p className="text-sm text-gray-600 mb-4">
+                Campo exclusivo para anexar um documento importante ao processo (opcional). PDF, JPG ou PNG, até 16MB.
+            </p>
+
+            <input
+                ref={inputRef}
+                type="file"
+                accept=".pdf,.jpg,.jpeg,.png,application/pdf,image/jpeg,image/png"
+                className="hidden"
+                onChange={onSelect}
+            />
+
+            {file ? (
+                <div className="flex items-center gap-3 rounded-lg border border-gray-100 bg-gray-50 px-4 py-3">
+                    <div className="flex-1 min-w-0">
+                        <p className="truncate text-sm font-medium text-gray-700" title={file.name}>{file.name}</p>
+                    </div>
+                    <button
+                        type="button"
+                        onClick={pick}
+                        disabled={busy}
+                        className="rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 disabled:opacity-50"
+                    >
+                        Substituir
+                    </button>
+                    <button
+                        type="button"
+                        onClick={remove}
+                        disabled={busy}
+                        className="rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover disabled:opacity-50"
+                    >
+                        Remover
+                    </button>
+                </div>
+            ) : (
+                <button
+                    type="button"
+                    onClick={pick}
+                    disabled={busy}
+                    className="w-full rounded-lg border-2 border-dashed border-gray-300 px-4 py-6 text-sm font-semibold text-gray-600 hover:border-primary hover:text-primary disabled:opacity-50"
+                >
+                    {busy ? "A carregar..." : "Escolher ficheiro"}
+                </button>
+            )}
+        </div>
+    );
+}

@@ -127,6 +127,58 @@ class RgpdEmailLogPurgeTest extends TestCase
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $clientRow->recipient_name);
     }
 
+    /**
+     * The withdrawal must also reach `scheduled_bank_sends`: the subject
+     * carries the holders' name and NIF (LF-100095), the note is whatever the
+     * GC wrote about the client, and a failed row's `error` can list the
+     * client's own filenames — the LF-1119 dossier-incompleto message names
+     * them one by one.
+     */
+    public function test_withdrawal_purges_the_text_of_scheduled_bank_sends(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        $failed = \App\Models\ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Seguem os recibos da Joana Martins.',
+            'subject'      => '[LF-9001] Joana Martins (NIF 245678913) — Documentação',
+            'recipients'   => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            'document_ids' => [1],
+            'scheduled_at' => now()->subHour(),
+            'status'       => 'failed',
+            'error'        => \App\Exceptions\BankDossierIncompleteException::messageFor(['CC Joana Martins.pdf']),
+            'created_by'   => $proposal->creator_id,
+        ]);
+        $pending = \App\Models\ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Lembrete com dados da Joana',
+            'subject'      => '[LF-9001] Joana Martins (NIF 245678913) — Documentação',
+            'recipients'   => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            'document_ids' => [],
+            'scheduled_at' => now()->addDay(),
+            'status'       => 'pending',
+            'created_by'   => $proposal->creator_id,
+        ]);
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        // The failed row keeps its audit skeleton but loses every text that
+        // can name the client.
+        $failed->refresh();
+        $this->assertSame('failed', $failed->status);
+        $this->assertNull($failed->error, 'client filenames must not survive the withdrawal');
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $failed->subject);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $failed->note);
+
+        // The pending row is cancelled — RGPD marker intact, text purged too.
+        $pending->refresh();
+        $this->assertSame('cancelled', $pending->status);
+        $this->assertSame('Consentimento RGPD retirado.', $pending->error);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $pending->subject);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $pending->note);
+    }
+
     /** A process with no email history must not break the withdrawal. */
     public function test_withdrawal_still_succeeds_with_no_email_history(): void
     {

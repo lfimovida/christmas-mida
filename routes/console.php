@@ -14,9 +14,18 @@ Schedule::command('rgpd:check-expired')
     ->onOneServer()
     ->withoutOverlapping();
 
-// Docs-window expiry: cancels processes whose documents were not submitted
-// within 30 days of the request (day 30 gets the final reminder below; expiry
-// fires from day 31 on). Runs before the reminders, like rgpd:check-expired.
+// Docs-window expiry (LF-100081): cancels every process whose documentation is
+// not COMPLETE 30 days after the request — partial submissions included. Day 30
+// still belongs to the client and gets the final reminder below; the
+// cancellation fires on the day-31 run, the first one after 30 full days have
+// actually elapsed. Runs before the reminders, like rgpd:check-expired.
+//
+// Antes da PRIMEIRA corrida agendada em produção: `php artisan
+// docs:check-expired --dry-run` (não escreve nem envia nada) e põe
+// DOCS_CANCEL_NOT_BEFORE na data do deploy. O comando já se recusa a cancelar
+// processos com mais de 7 dias para lá do prazo — nunca receberam a escada de
+// lembretes — mas o corte explícito é o que garante que nenhuma janela aberta
+// sob a regra antiga dos 90 dias é apanhada. Ver CheckExpiredDocsRequests.
 Schedule::command('docs:check-expired')
     ->dailyAt('07:05')
     ->timezone('Europe/Lisbon')
