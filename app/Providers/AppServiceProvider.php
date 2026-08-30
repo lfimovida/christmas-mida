@@ -79,9 +79,15 @@ class AppServiceProvider extends ServiceProvider
         // Redirect every outgoing email to a single inbox (test/staging only).
         // Set MAIL_OVERRIDE_RECIPIENT in .env to enable. Optional MAIL_OVERRIDE_SUBJECT_PREFIX
         // tags the subject so test mail is easy to spot.
-        $overrideRecipient = env('MAIL_OVERRIDE_RECIPIENT');
+        //
+        // Read through config(), NEVER env(): `php artisan config:cache` skips
+        // LoadEnvironmentVariables, so an env() call outside config/ returns null
+        // once the config is cached — the !empty() guard would read "not
+        // configured" and this redirect would silently switch itself off on a box
+        // running a production dump. config/mail.php holds the env() default.
+        $overrideRecipient = config('mail.override.recipient');
         if (!empty($overrideRecipient)) {
-            $subjectPrefix = env('MAIL_OVERRIDE_SUBJECT_PREFIX', '[TESTE] ');
+            $subjectPrefix = config('mail.override.subject_prefix', '[TESTE] ');
 
             Event::listen(function (MessageSending $event) use ($overrideRecipient, $subjectPrefix) {
                 $message = $event->message;
