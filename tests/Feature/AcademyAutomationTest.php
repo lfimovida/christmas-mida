@@ -426,6 +426,65 @@ class AcademyAutomationTest extends TestCase
         );
     }
 
+    /**
+     * LF-261 — a long justification (the recordAttendance rule allows up to 1000
+     * chars) must persist without a "Data too long" 500. Regression guard for the
+     * justification column having to be wider than the default VARCHAR(255).
+     */
+    public function test_long_justification_is_persisted(): void
+    {
+        Notification::fake();
+
+        $module = $this->makeModule();
+        $class = $this->makeClass('Turma A');
+        $trainee = $this->makeTrainee($class);
+        $this->enroll($class, $trainee);
+
+        $missed = AcademySchedule::create([
+            'schedule_type' => 'aula',
+            'class_id' => $class->id,
+            'module_id' => $module->id,
+            'title' => 'Aula A',
+            'start_time' => now()->subDay(),
+            'end_time' => now()->subDay()->addHours(2),
+            'status' => 'scheduled',
+        ]);
+        $session = AcademyScheduleSession::create([
+            'schedule_id' => $missed->id,
+            'start_time' => now()->subDay(),
+            'end_time' => now()->subDay()->addHours(2),
+            'ordem' => 0,
+        ]);
+
+        // ~600 chars — over the VARCHAR(255) default, under the max:1000 rule.
+        // trim() so the expectation matches what the global TrimStrings middleware
+        // stores (it strips the trailing space, not the length we care about).
+        $justification = trim(str_repeat('Motivo detalhado da ausência. ', 20));
+        $this->assertGreaterThan(255, strlen($justification));
+
+        $response = $this->actingAs($this->director)
+            ->post(route('academy.schedule.attendance', $missed->id), [
+                'session_id' => $session->id,
+                'attendances' => [
+                    [
+                        'trainee_id' => $trainee->id,
+                        'status' => 'absent',
+                        'justified' => true,
+                        'justification' => $justification,
+                    ],
+                ],
+            ]);
+
+        $response->assertRedirect();
+        $response->assertSessionHasNoErrors();
+
+        $attendance = AcademyScheduleAttendance::where('trainee_id', $trainee->id)
+            ->where('session_id', $session->id)
+            ->first();
+        $this->assertNotNull($attendance);
+        $this->assertSame($justification, $attendance->justification);
+    }
+
     /** LF-261 — an UNjustified absence must not move the trainee anywhere. */
     public function test_unjustified_absence_does_not_move_trainee(): void
     {
@@ -687,10 +746,16 @@ class AcademyAutomationTest extends TestCase
         $class = $this->makeClass('Turma');
         $document = Document::create(['name' => 'Manual.pdf', 'academy_specific' => true]);
 
+        // Anchor the session to a fixed hour of the next day so the 2h span never
+        // crosses midnight — otherwise the test is flaky and fails when it runs in
+        // the last two hours of the day (the "same-day session" rule then rejects it).
+        $sessionStart = now()->addDay()->startOfDay()->addHours(9);
+        $sessionEnd = $sessionStart->copy()->addHours(2);
+
         $schedule = AcademySchedule::create([
             'schedule_type' => 'aula', 'class_id' => $class->id, 'module_id' => $module->id,
             'document_id' => $document->id, 'title' => 'Aula 1',
-            'start_time' => now()->addDay(), 'end_time' => now()->addDay()->addHours(2), 'status' => 'scheduled',
+            'start_time' => $sessionStart, 'end_time' => $sessionEnd, 'status' => 'scheduled',
         ]);
 
         // Edit form that does NOT include document_id in the payload.
@@ -700,7 +765,7 @@ class AcademyAutomationTest extends TestCase
             'module_id' => $module->id,
             'title' => 'Aula 1 (editada)',
             'sessions' => [
-                ['start_time' => now()->addDay()->format('Y-m-d\TH:i'), 'end_time' => now()->addDay()->addHours(2)->format('Y-m-d\TH:i')],
+                ['start_time' => $sessionStart->format('Y-m-d\TH:i'), 'end_time' => $sessionEnd->format('Y-m-d\TH:i')],
             ],
         ]);
 

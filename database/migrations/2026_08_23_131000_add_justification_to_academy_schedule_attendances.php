@@ -20,7 +20,10 @@ return new class extends Migration
                 $table->boolean('justified')->default(false)->after('status');
             }
             if (! Schema::hasColumn('academy_schedule_attendances', 'justification')) {
-                $table->string('justification')->nullable()->after('justified');
+                // 1000 to match the recordAttendance validation (max:1000); a plain
+                // string() is VARCHAR(255) and would 500 on a longer justification
+                // under DB strict mode.
+                $table->string('justification', 1000)->nullable()->after('justified');
             }
             if (! Schema::hasColumn('academy_schedule_attendances', 'advanced_at')) {
                 $table->timestamp('advanced_at')->nullable()->after('justification');
