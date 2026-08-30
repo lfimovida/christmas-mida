@@ -65,9 +65,12 @@ Route::get('/copiar-link', function (\Illuminate\Http\Request $request) {
 
 // API routes for real estate leads (public, no auth required). Throttled: a
 // public, unauthenticated capture endpoint must be rate-limited so it cannot be
-// used to flood the CRM / a consultant's board.
+// used to flood the CRM / a consultant's board. The limiter is the named one in
+// AppServiceProvider, not a bare `throttle:N,1`, because a bare throttle is
+// keyed on request->ip() — which is Traefik's container IP for every visitor
+// until LF-1129 (#241) lands, i.e. one global bucket. See the note there.
 Route::post('/api/real-estate/leads', [\App\Http\Controllers\Api\RealEstateLeadController::class, 'store'])
-    ->middleware('throttle:20,1');
+    ->middleware('throttle:public-real-estate-lead');
 
 // Public document downloads (no auth) — only documents flagged is_public=true
 // are served here; anything else 404s. Used by the public property page so
@@ -709,9 +712,10 @@ Route::middleware('auth')->group(function () {
     });
 });
 
-// NOTE: the public real-estate capture route is registered (and throttled) once
-// near the top of this file. The former duplicate registration here was removed
-// because, being last, it silently overrode the throttled definition.
+// (LF-100143) The duplicate registration of POST /api/real-estate/leads that
+// used to sit here was byte-identical to the one at the top of this file; the
+// last registration silently won, which made the endpoint's real middleware
+// hard to read. Removed — the single public registration above is the live one.
 
 Route::middleware('auth')->group(function () {
 
