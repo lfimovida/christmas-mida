@@ -1,4 +1,32 @@
 ## LF Seguros WEB
+
+### Deploys — produção é SEMPRE manual
+
+**Não existe (nem deve existir) deploy automático para produção.**
+
+- **Produção** = `lfimovida.pt` → `5.75.188.23` (Hetzner, Coolify). Só se publica **manualmente**, com
+  janela combinada. Regra em vigor desde o incidente de deploy automático.
+- **Dev** = `lf.outsmartis.dev`, esse sim atualiza automaticamente a partir de `main`. É onde a equipa
+  valida. **Atenção: o dev envia emails a sério** — não disparar envios de teste a partir de lá.
+- **Stagings** por PR (`lf-staging-*.outsmartis.dev`) com `MAIL_MAILER=log`; destruir assim que o PR
+  entrar ou fechar.
+
+Existia um workflow (`.github/workflows/deploy-lf-novo.yml`) que publicava `main` em produção a cada
+push. Foi **removido a 29/08/2026** (LF-1128): contradizia a regra acima e só nunca disparou por estar
+avariado (322 execuções, todas `startup_failure`). Se algum dia se quiser automatizar, tem de ser com
+`workflow_dispatch` + aprovação, nunca com `on: push`.
+
+**Antes de qualquer deploy para produção**, correr os dry-runs das migrações que movem ficheiros e
+confirmar que não há linhas a apontar para ficheiros inexistentes:
+
+```bash
+php artisan fines:move-to-private --dry-run
+php artisan documents:move-to-private --dry-run
+```
+
+Qualquer linha "file missing on both disks" é **motivo de paragem** — significa que a base de dados e o
+disco vêm de fotografias diferentes (ver LF-1120).
+
 ### Dependencies
 **PHP version:** 8.2
 
@@ -77,6 +105,42 @@ php artisan about        # secção "Filas (LF-100160)"
 4. Rever a deteção de falhas de envio do PR #249: só funciona porque, com `sync`,
    as exceções do envio sobem inline no pedido. Com um worker, essa deteção tem
    de passar a ouvir o evento `NotificationFailed`.
+**Coolify / Docker — quem corre as migrações (LF-100121)**
+
+No stack de contentores (`docker-compose.yml`) os serviços `app` e `scheduler` são construídos a partir
+da MESMA imagem e partilham o mesmo `docker/entrypoint.sh`; o `scheduler` só troca o `command`. Como
+arrancam ao mesmo tempo, ambos corriam `php artisan migrate` contra a mesma base de dados — e a corrida
+deixou, em produção, nove migrações registadas **duas vezes** na tabela `migrations` (lotes 76/76 e
+78/79), incluindo `move_documents_to_private_disk`, que chegou a executar duas vezes.
+
+**Regra: exatamente UM contentor migra.** Isso é decidido pela variável `RUN_MIGRATIONS`:
+
+| Serviço | `RUN_MIGRATIONS` | Comportamento no arranque |
+| --- | --- | --- |
+| `app` | `"true"` | corre `migrate --force` e os seeders idempotentes |
+| `scheduler` | `"false"` | não migra; espera (até `MIGRATION_WAIT_SECONDS`, por omissão 300s, sondando de `MIGRATION_WAIT_INTERVAL` em `MIGRATION_WAIT_INTERVAL` segundos) que o `migrate:status` não tenha **nenhuma linha com estado `Pending`** e tenha **pelo menos uma `Ran`**, e só depois arranca o `schedule:work` |
+
+- **A espera lê a COLUNA de estado, não o texto todo.** O `migrate:status --no-ansi` imprime uma linha
+  por migração e o estado é o **último campo** da linha; o entrypoint conta linhas cujo último campo é
+  exatamente `Ran` / exatamente `Pending`. Procurar a palavra `Pending` no output inteiro seria errado:
+  há quatro migrações reais com `pending` no **nome** (`add_pending_side_to_proposals_table`,
+  `rename_docs_submitted_stage_and_backfill_pending_validation`, `backfill_pending_side_from_stage`,
+  `add_pending_side_manual_to_proposals`) e só não partem o teste porque estão em minúsculas. Uma
+  migração futura chamada `..._Pending_...` faria o `scheduler` esperar a janela inteira **em todos os
+  arranques**. Ao mexer nisto, mantém-se a leitura por coluna e o `--no-ansi` (com cor, o último campo
+  deixa de ser `Ran`).
+- **Por omissão migra.** Variável não definida **ou vazia** ⇒ `true`. Isto é deliberado: nenhum ambiente
+  pode ficar silenciosamente por migrar, e o Coolify passa uma variável de compose sem valor como
+  **string vazia**, nunca como "não definida". Só `false`, `0`, `no` ou `off` (maiúsculas/minúsculas
+  indiferentes) desligam.
+- Se o tempo de espera do `scheduler` esgotar, ele arranca à mesma com um `AVISO` no log — um contentor
+  nunca fica pendurado à espera.
+- Não se usa `php artisan migrate --isolated`: o lock atómico vive na cache store e o
+  `config/cache.php` tem `CACHE_STORE` a apontar para `database` por omissão, logo o lock precisa da
+  tabela `cache_locks`… que é criada por uma migração. Numa base de dados nova é o ovo e a galinha.
+
+Ao acrescentar um novo serviço que reutilize esta imagem (worker de filas, tarefa pontual, etc.),
+**tem de levar `RUN_MIGRATIONS: "false"` explicitamente**.
 
 **Local (Development):**
 1. Build the frontend: `npm run build`
