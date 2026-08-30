@@ -381,17 +381,15 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
      */
     public function test_missing_duration_is_recovered_from_the_video_file_not_from_the_request(): void
     {
+        // Ficheiro APENAS no disco público — o caso dos vídeos ainda não movidos
+        // pela migração de LF-100090. O fallback tem de continuar a encontrá-lo.
         Storage::fake('public');
+        Storage::fake('private');
 
         $module = $this->makeModule();
         $video = $this->makeVideo($module, null, 0, 'V1', null);
 
-        // mp4 mínimo com mvhd: timescale 1000, duration 90000 → 90s.
-        $mvhd = pack('N', 108) . 'mvhd' . pack('N', 0) . pack('N', 0) . pack('N', 0)
-            . pack('N', 1000) . pack('N', 90000) . str_repeat("\0", 80);
-        $mp4 = pack('N', 24) . 'ftyp' . 'isom' . pack('N', 512) . 'isomavc1'
-            . pack('N', strlen($mvhd) + 8) . 'moov' . $mvhd;
-        Storage::disk('public')->put($video->path, $mp4);
+        Storage::disk('public')->put($video->path, $this->fakeMp4(90.0));
 
         $this->progress($video, ['position' => 1, 'duration' => 5])
             ->assertOk()
@@ -399,6 +397,107 @@ class AcademyTraineeVideoNoSkipTest extends TestCase
 
         $video->refresh();
         $this->assertEqualsWithDelta(90.0, (float) $video->duration, 0.01);
+    }
+
+    /**
+     * A MESMA rede de segurança, com o ficheiro no disco PRIVADO.
+     *
+     * LF-100090 move os vídeos dos módulos de `public` para `private`. A leitura
+     * da duração autoritativa não pode ficar presa a um disco fixo: se ficasse,
+     * deixaria de encontrar o ficheiro em silêncio — sem erro nem log — e como a
+     * leitura é fail-closed por desenho, TODOS os vídeos sem `duration` definida
+     * pelo staff passariam a ser impossíveis de concluir pelo formando.
+     *
+     * Este teste FALHA se `authoritativeDuration()` voltar a fixar `public`.
+     */
+    public function test_missing_duration_is_recovered_when_the_file_lives_on_the_private_disk(): void
+    {
+        Storage::fake('public');
+        Storage::fake('private');
+
+        $module = $this->makeModule();
+        $video = $this->makeVideo($module, null, 0, 'V1', null);
+
+        // Só no disco privado — o público está explicitamente vazio.
+        Storage::disk('private')->put($video->path, $this->fakeMp4(90.0));
+        Storage::disk('public')->assertMissing($video->path);
+
+        $this->progress($video, ['position' => 1, 'duration' => 5])
+            ->assertOk()
+            ->assertJsonPath('reached_end', false);
+
+        $video->refresh();
+        $this->assertEqualsWithDelta(90.0, (float) $video->duration, 0.01);
+    }
+
+    /**
+     * O que realmente interessa ao formando: um vídeo SEM `duration` gravada
+     * (legado, ou carregado por `update()` onde a duração é nullable) continua a
+     * poder ser CONCLUÍDO quando o ficheiro está no disco privado.
+     *
+     * Sem a resolução dinâmica do disco isto ficava preso para sempre: duração
+     * null → reached_end nunca → "Tens de ver o vídeo até ao fim". Sem erro
+     * visível para ninguém.
+     */
+    public function test_video_without_stored_duration_is_completable_from_the_private_disk(): void
+    {
+        Storage::fake('public');
+        Storage::fake('private');
+
+        $module = $this->makeModule();
+        $video = $this->makeVideo($module, null, 0, 'V1', null);
+        Storage::disk('private')->put($video->path, $this->fakeMp4(30.0));
+
+        // Primeiro reporte: o servidor lê os 30s reais do ficheiro e fixa-os.
+        $this->progress($video, ['position' => 0, 'duration' => 5])->assertOk();
+        $video->refresh();
+        $this->assertEqualsWithDelta(30.0, (float) $video->duration, 0.01);
+
+        // Visionamento honesto: tempo real suficiente e só então a posição final.
+        $this->travel(35)->seconds();
+        $this->progress($video, ['position' => 30, 'duration' => 30])
+            ->assertOk()
+            ->assertJsonPath('reached_end', true);
+
+        $this->actingAs($this->trainee)
+            ->post(route('academy.trainee.modules.video-complete', $video->id))
+            ->assertSessionHasNoErrors();
+
+        $p = AcademyVideoProgress::where('video_id', $video->id)->first();
+        $this->assertNotNull($p->completed_at);
+    }
+
+    /**
+     * O disco resolve-se pelo sítio onde o ficheiro ESTÁ, e o privado tem
+     * precedência (mesmo critério de DocumentStorageService::diskFor).
+     */
+    public function test_video_disk_is_resolved_from_where_the_file_actually_is(): void
+    {
+        Storage::fake('public');
+        Storage::fake('private');
+
+        $module = $this->makeModule();
+        $video = $this->makeVideo($module, null, 0, 'V1', null);
+
+        $this->assertNull($video->resolveDisk(), 'sem ficheiro não há disco');
+
+        Storage::disk('public')->put($video->path, 'x');
+        $this->assertSame('public', $video->resolveDisk());
+
+        Storage::disk('private')->put($video->path, 'x');
+        $this->assertSame('private', $video->resolveDisk(), 'privado tem precedência');
+    }
+
+    /**
+     * mp4 mínimo (ftyp + moov/mvhd) com a duração pedida, em timescale 1000.
+     */
+    private function fakeMp4(float $seconds): string
+    {
+        $mvhd = pack('N', 108) . 'mvhd' . pack('N', 0) . pack('N', 0) . pack('N', 0)
+            . pack('N', 1000) . pack('N', (int) round($seconds * 1000)) . str_repeat("\0", 80);
+
+        return pack('N', 24) . 'ftyp' . 'isom' . pack('N', 512) . 'isomavc1'
+            . pack('N', strlen($mvhd) + 8) . 'moov' . $mvhd;
     }
 
     public function test_client_reached_end_flag_is_ignored(): void

@@ -32,10 +32,15 @@ use Inertia\Inertia;
  *  - complete() exige reached_end (servidor) e que o vídeo esteja desbloqueado.
  *
  * ÂMBITO (honestidade): o no-skip protege o REGISTO DE CONCLUSÃO, não o
- * conteúdo. Os ficheiros dos vídeos de módulo vivem no disco PÚBLICO
- * (AcademyModulesController::createVideo), pelo que o mp4 continua acessível por
- * URL direto a quem souber o caminho. Mover os vídeos para o disco privado é
- * uma decisão de produto/segurança em aberto — ver nota no PR.
+ * conteúdo. Enquanto o ficheiro estiver no disco público, o mp4 continua
+ * acessível por URL direto a quem souber o caminho — fechar isso é o objeto de
+ * LF-100090, que move os vídeos para o disco privado.
+ *
+ * DISCO: este controlador NÃO assume onde o ficheiro está. A leitura da duração
+ * resolve o disco por AcademyModuleVideo::diskFor() (privado, depois público),
+ * de modo a funcionar antes, durante e depois dessa migração. Fixar um disco
+ * aqui seria uma falha SILENCIOSA de consequência grave: a leitura é fail-closed
+ * e, sem duração, o formando não consegue concluir o vídeo — sem erro nem log.
  */
 class AcademyTraineeModulesController extends Controller
 {
@@ -394,15 +399,29 @@ class AcademyTraineeModulesController extends Controller
             return null;
         }
 
-        $probed = Cache::remember(
-            "academy.video.{$video->id}.duration_probe",
-            now()->addHours(6),
-            function () use ($video) {
-                $disk = Storage::disk('public');
+        // O disco resolve-se pelo sítio onde o ficheiro ESTÁ (privado ou público
+        // — ver AcademyModuleVideo::DISKS), nunca por um disco fixo: os vídeos
+        // estão a mudar de `public` para `private` (LF-100090) e um leitor que
+        // fixasse `public` deixaria de encontrar o ficheiro em silêncio. Como
+        // esta leitura é fail-closed, isso tornaria IMPOSSÍVEL concluir qualquer
+        // vídeo sem `duration` preenchida pelo staff.
+        $disk = $video->resolveDisk();
 
-                return $disk->exists($video->path)
-                    ? (VideoDuration::fromFile($disk->path($video->path)) ?? 0.0)
-                    : 0.0;
+        // O disco entra na CHAVE da cache. Duas razões:
+        //  - versiona (o `.v2` invalida os 0.0 gravados pela versão que só olhava
+        //    para o `public`, que de outro modo prendiam o formando até 6h);
+        //  - auto-repara: quando a migração move o ficheiro para o `private`, a
+        //    chave muda de "…none"/"…public" para "…private" e o falhanço
+        //    anterior deixa de ser servido — sem passo de deploy nenhum.
+        $probed = Cache::remember(
+            "academy.video.{$video->id}.duration_probe.v2." . ($disk ?? 'none'),
+            now()->addHours(6),
+            function () use ($video, $disk) {
+                if ($disk === null) {
+                    return 0.0;
+                }
+
+                return VideoDuration::fromFile(Storage::disk($disk)->path($video->path)) ?? 0.0;
             }
         );
 

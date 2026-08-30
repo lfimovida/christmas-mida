@@ -210,7 +210,16 @@ class AcademyModulesController extends Controller
 
         $resolvedDuration = ($duration !== null && $duration !== '') ? (float) $duration : null;
         if ($resolvedDuration === null || $resolvedDuration <= 0) {
-            $resolvedDuration = VideoDuration::fromFile(Storage::disk('public')->path($path));
+            // Lê a duração do ficheiro ACABADO DE GRAVAR, resolvendo o disco pelo
+            // sítio onde ele está (ver AcademyModuleVideo::DISKS) em vez de fixar
+            // o mesmo literal do `store()` acima. Assim a linha do `store()` pode
+            // mudar de disco (LF-100090 move os vídeos para o `private`) sem que
+            // esta leitura passe a apontar para um sítio vazio — o que devolveria
+            // null e deixaria o vídeo sem duração, logo impossível de concluir.
+            $diskName = AcademyModuleVideo::diskFor($path);
+            $resolvedDuration = $diskName
+                ? VideoDuration::fromFile(Storage::disk($diskName)->path($path))
+                : null;
         }
 
         $module->videos()->create([
