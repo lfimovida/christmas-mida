@@ -112,11 +112,17 @@ export function simScenarioIsFilled(scenario) {
 export function simFilledScenarioCount(scenarios = []) {
     return scenarios.filter(simScenarioIsFilled).length;
 }
+// Títulos das vistas. São CUSTOS, não poupanças: cada tabela mostra o que o
+// cliente PAGA em cada banco (prestação + seguros, e os custos únicos da
+// escritura). Chamar-lhes "Poupança Mensal" era um erro de rótulo com
+// consequência — o cliente lia a coluna mais alta como a que lhe poupava mais.
+// A palavra "poupança" continua correta onde há mesmo uma poupança: a
+// comparação com a prestação ATUAL numa transferência (FineReportWriter).
 export const SIM_VIEWS = [
     { key: "primeiroMes", label: "1º Mês", title: "Custos de escritura — a pagar no início do processo" },
-    { key: "mensal", label: "Mensal", title: "Poupança Mensal" },
-    { key: "anual", label: "Anual", title: "Poupança Anual" },
-    { key: "final", label: "Até fim do empréstimo", title: "Poupança Até ao Fim do Empréstimo" },
+    { key: "mensal", label: "Mensal", title: "Custos Mensais" },
+    { key: "anual", label: "Anual", title: "Custos Anuais" },
+    { key: "final", label: "Até fim do empréstimo", title: "Custo Total Até ao Fim do Empréstimo" },
 ];
 
 // Linhas de despesa visíveis em cada vista:

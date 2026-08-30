@@ -137,4 +137,21 @@ test('sem IMT/Selo o total de escritura do 1º mês não é apresentado como com
     assert.ok(totais.includes('total incompleto'), `o do BPI não; obtido: ${totais}`);
 });
 
+// -- M4: os títulos dizem o que a tabela contém -----------------------------
+
+test('as vistas de custos não se chamam "Poupança"', () => {
+    const banks = [completeBank('CGD')];
+
+    assert.ok(render(banks, 'mensal').includes('Custos Mensais'));
+    assert.ok(render(banks, 'anual').includes('Custos Anuais'));
+    assert.ok(render(banks, 'final').includes('Custo Total Até ao Fim do Empréstimo'));
+
+    for (const view of ['primeiroMes', 'mensal', 'anual', 'final']) {
+        assert.ok(
+            !render(banks, view).includes('Poupança'),
+            `a vista ${view} é uma tabela de CUSTOS, não de poupanças`
+        );
+    }
+});
+
 console.log(`\n${passed} testes OK`);
