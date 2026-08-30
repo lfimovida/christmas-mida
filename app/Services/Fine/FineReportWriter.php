@@ -29,8 +29,9 @@ use RuntimeException;
  *   fixa (montante simulado, prestação mensal, prazo, estrutura de taxa POR
  *   EXTENSO); custos de escritura por banco + nota IMT/Selo; Seguro de Vida
  *   sempre o da L&F/Real Vida (um valor mensal, nunca o do banco); em
- *   transferência, comparação com a situação atual (poupança mensal calculada
- *   AQUI, não pelo modelo) + custos do processo (certidão permanente ~15€,
+ *   transferência, comparação com a situação atual (a DIFERENÇA DE PRESTAÇÃO,
+ *   calculada AQUI e não pelo modelo — não é uma "poupança": os seguros que o
+ *   cliente paga hoje não constam do mapa) + custos do processo (certidão permanente ~15€,
  *   levantamento de hipoteca ~50€); fecho boilerplate determinístico (anexos,
  *   Multirriscos junto da Instituição, "meras simulações", validade 30 dias).
  *   E NUNCA uma recomendação ou ranking de bancos — apresentação factual.
@@ -82,6 +83,15 @@ class FineReportWriter
      * as a literal so this composes on main where that class does not yet exist.
      */
     private const SEGURO_VIDA_OURS = 'simulador_lf';
+
+    /**
+     * The transferência comparison line. "Diferença de prestação", never
+     * "poupança": it compares instalments only, and the client's current
+     * insurance premiums are not in the map, so the real monthly saving is
+     * unknown. Public so the wording is testable.
+     */
+    public const DIFERENCA_PRESTACAO_LABEL =
+        'Diferença de prestação mensal face à prestação atual (calculada pelo sistema — compara SÓ prestações; não inclui seguros, que a coluna «ATUAL» não traz)';
 
     /** Boilerplate process costs of a transferência (real-report constants). */
     private const CUSTO_CERTIDAO_PERMANENTE = '15,00€';
@@ -328,12 +338,17 @@ REGRAS OBRIGATÓRIAS (não as podes violar):
    ("recomendamos", "o melhor banco", "a opção mais vantajosa"…). O relatório é
    uma apresentação FACTUAL — a escolha é do cliente.
    NÃO inventes critérios por tipo de cliente (perfil, idade, apetência ao
-   risco, etc.). A única comparação permitida é, em transferência, a poupança
-   mensal face à situação atual que o sistema já calculou.
+   risco, etc.). A única comparação permitida é, em transferência, a DIFERENÇA
+   DE PRESTAÇÃO face à situação atual que o sistema já calculou.
 4. Os custos marcados como "custo único" (escritura) NUNCA podem ser
    apresentados como mensais.
-5. Em transferência, usa APENAS a poupança mensal CALCULADA PELO SISTEMA que
-   recebes nos dados — nunca faças tu a subtração nem outra aritmética.
+5. Em transferência, usa APENAS a diferença de prestação CALCULADA PELO SISTEMA
+   que recebes nos dados — nunca faças tu a subtração nem outra aritmética. Essa
+   diferença compara PRESTAÇÕES e mais nada: NÃO lhe chames "poupança", nem
+   "poupança mensal", nem digas que o cliente passa a pagar menos X por mês. Os
+   seguros não entram nela, e a coluna «ATUAL» do mapa não traz o que o cliente
+   paga hoje de seguros, por isso a poupança total é desconhecida. Escreve
+   "uma prestação inferior em X€" ou "uma diferença de prestação de X€".
 6. RÓTULOS: cada valor chega numa linha com o seu rótulo e SÓ pode ser usado
    com o significado EXATO desse rótulo — NUNCA apresentes o número de uma
    linha sob outro conceito (uma prestação nunca é o montante do empréstimo,
@@ -386,7 +401,8 @@ ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
    junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2). Se o
    valor diferir entre bancos, indica cada valor.
 6. Só em TRANSFERÊNCIA: a comparação com a situação atual — a prestação atual, a
-   prestação proposta e a poupança mensal calculada pelo sistema, se fornecida.
+   prestação proposta e a diferença de prestação calculada pelo sistema, se
+   fornecida (regra 5: é uma diferença de PRESTAÇÕES, nunca uma "poupança").
    Se o nome do banco atual não constar dos dados, escreve "no banco atual".
 NÃO escrevas saudação: NUNCA comeces com "Caro(a) Cliente", "Cara Cliente",
 "Caros Clientes", "Exmo(a). Sr(a)." nem qualquer outro cumprimento — o modelo de
@@ -435,12 +451,29 @@ PROMPT;
                 $lines[] = $line;
             }
 
-            // Pre-computed savings vs the current instalment (rule 5): the model
-            // never does arithmetic. Only a real, positive saving is stated.
+            // Pre-computed difference vs the current instalment (rule 5): the
+            // model never does arithmetic. Only a real, positive one is stated.
+            //
+            // It is a PRESTAÇÃO-to-PRESTAÇÃO difference and the label now says
+            // so. It used to be injected as "Poupança mensal", while the
+            // bank-choice page the same email links to totals prestação +
+            // seguro de vida + multirriscos. On this file's own canonical
+            // example (ATUAL 1.051,51€, CGD 951,59€, CGD seguro de vida
+            // 30,34€) the email said 99,92€/mês and the page implied
+            // 69,58€/mês — two numbers, one word, no authority.
+            //
+            // The prestação-only definition is the one kept, because it is the
+            // only one that can be computed honestly: the «ATUAL» column
+            // carries the client's current instalment but NOT what they pay
+            // today for life and multirisk cover, so a total-to-total saving
+            // would be comparing a complete column against an incomplete one —
+            // the very H1 error this batch removes. And the page no longer
+            // offers the rival figure: with H1 the ATUAL column has no
+            // comparable total at all while its insurance cells are blank.
             if ($isTransfer && $currentPrestacao !== null) {
                 $prestacao = $this->mapNumber($bank['prestacao'] ?? null);
                 if ($prestacao !== null && $prestacao < $currentPrestacao) {
-                    $lines[] = '    Poupança mensal face à prestação atual (calculada pelo sistema): '
+                    $lines[] = '    ' . self::DIFERENCA_PRESTACAO_LABEL . ': '
                         . $this->money($currentPrestacao - $prestacao)
                         . ' (de ' . $this->money($currentPrestacao)
                         . ' para ' . $this->money($prestacao) . ')';
@@ -751,7 +784,7 @@ PROMPT;
      *
      * Runs on the ASCII-flattened lowercase form (norm), so accents and casing
      * are irrelevant. The factual sentences of the three real GC reports
-     * ("prestação mensal de 951,59€", "poupança mensal de 99,92€", "para a sua
+     * ("prestação mensal de 951,59€", "diferença de prestação de 99,92€", "para a sua
      * melhor análise", "Com os melhores cumprimentos") must all pass — the
      * curated patterns below deliberately avoid them.
      */

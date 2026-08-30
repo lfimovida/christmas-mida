@@ -408,7 +408,7 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString('Impostos IMT + Imposto do Selo (sobre o valor de aquisição — NÃO incluídos no valor de Escritura acima): 11.000,00', $captured->user);
         // No transferência chrome on an aquisição.
         $this->assertStringNotContainsString('SITUAÇÃO ATUAL', $captured->user);
-        $this->assertStringNotContainsString('Poupança mensal', $captured->user);
+        $this->assertStringNotContainsString('Diferença de prestação', $captured->user);
     }
 
     public function test_missing_impostos_escritura_is_omitted_not_invented(): void
@@ -775,7 +775,10 @@ class FineReportWriterTest extends TestCase
         // The monthly saving is PRE-COMPUTED in PHP (1.051,51 − 951,59 = 99,92),
         // and every money value carries the PT thousands separator so the model
         // sees ONE format ("1.051,51€", matching the hand-typed map cells).
-        $this->assertStringContainsString('Poupança mensal face à prestação atual (calculada pelo sistema): 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        $this->assertStringContainsString(FineReportWriter::DIFERENCA_PRESTACAO_LABEL . ': 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        // A palavra "poupança" não entra: a diferença compara PRESTAÇÕES, e os
+        // seguros que o cliente paga hoje não constam da coluna «ATUAL».
+        $this->assertStringNotContainsString('Poupança', $captured->user);
         // Aquisição-only rows stay out of a transferência prompt.
         $this->assertStringNotContainsString('Valor de aquisição', $captured->user);
         $this->assertStringNotContainsString('IMT', $captured->user);
@@ -815,7 +818,10 @@ class FineReportWriterTest extends TestCase
         // pre-computed saving, and never appears as a proposed bank.
         $this->assertStringContainsString('SITUAÇÃO ATUAL DO CLIENTE', $captured->user);
         $this->assertStringNotContainsString('- Banco: BCP ATUAL', $captured->user);
-        $this->assertStringContainsString('Poupança mensal face à prestação atual (calculada pelo sistema): 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        $this->assertStringContainsString(FineReportWriter::DIFERENCA_PRESTACAO_LABEL . ': 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        // A palavra "poupança" não entra: a diferença compara PRESTAÇÕES, e os
+        // seguros que o cliente paga hoje não constam da coluna «ATUAL».
+        $this->assertStringNotContainsString('Poupança', $captured->user);
 
         // Excluded from the audit metric even though it is the cheapest row.
         $this->assertSame('CGD', $result['recommendation']['bank_name']);
@@ -832,7 +838,7 @@ class FineReportWriterTest extends TestCase
         $writer->writeFor($p, 0);
 
         // Degrade by omission: no saving line, no invented arithmetic.
-        $this->assertStringNotContainsString('Poupança mensal', $captured->user);
+        $this->assertStringNotContainsString('Diferença de prestação', $captured->user);
     }
 
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void

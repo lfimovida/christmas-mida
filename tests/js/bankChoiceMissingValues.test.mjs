@@ -154,4 +154,32 @@ test('as vistas de custos não se chamam "Poupança"', () => {
     }
 });
 
+// -- A coluna «ATUAL» de uma transferência ----------------------------------
+
+test('a coluna ATUAL não apresenta um total que se possa subtrair ao do banco', () => {
+    // O exemplo canónico do FineReportWriter: prestação atual 1.051,51€, CGD
+    // 951,59€, seguro de vida do CGD 30,34€. A coluna ATUAL não traz o que o
+    // cliente paga hoje de seguros — é a forma NORMAL desta coluna.
+    //
+    // Com o total da ATUAL a ser apresentado como comparável, o cliente lia uma
+    // poupança de 69,58€/mês (1.051,51 − 981,93) enquanto o email dizia
+    // 99,92€/mês: dois números, uma palavra, nenhuma autoridade. Agora a ATUAL
+    // não produz total nenhum, e sobra a definição do email.
+    const html = render([
+        { bank_name: 'ATUAL', prestacao: '1051,51€', duracao: '30' },
+        completeBank('CGD', { prestacao: '951,59€', seguro_vida: '30,34€', multirriscos: '0,00€' }),
+    ], 'mensal');
+
+    const totais = row(html, 'Despesas Totais');
+    // CGD: 951,59 + 30,34 + 0 = 981,93€
+    assert.ok(totais.includes('981,93€'), `o total do CGD é apresentado; obtido: ${totais}`);
+    assert.ok(totais.includes('total incompleto'), `o da ATUAL não; obtido: ${totais}`);
+    assert.ok(
+        html.includes('ATUAL — falta Seguro de Vida, Multirriscos'),
+        'e diz-se porquê'
+    );
+    // Nada na página oferece a subtração rival.
+    assert.ok(!html.includes('69,58'), 'não há poupança implícita a 69,58€');
+});
+
 console.log(`\n${passed} testes OK`);
