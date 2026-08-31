@@ -100,6 +100,14 @@ services:
       FINE_EXTRACTION_ENABLED: ${FINE_EXTRACTION_ENABLED}
       FINE_LOW_CONFIDENCE_THRESHOLD: ${FINE_LOW_CONFIDENCE_THRESHOLD}
       FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}
+      # LF-100081 — data de vigência do cancelamento automático da janela de
+      # 30 dias. Sem esta variável o comando cai no guarda das 7 dias de folga,
+      # que NÃO chega: um processo exatamente no dia 37 fica dentro da folga e
+      # seria cancelado, apesar de a sua janela ter aberto sob a regra antiga
+      # dos 90 dias. Declarada aqui para o `app` (execuções manuais) e no
+      # `scheduler` (onde o cron corre de facto) — uma variável que a Coolify
+      # guarda mas que o compose não passa nunca chega ao contentor.
+      DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
@@ -164,6 +172,10 @@ services:
       RV_PASSWORD_VH: ${RV_PASSWORD_VH}
       RV_USERNAME_VP: ${RV_USERNAME_VP}
       RV_PASSWORD_VP: ${RV_PASSWORD_VP}
+      # LF-100081 — ver a nota no serviço `app`. É ESTE contentor que corre
+      # `docs:check-expired` às 07:05, por isso o corte de vigência tem
+      # obrigatoriamente de existir aqui.
+      DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
