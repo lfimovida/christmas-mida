@@ -10,7 +10,9 @@ use App\Models\User;
 use App\Notifications\PolicyCreatedClientNotification;
 use App\Services\EmailNotificationService;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
@@ -99,6 +101,36 @@ class PolicyCreatedClientEmailTest extends TestCase
         return $user;
     }
 
+
+    /**
+     * Nothing at all left the building — asserted at the TRANSPORT (LF-100150).
+     *
+     * Not Mail::fake(): MailFake::raw() is an EMPTY METHOD, so
+     * Mail::assertNothingOutgoing() is blind to a bare Mail::raw() — precisely
+     * the call a mutation of the EmailNotificationService::send() call site
+     * produces. phpunit.xml pins MAIL_MAILER=array, whose Symfony transport
+     * collects every message actually handed to it.
+     */
+    private function assertNoMailLeftTheBuilding(): void
+    {
+        $transport = Mail::mailer()->getSymfonyTransport();
+
+        $this->assertInstanceOf(
+            ArrayTransport::class,
+            $transport,
+            'MAIL_MAILER must be "array" (phpunit.xml) for this assertion to mean anything'
+        );
+        $this->assertCount(0, $transport->messages(), 'an email reached the mail transport');
+    }
+
+    private function flushMailTransport(): void
+    {
+        $transport = Mail::mailer()->getSymfonyTransport();
+        if ($transport instanceof ArrayTransport) {
+            $transport->flush();
+        }
+    }
+
     public function test_policyholder_receives_the_feedback_request(): void
     {
         Notification::fake();
@@ -118,10 +150,16 @@ class PolicyCreatedClientEmailTest extends TestCase
 
     /**
      * The toggle in Admin → Definições de Email is the only switch.
+     *
+     * Asserted on the TRANSPORT (LF-100150): Notification::assertNothingSent()
+     * alone says nothing about the mail transport, so a mutation that replaced
+     * the EmailNotificationService::send() call with a bare Mail::raw() to the
+     * client left this test green while the email went out.
      */
     public function test_nothing_is_sent_when_the_type_is_disabled(): void
     {
         Notification::fake();
+        $this->flushMailTransport();
         $this->seedType(false);
         $policy = $this->makePolicy($this->consultant());
 
@@ -132,6 +170,163 @@ class PolicyCreatedClientEmailTest extends TestCase
         ], $policy, self::CLIENT_EMAIL);
 
         Notification::assertNothingSent();
+        $this->assertNoMailLeftTheBuilding();
+    }
+
+    // ---- the PRODUCTION call site (ProposalsController:1217) --------------
+
+    /**
+     * Everything above calls EmailNotificationService::send() by hand, so the
+     * only place the application itself sends this email — the
+     * `insurance-approved` branch of reviewInsuranceProposalPost, where the
+     * policy is issued — was executed by no test at all. Deleting that whole
+     * block would not have reddened a single assertion.
+     */
+    public function test_approving_the_proposal_emails_the_policyholder(): void
+    {
+        Notification::fake();
+        $this->flushMailTransport();
+        $this->seedType();
+
+        [$proposal, $approvedStatus] = $this->makeInsuranceProposalReadyForApproval();
+
+        $this->actingAs($this->reviewer())
+            ->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id]), [
+                'new_status'        => $approvedStatus->id,
+                'base_api'          => 100,
+                'complementary_api' => 0,
+                'number'            => '654321',
+                // The panel always posts `notes`. It must be sent here too:
+                // ProposalsController:1258 reads $validatedData['notes'] with
+                // no ?? null while the rule is `nullable|string`, so OMITTING
+                // the field 500s the whole approval. See the PR body — real
+                // latent bug, found by being the first test ever to drive this
+                // route; left unfixed on purpose (test-only change).
+                'notes'             => 'Aprovada em teste.',
+            ])
+            ->assertRedirect();
+
+        $this->assertDatabaseHas('policies', ['proposal_id' => $proposal->id]);
+
+        Notification::assertSentOnDemand(
+            PolicyCreatedClientNotification::class,
+            fn ($notification, $channels, $notifiable) => $notifiable->routes['mail'] === self::CLIENT_EMAIL
+        );
+    }
+
+    /** The same production path with the toggle off: policy issued, client not written to. */
+    public function test_approving_the_proposal_respects_the_toggle(): void
+    {
+        Notification::fake();
+        $this->flushMailTransport();
+        $this->seedType(false);
+
+        [$proposal, $approvedStatus] = $this->makeInsuranceProposalReadyForApproval();
+
+        $this->actingAs($this->reviewer())
+            ->post(route('proposal.review-insurance-specific-post', ['id' => $proposal->id]), [
+                'new_status'        => $approvedStatus->id,
+                'base_api'          => 100,
+                'complementary_api' => 0,
+                'number'            => '654322',
+                'notes'             => 'Aprovada em teste.',
+            ])
+            ->assertRedirect();
+
+        // The policy still exists — only the email is off.
+        $this->assertDatabaseHas('policies', ['proposal_id' => $proposal->id]);
+
+        Notification::assertNothingSentTo(Notification::route('mail', self::CLIENT_EMAIL));
+        $this->assertNoMailLeftTheBuilding();
+    }
+
+    private function reviewer(): User
+    {
+        Role::findOrCreate('CEO', 'web');
+
+        $user = User::factory()->create(['can_access_insurance' => true]);
+        $user->assignRole('CEO');
+
+        return $user;
+    }
+
+    /**
+     * A real insurance proposal, one POST away from becoming a policy.
+     *
+     * @return array{0: \App\Models\Proposal, 1: \App\Models\ProposalStatus}
+     */
+    private function makeInsuranceProposalReadyForApproval(): array
+    {
+        DB::table('policy_statuses')->insertOrIgnore(['name' => 'Ativa', 'slug' => 'active']);
+
+        $insuranceTypeId = DB::table('insurance_types')->insertGetId([
+            'business_sector_id' => 1,
+            'name'               => 'Vida Crédito Habitação',
+            'slug'               => 'vida-ch-' . uniqid(),
+            'rv_code'            => 'RV01',
+        ]);
+
+        $paymentSplittingId = DB::table('payment_splittings')->insertGetId([
+            'name' => 'Mensal ' . uniqid(), 'order' => 0, 'rv_code' => 77,
+        ]);
+
+        $genderId = DB::table('genders')->insertGetId(['name' => 'Feminino ' . uniqid()]);
+
+        foreach ([
+            ['insurance-pending-validation', 'Pendente de Validação'],
+            ['insurance-approved', 'Aprovada'],
+        ] as [$slug, $name]) {
+            if (!\App\Models\ProposalStatus::where('slug', $slug)->exists()) {
+                (new \App\Models\ProposalStatus())->forceFill([
+                    'slug' => $slug, 'name' => $name, 'business_sector_id' => 1,
+                ])->save();
+            }
+        }
+
+        $pending  = \App\Models\ProposalStatus::where('slug', 'insurance-pending-validation')->first();
+        $approved = \App\Models\ProposalStatus::where('slug', 'insurance-approved')->first();
+
+        $proposal = \App\Models\Proposal::create([
+            'business_sector_id' => 1,
+            'proposal_status_id' => $pending->id,
+            'creator_id'         => $this->consultant()->id,
+            'stage'              => 'Novo',
+            'priority'           => 'media',
+        ]);
+
+        $detailsId = DB::table('insurance_proposals')->insertGetId([
+            'proposal_id'                => $proposal->id,
+            'insurance_type_id'          => $insuranceTypeId,
+            'policyholder_first_insured' => true,
+            'iban'                       => 'PT50000000000000000000000',
+            'payment_splitting_id'       => $paymentSplittingId,
+            'created_at'                 => now(),
+            'updated_at'                 => now(),
+        ]);
+
+        DB::table('policyholders')->insert([
+            'name'                    => 'Tomador Teste',
+            'taxpayer_number'         => '123456789',
+            'citizen_card'            => '12345678',
+            'citizen_card_expiration' => '2030-01-01',
+            'birth_date'              => '1980-01-01',
+            'citizenship'             => 'Portuguesa',
+            'gender_id'               => $genderId,
+            'email'                   => self::CLIENT_EMAIL,
+            'phone_number'            => '912345678',
+            'address'                 => 'Rua Teste 1',
+            'zip_code'                => '1000-001',
+            'marital_status'          => 'Solteiro',
+            'profession'              => 'Programadora',
+            'weight'                  => '70',
+            'height'                  => '170',
+            'health_issues'           => 'Nenhum',
+            'insurance_proposal_id'   => $detailsId,
+            'created_at'              => now(),
+            'updated_at'              => now(),
+        ]);
+
+        return [$proposal->fresh(), $approved];
     }
 
     /**

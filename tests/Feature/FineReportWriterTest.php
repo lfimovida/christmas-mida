@@ -330,7 +330,9 @@ class FineReportWriterTest extends TestCase
     public function test_draft_never_carries_a_recommendation_and_always_gets_the_fixed_closing(): void
     {
         $p = $this->makeProposal();
-        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        // O seguro calculado pelo NOSSO simulador é o que faz o fecho prometer
+        // a simulação do Seguro de Vida em anexo (LF-1099).
+        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '30,34', 'seguro_vida_fonte' => 'simulador_lf']);
         $this->bank($p, ['bank_name' => 'BPI', 'despesas_totais' => '750,00']);
 
         $writer = new FineReportWriter($this->fakeProvider('Resumo factual por banco.'));
@@ -346,6 +348,35 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString('Seguro Multirriscos, será efetuado junto da Instituição', $result['draft']);
         $this->assertStringContainsString('meras simulações; para aprovação é necessário ter o imóvel', $result['draft']);
         $this->assertStringContainsString('validade de 30 dias', $result['draft']);
+    }
+
+    /**
+     * LF-1099 — o fecho só promete "a simulação do Seguro de Vida" em anexo
+     * quando o cenário tem pelo menos um seguro calculado pelo NOSSO simulador
+     * (o mesmo sinal que faz o envio anexar o PDF). Prometer um anexo que não
+     * existe é pior do que omiti-lo.
+     */
+    public function test_the_insurance_attachment_sentence_is_gated_on_our_simulated_insurance(): void
+    {
+        // Sem seguro nosso: a frase não entra (o resto do fecho mantém-se).
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'despesas_totais' => '600,00']);
+        $result = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p, 0);
+        $this->assertStringNotContainsString('simulação do Seguro de Vida', $result['draft']);
+        $this->assertStringContainsString('validade de 30 dias', $result['draft']);
+
+        // Um seguro com valor mas SEM proveniência do nosso simulador (valor à
+        // mão / legado) também não promete o anexo.
+        $p2 = $this->makeProposal();
+        $this->bank($p2, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '25,00']);
+        $result2 = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p2, 0);
+        $this->assertStringNotContainsString('simulação do Seguro de Vida', $result2['draft']);
+
+        // Com o nosso simulador: a frase entra.
+        $p3 = $this->makeProposal();
+        $this->bank($p3, ['bank_name' => 'CGD', 'despesas_totais' => '600,00', 'seguro_vida' => '25,00', 'seguro_vida_fonte' => 'simulador_lf']);
+        $result3 = (new FineReportWriter($this->fakeProvider('Resumo factual.')))->writeFor($p3, 0);
+        $this->assertStringContainsString('Enviamos, ainda, em anexo a simulação do Seguro de Vida, que será efetuado connosco.', $result3['draft']);
     }
 
     public function test_aquisicao_prompt_carries_the_calibrated_structure_data(): void
@@ -497,6 +528,139 @@ class FineReportWriterTest extends TestCase
             $this->fail('an invented €-amount must be rejected');
         } catch (\RuntimeException $e) {
             $this->assertStringContainsString('9,43€', $e->getMessage());
+        }
+    }
+
+    /**
+     * LF-1126 (Francisco 28/08, real map): the CGD column held Custos
+     * Contratuais 202,80€ and DPA 915,00€; asked for ONE per-bank escritura
+     * number, the model wrote their sum (1.117,80€) and assertNumericProvenance
+     * rejected it — on EVERY regeneration, wedging the GC. The per-column
+     * subtotal is now pre-computed in PHP and sent as its own labelled line,
+     * so the very draft that used to be rejected passes the guard.
+     */
+    public function test_lf1126_escritura_subtotal_is_precomputed_and_the_1117_80_draft_passes(): void
+    {
+        $makeMap = function (): Proposal {
+            $p = $this->makeProposal();
+            // Francisco's real CGD column (28/08 screenshots / dev proposal 233).
+            $this->bank($p, [
+                'bank_name'          => 'CGD',
+                'valor_aquisicao'    => '260000,00€',
+                'loan_amount'        => '200000,00€',
+                'prestacao'          => '859,41€',
+                'duracao'            => '28',
+                'outras_obrigacoes'  => '202,80€',
+                'custos_operacao'    => '915,00€',
+                'impostos_escritura' => '10822,02€',
+                'spread'             => '0,75%',
+                'euribor'            => '2,8%',
+                'despesas_totais'    => '873,45€',
+            ]);
+            return $p;
+        };
+
+        // The prompt carries the system-computed subtotal under its own label.
+        $captured = new \stdClass();
+        $writer = new FineReportWriter($this->fakeProvider('ok', $captured));
+        $writer->writeFor($makeMap(), 0);
+        $this->assertStringContainsString(
+            FineReportWriter::ESCRITURA_TOTAL_LABEL . ': 1.117,80€',
+            $captured->user
+        );
+
+        // The exact draft that used to loop 422s now passes the guard.
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O valor aproximado a pagar de Escritura é o seguinte: - Banco CGD: 1.117,80€.'
+        ));
+        $result = $writer->writeFor($makeMap(), 0);
+        $this->assertStringContainsString('1.117,80€', $result['draft']);
+    }
+
+    /** LF-1126: subtotal degrades per column and never fabricates a 0,00€. */
+    public function test_lf1126_escritura_subtotal_single_component_and_absence(): void
+    {
+        // Only the DPA cell → the subtotal IS the DPA (the GC 234 real report
+        // quotes exactly this shape: "- Banco CGD: 915€").
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'custos_operacao' => '915,00€', 'despesas_totais' => '600,00']);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+        $this->assertStringContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL . ': 915,00€', $captured->user);
+
+        // Neither cell → no subtotal line at all for the whole (single-bank) map.
+        $p2 = $this->makeProposal();
+        $this->bank($p2, ['bank_name' => 'CGD', 'prestacao' => '600,00', 'despesas_totais' => '635,00']);
+
+        $captured2 = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured2)))->writeFor($p2, 0);
+        $this->assertStringNotContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL, $captured2->user);
+
+        // Transferência prompts carry no escritura rows, subtotal included.
+        $t = $this->makeTransferProposal();
+        $this->bank($t, ['bank_name' => 'ATUAL', 'prestacao' => '1.051,51']);
+        $this->bank($t, ['bank_name' => 'CGD', 'prestacao' => '951,59', 'outras_obrigacoes' => '202,80', 'custos_operacao' => '915,00', 'despesas_totais' => '981,93']);
+
+        $captured3 = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured3)))->writeFor($t, 0);
+        $this->assertStringNotContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL, $captured3->user);
+    }
+
+    /**
+     * Review F1 (PR #233): a dot-only-grouped hand-typed cell ("1.500") must be
+     * read as PT thousands (1500), not the EN decimal 1.5 — otherwise the
+     * subtotal line carries a wrong number the guard then blesses, while the
+     * true total keeps getting rejected.
+     */
+    public function test_lf1126_escritura_subtotal_reads_dot_grouped_thousands_correctly(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, [
+            'bank_name'         => 'CGD',
+            'outras_obrigacoes' => '1.500',
+            'custos_operacao'   => '915,00€',
+            'despesas_totais'   => '600,00',
+        ]);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+        $this->assertStringContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL . ': 2.415,00€', $captured->user);
+    }
+
+    /**
+     * Review F3 (PR #233): explicit-zero cells are treated as absence — no
+     * "…: 0,00€" subtotal line is ever sent to the model.
+     */
+    public function test_lf1126_escritura_subtotal_omits_explicit_zero(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'outras_obrigacoes' => '0,00€', 'despesas_totais' => '600,00']);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+        $this->assertStringNotContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL, $captured->user);
+    }
+
+    /**
+     * LF-1126 flip side: the guard keeps rejecting foreign values — a sum that
+     * is NOT this column's system-computed subtotal is still refused.
+     */
+    public function test_lf1126_guard_still_rejects_a_sum_that_is_not_the_precomputed_total(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, ['bank_name' => 'CGD', 'outras_obrigacoes' => '100,00', 'custos_operacao' => '200,00', 'despesas_totais' => '600,00']);
+
+        // Subtotal here is 300,00€ — quoting the OTHER map's 1.117,80€ must fail.
+        $writer = new FineReportWriter($this->fakeProvider(
+            'O valor aproximado a pagar de Escritura é o seguinte: - Banco CGD: 1.117,80€.'
+        ));
+        try {
+            $writer->writeFor($p, 0);
+            $this->fail('a €-amount that is not in the inputs must still be rejected');
+        } catch (\RuntimeException $e) {
+            $this->assertStringContainsString('1.117,80€', $e->getMessage());
+            $this->assertStringContainsString('não consta do cenário aprovado', $e->getMessage());
         }
     }
 

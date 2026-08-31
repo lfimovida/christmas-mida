@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
+use Tests\Concerns\SeedsAForeignTenant;
 use Tests\TestCase;
 
 /**
@@ -30,6 +31,7 @@ use Tests\TestCase;
 class RgpdEmailLogPurgeTest extends TestCase
 {
     use RefreshDatabase;
+    use SeedsAForeignTenant;
 
     protected function setUp(): void
     {
@@ -127,6 +129,58 @@ class RgpdEmailLogPurgeTest extends TestCase
         $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $clientRow->recipient_name);
     }
 
+    /**
+     * The withdrawal must also reach `scheduled_bank_sends`: the subject
+     * carries the holders' name and NIF (LF-100095), the note is whatever the
+     * GC wrote about the client, and a failed row's `error` can list the
+     * client's own filenames — the LF-1119 dossier-incompleto message names
+     * them one by one.
+     */
+    public function test_withdrawal_purges_the_text_of_scheduled_bank_sends(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        $failed = \App\Models\ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Seguem os recibos da Joana Martins.',
+            'subject'      => '[LF-9001] Joana Martins (NIF 245678913) — Documentação',
+            'recipients'   => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            'document_ids' => [1],
+            'scheduled_at' => now()->subHour(),
+            'status'       => 'failed',
+            'error'        => \App\Exceptions\BankDossierIncompleteException::messageFor(['CC Joana Martins.pdf']),
+            'created_by'   => $proposal->creator_id,
+        ]);
+        $pending = \App\Models\ScheduledBankSend::create([
+            'proposal_id'  => $proposal->id,
+            'note'         => 'Lembrete com dados da Joana',
+            'subject'      => '[LF-9001] Joana Martins (NIF 245678913) — Documentação',
+            'recipients'   => [['bank_name' => 'BPI', 'email' => 'gestor@bpi-teste.pt']],
+            'document_ids' => [],
+            'scheduled_at' => now()->addDay(),
+            'status'       => 'pending',
+            'created_by'   => $proposal->creator_id,
+        ]);
+
+        $result = RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        // The failed row keeps its audit skeleton but loses every text that
+        // can name the client.
+        $failed->refresh();
+        $this->assertSame('failed', $failed->status);
+        $this->assertNull($failed->error, 'client filenames must not survive the withdrawal');
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $failed->subject);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $failed->note);
+
+        // The pending row is cancelled — RGPD marker intact, text purged too.
+        $pending->refresh();
+        $this->assertSame('cancelled', $pending->status);
+        $this->assertSame('Consentimento RGPD retirado.', $pending->error);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $pending->subject);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $pending->note);
+    }
+
     /** A process with no email history must not break the withdrawal. */
     public function test_withdrawal_still_succeeds_with_no_email_history(): void
     {
@@ -136,6 +190,96 @@ class RgpdEmailLogPurgeTest extends TestCase
 
         $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
         $this->assertSame(0, DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->count());
+    }
+
+    // ---- the legal proof the anonymisation must NOT erase (LF-100150) ----
+
+    /**
+     * anonymiseAllConsents()'s own docblock: it "keeps timestamps (signed_at,
+     * rejected_at) + IPs as legal proof that the acceptance and the withdrawal
+     * both took place". Nothing asserted it — `grep -rn "signed_ip\|rejected_ip"
+     * tests/` returned nothing — so adding `'signed_ip' => null,
+     * 'rejected_ip' => null` to that update was a mutation the whole suite
+     * passed through. Erasing the IPs destroys the only evidence that the
+     * client, and not somebody else, gave and then withdrew the consent.
+     */
+    public function test_the_withdrawal_keeps_the_ip_proof_of_signature_and_of_the_withdrawal(): void
+    {
+        [, $consent] = $this->makeConsentedProcess();
+        $consent->forceFill(['signed_ip' => '198.51.100.10'])->save();
+
+        $result = RgpdConsentWithdrawalService::withdraw(
+            $consent,
+            '245678913',
+            Request::create('/', 'POST', [], [], [], ['REMOTE_ADDR' => '198.51.100.20'])
+        );
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        $consent->refresh();
+
+        // The personal data is gone…
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $consent->client_name);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $consent->client_email);
+        $this->assertNull($consent->signed_user_agent);
+
+        // …and the proof that both acts happened is not.
+        $this->assertNotNull($consent->signed_at);
+        $this->assertNotNull($consent->rejected_at);
+        $this->assertSame('198.51.100.10', $consent->signed_ip, 'the signature IP is legal proof, not PII to purge');
+        $this->assertSame('198.51.100.20', $consent->rejected_ip, 'the withdrawal IP is legal proof, not PII to purge');
+    }
+
+    /**
+     * The co-holder's row goes through the same update — anonymiseAllConsents
+     * loops over EVERY consent of the proposal — so it has to keep its proof
+     * too. A second titular is exactly the case the method was written for.
+     */
+    public function test_the_co_holders_consent_keeps_its_ip_proof_too(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $consent->forceFill(['signed_ip' => '198.51.100.10'])->save();
+
+        $coHolder = new ProposalRgpdConsent();
+        $coHolder->forceFill([
+            'proposal_id'  => $proposal->id,
+            'client_name'  => 'Rui Martins',
+            'client_email' => 'rui@teste.pt',
+            'client_nif'   => '245678914',
+            'token'        => bin2hex(random_bytes(16)),
+            'sent_at'      => now()->subDay(),
+            'signed_at'    => now()->subHours(3),
+            'signed_ip'    => '198.51.100.30',
+        ])->save();
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $coHolder->refresh();
+
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $coHolder->client_name);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $coHolder->client_email);
+        $this->assertNotNull($coHolder->signed_at);
+        $this->assertSame('198.51.100.30', $coHolder->signed_ip);
+    }
+
+    /**
+     * And the loop is scoped: `where('proposal_id', $proposal->id)`. Another
+     * process's consent — a whole different client, of a whole different team —
+     * must come out of the withdrawal untouched, name included.
+     */
+    public function test_the_withdrawal_does_not_reach_another_processs_consent(): void
+    {
+        [, $consent] = $this->makeConsentedProcess();
+
+        $foreignProposal = $this->foreignCreditProposal();
+        $foreignConsent = $this->foreignConsent($foreignProposal);
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $foreignConsent->refresh();
+        $this->assertSame(self::FOREIGN_CLIENT_NAME, $foreignConsent->client_name);
+        $this->assertSame(self::FOREIGN_CLIENT_EMAIL, $foreignConsent->client_email);
+        $this->assertSame(self::FOREIGN_SIGNED_IP, $foreignConsent->signed_ip);
+        $this->assertNull($foreignConsent->rejected_at);
     }
 
     /** @return array{0: Proposal, 1: ProposalRgpdConsent} */

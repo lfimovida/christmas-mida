@@ -730,6 +730,14 @@ class Proposal extends Model
      * warning him the process will be cancelled. Counting it as done would
      * exempt exactly the processes those emails are threatening.
      *
+     * A segunda exceção é o pedido que nunca chegou a sair (LF-100145).
+     * docs_request_send_failed marca precisamente isso, e o relógio de 30 dias
+     * arranca de docs_request_sent_at, que é gravado ANTES do envio. Sem esta
+     * condição o processo é cancelado automaticamente por o cliente não
+     * responder a um pedido que nunca recebeu — a surpresa que este método
+     * existe para evitar. Um reenvio bem-sucedido limpa a flag e o prazo volta
+     * a correr.
+     *
      * Requires proposalDetails to be loaded (the slot count reads them).
      *
      * $slotSummary is passed through to documentsSubmissionComplete() by callers
@@ -741,6 +749,7 @@ class Proposal extends Model
 
         return in_array($this->stage, self::DOCS_WINDOW_STAGES, true)
             && $this->docs_request_sent_at !== null
+            && !$this->docs_request_send_failed
             && $this->docs_approved_at === null
             && !$nothingOwed;
     }

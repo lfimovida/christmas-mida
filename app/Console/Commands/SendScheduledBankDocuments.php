@@ -45,7 +45,7 @@ class SendScheduledBankDocuments extends Command
             }
 
             try {
-                [$sent, $failed, $noDocs, $blocked] = $controller->dispatchBankDocuments(
+                [$sent, $failed, $noDocs, $blocked, $failureReasons] = $controller->dispatchBankDocuments(
                     $proposal,
                     $send->note,
                     $send->recipients ?? [],
@@ -70,11 +70,19 @@ class SendScheduledBankDocuments extends Command
                     continue;
                 }
 
+                // When the relay refused the GC's own address (550
+                // sender-verify) the actionable reason rides on the row —
+                // dispatchBankDocuments also wrote a visible failure into the
+                // process's email history, so the GC sees it without going
+                // near the server log (LF-1118).
+                $actionable = implode(' ', array_unique(array_filter($failureReasons ?? [])));
                 $send->update([
                     'status' => empty($failed) ? 'sent' : 'failed',
                     'sent_at' => now(),
                     'attachments' => null,
-                    'error' => empty($failed) ? null : ('Falha: ' . implode(', ', $failed)),
+                    'error' => empty($failed)
+                        ? null
+                        : ('Falha: ' . implode(', ', $failed) . ($actionable !== '' ? ' — ' . $actionable : '')),
                 ]);
 
                 $this->info("Agendamento #{$send->id}: enviado a " . count($sent) . " banco(s).");
