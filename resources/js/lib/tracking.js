@@ -84,15 +84,43 @@ function loadMetaPixel(id) {
     window.fbq('track', 'PageView');
 }
 
+/**
+ * Every domain suffix a tracker could plausibly have written on, from the full
+ * host up to the registrable domain — `lf.outsmartis.dev` yields
+ * `lf.outsmartis.dev` and `outsmartis.dev`, each bare and dotted.
+ *
+ * We stop at two labels rather than consulting a public-suffix list: it covers
+ * what this site is served from (lfimovida.pt, outsmartis.dev) and never
+ * reaches a suffix a browser would refuse to set anyway.
+ */
+function cookieDomainCandidates(host) {
+    // An IP or a single-label host (localhost) has nothing to walk up.
+    if (!host || /^[\d.]+$/.test(host)) {
+        return host ? [host] : [];
+    }
+
+    const labels = host.split('.');
+    const candidates = [];
+
+    for (let i = 0; i <= labels.length - 2; i++) {
+        const suffix = labels.slice(i).join('.');
+        candidates.push(suffix, `.${suffix}`);
+    }
+
+    return candidates.length ? candidates : [host];
+}
+
 function clearTrackerCookies() {
     if (typeof document === 'undefined') {
         return;
     }
 
-    const host = window.location.hostname;
-    // Trackers set cookies on the registrable domain, so expiring them needs
-    // the same Domain attribute they were written with — try bare and dotted.
-    const domains = [null, host, `.${host}`];
+    // Trackers set cookies on the REGISTRABLE domain, not on the host we are
+    // served from, so expiring them needs the same Domain attribute they were
+    // written with. On lf.outsmartis.dev the cookie lives on .outsmartis.dev:
+    // trying only the host would leave it behind. Walk the labels upwards and
+    // try every suffix, bare and dotted, plus the host-only case (no Domain).
+    const domains = [null, ...cookieDomainCandidates(window.location.hostname)];
 
     document.cookie.split('; ').forEach((row) => {
         const name = row.split('=')[0];

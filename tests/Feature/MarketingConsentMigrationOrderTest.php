@@ -223,6 +223,44 @@ class MarketingConsentMigrationOrderTest extends TestCase
         );
     }
 
+    /**
+     * nullableMorphs() and timestamps() each create TWO columns, so guarding a
+     * pair on one of its halves is not a guard at all: the half that is present
+     * makes the block skip, and the missing half never arrives. A table without
+     * `updated_at` then fails on the first write — and MarketingConsent::record()
+     * swallows that, so the consent is simply lost with one line in the log.
+     */
+    public function test_it_completes_a_half_present_column_pair(): void
+    {
+        Schema::dropIfExists('marketing_consents');
+        Schema::create('marketing_consents', function (Blueprint $table) {
+            $table->id();
+            $table->string('email')->index();
+            // Half of each pair, and only half.
+            $table->string('consentable_type')->nullable();
+            $table->timestamp('created_at')->nullable();
+        });
+        $this->restoreTestTransaction();
+
+        $this->runUp();
+
+        $this->assertHasColumns(
+            ['consentable_id', 'updated_at'],
+            'A metade em falta do par devia ter sido criada'
+        );
+
+        // And the table must actually accept a write afterwards.
+        \App\Models\MarketingConsent::record(
+            \App\Models\MarketingConsent::SOURCE_CONTACT,
+            'meia.tabela@teste.pt',
+            true,
+            null,
+            'Meia Tabela'
+        );
+
+        $this->assertDatabaseHas('marketing_consents', ['email' => 'meia.tabela@teste.pt']);
+    }
+
     public function test_down_drops_the_table_it_created_itself(): void
     {
         $this->dropRegisterTable();

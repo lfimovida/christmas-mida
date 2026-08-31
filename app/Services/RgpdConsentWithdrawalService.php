@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AccountHolder;
 use App\Models\Document;
+use App\Models\MarketingConsent;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -82,6 +83,10 @@ class RgpdConsentWithdrawalService
 
         DB::transaction(function () use ($consent, $request, $proposal) {
             self::markConsentRejected($consent, $request);
+            // First, while the emails are still readable: the two steps below
+            // replace them with placeholders, and marketing_consents is keyed
+            // by email.
+            self::deleteMarketingConsents($proposal, $consent);
             self::anonymiseAllConsents($proposal);
             // Before anonymiseAccountHolders(), which is what it reads to tell
             // a row addressed to the client from one addressed to a bank.
@@ -121,6 +126,62 @@ class RgpdConsentWithdrawalService
      * timestamps (signed_at, rejected_at) + IPs as legal proof that the
      * acceptance and the withdrawal both took place.
      */
+    /**
+     * Marketing opt-ins are a separate register, keyed by email rather than by
+     * proposal, so the anonymisation the rest of this service does would leave
+     * them untouched — a standing record of the person, with their email, IP
+     * and user agent, surviving a withdrawal.
+     *
+     * These rows are deleted rather than anonymised: nothing references their
+     * id, so unlike documents (kept with purged_at so the audit chain holds)
+     * there is no chain to preserve, and an anonymised row could no longer
+     * serve as the suppression list that was the reason to keep declines.
+     *
+     * MUST run before anonymiseAllConsents()/anonymiseAccountHolders(), which
+     * overwrite the very emails this looks up.
+     */
+    private static function deleteMarketingConsents(?Proposal $proposal, ProposalRgpdConsent $consent): void
+    {
+        $normalise = fn ($email) => mb_strtolower(trim((string) $email));
+
+        $emails = collect([$consent->client_email]);
+
+        if ($proposal) {
+            $emails = $emails->merge(
+                $proposal->proposalRgpdConsents()->pluck('client_email')
+            );
+
+            $proposal->loadProposalDetails();
+            $emails = $emails->merge(
+                collect($proposal->proposalDetails?->accountHolders ?? [])->pluck('email')
+            );
+        }
+
+        $emails = $emails->map($normalise)->filter()->unique()->values();
+
+        if ($emails->isEmpty() && ! $proposal) {
+            return;
+        }
+
+        MarketingConsent::query()
+            ->where(function ($q) use ($emails, $proposal) {
+                if ($emails->isNotEmpty()) {
+                    $q->whereIn('email', $emails->all());
+                }
+
+                // The financing form links the row to the proposal itself, so
+                // catch it even if the email has since changed. Grouped so the
+                // orWhere cannot widen the delete beyond this proposal.
+                if ($proposal) {
+                    $q->orWhere(function ($inner) use ($proposal) {
+                        $inner->where('consentable_type', $proposal->getMorphClass())
+                            ->where('consentable_id', $proposal->getKey());
+                    });
+                }
+            })
+            ->delete();
+    }
+
     private static function anonymiseAllConsents(?Proposal $proposal): void
     {
         if (!$proposal) {

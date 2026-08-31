@@ -20,6 +20,11 @@ class CookieConsentGatingTest extends TestCase
         return file_get_contents(resource_path('views/app.blade.php'));
     }
 
+    private function trackingConfig(): string
+    {
+        return file_get_contents(config_path('tracking.php'));
+    }
+
     public function test_the_root_template_does_not_load_the_marketing_tags_itself(): void
     {
         $blade = $this->rootTemplate();
@@ -45,8 +50,15 @@ class CookieConsentGatingTest extends TestCase
     {
         // Defaults preserved so no environment needs changing for the existing
         // tags to keep working once consent is given.
-        $this->assertSame('AW-17872324702', config('tracking.google_ads_id'));
-        $this->assertSame('2216717332158595', config('tracking.meta_pixel_id'));
+        //
+        // Asserted against the DEFAULT written in the config file, not against
+        // the resolved value: this very PR tells you to set these variables on
+        // dev/staging, and reading config() here would fail the moment anyone
+        // follows that advice.
+        $config = $this->trackingConfig();
+
+        $this->assertStringContainsString("env('GOOGLE_ADS_ID', 'AW-17872324702')", $config);
+        $this->assertStringContainsString("env('META_PIXEL_ID', '2216717332158595')", $config);
     }
 
     public function test_both_trackers_are_injected_only_behind_the_marketing_gate(): void
@@ -61,6 +73,28 @@ class CookieConsentGatingTest extends TestCase
         $this->assertNotFalse($gate, 'The loader must gate on the marketing category.');
         $this->assertGreaterThan($gate, strpos($tracking, 'loadGoogleAds(googleAdsId)'));
         $this->assertGreaterThan($gate, strpos($tracking, 'loadMetaPixel(metaPixelId)'));
+    }
+
+    /**
+     * Withdrawal has to clear the cookies on the domain the trackers actually
+     * wrote them on — the registrable domain, not the host we are served from.
+     * On lf.outsmartis.dev the cookie lives on .outsmartis.dev, so a cleaner
+     * that only tries the host leaves every identifier behind while reporting
+     * the consent as withdrawn.
+     */
+    public function test_withdrawal_clears_cookies_up_the_domain_chain(): void
+    {
+        $tracking = file_get_contents(resource_path('js/lib/tracking.js'));
+
+        $this->assertStringContainsString('function cookieDomainCandidates(', $tracking);
+        $this->assertStringContainsString(
+            'cookieDomainCandidates(window.location.hostname)',
+            $tracking,
+            'clearTrackerCookies() must build its Domain list from the walker.',
+        );
+
+        // The old, broken shape: only the host, bare and dotted.
+        $this->assertStringNotContainsString('[null, host, `.${host}`]', $tracking);
     }
 
     public function test_accept_and_reject_carry_identical_visual_weight(): void
@@ -94,9 +128,11 @@ class CookieConsentGatingTest extends TestCase
             );
         }
 
-        $this->assertSame(
-            'WvvWCIiG_-gbEN6QmMpC',
-            config('tracking.google_ads_conversion_label'),
+        // Same reasoning as the tag-id test: the default in the file, not the
+        // value this environment happens to resolve.
+        $this->assertStringContainsString(
+            "env('GOOGLE_ADS_CONVERSION_LABEL', 'WvvWCIiG_-gbEN6QmMpC')",
+            $this->trackingConfig(),
         );
     }
 

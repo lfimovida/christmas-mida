@@ -117,11 +117,30 @@ return new class extends Migration
             if (! Schema::hasColumn('marketing_consents', 'user_agent')) {
                 $table->string('user_agent', 512)->nullable();
             }
-            if (! Schema::hasColumn('marketing_consents', 'consentable_type')) {
-                $table->nullableMorphs('consentable');
+            // nullableMorphs() and timestamps() each create TWO columns, so
+            // guarding on one of the pair would either die on "Duplicate column"
+            // or leave the other missing — and a missing updated_at only shows
+            // up as a swallowed error inside MarketingConsent::record().
+            $missingMorphType = ! Schema::hasColumn('marketing_consents', 'consentable_type');
+            $missingMorphId = ! Schema::hasColumn('marketing_consents', 'consentable_id');
+
+            if ($missingMorphType) {
+                $table->string('consentable_type')->nullable();
+            }
+            if ($missingMorphId) {
+                $table->unsignedBigInteger('consentable_id')->nullable();
+            }
+            // Only when the whole pair was absent: adding the index over a
+            // column that was already there risks colliding with one the other
+            // migration created.
+            if ($missingMorphType && $missingMorphId) {
+                $table->index(['consentable_type', 'consentable_id']);
             }
             if (! Schema::hasColumn('marketing_consents', 'created_at')) {
-                $table->timestamps();
+                $table->timestamp('created_at')->nullable();
+            }
+            if (! Schema::hasColumn('marketing_consents', 'updated_at')) {
+                $table->timestamp('updated_at')->nullable();
             }
         });
     }
