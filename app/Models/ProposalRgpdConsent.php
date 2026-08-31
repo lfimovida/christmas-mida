@@ -290,7 +290,10 @@ class ProposalRgpdConsent extends Model
                         $proposal->creator?->name,
                         $signingUrl,
                     ],
-                    "Olá {$consent->client_name}, o Grupo L&F precisa do seu consentimento RGPD para avançar com o seu processo de crédito. Aceda aqui: {$signingUrl}",
+                    // Snapshot espelha o corpo do template Meta e usa as TRÊS variáveis
+                    // ({{1}} nome, {{2}} consultor(a), {{3}} link) — o template aprovado
+                    // tem de as usar todas, por ordem. Curto de propósito.
+                    "Olá {$consent->client_name}, {$proposal->creator?->name} (Grupo L&F) precisa do seu consentimento RGPD. Assine aqui: {$signingUrl}",
                     $proposal,
                     $holder->id,
                     $proposal->creator_id,

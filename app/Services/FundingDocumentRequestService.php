@@ -96,7 +96,10 @@ class FundingDocumentRequestService
                     $details->financing_type ?? 'financiamento',
                     $uploadUrl,
                 ],
-                "Olá {$firstHolder->name}, para avançar com o seu processo de crédito no Grupo L&F precisamos da sua documentação. Envie aqui: {$uploadUrl}",
+                // Snapshot espelha o corpo do template Meta e usa as TRÊS variáveis
+                // ({{1}} nome, {{2}} tipo de financiamento, {{3}} link) — o template
+                // aprovado tem de as usar todas, por ordem. Curto de propósito.
+                "Olá {$firstHolder->name}, falta a documentação do seu " . ($details->financing_type ?? 'financiamento') . " no Grupo L&F. Envie aqui: {$uploadUrl}",
                 $proposal,
                 $firstHolder->id,
                 $proposal->creator_id,
