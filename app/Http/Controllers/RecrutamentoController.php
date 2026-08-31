@@ -63,8 +63,11 @@ class RecrutamentoController extends Controller
         unset($validated['marketing_consent']);
         $marketingConsent = $request->boolean('marketing_consent');
 
+        // Public, unauthenticated route: the body is a candidate's name, email
+        // and phone number, so only the shape of the submission is logged. The
+        // candidate row created below is the record of what was submitted.
         Log::info('Recruitment form submitted', [
-            'data' => $validated
+            'fields' => array_keys($validated),
         ]);
 
         try {
@@ -79,7 +82,6 @@ class RecrutamentoController extends Controller
 
             Log::info('Academy candidate created', [
                 'candidate_id' => $candidate->id,
-                'email' => $candidate->email
             ]);
 
             MarketingConsent::record(
@@ -112,7 +114,7 @@ class RecrutamentoController extends Controller
                     null,
                     $validated['email'] // Dynamic email from form
                 );
-                Log::info('Candidate confirmation email sent to: ' . $validated['email']);
+                Log::info('Candidate confirmation email sent', ['candidate_id' => $candidate->id]);
             } catch (\Exception $e) {
                 Log::warning('Failed to send candidate confirmation email: ' . $e->getMessage());
             }

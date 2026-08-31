@@ -314,9 +314,16 @@ class RgpdConsentWithdrawalService
         if (!$proposal) {
             return;
         }
+        // DB::table() bypasses Eloquent, so updated_at has to be set by hand —
+        // without it a purged note is timestamp-identical to one never touched,
+        // and a right-to-erasure action cannot be evidenced from the row.
+        // anonymiseEmailLogs() above already does this.
         DB::table('process_notes')
             ->where('proposal_id', $proposal->id)
-            ->update(['note' => self::PURGED_PLACEHOLDER]);
+            ->update([
+                'note'       => self::PURGED_PLACEHOLDER,
+                'updated_at' => now(),
+            ]);
     }
 
     /**
@@ -330,9 +337,14 @@ class RgpdConsentWithdrawalService
         if (!$proposal) {
             return;
         }
+        // As in anonymiseProcessNotes(): DB::table() does not stamp updated_at,
+        // so the purge would otherwise leave no trace of when it happened.
         DB::table('proposal_status_histories')
             ->where('proposal_id', $proposal->id)
-            ->update(['description' => self::PURGED_DESCRIPTION_NOTE]);
+            ->update([
+                'description' => self::PURGED_DESCRIPTION_NOTE,
+                'updated_at'  => now(),
+            ]);
     }
 
     private static function deleteSimulationMaps(?Proposal $proposal): void

@@ -173,12 +173,56 @@ return [
             'Trimestral' => 3,
             'Anual' => 12
         ],
+        /*
+        |--------------------------------------------------------------------
+        | Fator de fracionamento para comissões (LF-100149)
+        |--------------------------------------------------------------------
+        | Número de prestações por ano. A invariante que define esta tabela:
+        |
+        |   splitting_factor_for_comission[X] * splitting_factor_for_months_to_pay[X] === 12
+        |
+        | (prestações por ano x meses por prestação = 12 meses). Está garantida
+        | pelo teste tests/Unit/Commissions/SplittingFactorInvariantTest.php.
+        |
+        | A tabela abaixo é a CORRETA e vigora a partir da data em
+        | 'splitting_factor_corrected_from'.
+        */
         'splitting_factor_for_comission' => [
+            'Mensal' => 12,
+            'Semestral'  => 2,
+            'Trimestral' => 4,
+            'Anual'  => 1
+        ],
+
+        /*
+        | TABELA LEGADA — OS VALORES ABAIXO ESTÃO ERRADOS E ESTÃO AQUI DE
+        | PROPÓSITO. NÃO "CORRIGIR".
+        |
+        | Até à data de corte o sistema usou, por engano, a tabela
+        | 'splitting_factor_for_months_to_pay' (meses por prestação) como
+        | divisor das comissões de carteira: Semestral 6 em vez de 2 e
+        | Trimestral 3 em vez de 4 — violando a invariante acima.
+        |
+        | Por decisão do André (30/08/2026) os meses já fechados NÃO são
+        | recalculados. Estes valores são preservados para que a regeração de
+        | um mês fechado reproduza exatamente o que foi pago na altura.
+        | Apagá-los ou "corrigi-los" faria os meses fechados passar a gerar
+        | números diferentes dos que foram efetivamente pagos.
+        */
+        'splitting_factor_for_comission_legacy' => [
             'Mensal' => 12,
             'Semestral'  => 6,
             'Trimestral' => 3,
             'Anual'  => 1
         ],
+
+        /*
+        | Data de corte: a partir deste dia (inclusive) usa-se a tabela
+        | corrigida; antes dele, a tabela legada. 2026-09-01 = primeiro dia do
+        | primeiro mês de comissões ainda não iniciado à data da correção
+        | (30/08/2026), para não partir nenhum mês a meio.
+        */
+        'splitting_factor_corrected_from' => '2026-09-01',
 
     ],
 

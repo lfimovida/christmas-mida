@@ -14,6 +14,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Spatie\Permission\Models\Role;
+use Tests\Concerns\SeedsAForeignTenant;
 use Tests\TestCase;
 
 /**
@@ -30,6 +31,7 @@ use Tests\TestCase;
 class RgpdEmailLogPurgeTest extends TestCase
 {
     use RefreshDatabase;
+    use SeedsAForeignTenant;
 
     protected function setUp(): void
     {
@@ -190,6 +192,96 @@ class RgpdEmailLogPurgeTest extends TestCase
         $this->assertSame(0, DB::table('proposal_email_logs')->where('proposal_id', $proposal->id)->count());
     }
 
+    // ---- the legal proof the anonymisation must NOT erase (LF-100150) ----
+
+    /**
+     * anonymiseAllConsents()'s own docblock: it "keeps timestamps (signed_at,
+     * rejected_at) + IPs as legal proof that the acceptance and the withdrawal
+     * both took place". Nothing asserted it — `grep -rn "signed_ip\|rejected_ip"
+     * tests/` returned nothing — so adding `'signed_ip' => null,
+     * 'rejected_ip' => null` to that update was a mutation the whole suite
+     * passed through. Erasing the IPs destroys the only evidence that the
+     * client, and not somebody else, gave and then withdrew the consent.
+     */
+    public function test_the_withdrawal_keeps_the_ip_proof_of_signature_and_of_the_withdrawal(): void
+    {
+        [, $consent] = $this->makeConsentedProcess();
+        $consent->forceFill(['signed_ip' => '198.51.100.10'])->save();
+
+        $result = RgpdConsentWithdrawalService::withdraw(
+            $consent,
+            '245678913',
+            Request::create('/', 'POST', [], [], [], ['REMOTE_ADDR' => '198.51.100.20'])
+        );
+        $this->assertSame(RgpdConsentWithdrawalService::RESULT_OK, $result);
+
+        $consent->refresh();
+
+        // The personal data is gone…
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $consent->client_name);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $consent->client_email);
+        $this->assertNull($consent->signed_user_agent);
+
+        // …and the proof that both acts happened is not.
+        $this->assertNotNull($consent->signed_at);
+        $this->assertNotNull($consent->rejected_at);
+        $this->assertSame('198.51.100.10', $consent->signed_ip, 'the signature IP is legal proof, not PII to purge');
+        $this->assertSame('198.51.100.20', $consent->rejected_ip, 'the withdrawal IP is legal proof, not PII to purge');
+    }
+
+    /**
+     * The co-holder's row goes through the same update — anonymiseAllConsents
+     * loops over EVERY consent of the proposal — so it has to keep its proof
+     * too. A second titular is exactly the case the method was written for.
+     */
+    public function test_the_co_holders_consent_keeps_its_ip_proof_too(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $consent->forceFill(['signed_ip' => '198.51.100.10'])->save();
+
+        $coHolder = new ProposalRgpdConsent();
+        $coHolder->forceFill([
+            'proposal_id'  => $proposal->id,
+            'client_name'  => 'Rui Martins',
+            'client_email' => 'rui@teste.pt',
+            'client_nif'   => '245678914',
+            'token'        => bin2hex(random_bytes(16)),
+            'sent_at'      => now()->subDay(),
+            'signed_at'    => now()->subHours(3),
+            'signed_ip'    => '198.51.100.30',
+        ])->save();
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $coHolder->refresh();
+
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $coHolder->client_name);
+        $this->assertSame(RgpdConsentWithdrawalService::PURGED_PLACEHOLDER, $coHolder->client_email);
+        $this->assertNotNull($coHolder->signed_at);
+        $this->assertSame('198.51.100.30', $coHolder->signed_ip);
+    }
+
+    /**
+     * And the loop is scoped: `where('proposal_id', $proposal->id)`. Another
+     * process's consent — a whole different client, of a whole different team —
+     * must come out of the withdrawal untouched, name included.
+     */
+    public function test_the_withdrawal_does_not_reach_another_processs_consent(): void
+    {
+        [, $consent] = $this->makeConsentedProcess();
+
+        $foreignProposal = $this->foreignCreditProposal();
+        $foreignConsent = $this->foreignConsent($foreignProposal);
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $foreignConsent->refresh();
+        $this->assertSame(self::FOREIGN_CLIENT_NAME, $foreignConsent->client_name);
+        $this->assertSame(self::FOREIGN_CLIENT_EMAIL, $foreignConsent->client_email);
+        $this->assertSame(self::FOREIGN_SIGNED_IP, $foreignConsent->signed_ip);
+        $this->assertNull($foreignConsent->rejected_at);
+    }
+
     /** @return array{0: Proposal, 1: ProposalRgpdConsent} */
     private function makeConsentedProcess(): array
     {
@@ -229,17 +321,21 @@ class RgpdEmailLogPurgeTest extends TestCase
             'requested_capital' => 100000,
         ]);
 
-        (new AccountHolder())->forceFill([
+        $holder = (new AccountHolder())->forceFill([
             'funding_proposal_id' => $details->id,
             'name'                => 'Joana Martins',
             'email'               => 'joana@teste.pt',
             'phone_number'        => '912345678',
             'first_holder'        => true,
-        ])->save();
+        ]);
+        $holder->save();
 
         $consent = new ProposalRgpdConsent();
         $consent->forceFill([
             'proposal_id'  => $proposal->id,
+            // O portão conta titulares, não linhas (LF-100147); em produção
+            // nenhuma via de criação deixa este campo a null.
+            'account_holder_id' => $holder->id,
             'client_name'  => 'Joana Martins',
             'client_email' => 'joana@teste.pt',
             'client_nif'   => '245678913',

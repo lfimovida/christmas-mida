@@ -133,11 +133,21 @@ class Policy extends Model
     }
 
 
+    /**
+     * @deprecated LF-100149 — sem chamadores fora deste modelo (verificado por
+     * grep a app/, resources/, routes/, database/ e tests/ em 30/08/2026; o
+     * código vivo usa sempre as variantes ...At($date)). NÃO é consciente da
+     * data: usa sempre o fator CORRIGIDO. Se voltar a ser usado, migrar para
+     * getChargedBaseAmountAt($date).
+     */
     public function getChargedBaseAmount(): float
     {
         return $this->base_api / $this->getSplittingFactorForCommission();
     }
 
+    /**
+     * @deprecated LF-100149 — ver getChargedBaseAmount(). Usa o fator CORRIGIDO.
+     */
     public function getChargedComplementaryAmount(): float
     {
         return $this->complementary_api / $this->getSplittingFactorForCommission();
@@ -191,11 +201,20 @@ class Policy extends Model
     }
 
     /// Wallet
+
+    /**
+     * @deprecated LF-100149 — sem chamadores fora deste modelo (verificado em
+     * 30/08/2026; o cálculo de comissões usa getWalletBaseCommissionAt($date)).
+     * NÃO é consciente da data: usa sempre o fator CORRIGIDO.
+     */
     public function getWalletBaseCommission(float $baseCommissionRate): float
     {
         return ($this->base_api * $baseCommissionRate) / $this->getSplittingFactorForCommission();
     }
 
+    /**
+     * @deprecated LF-100149 — ver getWalletBaseCommission(). Usa o fator CORRIGIDO.
+     */
     public function getWalletComplementaryCommission(float $complementaryCommissionRate): float
     {
         return ($this->complementary_api * $complementaryCommissionRate) / $this->getSplittingFactorForCommission();
@@ -218,15 +237,57 @@ class Policy extends Model
         return $factorsList[$this->paymentSplitting->name] ?? 1;
     }
 
-    public function getSplittingFactorForCommission(): int
+    /**
+     * Número de prestações por ano usado como divisor das comissões (LF-100149).
+     *
+     * Consciente da data: até à data de corte
+     * (commissions.insurances.splitting_factor_corrected_from) devolve a tabela
+     * LEGADA, que está errada para Trimestral/Semestral, mas é preservada de
+     * propósito para que a regeração de um mês já fechado reproduza exatamente
+     * o que foi pago. A partir da data de corte devolve a tabela corrigida.
+     *
+     * $date é a data do mês de comissões a que o cálculo respeita. Todos os
+     * chamadores em App\Services\Commissions passam ou $this->date (último dia
+     * do mês gerado) ou uma data contida nesse mês (data de início/anulação da
+     * apólice, filtradas para o próprio mês), ou — no caso da recuperação de
+     * meses em falta — a data do mês em falta, que é precisamente a época que
+     * se pretende reproduzir.
+     *
+     * $date null devolve sempre a tabela CORRIGIDA (comportamento seguro).
+     */
+    public function getSplittingFactorForCommission(?Carbon $date = null): int
     {
-        $factorsList = config("commissions.insurances.splitting_factor_for_comission");
-
         if (!$this->paymentSplitting) {
             return 1;
         }
 
+        $cutover = self::splittingFactorCutover();
+
+        $useLegacy = $date !== null && $cutover !== null && $date->lt($cutover);
+
+        $factorsList = $useLegacy
+            ? config('commissions.insurances.splitting_factor_for_comission_legacy')
+            : config('commissions.insurances.splitting_factor_for_comission');
+
         return $factorsList[$this->paymentSplitting->name] ?? 1;
+    }
+
+    /**
+     * Data de corte do fator de fracionamento (início do dia).
+     *
+     * Deliberadamente NÃO memorizada: um valor em cache estático ignoraria
+     * silenciosamente qualquer config() alterada em runtime — uma armadilha
+     * para quem escreva testes futuros sobre código de dinheiro. O custo é
+     * desprezável face ao resto da geração de comissões.
+     *
+     * Devolve null se não estiver configurada, caso em que se usa sempre a
+     * tabela corrigida.
+     */
+    private static function splittingFactorCutover(): ?Carbon
+    {
+        $configured = config('commissions.insurances.splitting_factor_corrected_from');
+
+        return $configured === null ? null : Carbon::parse($configured)->startOfDay();
     }
 
     // -------------------------------------------------------
@@ -260,12 +321,12 @@ class Policy extends Model
 
     public function getChargedBaseAmountAt(Carbon $date): float
     {
-        return $this->apiAt($date)['base_api'] / $this->getSplittingFactorForCommission();
+        return $this->apiAt($date)['base_api'] / $this->getSplittingFactorForCommission($date);
     }
 
     public function getChargedComplementaryAmountAt(Carbon $date): float
     {
-        return $this->apiAt($date)['complementary_api'] / $this->getSplittingFactorForCommission();
+        return $this->apiAt($date)['complementary_api'] / $this->getSplittingFactorForCommission($date);
     }
 
     public function getTotalChargedAmountAt(Carbon $date): float

@@ -303,10 +303,12 @@ export default function SimulatorVP({
                 return;
             }
 
-            // Store result data with simulation_id
+            // Store result data with simulation_id + public token (LF-100143: the
+            // contact-preference call authenticates with the token, not the id).
             const resultDataWithId = {
                 ...result.data,
-                simulation_id: result.simulation_id || null
+                simulation_id: result.simulation_id || null,
+                simulation_token: result.simulation_token || null
             };
             setResultData(resultDataWithId);
             setIsResult(true);
@@ -1001,8 +1003,8 @@ export default function SimulatorVP({
                     </div>
                 )}
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_id && isPublic && (
-                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            {isResult && resultData && resultData.simulation_token && isPublic && (
+                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
             )}
         </>
     );
