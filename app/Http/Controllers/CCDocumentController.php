@@ -738,6 +738,10 @@ class CCDocumentController extends Controller
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Um 403/404 dos guards de acesso é uma decisão, não uma avaria:
+            // mascará-lo escondia a recusa. Mesmo padrão do upload/delete.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document view error: ' . $e->getMessage());
             abort(404, 'Document not found');
@@ -799,6 +803,10 @@ class CCDocumentController extends Controller
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Um 403/404 dos guards de acesso é uma decisão, não uma avaria:
+            // mascará-lo escondia a recusa. Mesmo padrão do upload/delete.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document download error: ' . $e->getMessage());
             abort(404, 'Document not found');
@@ -892,18 +900,26 @@ class CCDocumentController extends Controller
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
 
-        // CEO and managers can access all proposals
-        if (in_array($userRole, ['CEO', 'CreditManager', 'AdministrativeCoordinator'])) {
+        // CEO and managers can access all proposals. SuperAdmin sees everything
+        // everywhere else in the app; the first default-deny version of this
+        // list silently locked it out.
+        if (in_array($userRole, ['SuperAdmin', 'CEO', 'CreditManager', 'AdministrativeCoordinator'])) {
             return;
         }
 
         // Gestor(a) de Crédito (LF-148): gere os documentos de identidade dos
-        // seus processos. O scope fino — atribuídos a si, ou o recurso genérico
-        // interno/externo — está em checkCreditDocumentsAccess(), que corre logo
-        // a seguir em todos os chamadores; aqui só se reconhece o cargo, para
-        // que o default-deny abaixo não lhe feche a porta.
+        // seus processos DE CRÉDITO. O scope fino — atribuídos a si, ou o
+        // recurso genérico interno/externo — está em checkCreditDocumentsAccess(),
+        // que corre logo a seguir em todos os chamadores; aqui reconhece-se o
+        // cargo apenas no setor onde ele existe. Fora do crédito esse segundo
+        // guard é um no-op, e um return incondicional aqui dava-lhe o CC de
+        // QUALQUER proposta de seguros — cai antes no default-deny.
         if ($userRole === 'CreditTeamManager') {
-            return;
+            if ((int) $proposal->business_sector_id === 2) {
+                return;
+            }
+
+            abort(404);
         }
 
         // Consultant can only access their own proposals (created or assigned)

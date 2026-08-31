@@ -41,6 +41,20 @@ class AcademyModuleVideoPrivacyTest extends TestCase
 
         $this->trainee = User::factory()->create();
         $this->trainee->assignRole('Trainee');
+        // A real trainee always has an AcademyTrainee record; the stream gate
+        // refuses the role without one (mirrors the "Os Meus Módulos" listing).
+        $candidate = AcademyCandidate::create([
+            'nome_completo'    => 'Formando Base',
+            'email'            => 'formando.base' . uniqid() . '@teste.pt',
+            'contacto'         => '912345678',
+            'cargo_pretendido' => 'Consultor',
+            'status'           => 'in_training',
+        ]);
+        AcademyTrainee::create([
+            'candidate_id'      => $candidate->id,
+            'user_id'           => $this->trainee->id,
+            'registration_date' => now()->toDateString(),
+        ]);
 
         Storage::fake('public');
         Storage::fake('private');
@@ -197,6 +211,43 @@ class AcademyModuleVideoPrivacyTest extends TestCase
         Storage::disk('private')->put($video->path, $content);
 
         $this->actingAs($consultor)
+            ->get(route('academy.modules.videos.stream', $video->id))
+            ->assertOk();
+    }
+
+    public function test_a_trainee_role_without_a_trainee_record_is_refused(): void
+    {
+        // A listagem "Os Meus Módulos" redireciona quem não tem registo de
+        // formando; o stream tem de espelhar isso em vez de deixar ver tudo.
+        $user = User::factory()->create();
+        $user->assignRole('Trainee');
+
+        $content = str_repeat('A', 100);
+        $video = $this->makeVideoRow($content, 'academy/module-videos/norec.mp4', 'consultor');
+        Storage::disk('private')->put($video->path, $content);
+
+        $this->actingAs($user)
+            ->get(route('academy.modules.videos.stream', $video->id))
+            ->assertForbidden();
+    }
+
+    public function test_an_archived_module_video_is_refused_to_the_trainee_but_not_to_management(): void
+    {
+        // A listagem só mostra módulos ativos (is_active = true); depois do
+        // arquivo o vídeo não pode continuar alcançável por id ao formando.
+        $consultor = $this->makeTraineeWithCargo('Consultor');
+        $content = str_repeat('A', 100);
+        $video = $this->makeVideoRow($content, 'academy/module-videos/arch.mp4', 'consultor');
+        Storage::disk('private')->put($video->path, $content);
+        $video->module->update(['is_active' => false]);
+
+        $this->actingAs($consultor)
+            ->get(route('academy.modules.videos.stream', $video->id))
+            ->assertForbidden();
+
+        // Papéis de gestão continuam sem restrição — precisam de rever o
+        // conteúdo arquivado.
+        $this->actingAs($this->director)
             ->get(route('academy.modules.videos.stream', $video->id))
             ->assertOk();
     }

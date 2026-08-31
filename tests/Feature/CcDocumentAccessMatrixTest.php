@@ -220,6 +220,14 @@ class CcDocumentAccessMatrixTest extends TestCase
             'RealEstateAgent'    => ['RealEstateAgent'],
             'Trainee'            => ['Trainee'],
             'AcademyDirector'    => ['AcademyDirector'],
+            // Estes dois nunca estiveram em nenhuma das listas e caíam por
+            // baixo autorizados; ficam explicitamente no default-deny.
+            'NorthCoordinator'   => ['NorthCoordinator'],
+            'SouthCoordinator'   => ['SouthCoordinator'],
+            // A CTM só existe no crédito: numa proposta de SEGUROS o
+            // checkCreditDocumentsAccess é no-op e nada lhe daria scope —
+            // ver os testes de crédito abaixo para o caminho onde ela passa.
+            'CreditTeamManager'  => ['CreditTeamManager'],
         ];
     }
 
@@ -276,18 +284,13 @@ class CcDocumentAccessMatrixTest extends TestCase
         $this->assertDatabaseMissing('documents', ['id' => $document->id]);
     }
 
-    /**
-     * CreditTeamManager está aqui de propósito: checkCreditDocumentsAccess()
-     * trata-a explicitamente (LF-148), pelo que fechá-la no default-deny seria
-     * partir o fluxo da Gestor(a) de Crédito, não apertá-lo.
-     */
     public static function allowedRoles(): array
     {
         return [
+            'SuperAdmin'                => ['SuperAdmin'],
             'CEO'                       => ['CEO'],
             'CreditManager'             => ['CreditManager'],
             'AdministrativeCoordinator' => ['AdministrativeCoordinator'],
-            'CreditTeamManager'         => ['CreditTeamManager'],
         ];
     }
 
@@ -297,5 +300,71 @@ class CcDocumentAccessMatrixTest extends TestCase
         $this->upload($this->owner)->assertSuccessful();
 
         $this->assertSame(1, Document::where('proposal_id', $this->proposal->id)->count());
+    }
+
+    // ——— CreditTeamManager: o único setor dela é o crédito (LF-148) ———
+
+    /** Um processo de crédito atribuído à própria CTM, com um titular. */
+    private function makeFundingProposalFor(User $ctm): array
+    {
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (!$status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        $proposal = new Proposal();
+        $proposal->forceFill([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id'         => $this->owner->id,
+            'credit_manager_id'  => $ctm->id,
+            'priority'           => 'media',
+            'stage'              => 'Documentos requisitados',
+            'number'             => 'GC-' . uniqid(),
+        ])->save();
+
+        $details = \App\Models\FundingProposal::create([
+            'proposal_id'       => $proposal->id,
+            'financing_type'    => 'Crédito Pessoal',
+            'requested_capital' => 100000,
+        ]);
+
+        $holder = new \App\Models\AccountHolder();
+        $holder->forceFill([
+            'funding_proposal_id' => $details->id,
+            'name'                => 'Titular Crédito',
+            'email'               => 'titular@teste.pt',
+            'phone_number'        => '910000001',
+            'first_holder'        => true,
+        ])->save();
+
+        return [$proposal->fresh(), $holder->fresh()];
+    }
+
+    /** No crédito, atribuído a si, a CTM continua a gerir os CC (LF-148). */
+    public function test_the_ctm_still_uploads_on_her_own_credit_process(): void
+    {
+        $ctm = $this->user('CreditTeamManager');
+        [$proposal, $holder] = $this->makeFundingProposalFor($ctm);
+
+        $this->actingAs($ctm)->post(
+            route('proposals.cc-documents.upload', ['proposalId' => $proposal->id]),
+            [
+                'file'          => UploadedFile::fake()->create('cc.pdf', 10, 'application/pdf'),
+                'titular_type'  => 'account_holder',
+                'titular_id'    => $holder->id,
+                'document_type' => 'cc',
+                'side'          => 'front',
+            ]
+        )->assertSuccessful();
+
+        $this->assertSame(1, Document::where('proposal_id', $proposal->id)->count());
     }
 }

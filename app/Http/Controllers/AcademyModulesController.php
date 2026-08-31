@@ -264,7 +264,21 @@ class AcademyModulesController extends Controller
         }
 
         $trainee = \App\Models\AcademyTrainee::where('user_id', $user->id)->with('candidate')->first();
-        $tipo = AcademyModule::tipoForCargo($trainee?->candidate?->cargo_pretendido);
+
+        // A listagem "Os Meus Módulos" redireciona quem não tem registo de
+        // formando; sem este espelho, o stream deixava esse mesmo utilizador
+        // ver QUALQUER vídeo por id.
+        if (!$trainee) {
+            abort(403, 'Sem registo de formando.');
+        }
+
+        // A listagem só mostra módulos ativos; um vídeo de um módulo arquivado
+        // não deve continuar alcançável por id depois do arquivo.
+        if ($video->module && !$video->module->is_active) {
+            abort(403, 'Este módulo já não está disponível.');
+        }
+
+        $tipo = AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido);
 
         if ($tipo && $video->module && $video->module->tipo !== $tipo) {
             abort(403, 'Este módulo não pertence ao teu perfil de formação.');

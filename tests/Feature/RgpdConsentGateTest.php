@@ -201,6 +201,33 @@ class RgpdConsentGateTest extends TestCase
         $this->assertSame('RGPD Submetido', Proposal::find($proposal->id)->stage);
     }
 
+    /**
+     * O latch não pode sobreviver à entrada no fluxo: um processo legacy
+     * movido para «RGPD enviado» ganha um consentimento real — a partir daí é
+     * gerido pelo fluxo e os portões (o público incluído) voltam a aplicar-se
+     * enquanto o consentimento não for assinado. Sem isto,
+     * documentsBlockedByPendingRgpd() curto-circuitava para sempre no exempt.
+     */
+    public function test_entering_the_flow_clears_the_legacy_exemption(): void
+    {
+        $proposal = $this->makeProcess('Novo', consents: false, legacyExempt: true);
+
+        $this->actingAs($this->creditManager)
+            ->patch(route('process.update-stage', ['id' => $proposal->id]), [
+                'stage' => 'RGPD enviado',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $proposal = Proposal::find($proposal->id);
+        $this->assertSame('RGPD enviado', $proposal->stage);
+        $this->assertSame(1, $proposal->proposalRgpdConsents()->count());
+        $this->assertFalse($proposal->rgpd_consent_flow_exempt, 'exemption must clear when a consent is created');
+        $this->assertTrue(
+            $proposal->documentsBlockedByPendingRgpd(),
+            'with a pending (unsigned) consent the public docs gate must apply again'
+        );
+    }
+
     /** E um processo com todos os consentimentos assinados continua a passar. */
     public function test_a_fully_signed_process_still_advances(): void
     {

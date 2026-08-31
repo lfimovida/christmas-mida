@@ -37,12 +37,22 @@ return new class extends Migration
                     $path = $video->path;
 
                     // Já migrado (ou nunca esteve em public): nada a fazer.
+                    // Só se pode confiar na cópia privada quando o original
+                    // público já não existe, ou quando os tamanhos batem — uma
+                    // cópia truncada de uma execução falhada também "exists",
+                    // e tratá-la como migrada apagaria aqui o único original
+                    // bom. Nesse caso remove-se a cópia incompleta e repete-se
+                    // a cópia mais abaixo.
                     if ($private->exists($path)) {
-                        if ($public->exists($path)) {
+                        if (!$public->exists($path)) {
+                            continue;
+                        }
+                        if ($private->size($path) === $public->size($path)) {
                             // Cópia órfã deixada no disco público — remover.
                             $public->delete($path);
+                            continue;
                         }
-                        continue;
+                        $private->delete($path);
                     }
 
                     if (!$public->exists($path)) {
@@ -84,6 +94,12 @@ return new class extends Migration
                         $public->delete($path);
                     } else {
                         $hadFailure = true;
+                        // A cópia truncada não pode ficar para trás: uma
+                        // re-execução leria "private exists" como "já migrado"
+                        // e apagaria o original público — o único bom.
+                        if ($private->exists($path)) {
+                            $private->delete($path);
+                        }
                         Log::warning('LF-100090: cópia privada do vídeo incompleta — original público mantido', [
                             'video_id' => $video->id,
                             'path' => $path,
@@ -147,11 +163,18 @@ return new class extends Migration
                 foreach ($videos as $video) {
                     $path = $video->path;
 
+                    // Mesmo guard do up(), em espelho: um writeStream truncado
+                    // ainda "exists", e apagar a origem com base nisso deixaria
+                    // o ficheiro truncado como única cópia.
                     if ($public->exists($path)) {
-                        if ($private->exists($path)) {
-                            $private->delete($path);
+                        if (!$private->exists($path)) {
+                            continue;
                         }
-                        continue;
+                        if ($public->size($path) === $private->size($path)) {
+                            $private->delete($path);
+                            continue;
+                        }
+                        $public->delete($path);
                     }
 
                     if (!$private->exists($path)) {
@@ -168,8 +191,16 @@ return new class extends Migration
                         fclose($stream);
                     }
 
-                    if ($public->exists($path)) {
+                    if ($public->exists($path) && $public->size($path) === $private->size($path)) {
                         $private->delete($path);
+                    } else {
+                        if ($public->exists($path)) {
+                            $public->delete($path);
+                        }
+                        Log::warning('LF-100090: reversão — cópia pública incompleta, original privado mantido', [
+                            'video_id' => $video->id,
+                            'path' => $path,
+                        ]);
                     }
                 }
             });

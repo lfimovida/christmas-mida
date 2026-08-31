@@ -426,6 +426,15 @@ class ProcessManagementController extends Controller
             ]);
         }
 
+        // The moment a consent exists the process is inside the online flow,
+        // so the pre-flow exemption must not survive: leaving it set would
+        // short-circuit documentsBlockedByPendingRgpd() forever — the public
+        // docs page would never enforce this (or any later) consent, signed,
+        // pending or withdrawn.
+        if ($proposal->rgpd_consent_flow_exempt) {
+            $proposal->forceFill(['rgpd_consent_flow_exempt' => false])->save();
+        }
+
         $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
         $ok = \App\Services\EmailNotificationService::send(
             'rgpd_consent_request',
@@ -8206,16 +8215,12 @@ class ProcessManagementController extends Controller
 
             // Dispatch RGPD consent request to every holder + advance stage.
             // Best-effort: a failure here must never block the creation flow.
-            // Não bloqueia a criação, mas também não passa em silêncio: false
-            // (sem proposalDetails / sem titulares) = processo sem um único
-            // consentimento, que a partir de agora fica bloqueado nos portões
-            // RGPD até o gestor(a) o mover para «RGPD enviado».
+            // Não bloqueia a criação, mas também não passa em silêncio: um
+            // dispatch que não envia nada é registado pelo próprio
+            // dispatchForProposal, com o motivo — o processo fica bloqueado nos
+            // portões RGPD até o gestor(a) o mover para «RGPD enviado».
             try {
-                if (!\App\Models\ProposalRgpdConsent::dispatchForProposal($proposal)) {
-                    \Illuminate\Support\Facades\Log::error('RGPD consent dispatch sent NOTHING (staff create) — processo sem consentimento em ficheiro', [
-                        'proposal_id' => $proposal->id,
-                    ]);
-                }
+                \App\Models\ProposalRgpdConsent::dispatchForProposal($proposal, 'staff create');
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::error('Failed to dispatch RGPD consent requests on staff create: ' . $e->getMessage(), [
                     'proposal_id' => $proposal->id,
