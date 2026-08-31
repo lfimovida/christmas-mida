@@ -196,6 +196,54 @@ class RgpdEmailLogPurgeTest extends TestCase
         ]);
     }
 
+    /**
+     * The NIF is a national identifier, and the sibling column on
+     * account_holders is already nulled by this same service — but the copy on
+     * the consent row was not, and it surfaced in clear text in the
+     * consent-proof dialog on a process the page reported as erased.
+     */
+    public function test_withdrawal_erases_the_nif_from_the_consent_too(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $this->assertNull(
+            $consent->fresh()->client_nif,
+            'The NIF must not survive the erasure — account_holders.nif does not.',
+        );
+
+        // The proof of WHEN it was signed is deliberately kept; only the
+        // identifying data goes.
+        $this->assertNotNull($consent->fresh()->signed_at);
+        $this->assertNotNull($consent->fresh()->rejected_at);
+    }
+
+    /**
+     * A withdrawal deliberately keeps signed_at as the legal proof that the
+     * acceptance happened, so a withdrawn consent carries BOTH stamps. Both
+     * status computations asked about signed_at first, which made the rejected
+     * branch unreachable: the holder card read "RGPD aceite" on a process
+     * whose own banner, right above it, said the client had withdrawn.
+     *
+     * Asserted against the real page props, not against a copy of the rule.
+     */
+    public function test_the_process_detail_reports_a_withdrawn_consent_as_rejected(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $staff = User::factory()->create();
+        $staff->assignRole('CEO');
+
+        $this->actingAs($staff)
+            ->get("/processos/detalhe/{$proposal->id}")
+            ->assertInertia(fn ($page) => $page
+                ->where('proposal.rgpdConsent.status', 'rejected')
+                ->where('proposal.rgpdConsentsByHolder.0.status', 'rejected'));
+    }
+
     public function test_withdrawal_purges_the_text_of_scheduled_bank_sends(): void
     {
         [$proposal, $consent] = $this->makeConsentedProcess();

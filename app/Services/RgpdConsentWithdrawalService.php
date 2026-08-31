@@ -197,6 +197,13 @@ class RgpdConsentWithdrawalService
      * (covers the case where a 2nd holder also has a consent record). Keeps
      * timestamps (signed_at, rejected_at) + IPs as legal proof that the
      * acceptance and the withdrawal both took place.
+     *
+     * client_nif goes too: it is a national identifier, the sibling column on
+     * account_holders is already nulled here, and it was surfacing in clear
+     * text in the consent-proof dialog on a process reported as erased. The
+     * NIF is only needed to authenticate the withdrawal itself, and withdraw()
+     * returns ALREADY_WITHDRAWN before it ever reaches that check on a consent
+     * that has been through here.
      */
     private static function anonymiseAllConsents(?Proposal $proposal): void
     {
@@ -207,6 +214,7 @@ class RgpdConsentWithdrawalService
             $c->update([
                 'client_name'        => self::PURGED_PLACEHOLDER,
                 'client_email'       => self::PURGED_PLACEHOLDER,
+                'client_nif'         => null,
                 'client_phone'       => null,
                 'signed_user_agent'  => null,
             ]);

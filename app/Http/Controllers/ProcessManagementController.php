@@ -3225,9 +3225,11 @@ class ProcessManagementController extends Controller
                 'rejected_at_formatted' => $latestRgpdConsent->rejected_at?->format('d-m-Y H:i'),
                 'rejected_explicit' => $latestRgpdConsent->rejected_at !== null
                     && $latestRgpdConsent->rejected_ip !== null,
-                'status' => $latestRgpdConsent->signed_at
-                    ? 'signed'
-                    : ($latestRgpdConsent->rejected_at ? 'rejected' : 'pending'),
+                // Same ordering as the per-holder status above: a withdrawal
+                // keeps signed_at, so it has to be asked about last.
+                'status' => $latestRgpdConsent->rejected_at
+                    ? 'rejected'
+                    : ($latestRgpdConsent->signed_at ? 'signed' : 'pending'),
             ] : null,
             // Discriminates between the three ways a proposal can end in
             // 'Recusado RGPD'. Looks at every consent on the proposal — not
@@ -3291,10 +3293,17 @@ class ProcessManagementController extends Controller
                         ];
                     }
 
-                    if ($consent->signed_at) {
-                        $status = 'signed';
-                    } elseif ($consent->rejected_at) {
+                    // rejected_at BEFORE signed_at: a post-acceptance
+                    // withdrawal deliberately keeps signed_at as the legal
+                    // proof that the acceptance happened, so a withdrawn
+                    // consent carries both stamps. Asking about signed_at
+                    // first made the rejected branch unreachable and the
+                    // holder card read "RGPD aceite" on a process the banner
+                    // above it reported as refused.
+                    if ($consent->rejected_at) {
                         $status = 'rejected';
+                    } elseif ($consent->signed_at) {
+                        $status = 'signed';
                     } elseif ($consent->superseded_at) {
                         $status = 'superseded';
                     } elseif ($consent->sent_at === null) {
