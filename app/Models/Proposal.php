@@ -557,6 +557,17 @@ class Proposal extends Model
      * email was corrected) counts as pending: nothing signed is on file for
      * him, so a fresh request has to go out before the process moves.
      *
+     * A holder with NO consent row at all counts as pending too (LF-100147).
+     * Walking the rows alone made such a titular invisible: nothing on file
+     * represented him, so nothing could report him as pending, and a process
+     * whose 2.º titular was never contacted passed the gate that exists to
+     * stop exactly that. The kanban move to «RGPD enviado» used to create a
+     * consent for the 1st titular only, so this was the ordinary shape of a
+     * two-titular process moved by hand — and the detail page has always
+     * rendered that titular's pill as 'missing' (rgpdConsentsByHolder), which
+     * is the disagreement this closes. See holderNamesWithoutConsentRow() for
+     * the pre-22/05/2026 processes that legitimately have fewer rows.
+     *
      * Zero consent rows is NOT "nobody is pending". It used to be read that
      * way, and that was the bug: dispatchForProposal() creates nothing and
      * returns false whenever the proposal has no details or no holders, so a
@@ -587,7 +598,7 @@ class Proposal extends Model
             return $this->holderNamesWithoutAnyConsent();
         }
 
-        return $consents
+        $pendingWithARow = $consents
             ->groupBy('account_holder_id')
             ->filter(function ($holderConsents) {
                 $active = $holderConsents->whereNull('superseded_at')->sortByDesc('id')->first();
@@ -598,6 +609,90 @@ class Proposal extends Model
             ->filter()
             ->values()
             ->all();
+
+        return array_values(array_merge(
+            $pendingWithARow,
+            $this->holderNamesWithoutConsentRow($consents)
+        ));
+    }
+
+    /**
+     * The titulares of this process for whom no consent row exists at all —
+     * pending by definition, since nothing was ever asked of them.
+     *
+     * WHY THIS NEEDS A DATE. Between 06/05/2026 (when proposal_rgpd_consents
+     * was created) and 22/05/2026 17:51 WEST (5a47935f6, per-holder consent)
+     * the flow created ONE consent, for the 1st titular, and never intended
+     * to create more. A two-titular process from that window therefore has a
+     * single row on purpose, and demanding one per titular would block it —
+     * even though its 1st titular signed and the process legitimately ran to
+     * the end. That shape is byte-identical to the shape the LF-100147 defect
+     * produces today, so nothing structural can tell the two apart: only when
+     * the rows were written can. Hence the cutoff, read from
+     * config('lf.rgpd_per_holder_consent_live_at').
+     *
+     * The check is "were ALL of this proposal's consents written before the
+     * cutoff", not "was the proposal created before it": a process that got a
+     * post-cutoff consent (a 2.º titular added through SecondHolderService, a
+     * resend) is inside the per-holder regime and is judged by it.
+     *
+     * No backfilled column is needed here — unlike #202's
+     * proposals.rgpd_consent_flow_exempt, which had to invent a timestamp
+     * because ZERO rows carry no date. Here the rows exist and date themselves.
+     *
+     * A row whose account_holder_id is NULL covers nobody. In practice none
+     * exist: every creation path in the history of this table has written a
+     * real holder id, and the column is nullable only for the FK's
+     * nullOnDelete — which fires when the whole proposal (and with it
+     * proposal_id) goes. Treating such a row as covering no titular is the
+     * fail-closed reading, and costs nothing given the date guard above.
+     */
+    private function holderNamesWithoutConsentRow($consents): array
+    {
+        if ($this->consentsPredatePerHolderRgpd($consents)) {
+            return [];
+        }
+
+        $this->loadProposalDetails();
+        $details = $this->proposalDetails;
+
+        if (!$details instanceof FundingProposal) {
+            return [];
+        }
+
+        $covered = $consents
+            ->pluck('account_holder_id')
+            ->filter()
+            ->map(fn ($id) => (int) $id)
+            ->all();
+
+        return $details->accountHolders()
+            ->get()
+            ->reject(fn ($holder) => in_array((int) $holder->id, $covered, true))
+            ->map(fn ($holder) => $holder->name ?: 'titular sem nome')
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Whether every consent on this proposal was written under the old
+     * one-consent-per-process regime, i.e. before per-holder consent went
+     * live. Such a process is never asked for the rows that regime never
+     * created.
+     */
+    private function consentsPredatePerHolderRgpd($consents): bool
+    {
+        $liveAt = config('lf.rgpd_per_holder_consent_live_at');
+
+        if (!$liveAt) {
+            return false;
+        }
+
+        $cutoff = Carbon::parse($liveAt);
+
+        return $consents->every(
+            fn ($consent) => $consent->created_at !== null && $consent->created_at->lt($cutoff)
+        );
     }
 
     /**
@@ -654,7 +749,14 @@ class Proposal extends Model
                 return false;
             }
         }
-        return true;
+
+        // Every existing row being signed is not enough: a titular with no row
+        // at all (LF-100147) is invisible to the loop above, and "accepted by
+        // everyone" must mean every TITULAR. Judged by the same holder-counting
+        // source the stage gate and the public docs page use, so the docs
+        // request can never go out to a process whose upload page is shut.
+        // Only ever tightens: pre-cutoff legacy processes report [] here.
+        return $this->pendingRgpdHolderNames() === [];
     }
 
     public function uploadedRequiredDocumentsQuery()

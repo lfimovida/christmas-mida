@@ -220,7 +220,15 @@ class RgpdConsentGateTest extends TestCase
 
         $proposal = Proposal::find($proposal->id);
         $this->assertSame('RGPD enviado', $proposal->stage);
-        $this->assertSame(1, $proposal->proposalRgpdConsents()->count());
+        // One consent per titular, not one per process: the LF-100147 dispatch
+        // covers every holder, and the fixture has two.
+        $this->assertSame(2, $proposal->proposalRgpdConsents()->count());
+        foreach ($this->holders($proposal) as $holder) {
+            $this->assertNotNull(
+                $proposal->proposalRgpdConsents()->where('account_holder_id', $holder->id)->first(),
+                "titular {$holder->name} ficou sem pedido de RGPD"
+            );
+        }
         $this->assertFalse($proposal->rgpd_consent_flow_exempt, 'exemption must clear when a consent is created');
         $this->assertTrue(
             $proposal->documentsBlockedByPendingRgpd(),
