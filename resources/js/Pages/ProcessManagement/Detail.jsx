@@ -57,7 +57,7 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
         return (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs sm:text-sm">
                 <span>⚠️</span>
-                <span>Sem pedido de RGPD — processo antigo, anterior ao fluxo online (a tratar manualmente com o cliente).</span>
+                <span>Sem pedido de RGPD registado para este titular — ver o aviso no topo da página.</span>
             </div>
         );
     }
@@ -5048,11 +5048,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         const labelFor = (c) =>
             (totalHolders > 1 ? `${c.is_first_holder ? '1º titular' : '2º titular'} (${c.holder_name})` : c.holder_name);
 
-        // Case: every holder is missing a consent record (legacy proposal that
-        // never went through the RGPD flow). Surface this prominently — the
-        // consultor needs to know the process is operating without consent
-        // coverage even though no per-card action is available.
+        // Case: every holder is missing a consent record. Two very different
+        // situations share this shape and the message must not confuse them
+        // (LF-100141): a LEGACY process predates the flow and is handled
+        // manually; a NON-legacy one should have consents and the dispatch
+        // silently no-opped — the remedy there is the opposite: move the
+        // process to «RGPD enviado», which creates and sends the missing
+        // requests. isLegacyProcess comes from the backend and reads the
+        // explicit rgpd_consent_flow_exempt column.
         if (active.length === 0 && missing.length > 0) {
+            const isLegacy = !!proposal?.isLegacyProcess;
             return {
                 tone: 'orange',
                 icon: '⚠️',
@@ -5066,9 +5071,20 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </span>
                         ))}
                         {' '}{missing.length > 1 ? 'não receberam' : 'não recebeu'} pedido de consentimento RGPD.
-                        {' '}Este processo é <strong>anterior ao fluxo de RGPD e documentos online</strong>, por isso
-                        o pedido de RGPD <strong>não pode ser enviado nem reenviado pela plataforma</strong> — o
-                        consentimento e a documentação têm de ser tratados <strong>manualmente</strong> com o cliente.
+                        {isLegacy ? (
+                            <>
+                                {' '}Este processo é <strong>anterior ao fluxo de RGPD e documentos online</strong>, por isso
+                                o pedido de RGPD <strong>não pode ser enviado nem reenviado pela plataforma</strong> — o
+                                consentimento e a documentação têm de ser tratados <strong>manualmente</strong> com o cliente.
+                            </>
+                        ) : (
+                            <>
+                                {' '}Este processo <strong>devia ter consentimentos e não tem nenhum</strong> — o pedido
+                                não chegou a ser criado. Move o processo para a etapa <strong>«RGPD enviado»</strong> para
+                                criar e enviar os pedidos em falta; até lá, o processo <strong>não pode avançar</strong> e a
+                                página de documentos do cliente fica bloqueada.
+                            </>
+                        )}
                     </>
                 ),
             };
@@ -5105,9 +5121,18 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
                             </span>
                         ))}
-                        {' '}{missing.length > 1 ? 'não têm' : 'não tem'} pedido de RGPD registado — parte
-                        <strong> anterior ao fluxo online</strong>, que tem de ser tratada <strong>manualmente</strong>
-                        com o cliente (não é possível enviar o RGPD pela plataforma).{' '}
+                        {' '}{missing.length > 1 ? 'não têm' : 'não tem'} pedido de RGPD registado
+                        {proposal?.isLegacyProcess ? (
+                            <>
+                                {' '}— parte <strong>anterior ao fluxo online</strong>, que tem de ser tratada{' '}
+                                <strong>manualmente</strong> com o cliente (não é possível enviar o RGPD pela plataforma).
+                            </>
+                        ) : (
+                            <>
+                                {' '}— o pedido em falta tem de ser <strong>criado e enviado</strong> (mover o processo
+                                para <strong>«RGPD enviado»</strong>) antes de o processo poder avançar.
+                            </>
+                        )}{' '}
                         {origRender(HolderLink)}
                     </>
                 ),

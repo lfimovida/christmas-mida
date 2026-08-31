@@ -610,16 +610,37 @@ class SecondHolderTest extends TestCase
             ->assertSessionHasErrors('stage');
     }
 
+    /**
+     * "Legacy" deixou de se inferir da ausência de consentimentos e passou a ser
+     * explícito: proposals.rgpd_consent_flow_exempt, marcado uma vez pelo
+     * backfill da migração 2026_08_30_090000. A ausência sozinha já não abre o
+     * portão — ver RgpdConsentGateTest, onde o mesmo processo SEM a marca é
+     * corretamente bloqueado.
+     */
     public function test_a_legacy_process_without_consents_still_advances(): void
     {
         $proposal = $this->makeProcess('Documentos Aprovados');
         ProposalRgpdConsent::where('proposal_id', $proposal->id)->delete();
+        $proposal->forceFill(['rgpd_consent_flow_exempt' => true])->save();
 
         $this->actingAs($this->creditManager)
             ->patch(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])
             ->assertSessionHasNoErrors();
 
         $this->assertSame('Simulação banco', $proposal->fresh()->stage);
+    }
+
+    /** E sem a marca, o mesmo processo sem consentimentos NÃO avança. */
+    public function test_a_process_without_consents_and_without_the_legacy_mark_is_blocked(): void
+    {
+        $proposal = $this->makeProcess('Documentos Aprovados');
+        ProposalRgpdConsent::where('proposal_id', $proposal->id)->delete();
+
+        $this->actingAs($this->creditManager)
+            ->patch(route('process.update-stage', ['id' => $proposal->id]), ['stage' => 'Simulação banco'])
+            ->assertSessionHasErrors('stage');
+
+        $this->assertSame('Documentos Aprovados', $proposal->fresh()->stage);
     }
 
     // -- The 7-day RGPD auto-refusal --------------------------------------

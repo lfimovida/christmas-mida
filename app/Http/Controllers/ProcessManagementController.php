@@ -426,6 +426,15 @@ class ProcessManagementController extends Controller
             ]);
         }
 
+        // The moment a consent exists the process is inside the online flow,
+        // so the pre-flow exemption must not survive: leaving it set would
+        // short-circuit documentsBlockedByPendingRgpd() forever — the public
+        // docs page would never enforce this (or any later) consent, signed,
+        // pending or withdrawn.
+        if ($proposal->rgpd_consent_flow_exempt) {
+            $proposal->forceFill(['rgpd_consent_flow_exempt' => false])->save();
+        }
+
         $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
         $ok = \App\Services\EmailNotificationService::send(
             'rgpd_consent_request',
@@ -1467,7 +1476,31 @@ class ProcessManagementController extends Controller
             return false;
         }
 
-        return (bool) $user->is_interno;
+        // Interno, MAS só nos processos que este utilizador já vê.
+        //
+        // Isto era `return (bool) $user->is_interno;` — um sim/não de utilizador,
+        // sem qualquer relação com O PROCESSO pedido. Como
+        // downloadSelectedDocs() carrega a proposta sem scope
+        // (Proposal::where('business_sector_id', 2)->findOrFail($proposalId)),
+        // bastava a um TeamDirector/Coordinator/NationalCoordinator marcado como
+        // interno — cargos que todo o resto deste ficheiro confina à sua equipa —
+        // trocar o id no URL de GET processos/{id}/docs/download-selected para
+        // levar o dossiê completo (CC, recibos de vencimento, extratos) de
+        // QUALQUER processo.
+        //
+        // O scope usado é o mesmo de getFilteredProposalsQuery(), a definição de
+        // "processos que este utilizador vê" partilhada com a listagem e com
+        // canEditProposal(): OperationsDirector/FinancialDirector continuam a ver
+        // tudo, AdministrativeCoordinator os seus, os cargos de rede comercial os
+        // da sua equipa. Assim os documentos nunca são mais visíveis do que o
+        // próprio processo.
+        //
+        // NOTA PARA REVISÃO (André): se a intenção do `is_interno` era mesmo dar
+        // a qualquer interno o dossiê de qualquer processo, isto é um aperto e
+        // reverte-se numa linha. Apertar é a direção segura para cartões de
+        // cidadão e recibos de vencimento, por isso fica assim até confirmação.
+        return (bool) $user->is_interno
+            && $this->getFilteredProposalsQuery()->whereKey($proposal->id)->exists();
     }
 
     /**
@@ -6574,6 +6607,20 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
         }
 
+        // LF-100094: o relatório ao cliente TEM de passar pelo mesmo portão das
+        // Definições de Email que todo o resto — nunca um envio invisível ao
+        // painel. O tipo "client_report_sent" (Relatório enviado ao cliente)
+        // governa o envio INTEIRO: se estiver desligado no Admin → Definições de
+        // Email, não sai nada (nem ao cliente, nem as cópias internas) e o
+        // processo NÃO avança de estado. Antes, só as cópias internas eram
+        // filtradas por este interruptor e o cliente recebia sempre — contornando
+        // o painel. Verificado ANTES de qualquer mutação (token, estado, "sent").
+        if (!\App\Services\EmailNotificationService::isEnabled('client_report_sent')) {
+            return redirect()->back()->withErrors([
+                'body' => 'O envio do relatório ao cliente está desligado nas Definições de Email. Ativa "Relatório enviado ao cliente" em Admin → Definições de Email para poder enviar.',
+            ]);
+        }
+
         $request->validate([
             'map_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:20480'],
             // LF-1099 — o PDF da simulação do Seguro de Vida (gerado no browser,
@@ -8168,10 +8215,14 @@ class ProcessManagementController extends Controller
 
             // Dispatch RGPD consent request to every holder + advance stage.
             // Best-effort: a failure here must never block the creation flow.
+            // Não bloqueia a criação, mas também não passa em silêncio: um
+            // dispatch que não envia nada é registado pelo próprio
+            // dispatchForProposal, com o motivo — o processo fica bloqueado nos
+            // portões RGPD até o gestor(a) o mover para «RGPD enviado».
             try {
-                \App\Models\ProposalRgpdConsent::dispatchForProposal($proposal);
+                \App\Models\ProposalRgpdConsent::dispatchForProposal($proposal, 'staff create');
             } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to dispatch RGPD consent requests on staff create: ' . $e->getMessage(), [
+                \Illuminate\Support\Facades\Log::error('Failed to dispatch RGPD consent requests on staff create: ' . $e->getMessage(), [
                     'proposal_id' => $proposal->id,
                 ]);
             }

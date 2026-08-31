@@ -8,6 +8,7 @@ use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use App\Notifications\FundingApprovedClientNotification;
@@ -15,6 +16,7 @@ use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Mail\Transport\ArrayTransport;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Notification;
+use Illuminate\Support\Str;
 use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
@@ -93,12 +95,27 @@ class FundingApprovedClientEmailTest extends TestCase
             'requested_capital' => 150000,
         ]);
 
-        (new AccountHolder())->forceFill([
+        $holder = (new AccountHolder())->forceFill([
             'funding_proposal_id' => $details->id,
             'name'                => 'Cliente Teste',
             'email'               => $email,
             'phone_number'        => '910000000',
             'first_holder'        => true,
+        ]);
+        $holder->save();
+
+        // A healthy post-flow process always carries a signed consent per
+        // holder; without one the RGPD gate (LF-100141) now refuses every
+        // stage advance this file drives. This file tests client emails, not
+        // the gate, so the fixture satisfies it rather than bypassing it.
+        (new ProposalRgpdConsent())->forceFill([
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'client_email'      => $email,
+            'client_name'       => 'Cliente Teste',
+            'token'             => Str::random(48),
+            'sent_at'           => now()->subDays(2),
+            'signed_at'         => now()->subDay(),
         ])->save();
 
         return $proposal;

@@ -138,10 +138,13 @@ class FinanciamentoController extends Controller
             // Dispatch RGPD consent to every holder + advance stage, keeping the
             // public form in lockstep with the staff create flow. Best-effort:
             // a failure here must never block the submission.
+            // Best-effort quanto a bloquear a submissão, mas NUNCA silencioso: um
+            // false (nada enviado) é registado pelo próprio dispatchForProposal,
+            // com o motivo — e é o gestor(a) que tem de o corrigir.
             try {
-                ProposalRgpdConsent::dispatchForProposal($proposal);
+                ProposalRgpdConsent::dispatchForProposal($proposal, 'public funding submission');
             } catch (\Throwable $e) {
-                Log::warning('Failed to dispatch RGPD consent requests on public funding submission: ' . $e->getMessage(), [
+                Log::error('Failed to dispatch RGPD consent requests on public funding submission: ' . $e->getMessage(), [
                     'proposal_id' => $proposal->id,
                 ]);
             }
