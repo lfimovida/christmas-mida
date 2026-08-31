@@ -397,9 +397,11 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                         }
                                         numberOfPeople += formData.houseHolders.filter(h => h.age && h.relationship).length;
                                         
-                                        // Store number of people and simulation_id in result data
+                                        // Store number of people, simulation_id and public token in result data
+                                        // (LF-100143: the contact-preference call authenticates with the token).
                                         resultData.numberOfPeople = numberOfPeople;
                                         resultData.simulation_id = result.simulation_id || null;
+                                        resultData.simulation_token = result.simulation_token || null;
                                         
                                         setResultData(resultData);
                                         setIsResult(true);
@@ -442,7 +444,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                         </Button>
                     </div>
                 </div>
-                {isResult && resultData && <SimulatorHealthResult data={resultData} simulationId={resultData.simulation_id} isPublic={isPublic} onNewSimulation={() => {
+                {isResult && resultData && <SimulatorHealthResult data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {
                         window.history.pushState({}, '', '/simular/saude');

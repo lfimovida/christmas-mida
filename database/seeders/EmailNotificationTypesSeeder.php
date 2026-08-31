@@ -300,6 +300,26 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100094: o relatório que a Gestora de Crédito envia ao cliente
+                // (mapa de simulações + FINEs) passa por este portão. Semeado aqui
+                // — e não só na migração 2026_08_14_130000 — para o interruptor se
+                // auto-curar se a linha se perder (o entrypoint re-semeia a cada
+                // boot). O envio inteiro (cliente + cópias internas) é bloqueado se
+                // este tipo estiver desligado.
+                'key' => 'client_report_sent',
+                'name' => 'Relatório enviado ao cliente',
+                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico) e desligá-la impede o envio ao cliente.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
                 // Recipients are the banks the Gestora de Crédito picks on each
                 // process, so there is no recipient rule to configure here —
                 // what this entry gives the admin page is the on/off switch.
@@ -873,6 +893,7 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_created',
             'funding_documents_submitted',
             'funding_bank_selected',
+            'client_report_sent',
             'funding_documents_rejected_consultant',
             'rgpd_consent_expired',
             'process_note_added',
