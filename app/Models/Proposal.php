@@ -749,7 +749,14 @@ class Proposal extends Model
                 return false;
             }
         }
-        return true;
+
+        // Every existing row being signed is not enough: a titular with no row
+        // at all (LF-100147) is invisible to the loop above, and "accepted by
+        // everyone" must mean every TITULAR. Judged by the same holder-counting
+        // source the stage gate and the public docs page use, so the docs
+        // request can never go out to a process whose upload page is shut.
+        // Only ever tightens: pre-cutoff legacy processes report [] here.
+        return $this->pendingRgpdHolderNames() === [];
     }
 
     public function uploadedRequiredDocumentsQuery()

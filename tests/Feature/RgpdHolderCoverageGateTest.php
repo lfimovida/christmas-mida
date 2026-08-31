@@ -323,6 +323,78 @@ class RgpdHolderCoverageGateTest extends TestCase
      * holder id, and the column is nullable only for the FK's nullOnDelete —
      * but the fail-closed reading is the one worth pinning down.
      */
+    // -- Row-counting readers brought in line with the gate ------------------
+
+    /**
+     * rgpdFullyAccepted() judged only the rows on file, so a broken process
+     * (1.º titular signed, 2.º titular with no row at all) read as "accepted by
+     * everyone" — and the docs-request resend went out to a client whose upload
+     * page the gate keeps shut. "Accepted by all holders" must mean HOLDERS.
+     */
+    public function test_docs_request_resend_is_refused_while_a_titular_has_no_consent_row(): void
+    {
+        $proposal = $this->makeProcess(['João Silva', 'Maria Santos'], 'Documentos requisitados');
+        $proposal->forceFill([
+            'docs_request_token'   => bin2hex(random_bytes(32)),
+            'docs_request_sent_at' => now()->subDay(),
+            'docs_submitted_at'    => null,
+        ])->save();
+        $this->consentFor($proposal, $this->holder($proposal, 'João Silva'), self::POST_CUTOFF);
+
+        $this->assertFalse($proposal->fresh()->rgpdFullyAccepted());
+
+        $this->actingAs($this->creditManager)
+            ->from(route('process.detail', ['processId' => $proposal->id]))
+            ->post(route('process.docs-request.resend', ['proposalId' => $proposal->id]))
+            ->assertSessionHasErrors('docs_resend');
+    }
+
+    /**
+     * The public accept() endpoint used the same row count to decide "everyone
+     * signed → dispatch the docs request". On the broken process that meant the
+     * 1.º titular's signature advanced the stage, emailed an upload link the
+     * public page then refuses, and logged "Todos os titulares aceitaram" —
+     * with the 2.º titular never contacted.
+     */
+    public function test_signing_does_not_dispatch_the_docs_request_while_a_titular_has_no_consent_row(): void
+    {
+        $proposal = $this->makeProcess(['João Silva', 'Maria Santos'], 'RGPD enviado');
+        $proposal->forceFill(['docs_submitted_at' => null])->save();
+        $consent = $this->consentFor($proposal, $this->holder($proposal, 'João Silva'), self::POST_CUTOFF, signed: false);
+
+        $this->post(route('public.rgpd.accept', ['token' => $consent->token]), [
+            'name'  => 'João Silva',
+            'email' => 'titular1@teste.pt',
+            'nif'   => '245678913',
+            'phone' => '912345670',
+        ])->assertRedirect();
+
+        $fresh = Proposal::find($proposal->id);
+        $this->assertNotNull($consent->fresh()->signed_at, 'a assinatura do 1.º titular tem de ficar registada');
+        $this->assertSame('RGPD enviado', $fresh->stage, 'o processo não pode avançar com a 2.ª titular por contactar');
+        $this->assertNull($fresh->docs_request_token, 'o pedido de documentos não pode sair');
+    }
+
+    /** Control: with every titular carrying a signed row, the dispatch still fires. */
+    public function test_signing_still_dispatches_the_docs_request_once_every_titular_signed(): void
+    {
+        $proposal = $this->makeProcess(['João Silva', 'Maria Santos'], 'RGPD enviado');
+        $proposal->forceFill(['docs_submitted_at' => null])->save();
+        $this->consentFor($proposal, $this->holder($proposal, 'João Silva'), self::POST_CUTOFF);
+        $consent = $this->consentFor($proposal, $this->holder($proposal, 'Maria Santos'), self::POST_CUTOFF, signed: false);
+
+        $this->post(route('public.rgpd.accept', ['token' => $consent->token]), [
+            'name'  => 'Maria Santos',
+            'email' => 'titular2@teste.pt',
+            'nif'   => '245678913',
+            'phone' => '912345671',
+        ])->assertRedirect();
+
+        $fresh = Proposal::find($proposal->id);
+        $this->assertSame('Documentos requisitados', $fresh->stage, 'com todos assinados o funil avança como sempre');
+        $this->assertNotNull($fresh->docs_request_token);
+    }
+
     public function test_a_consent_without_a_titular_covers_nobody(): void
     {
         $proposal = $this->makeProcess(['João Silva']);
