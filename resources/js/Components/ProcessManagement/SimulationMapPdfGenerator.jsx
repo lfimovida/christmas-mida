@@ -113,6 +113,22 @@ const styles = StyleSheet.create({
     color: INK,
   },
   scenarioHash: { color: GOLD },
+  // Duas colunas de pílulas (XD): à direita as identificadas — processo, nome,
+  // data, valor — e à esquerda as soltas, onde vive o cenário. Um separador
+  // impresso seria um controlo que ninguém pode usar; uma pílula é só uma
+  // etiqueta, e é assim que o XD a desenha.
+  pillsRow: {
+    flexDirection: 'row',
+    alignItems: 'flex-start',
+  },
+  pillsColLeft: {
+    alignItems: 'flex-end',
+    marginRight: 6,
+    // Desce até ao nível da segunda pílula identificada, como no XD: a coluna da
+    // direita começa com o logótipo, e sem este desvio a pílula solta ficava
+    // acima do «Número do Processo» em vez de a acompanhar.
+    paddingTop: 64,
+  },
   // Right header column (logo + pills) ----------------------------------
   pillsCol: {
     alignItems: 'flex-end',
@@ -407,9 +423,10 @@ const ViewPage = ({
   // fosse mais uma oferta de banco.
   const isTransfer = simBankIsCurrentLoan(banks[0] || '');
   const optionIdxs = banks.map((_, i) => i).slice(1);
-  // #190 note: single-scenario processes have no scenarioName → keep a title
-  // rather than dropping the "# …" line entirely (falls back to financing type).
-  const heading = scenarioName || financingType || 'Simulação';
+  // O «# …» é o tipo de financiamento. O cenário deixou de vir para aqui: passou
+  // a ser uma pílula na coluna da esquerda, ao lado das identificadas, para não
+  // aparecer duas vezes na mesma página.
+  const heading = financingType || 'Simulação';
 
   return (
     <Page size="A4" style={styles.page} orientation="landscape">
@@ -431,21 +448,26 @@ const ViewPage = ({
             </Text>
           </View>
 
-          {/* Right: logo + gold pills (rendered only when data is present).
-              The logo is in-flow here, so it appears on the first page only and
-              never overlaps continuation-page table data. */}
-          <View style={styles.pillsCol}>
-            {logoUrl ? <Image src={logoUrl} style={styles.logo} /> : null}
-            {processNumber ? <Pill label="Número do Processo" value={processNumber} /> : null}
-            {/* A pílula do tipo só aparece quando NÃO é já o título à esquerda.
-                Com um cenário só, o título cai no tipo de financiamento (regra do
-                LF-1090) e a pílula repetia-o na mesma página. Condicional em vez de
-                removida de vez para o tipo não desaparecer do documento quando o
-                cenário tem nome próprio. */}
-            {financingType && scenarioName ? <Pill value={financingType} /> : null}
-            {clientName ? <Pill label="Nome Completo" value={clientName} /> : null}
-            <Pill label="Data de Análise" value={formatarData()} />
-            {loanAmount ? <Pill label="Valor em dívida" value={loanAmount} /> : null}
+          {/* Right: logo + as duas colunas de pílulas do XD (só as que têm dados).
+              O logótipo fica em fluxo, por isso sai na primeira página e nunca é
+              desenhado por cima dos dados de uma página de continuação. */}
+          <View style={styles.pillsRow}>
+            {/* Coluna da esquerda: as pílulas sem rótulo. O cenário vive aqui —
+                só aparece quando o processo tem cenários identificados, o que
+                num processo de cenário único não acontece. */}
+            {scenarioName ? (
+              <View style={styles.pillsColLeft}>
+                <Pill value={scenarioName} />
+              </View>
+            ) : null}
+
+            <View style={styles.pillsCol}>
+              {logoUrl ? <Image src={logoUrl} style={styles.logo} /> : null}
+              {processNumber ? <Pill label="Número do Processo" value={processNumber} /> : null}
+              {clientName ? <Pill label="Nome Completo" value={clientName} /> : null}
+              <Pill label="Data de Análise" value={formatarData()} />
+              {loanAmount ? <Pill label="Valor em dívida" value={loanAmount} /> : null}
+            </View>
           </View>
         </View>
 
@@ -513,9 +535,19 @@ const ViewPage = ({
   );
 };
 
+/**
+ * Cenário = secção, vista = página.
+ *
+ * As quatro vistas de um cenário ficam seguidas, porque é assim que o cliente lê
+ * o documento: dentro de uma taxa, quanto paga por mês e quanto paga no total.
+ * Comparar cenários entre si é a leitura secundária, e para essa serve a
+ * contagem «cenário 1 de 3» no cabeçalho.
+ *
+ * Antes ia só o cenário ATIVO: uma GC que montasse três cenários de taxa enviava
+ * ao cliente apenas aquele que por acaso estava aberto no ecrã.
+ */
 const SimulationMapDocument = ({
-  views = [],
-  scenarioName,
+  scenarios = [],
   loanAmount,
   processId,
   processNumber,
@@ -525,20 +557,22 @@ const SimulationMapDocument = ({
   footerLegal = null,
 }) => (
   <Document>
-    {views.map((view, i) => (
-      <ViewPage
-        key={i}
-        view={view}
-        scenarioName={scenarioName}
-        processId={processId}
-        processNumber={processNumber}
-        clientName={clientName}
-        financingType={financingType}
-        loanAmount={loanAmount}
-        logoUrl={logoUrl}
-        footerLegal={footerLegal}
-      />
-    ))}
+    {scenarios.map((scenario, sIdx) =>
+      (scenario.views || []).map((view) => (
+        <ViewPage
+          key={`${sIdx}-${view.key}`}
+          view={view}
+          scenarioName={scenario.label}
+          processId={processId}
+          processNumber={processNumber}
+          clientName={clientName}
+          financingType={financingType}
+          loanAmount={loanAmount}
+          logoUrl={logoUrl}
+          footerLegal={footerLegal}
+        />
+      ))
+    )}
   </Document>
 );
 
@@ -548,9 +582,10 @@ export const useSimulationMapPdfGenerator = ({
   processNumber,
   clientName,
   financingType,
-  scenarioName,
   loanAmount,
-  views = [],
+  // [{ label, views: [{ key, label, title, … }] }] — todos os cenários
+  // preenchidos, cada um com as suas vistas.
+  scenarios = [],
 }) => {
   const [isGenerating, setIsGenerating] = useState(false);
   // A declaração legal vem da fonte única partilhada em todas as páginas Inertia
@@ -565,15 +600,15 @@ export const useSimulationMapPdfGenerator = ({
     // O NÚMERO do processo, o mesmo que o cabeçalho da página e o cliente veem.
     const processRef = processNumber || processId;
     const processStr = processRef ? `_GC${processRef}` : '';
-    const scenarioStr = scenarioName ? `_${String(scenarioName).replace(/\s+/g, '-')}` : '';
-    return `mapa_simulacoes${processStr}${scenarioStr}_${dateStr}.pdf`;
+    // Sem o nome do cenário: o ficheiro passou a levar TODOS os cenários, e
+    // nomeá-lo por um deles dizia menos do que o que lá está dentro.
+    return `mapa_simulacoes${processStr}_${dateStr}.pdf`;
   };
 
   const buildBlob = async () =>
     await pdf(
       <SimulationMapDocument
-        views={views}
-        scenarioName={scenarioName}
+        scenarios={scenarios}
         loanAmount={loanAmount}
         processId={processId}
         processNumber={processNumber}

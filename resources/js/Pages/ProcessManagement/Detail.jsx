@@ -3122,6 +3122,17 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
 
     // No PDF a ordem é diferente do ecrã: Mensal primeiro, depois 1º Mês, Anual e Período.
     const SIM_PDF_VIEW_ORDER = ["mensal", "primeiroMes", "anual", "final"];
+    // Uma vista sem um único valor não gera página: com três ou quatro cenários
+    // o documento chegava a dezasseis folhas, muitas delas só com zeros. A tira
+    // continua a mostrar as quatro, para o leitor saber o que existe.
+    const simViewHasValues = (view) => {
+        const rows = [...(view.expenseRows || []), ...(view.totalRows || []), ...(view.rateRows || [])];
+        return rows.some(row => (row.values || []).some(v => {
+            const t = String(v ?? '').trim();
+            if (t === '' || t === '-') return false;
+            return simParseNum(t) !== 0;
+        }));
+    };
     // LF-1090 / anotação #29: o PDF só identifica o cenário quando o processo
     // tem MAIS DO QUE UM cenário preenchido. Num processo com um cenário único
     // (o caso de tudo o que não é transferência) não há "cenários" a mostrar —
@@ -3144,11 +3155,30 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         loanAmount: defaultLoanCapital
             ? `${Number(defaultLoanCapital).toLocaleString('pt-PT', { minimumFractionDigits: 2 })} €`
             : "",
-        // LF-1090 / anotação #29: o PDF só identifica o cenário quando há mais
-        // do que um preenchido; com um só, o cabeçalho cai no tipo de
-        // financiamento (fallback do ViewPage).
-        scenarioName: filledScenarios > 1 ? scenarioLabels[activeIdx] : null,
-        views: SIM_PDF_VIEW_ORDER.map(key => simBuildView(activeScenario, key)),
+        // TODOS os cenários preenchidos, cada um com as suas vistas — não só o que
+        // estava aberto no ecrã. Uma GC que monta três cenários de taxa enviava
+        // ao cliente apenas aquele em que por acaso tinha carregado por último.
+        //
+        // LF-1090 / anotação #29: o cenário só se identifica quando há mais do
+        // que um preenchido; com um só, o cabeçalho cai no tipo de financiamento
+        // (recurso do ViewPage).
+        scenarios: scenarios
+            .map((scen, idx) => ({ scen, idx }))
+            .filter(({ scen }) => simScenarioIsFilled(scen))
+            .map(({ scen, idx }) => {
+                const views = SIM_PDF_VIEW_ORDER
+                    .map(key => ({ key, ...simBuildView(scen, key) }))
+                    .filter(simViewHasValues);
+                return {
+                    label: filledScenarios > 1 ? scenarioLabels[idx] : null,
+                    // Um cenário cujas vistas ficaram todas vazias mantém a
+                    // primeira: melhor uma folha a zeros do que um cenário que a
+                    // GC preencheu e não aparece no documento de todo.
+                    views: views.length
+                        ? views
+                        : [{ key: SIM_PDF_VIEW_ORDER[0], ...simBuildView(scen, SIM_PDF_VIEW_ORDER[0]) }],
+                };
+            }),
     });
 
     // PDF da simulação do Seguro de Vida (LF-1099): gerado do cenário ATIVO, só
@@ -3319,6 +3349,20 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             {view !== 'mensal' && (
                 <p className="text-[10px] sm:text-xs text-gray-400 mb-3 -mt-3">
                     Valores calculados automaticamente a partir da vista Mensal. Para editar, muda para “Mensal”.
+                </p>
+            )}
+
+            {/* Numa Transferência a 1.ª coluna não é uma proposta — é o que o
+                cliente já paga hoje. O cenário nasce com «ATUAL» lá escrito, mas
+                nada impedia que fosse apagado, e um mapa sem essa palavra imprime
+                o crédito atual do cliente no meio das ofertas, como se fosse mais
+                uma. O aviso só aparece quando a palavra falta: quem já a tem não
+                precisa de o ler. */}
+            {isTransfer && !simBankIsCurrentLoan(scenarios[activeIdx]?.banks?.[0] || '') && (
+                <p className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 sm:text-xs">
+                    <strong>A 1.ª coluna é o empréstimo que o cliente tem hoje</strong>, não uma proposta.
+                    Mantém a palavra <strong>ATUAL</strong> no nome dela (por exemplo «BCP ATUAL») — é assim
+                    que o PDF a separa das opções de transferência, em vez de a imprimir como mais uma oferta.
                 </p>
             )}
 
