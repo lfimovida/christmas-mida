@@ -437,7 +437,12 @@ const ViewPage = ({
           <View style={styles.pillsCol}>
             {logoUrl ? <Image src={logoUrl} style={styles.logo} /> : null}
             {processNumber ? <Pill label="Número do Processo" value={processNumber} /> : null}
-            {financingType ? <Pill value={financingType} /> : null}
+            {/* A pílula do tipo só aparece quando NÃO é já o título à esquerda.
+                Com um cenário só, o título cai no tipo de financiamento (regra do
+                LF-1090) e a pílula repetia-o na mesma página. Condicional em vez de
+                removida de vez para o tipo não desaparecer do documento quando o
+                cenário tem nome próprio. */}
+            {financingType && scenarioName ? <Pill value={financingType} /> : null}
             {clientName ? <Pill label="Nome Completo" value={clientName} /> : null}
             <Pill label="Data de Análise" value={formatarData()} />
             {loanAmount ? <Pill label="Valor em dívida" value={loanAmount} /> : null}

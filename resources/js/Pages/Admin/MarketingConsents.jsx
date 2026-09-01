@@ -79,13 +79,13 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                 Consentimentos de Marketing
                             </h1>
                             <p className="text-gray-500 text-sm">
-                                Estado de cada consentimento recolhido nos formulários públicos e na assinatura do RGPD dos processos de crédito. Uma subscrição só conta como ativa depois de confirmada (double opt-in) e enquanto não for retirada.
+                                Estado de cada consentimento de marketing. Os recolhidos nos formulários públicos só contam como ativos depois de confirmados (double opt-in); os recolhidos na assinatura do RGPD de um processo de crédito ficam ativos de imediato, porque aí a caixa de correio já foi provada pela ligação que levou o titular à página. Em qualquer dos casos, deixam de contar quando forem retirados.
                             </p>
                         </div>
 
                         {!confirmationEmailEnabled && (
                             <div className="mb-6 p-4 rounded-lg bg-yellow-50 border border-yellow-300 text-yellow-800 text-sm">
-                                <strong>Aviso:</strong> o email de confirmação de subscrição (double opt-in) está desativado ou em falta nas Definições de Email. Enquanto assim estiver, as novas subscrições não recebem confirmação e ficam permanentemente em "Por confirmar".
+                                <strong>Aviso:</strong> o email de confirmação de subscrição (double opt-in) está desativado ou em falta nas Definições de Email. Enquanto assim estiver, as novas subscrições <strong>vindas dos formulários públicos</strong> não recebem confirmação e ficam permanentemente em &quot;Por confirmar&quot;. As da assinatura do RGPD não dependem deste email.
                             </div>
                         )}
 
