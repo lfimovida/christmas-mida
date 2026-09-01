@@ -1,4 +1,4 @@
-import { Link } from "@inertiajs/react";
+import { Link, usePage } from "@inertiajs/react";
 import { openCookiePreferences } from "@/lib/cookieConsent";
 import { FaPhone } from "react-icons/fa6";
 import { IoIosMail } from "react-icons/io";
@@ -16,12 +16,23 @@ import { FaLinkedinIn } from "react-icons/fa";
 export default function GuestFooter({ variant = "default" }) {
     const isCredit = variant === "credit";
 
+    // The credit-intermediation disclosure (LF-100167). Shared by
+    // HandleInertiaRequests from config/credit_intermediary.php, which is also
+    // what the email footer renders. No default value on purpose: a fallback
+    // list here would be the fourth hand-typed copy of a legal statement that
+    // has already drifted twice. If it is ever missing the disclosure must be
+    // visibly gone, not quietly out of date.
+    const ci = usePage().props.creditIntermediary;
+
+    // The credit side of the footer names the intermediary; the default side
+    // names a different company (the insurance agent), which is not part of the
+    // BdP registration and stays local to this file.
     const entityName = isCredit
-        ? "LIBERDADE FINANCEIRA, LDA"
+        ? ci.entity
         : "GRUPO LIBERDADE FINANCEIRA, UNIPESSOAL LDA";
-    const nif = isCredit ? "517750201" : "515326720";
+    const nif = isCredit ? ci.nif : "515326720";
     const address = isCredit
-        ? "Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão"
+        ? ci.address
         : "Regia Douro Park, Edif. Incubadora, Sala Cowork, 5000-033 Andrães";
     const mapsUrl = isCredit
         ? "https://www.google.com/maps/search/?api=1&query=Rua+João+Pinto+Delgado,+8500-326+Portimão"
@@ -116,7 +127,7 @@ export default function GuestFooter({ variant = "default" }) {
                     )}
                     <p className={isCredit ? '' : 'mt-3'}>
                         <span className="font-semibold text-white/70">Intermediação de Crédito:</span>{" "}
-                        Serviços prestados por LIBERDADE FINANCEIRA, LDA (NIF 517750201), pertencente ao GRUPO LIBERDADE FINANCEIRA. Registo BdP n.º 0007611. Sede: Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão. Mutuantes: Caixa Geral de Depósitos, S.A.; Banco BPI, S.A.; Banco Santander Totta, S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa Central – Caixa Central de Crédito Agrícola Mútuo, C.R.L.; Bankinter, S.A. - Sucursal em Portugal; Novo Banco, S.A. É proibida a receção ou entrega de valores aos consumidores no âmbito desta atividade. Supervisão: Banco de Portugal.
+                        {`Serviços prestados por ${ci.entity} (NIF ${ci.nif}), pertencente ao ${ci.group}. Registo BdP n.º ${ci.bdpRegistrationNumber}. Sede: ${ci.address}. Mutuantes: ${ci.lendersSentence} É proibida a receção ou entrega de valores aos consumidores no âmbito desta atividade. Supervisão: Banco de Portugal.`}
                     </p>
                 </div>
             </div>

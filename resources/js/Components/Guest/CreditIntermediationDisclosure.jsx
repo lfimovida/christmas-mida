@@ -1,3 +1,5 @@
+import { usePage } from "@inertiajs/react";
+
 const FALLBACK = "a indicar brevemente";
 
 function Field({ value }) {
@@ -16,6 +18,14 @@ export default function CreditIntermediationDisclosure({
     insuranceContractsNumber = "",
     insuranceContractsValidityPeriod = "",
 } = {}) {
+    // LF-100167. The four props above are the mutable half of this box (policy
+    // and insurance-contract numbers, renewed periodically) and come from
+    // general_settings via FinanciamentoController. Everything shared with the
+    // site footer and the email footer comes from here instead — one source,
+    // config/credit_intermediary.php. See GuestFooter for why there is no
+    // fallback.
+    const ci = usePage().props.creditIntermediary;
+
     return (
         <div className="mt-10 sm:mt-12 space-y-8">
             <section className="bg-white border border-neutral-200 rounded-2xl p-6 sm:p-8 shadow-sm text-neutral-700 text-sm sm:text-[15px] leading-relaxed">
@@ -24,10 +34,10 @@ export default function CreditIntermediationDisclosure({
                 </h3>
 
                 <p>
-                    A <strong>LIBERDADE FINANCEIRA, LDA (NIF 517750201)</strong>, pertencente ao{" "}
-                    <strong>GRUPO LIBERDADE FINANCEIRA</strong>, com sede na Rua João Pinto Delgado,
-                    Lote 17, 6º 9.D, 8500-326 Portimão, é um Intermediário de Crédito Vinculado,
-                    registado no Banco de Portugal sob o n.º <strong>0007611</strong>.
+                    A <strong>{`${ci.entity} (NIF ${ci.nif})`}</strong>, pertencente ao{" "}
+                    <strong>{ci.group}</strong>, com sede na {ci.address}, é um Intermediário de
+                    Crédito Vinculado, registado no Banco de Portugal sob o n.º{" "}
+                    <strong>{ci.bdpRegistrationNumber}</strong>.
                 </p>
 
                 <p className="mt-4">
@@ -49,20 +59,20 @@ export default function CreditIntermediationDisclosure({
                 <dl className="space-y-3">
                     <div>
                         <dt className="inline font-bold">1- Denominação: </dt>
-                        <dd className="inline">LIBERDADE FINANCEIRA, LDA</dd>
+                        <dd className="inline">{ci.entity}</dd>
                     </div>
                     <div>
+                        {/* The long postal form of the same sede the footer shows
+                            short. Both spellings are declared in
+                            config/credit_intermediary.php. */}
                         <dt className="inline font-bold">2- Sede: </dt>
-                        <dd className="inline">
-                            Rua João Pinto Delgado, Lote 17, 6º 9.D, caixa 609 - Urbanização Encosta
-                            do Vau da Rocha, 8500-326 Portimão
-                        </dd>
+                        <dd className="inline">{ci.addressFull}</dd>
                     </div>
                     <div>
                         <dt className="inline font-bold">
                             3- Número de registo junto do Banco de Portugal:{" "}
                         </dt>
-                        <dd className="inline">0007611</dd>
+                        <dd className="inline">{ci.bdpRegistrationNumber}</dd>
                     </div>
                     <div>
                         <dt className="inline font-bold">4- Contacto telefónico: </dt>
@@ -93,12 +103,7 @@ export default function CreditIntermediationDisclosure({
                         <dt className="inline font-bold">
                             7- Mutuantes com quem mantém contrato de vinculação:{" "}
                         </dt>
-                        <dd className="inline">
-                            Caixa Geral de Depósitos, S.A.; Banco BPI, S.A.; Banco Santander Totta,
-                            S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa
-                            Central – Caixa Central de Crédito Agrícola Mútuo, C.R.L.; Bankinter,
-                            S.A. - Sucursal em Portugal; Novo Banco, S.A.
-                        </dd>
+                        <dd className="inline">{ci.lendersSentence}</dd>
                     </div>
                     <div>
                         <dt className="inline font-bold">8- Regime de exclusividade: </dt>
@@ -160,8 +165,7 @@ export default function CreditIntermediationDisclosure({
                     quaisquer valores relacionados com a formação, a execução e o cumprimento
                     antecipado dos contratos de crédito, nos termos do artigo 46.º do regime
                     jurídico dos intermediários de crédito. A atividade de intermediação de crédito
-                    da <strong>LIBERDADE FINANCEIRA, LDA</strong> é sujeita à supervisão do Banco de
-                    Portugal.
+                    da <strong>{ci.entity}</strong> é sujeita à supervisão do Banco de Portugal.
                 </p>
             </section>
         </div>
