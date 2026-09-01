@@ -367,6 +367,8 @@ class RgpdHolderCoverageGateTest extends TestCase
             'email' => 'titular1@teste.pt',
             'nif'   => '245678913',
             'phone' => '912345670',
+            // Aceitação obrigatória das CGU + Política de Privacidade (LF-225).
+            'terms_accepted' => 'on',
         ])->assertRedirect();
 
         $fresh = Proposal::find($proposal->id);
@@ -388,6 +390,8 @@ class RgpdHolderCoverageGateTest extends TestCase
             'email' => 'titular2@teste.pt',
             'nif'   => '245678913',
             'phone' => '912345671',
+            // Aceitação obrigatória das CGU + Política de Privacidade (LF-225).
+            'terms_accepted' => 'on',
         ])->assertRedirect();
 
         $fresh = Proposal::find($proposal->id);

@@ -846,6 +846,14 @@ if (app()->environment('local')) {
             // 'Nova Aquisição' usa apenas a base 6.
         ];
         $fdDocs = array_merge($fdBase, $fdExtra[$fdType] ?? []);
+        // «Documentos Abrangidos» dos emails de RGPD (LF-225): a mesma lista por
+        // tipo de financiamento, na forma que App\Support\ConsentDocumentScope
+        // devolve — só os títulos, porque nestas superfícies a lista é o âmbito
+        // do consentimento e não o progresso da entrega.
+        $scopeDocs = collect($fdDocs)->values()->map(fn ($d) => [
+            'title'    => $d['title'],
+            'subtitle' => $d['subtitle'] ?? null,
+        ])->all();
 
         $samples = [
             'rgpd-consent-request' => [
@@ -855,6 +863,12 @@ if (app()->environment('local')) {
                 'signing_url'       => url('/public/rgpd/preview-token-1234'),
                 'rgpd_withdraw_url' => url('/public/rgpd/preview-token-1234'),
                 'proposal_id'       => 9999,
+                // No pedido o NIF e o telefone ainda não existem — é o cliente que
+                // os preenche na página — e a pré-visualização mostra-os como «—».
+                'client_email'      => 'maria@example.com',
+                'client_nif'        => null,
+                'client_phone'      => null,
+                'scope_documents'   => $scopeDocs,
             ],
             'rgpd-consent-rejected' => [
                 'client_name' => 'Maria Silva',
@@ -889,6 +903,14 @@ if (app()->environment('local')) {
                 // Toggle via ?remaining=1 to preview the two-holder pending variant.
                 'remaining_signatures'  => (int) request('remaining', 0),
                 'rgpd_withdraw_url'     => url('/public/rgpd/preview-token-1234'),
+                // ?marketing=0 pré-visualiza a variante recusada; sem o parâmetro,
+                // autorizada. Um consentimento anterior à funcionalidade não traz
+                // a chave de todo e a linha não aparece.
+                'marketing_consent'     => (bool) request('marketing', 1),
+                'scope_documents'       => $scopeDocs,
+                'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
+                // ?marketing=0 tira também o bloco das comunicações de marketing.
+                'marketing_unsubscribe_url' => request('marketing', 1) ? url('/marketing/anular-subscricao/preview-token-1234') : null,
             ],
             'funding-documents-request' => [
                 'client_name'        => 'Maria Silva',
@@ -938,7 +960,7 @@ if (app()->environment('local')) {
                 'new_stage'       => 'Documentos Aprovados',
             ],
             // --- Lembretes automáticos (LF-143/144). Estado via ?day=N e ?final=1 ---
-            'rgpd-consent-reminder' => (function () {
+            'rgpd-consent-reminder' => (function () use ($scopeDocs) {
                 $day   = (int) request('day', request('final') ? 7 : 4);
                 $final = (bool) request('final') || $day >= 7;
                 return [
@@ -953,6 +975,10 @@ if (app()->environment('local')) {
                     'is_final_day'      => $final,
                     'deadline_date'     => now()->addDays(max(0, 7 - $day))->format('d-m-Y'),
                     'consent_id'        => 1,
+                    'client_email'      => 'maria@example.com',
+                    'client_nif'        => null,
+                    'client_phone'      => null,
+                    'scope_documents'   => $scopeDocs,
                 ];
             })(),
             'funding-documents-reminder' => (function () {

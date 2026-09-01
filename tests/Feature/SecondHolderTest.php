@@ -272,6 +272,8 @@ class SecondHolderTest extends TestCase
             'email' => 'maria@teste.pt',
             'nif'   => '123456789',
             'phone' => '913333333',
+            // Aceitação obrigatória das CGU + Política de Privacidade (LF-225).
+            'terms_accepted' => 'on',
         ])->assertRedirect();
 
         $updated = Proposal::find($proposal->id);

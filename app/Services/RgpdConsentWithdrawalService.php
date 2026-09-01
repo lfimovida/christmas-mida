@@ -211,13 +211,35 @@ class RgpdConsentWithdrawalService
             return;
         }
         ProposalRgpdConsent::where('proposal_id', $proposal->id)->each(function ($c) {
-            $c->update([
+            $changes = [
                 'client_name'        => self::PURGED_PLACEHOLDER,
                 'client_email'       => self::PURGED_PLACEHOLDER,
                 'client_nif'         => null,
                 'client_phone'       => null,
                 'signed_user_agent'  => null,
-            ]);
+            ];
+
+            // A full Art. 17 withdrawal revokes every consent, including the
+            // optional marketing one — otherwise the proof would keep asserting
+            // "Autorizado" for a withdrawn titular.
+            //
+            // But ONLY a granted consent is demoted. A `null` means the titular
+            // was never asked (the consent predates the granular-marketing
+            // feature), and writing `false` there would make the proof print
+            // "Não Autorizado" — an answer nobody ever gave. That fabricated
+            // value is the very thing this column exists to remove, and today
+            // `null` is the common case, not the exception.
+            //
+            // And `marketing_consent_at` is NOT touched: it is the Art. 7 record
+            // of WHEN the consent was given. Overwriting it with the withdrawal
+            // time destroys it, whereas signed_at/rejected_at/the IPs are kept
+            // above precisely because they are legal proof. The withdrawal has
+            // its own stamp in `rejected_at`.
+            if ($c->marketing_consent === true) {
+                $changes['marketing_consent'] = false;
+            }
+
+            $c->update($changes);
         });
     }
 

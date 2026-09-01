@@ -37,6 +37,17 @@ class MarketingConsent extends Model
     public const SOURCE_FINANCING = 'financing';
     public const SOURCE_SIMULATOR = 'simulator';
 
+    /**
+     * The optional marketing box on the credit process's RGPD signing page
+     * (LF-225). Unlike the four public-form sources, the answer is ALSO kept on
+     * the proposal_rgpd_consents row, next to the signing ip/user-agent, as the
+     * Art. 7 evidence of what was answered and when. That column is never
+     * rewritten; this table is the operational register — it is what gives the
+     * person a token, an unsubscribe page and a line in the admin screen, and
+     * it is what a later withdrawal acts on (LF-100128).
+     */
+    public const SOURCE_CREDIT_PROCESS = 'credit_process';
+
     /** Days a confirmation token stays valid before it must be re-requested. */
     public const CONFIRM_TOKEN_TTL_DAYS = 30;
 
@@ -101,6 +112,17 @@ class MarketingConsent extends Model
         });
 
         static::created(function (MarketingConsent $consent) {
+            // O consentimento recolhido na assinatura do RGPD de um processo de
+            // crédito NÃO leva email próprio: a ligação de confirmação viaja
+            // dentro do «Consentimento registado» que o cliente recebe na mesma
+            // altura. Sem isto chegavam-lhe dois emails no mesmo segundo, a pedir
+            // coisas parecidas — e um deles logo a seguir a ele já ter marcado a
+            // caixa. O duplo opt-in mantém-se na mesma: a subscrição continua a só
+            // ficar ativa depois de ele clicar (LF-225).
+            if ($consent->source === self::SOURCE_CREDIT_PROCESS) {
+                return;
+            }
+
             if ($consent->consented
                 && $consent->confirmed_at === null
                 && $consent->withdrawn_at === null

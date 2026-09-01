@@ -3275,7 +3275,43 @@ class ProcessManagementController extends Controller
                     ->get()
                     ->groupBy('account_holder_id');
 
-                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
+                // Consultor responsável name for the proof header (XD section 1).
+                // Resolved in a single query to respect preventLazyLoading.
+                $consultantIds = $allConsents->flatten()
+                    ->pluck('consultant_id')->filter()->unique()->all();
+                $consultantNames = !empty($consultantIds)
+                    ? \App\Models\User::whereIn('id', $consultantIds)->pluck('name', 'id')
+                    : collect();
+
+                // GC process number the XD stamps in the title ("Processo N° GC …").
+                // The NUMBER, not the primary key: `number` is what the page
+                // header, the bank subject token and the client's own
+                // confirmation email all show. Printing the id here made the
+                // legal proof say "GC 284" for a process everyone else — the
+                // client included — calls 5048. Falls back to the id only for a
+                // legacy row that never got numbered.
+                $processGc = $proposal->number ?? $proposal->id;
+
+                // The OPERATIONAL marketing state, for the consents on this
+                // process (LF-100128). The column on the consent row is the Art. 7
+                // evidence of what was answered at signing and is never rewritten;
+                // this is what the person can act on afterwards — the register
+                // that holds the unsubscribe token. Showing both side by side is
+                // what stops the two stores from silently disagreeing.
+                //
+                // Keyed by the morph FK, not by email: a withdrawal anonymises
+                // client_email, and an email lookup would go blind exactly when
+                // the withdrawal is the thing worth showing. One query.
+                $marketingRegistry = \App\Models\MarketingConsent::query()
+                    ->where('consentable_type', (new \App\Models\ProposalRgpdConsent)->getMorphClass())
+                    ->whereIn('consentable_id', $allConsents->flatten()->pluck('id'))
+                    ->get()
+                    ->keyBy('consentable_id');
+                // Reuse the already-fetched $details rather than re-resolving the
+                // proposalDetails relation.
+                $financingType = $details->financing_type;
+
+                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments, $consultantNames, $processGc, $financingType, $marketingRegistry) {
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
                     $consent = $holderConsents->firstWhere('superseded_at', null)
                         ?? $holderConsents->first();
@@ -3322,7 +3358,36 @@ class ProcessManagementController extends Controller
                         'client_email' => $isCoordinator ? 'anonymized@example.com' : $consent->client_email,
                         'client_nif'   => $isCoordinator ? 'N/A' : $consent->client_nif,
                         'client_phone' => $isCoordinator ? 'N/A' : $consent->client_phone,
+                        // Header fields for the branded proof document (LF-225 XD).
+                        'process_gc'      => $processGc,
+                        'consultant_name' => $consultantNames->get($consent->consultant_id),
+                        'financing_type'  => $financingType,
                         'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
+                        // Granular marketing consent — the REAL recorded value:
+                        // true → "Autorizado", false → "Não Autorizado",
+                        // null → "Não recolhido" (consent predates the feature).
+                        // Not a fabricated static row; reads what the client
+                        // actually answered at signing time.
+                        'marketing_consent' => $consent->marketing_consent,
+                        // O estado operacional do mesmo consentimento, do registo
+                        // de marketing (LF-100128). A coluna acima diz o que foi
+                        // respondido na assinatura e não se reescreve; isto diz o
+                        // que vale hoje. Vence sempre o mais recente no tempo —
+                        // uma retirada posterior não pode perder para um
+                        // consentimento anterior — e é por isto que a prova nunca
+                        // afirma o contrário do que o registo diz.
+                        'marketing_registry' => (function () use ($consent, $marketingRegistry) {
+                            $row = $marketingRegistry->get($consent->id);
+                            if (!$row) {
+                                return null;
+                            }
+
+                            return [
+                                'consented_at_formatted' => $row->consented_at?->format('d-m-Y H:i'),
+                                'confirmed_at_formatted' => $row->confirmed_at?->format('d-m-Y H:i'),
+                                'withdrawn_at_formatted' => $row->withdrawn_at?->format('d-m-Y H:i'),
+                            ];
+                        })(),
                         // Documentos abrangidos por este consentimento: os documentos
                         // exigidos do tipo de financiamento (âmbito conhecido à partida,
                         // mesmo antes da submissão) + os partilhados. Vista ao vivo —

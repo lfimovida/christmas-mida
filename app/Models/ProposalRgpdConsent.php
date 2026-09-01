@@ -33,6 +33,10 @@ class ProposalRgpdConsent extends Model
         'signed_at' => 'datetime',
         'rejected_at' => 'datetime',
         'superseded_at' => 'datetime',
+        // Nullable on purpose: null = "not collected" (consent predates the
+        // granular-marketing feature). Laravel's boolean cast preserves null.
+        'marketing_consent' => 'boolean',
+        'marketing_consent_at' => 'datetime',
     ];
 
     protected static function boot(): void
@@ -235,6 +239,13 @@ class ProposalRgpdConsent extends Model
                 'signing_url'        => $signingUrl,
                 'rgpd_withdraw_url'  => $signingUrl,
                 'proposal_id'        => $proposal->id,
+                // Âmbito do consentimento (LF-225), o mesmo bloco que a página de
+                // assinatura mostra. O NIF e o telefone ainda não existem neste
+                // ponto — é o cliente que os preenche — e saem como «—».
+                'client_email'       => $consent->client_email,
+                'client_nif'         => $consent->client_nif,
+                'client_phone'       => $consent->client_phone,
+                'scope_documents'    => \App\Support\ConsentDocumentScope::forProposal($proposal),
             ],
             $proposal,
             $consent->client_email
