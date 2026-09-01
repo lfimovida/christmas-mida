@@ -16,6 +16,7 @@ import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/Proces
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import AssignmentCard from "@/Components/AssignmentCard";
+import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
 import axios from "axios";
 import {
     SIM_DEFAULT_BANKS,
@@ -3490,10 +3491,11 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
 }
 
 // Details Card Component
-// Must match the Rule::in of ProcessManagementController::updateFundingDetails
-// and the options of the public form (Financiamento.jsx). The card re-submits
-// the stored type on every save, so a type missing here blocks the whole card.
-const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal', 'Crédito ao Consumo'];
+// The list lives in @/lib/financingTypes — one source shared with the public
+// form and both emission wizards, so a label can never drift from its stored
+// value again. Must stay in step with the Rule::in of
+// ProcessManagementController::updateFundingDetails: the card re-submits the
+// stored type on every save, so a type missing there blocks the whole card.
 
 function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
@@ -3692,7 +3694,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                         >
                             <option value="" disabled>Selecione o tipo de financiamento</option>
                             {FINANCING_TYPES.map((t) => (
-                                <option key={t} value={t}>{t}</option>
+                                <option key={t.value} value={t.value}>{t.label}</option>
                             ))}
                         </select>
                     )}
@@ -3705,7 +3707,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                     )}
                     {!isEditing && (
                         <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
-                            {details.financingType || '\u00A0'}
+                            {financingTypeLabel(details.financingType) || '\u00A0'}
                         </div>
                     )}
                 </div>

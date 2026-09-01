@@ -7,6 +7,7 @@ import DateInput from "@/Components/DateInput";
 import InputError from "@/Components/InputError";
 import { useState, useMemo } from "react";
 import { matchesPersonQuery } from "@/lib/personSearch";
+import { FINANCING_TYPES } from "@/lib/financingTypes";
 
 export default function Create({ auth, users = [], canCreateProcesso = false }) {
     const [searchQuery, setSearchQuery] = useState("");
@@ -280,11 +281,9 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                         className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:outline-none focus:ring-2 focus:ring-primary focus:border-primary"
                                     >
                                         <option value="">— Selecionar —</option>
-                                        <option value="Financiamento a 100%">Financiamento a 100%</option>
-                                        <option value="Nova Aquisição">Nova Aquisição</option>
-                                        <option value="Transferência">Transferência</option>
-                                        <option value="Crédito Pessoal">Crédito Pessoal</option>
-                                        <option value="Crédito ao Consumo">Crédito ao Consumo (Novo Banco)</option>
+                                        {FINANCING_TYPES.map((t) => (
+                                            <option key={t.value} value={t.value}>{t.label}</option>
+                                        ))}
                                     </select>
                                     <InputError message={errors.financing_type} />
                                 </div>
