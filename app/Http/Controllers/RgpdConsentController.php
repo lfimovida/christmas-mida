@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\MarketingConsent;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\ProposalStatusHistory;
@@ -9,6 +10,7 @@ use App\Services\EmailNotificationService;
 use App\Services\FundingDocumentRequestService;
 use App\Services\RgpdCancellationNotifier;
 use App\Services\RgpdConsentWithdrawalService;
+use App\Support\ConsentDocumentScope;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -62,6 +64,16 @@ class RgpdConsentController extends Controller
             // his refusal does NOT close the process (see reject() above), so
             // the page must not tell him the proposal was refused.
             'isLateAddition' => $consent->isLateAddition(),
+            // «Documentos Abrangidos» (LF-225): os documentos exigidos do TIPO DE
+            // FINANCIAMENTO deste processo. A página pedia consentimento para um
+            // conjunto de documentos que nunca mostrava — só dizia «Ex.: cartão de
+            // cidadão, comprovativos de rendimento…». Mesma fonte e mesma lista
+            // que os emails do fluxo e a prova de consentimento.
+            'scopeDocuments' => ConsentDocumentScope::forProposal($consent->proposal),
+            // A resposta que o titular deu à caixa de marketing, para a página de
+            // confirmação lha poder devolver: até aqui o cliente nunca via, em
+            // lado nenhum, o que tinha respondido.
+            'marketingConsent' => $consent->marketing_consent,
         ]);
     }
 
@@ -75,6 +87,14 @@ class RgpdConsentController extends Controller
                 'email' => ['required', 'email', 'max:255'],
                 'nif'   => ['required', 'digits:9'],
                 'phone' => ['required', 'string', 'max:30'],
+                // The mandatory acceptance of the CGU + Política de Privacidade
+                // and of the sharing with the partner banks (XD «Fluxo 1 — RGPD
+                // SEGUIMENTO»). Enforced on the SERVER, not only by disabling the
+                // button: §4 of the consent proof declares that the titular "leu
+                // e aceitou expressamente" both documents, and until now nothing
+                // recorded that he was ever asked. 'accepted' takes the literal
+                // "on" a plain HTML checkbox submits.
+                'terms_accepted' => ['accepted'],
                 // NOTE: marketing_consent is intentionally NOT validated here. It
                 // is optional and must never block "Autorizar e avançar" — and a
                 // plain HTML checkbox submits the literal "on", which a
@@ -89,6 +109,7 @@ class RgpdConsentController extends Controller
                 'nif.required'   => 'Indica o teu NIF.',
                 'nif.digits'     => 'O NIF deve ter 9 dígitos.',
                 'phone.required' => 'Indica o teu contacto telefónico.',
+                'terms_accepted.accepted' => 'Tens de aceitar as Condições Gerais de Utilização e a Política de Privacidade para avançar.',
             ]);
 
             // Record the real answer (true/false) as a first-class Art. 7 fact,
@@ -124,6 +145,40 @@ class RgpdConsentController extends Controller
                 $holder->save();
             }
 
+            // The marketing answer reaches the OPERATIONAL register too (LF-100128).
+            // The column above stays as the Art. 7 evidence and is never rewritten;
+            // this row is what gives the person a confirmation token, an
+            // unsubscribe page and a line in Admin → Consentimentos de Marketing.
+            // Without it, someone who ticked the box on this page was invisible to
+            // every one of those and had no way out at all, while the proof kept
+            // printing "Autorizado".
+            //
+            // Only an opt-in creates a row: a decline is already recorded as
+            // `false` on the consent, and writing a declined row here would put a
+            // person who said no into the register.
+            //
+            // Deliberately AFTER the consent and holder writes, and wrapped: the
+            // model's created hook sends the double opt-in email, and a failure in
+            // the marketing register must never take down the mandatory consent the
+            // client just gave. record() already logs and returns null on error;
+            // the catch covers the notifier the hook fires.
+            if ($marketingConsent) {
+                try {
+                    MarketingConsent::record(
+                        MarketingConsent::SOURCE_CREDIT_PROCESS,
+                        $validated['email'],
+                        true,
+                        $consent,
+                        $validated['name'],
+                    );
+                } catch (\Throwable $e) {
+                    Log::warning('RGPD marketing opt-in not mirrored to marketing_consents', [
+                        'consent_id' => $consent->id,
+                        'error'      => $e->getMessage(),
+                    ]);
+                }
+            }
+
             // Send the individual confirmation email to the holder that just signed,
             // serving both as UX feedback and as RGPD evidence (Art. 7.1).
             try {
@@ -152,6 +207,11 @@ class RgpdConsentController extends Controller
                         // last signature, we hint the docs request is coming.
                         'remaining_signatures'  => $pendingCount,
                         'rgpd_withdraw_url'     => route('public.rgpd.show', ['token' => $consent->token]),
+                        // O âmbito consentido, agora preenchido, e a resposta que
+                        // o cliente deu à caixa de marketing — até aqui só o
+                        // gestor a via, na prova (LF-225).
+                        'marketing_consent'     => $consent->fresh()->marketing_consent,
+                        'scope_documents'       => \App\Support\ConsentDocumentScope::forProposal($proposal),
                     ],
                     $proposal,
                     $consent->client_email

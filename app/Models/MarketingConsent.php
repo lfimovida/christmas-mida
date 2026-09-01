@@ -37,6 +37,17 @@ class MarketingConsent extends Model
     public const SOURCE_FINANCING = 'financing';
     public const SOURCE_SIMULATOR = 'simulator';
 
+    /**
+     * The optional marketing box on the credit process's RGPD signing page
+     * (LF-225). Unlike the four public-form sources, the answer is ALSO kept on
+     * the proposal_rgpd_consents row, next to the signing ip/user-agent, as the
+     * Art. 7 evidence of what was answered and when. That column is never
+     * rewritten; this table is the operational register — it is what gives the
+     * person a token, an unsubscribe page and a line in the admin screen, and
+     * it is what a later withdrawal acts on (LF-100128).
+     */
+    public const SOURCE_CREDIT_PROCESS = 'credit_process';
+
     /** Days a confirmation token stays valid before it must be re-requested. */
     public const CONFIRM_TOKEN_TTL_DAYS = 30;
 

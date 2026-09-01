@@ -1,5 +1,5 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, router } from "@inertiajs/react";
+import { Head, router, usePage } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
@@ -174,9 +174,22 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
 // metadata yet — the XD's Pessoal/Financeira/Patrimonial grouping needs that
 // field before it can render.
 function RgpdConsentProofModal({ consent, onClose }) {
+    // Declaração legal a partir da fonte única (LF-100167): a entidade e o número
+    // de registo no Banco de Portugal vinham escritos à mão aqui, e nomeavam a
+    // entidade do grupo — a que está registada na ASF como agente de seguros —
+    // em vez da que detém o registo de intermediário de crédito. Sem cópia de
+    // recurso, de propósito: se a prop não chegar, a declaração fica visivelmente
+    // ausente em vez de silenciosamente desatualizada.
+    const ci = usePage().props.creditIntermediary;
+
     if (!consent?.proof) return null;
-    const { proof, holder_name, is_first_holder } = consent;
+    const { proof, holder_name, is_first_holder, rejected_at_formatted, rejected_explicit } = consent;
     const holderTab = is_first_holder ? '1º Titular' : '2º Titular';
+    // A prova continua acessível depois de o titular retirar o consentimento — a
+    // prova do Art. 7.º continua a ser nossa. Mas então tem de DIZER que foi
+    // retirado: sem isto o documento afirmava, no presente, uma autorização que
+    // já não existe.
+    const withdrawn = !!rejected_at_formatted;
 
     const handlePrint = () => {
         window.print();
@@ -195,14 +208,17 @@ function RgpdConsentProofModal({ consent, onClose }) {
 
     // Full-bleed footer pinned to the bottom of every printed page (XD RGPD 1–2).
     // Screen-hidden; the print stylesheet reveals and absolute-positions it.
-    const ProofFooter = ({ pageNum, totalPages }) => (
+    // A secção, não «Página X de N»: o total estava escrito à mão como 2, mas o
+    // inventário de documentos da §5 cresce com o tipo de financiamento e pode
+    // empurrar para uma terceira folha — e aí a folha 3 dizia «Página 2 de 2».
+    // A etiqueta da secção continua verdadeira em qualquer paginação.
+    const ProofFooter = ({ section }) => (
         <div className="rgpd-proof-footer hidden bg-primary text-white text-center px-8 py-3 rounded-b-xl">
             <p className="text-xs">
                 Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD
             </p>
             <p className="mt-1 text-[10px] text-gray-300 break-all">
-                {processUrl ? `${processUrl} · ` : ''}Processo N° GC {proof.process_gc ?? '—'} · Página{' '}
-                {pageNum} de {totalPages}
+                {processUrl ? `${processUrl} · ` : ''}Processo N° GC {proof.process_gc ?? '—'} · {section}
             </p>
         </div>
     );
@@ -289,10 +305,15 @@ function RgpdConsentProofModal({ consent, onClose }) {
                     {/* Cabeçalho institucional + logótipo */}
                     <div className="flex items-start justify-between gap-6">
                         <p className="text-lg font-bold leading-snug max-w-[80%]">
-                            Grupo Liberdade Financeira, Unipessoal Lda.{' '}
-                            <span className="font-normal">
-                                (Intermediário de Crédito registado no Banco de Portugal sob o n.º 0007611)
-                            </span>
+                            {ci ? (
+                                <>
+                                    {ci.entity}{' '}
+                                    <span className="font-normal">
+                                        (Intermediário de Crédito registado no Banco de Portugal sob o n.º{' '}
+                                        {ci.bdpRegistrationNumber})
+                                    </span>
+                                </>
+                            ) : null}
                         </p>
                         <img src="/img/logo-black.png" alt="Grupo L&F" className="w-20 h-auto flex-shrink-0" />
                     </div>
@@ -317,6 +338,16 @@ function RgpdConsentProofModal({ consent, onClose }) {
                             </>
                         ) : null}
                     </p>
+
+                    {/* Carimbo da revogação. Sem isto o documento ficava a afirmar
+                        uma autorização em vigor para quem já a tinha retirado. */}
+                    {withdrawn && (
+                        <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-bold text-red-700">
+                            Consentimento {rejected_explicit ? 'retirado' : 'expirado'} em{' '}
+                            {rejected_at_formatted}. Este registo documenta a autorização que existiu e
+                            deixou de vigorar nessa data.
+                        </p>
+                    )}
 
                     {/* 1. Consultor Responsável */}
                     <p className="mt-6 text-base">
@@ -349,12 +380,15 @@ function RgpdConsentProofModal({ consent, onClose }) {
                             <div className="w-1/4 px-4 py-3">Artigo Legal do Fundamento</div>
                         </div>
                         {/* Two finalidades, each with a single source of truth:
-                            • Intermediação — always Autorizado once the consent is
-                              signed (the mandatory act the client accepted).
+                            • Intermediação — Autorizado once the consent is signed
+                              (the mandatory act the client accepted), and RETIRADO
+                              once he withdrew. It used to be a static "[ X ]
+                              Autorizado" that survived the withdrawal untouched.
                             • Comunicações de Marketing — the REAL granular answer
                               read from proof.marketing_consent (true → Autorizado,
                               false → Não Autorizado, null → Não recolhido for
-                              consents that predate this feature). Never a fabricated
+                              consents that predate this feature), plus what the
+                              marketing register says today. Never a fabricated
                               static value. */}
                         <div className="flex text-sm">
                             <div className="w-1/2 px-4 py-4 text-gray-700">
@@ -365,6 +399,11 @@ function RgpdConsentProofModal({ consent, onClose }) {
                             <div className="w-1/4 px-4 py-4 space-y-2">
                                 <p className="font-bold">[ X ] Autorizado</p>
                                 <p>[&nbsp;&nbsp;] Não Autorizado</p>
+                                {withdrawn && (
+                                    <p className="text-xs font-bold text-red-700">
+                                        Retirado em {rejected_at_formatted}
+                                    </p>
+                                )}
                             </div>
                             <div className="w-1/4 px-4 py-4 text-gray-700">
                                 Regulamento Geral sobre a Proteção de Dados
@@ -390,6 +429,21 @@ function RgpdConsentProofModal({ consent, onClose }) {
                                 ) : (
                                     <p className="text-gray-500">Não recolhido</p>
                                 )}
+                                {/* O que o registo operacional diz HOJE, ao lado do
+                                    que foi respondido na assinatura. Vence sempre o
+                                    mais recente: uma anulação de subscrição
+                                    posterior não deixa este documento a afirmar o
+                                    contrário do que o registo já sabe. */}
+                                {proof.marketing_registry?.withdrawn_at_formatted ? (
+                                    <p className="text-xs font-bold text-red-700">
+                                        Subscrição anulada em{' '}
+                                        {proof.marketing_registry.withdrawn_at_formatted}
+                                    </p>
+                                ) : proof.marketing_registry && !proof.marketing_registry.confirmed_at_formatted ? (
+                                    <p className="text-xs text-gray-500">
+                                        Por confirmar pelo titular
+                                    </p>
+                                ) : null}
                             </div>
                             <div className="w-1/4 px-4 py-4 text-gray-700">
                                 Consentimento (Art. 6.º, n.º 1, al. a) do RGPD)
@@ -431,7 +485,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         submissão digital do pedido, de acordo com o Artigo 7.º, n.º 1 do RGPD.
                     </p>
 
-                    <ProofFooter pageNum={1} totalPages={2} />
+                    <ProofFooter section="Consentimento" />
                 </div>
 
                 {/* ============ PÁGINA 2 ============ */}
@@ -513,7 +567,7 @@ function RgpdConsentProofModal({ consent, onClose }) {
                         .
                     </p>
 
-                    <ProofFooter pageNum={2} totalPages={2} />
+                    <ProofFooter section="Documentos e direitos" />
                 </div>
 
                 {/* Rodapé — screen only (each printed page carries its own pinned
@@ -6924,7 +6978,6 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     processId={processId}
                                     proposalId={proposal?.id}
                                     processNumber={displayNumber}
-                                    clientName={holder1Data?.name || ""}
                                     initialScenarios={proposal?.simulationScenarios || []}
                                     initialMapVersion={proposal?.simulationMapVersion || 0}
                                     initialMapSavedAt={proposal?.simulationMapSavedAt || null}

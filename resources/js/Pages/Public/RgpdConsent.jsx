@@ -1,17 +1,27 @@
 import { useState } from "react";
-import { useForm } from "@inertiajs/react";
+import { useForm, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 
-export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, isLateAddition }) {
+export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null }) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
         nif: clientData?.nif || "",
         phone: clientData?.phone || "",
+        // Aceitação OBRIGATÓRIA das CGU + Política de Privacidade e da partilha
+        // com os bancos parceiros (XD «Fluxo 1 — RGPD SEGUIMENTO»). A §4 da prova
+        // de consentimento já declarava que o titular «leu e aceitou
+        // expressamente» ambos os documentos; até aqui nada o registava.
+        terms_accepted: false,
         // Consentimento de marketing OPCIONAL — separado e nunca obrigatório
         // para o consentimento de intermediação. Começa desmarcado (opt-in).
         marketing_consent: false,
     });
+
+    // Entidade responsável pelo tratamento, da fonte única (LF-100167). Estava
+    // escrita à mão aqui numa terceira variante do nome, diferente da do rodapé
+    // do site e da da prova de consentimento.
+    const ci = usePage().props.creditIntermediary;
 
     // Modal-only form for the post-acceptance withdrawal flow. NIF acts as a
     // confirmation factor to mitigate token-via-email leak vectors.
@@ -174,18 +184,82 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 {/* Documentos como item explícito da lista de consentimento —
                                     pill no mesmo estilo dos campos para o cliente perceber que
                                     também ficam abrangidos. */}
-                                <div className="mx-auto mt-3 max-w-lg">
-                                    <div className={pillClass}>Documentos para a análise do crédito</div>
-                                    <p className="mt-2 px-3 text-center text-xs text-neutral-500">
-                                        Ex.: cartão de cidadão, comprovativos de rendimento, extratos bancários e certidões.
-                                    </p>
+                                {/* «Documentos Abrangidos» — os documentos exigidos
+                                    deste tipo de financiamento, a mesma lista que a
+                                    prova de consentimento e os emails do fluxo
+                                    mostram. Antes a página só dava exemplos, e pedia
+                                    consentimento para um âmbito que nunca enunciava. */}
+                                <div className="mx-auto mt-6 max-w-lg text-left">
+                                    <div className="inline-block rounded-t-xl bg-[#E2A90C] px-5 py-2 text-sm font-bold text-white">
+                                        Documentos Abrangidos
+                                    </div>
+                                    {scopeDocuments.length > 0 ? (
+                                        <ul className="overflow-hidden rounded-b-xl rounded-tr-xl border border-neutral-200">
+                                            {scopeDocuments.map((doc, i) => (
+                                                <li
+                                                    key={i}
+                                                    className="flex items-center justify-between gap-4 border-b border-neutral-100 bg-white px-5 py-3 last:border-0"
+                                                >
+                                                    <span className="text-sm font-bold text-neutral-900">{doc.title}</span>
+                                                    <span className="text-right text-xs text-neutral-500">
+                                                        {doc.delivered ? "Entregue" : "A submeter (ainda não entregue)"}
+                                                    </span>
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    ) : (
+                                        <div className="rounded-b-xl rounded-tr-xl border border-neutral-200 bg-white px-5 py-3 text-sm text-neutral-500">
+                                            Os documentos necessários serão indicados no pedido de documentação.
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Aceitação OBRIGATÓRIA — a primeira das duas caixas
+                                    do XD. Validada também no servidor: desativar o
+                                    botão não é registo de nada. */}
+                                <div className="mx-auto mt-6 max-w-lg rounded-2xl border border-neutral-200 bg-[#F7F7F7] px-5 py-4 text-left">
+                                    <label htmlFor="terms_accepted" className="flex cursor-pointer items-start gap-3">
+                                        <input
+                                            id="terms_accepted"
+                                            type="checkbox"
+                                            checked={data.terms_accepted}
+                                            onChange={(e) => setData("terms_accepted", e.target.checked)}
+                                            className="mt-0.5 h-5 w-5 flex-shrink-0 rounded border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]"
+                                        />
+                                        <span className="text-sm leading-relaxed text-neutral-700">
+                                            Li e aceito as{" "}
+                                            <a
+                                                href={route("terms-of-use")}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="font-bold text-[#E2A90C] underline"
+                                            >
+                                                Condições Gerais de Utilização
+                                            </a>{" "}
+                                            e a{" "}
+                                            <a
+                                                href={route("privacy-policy")}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="font-bold text-[#E2A90C] underline"
+                                            >
+                                                Política de Privacidade
+                                            </a>{" "}
+                                            do Grupo L&F, autorizando a partilha dos meus dados com os bancos
+                                            parceiros para a análise do meu crédito.{" "}
+                                            <span className="font-bold text-black">(Obrigatório)</span>
+                                        </span>
+                                    </label>
+                                    {errors.terms_accepted && (
+                                        <p className="mt-2 text-xs font-bold text-red-600">{errors.terms_accepted}</p>
+                                    )}
                                 </div>
 
                                 {/* Consentimento de marketing OPCIONAL — visualmente
                                     separado do consentimento obrigatório de
                                     intermediação. Deixar por marcar NÃO impede
                                     "Autorizar e avançar". */}
-                                <div className="mx-auto mt-6 max-w-lg rounded-2xl border border-neutral-200 bg-[#F7F7F7] px-5 py-4 text-left">
+                                <div className="mx-auto mt-3 max-w-lg rounded-2xl border border-neutral-200 bg-[#F7F7F7] px-5 py-4 text-left">
                                     <label htmlFor="marketing_consent" className="flex cursor-pointer items-start gap-3">
                                         <input
                                             id="marketing_consent"
@@ -197,13 +271,14 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                         <span className="text-sm leading-relaxed text-neutral-700">
                                             <span className="font-bold text-black">Autorizo receber comunicações de marketing</span>{" "}
                                             (opcional). Aceito que a{" "}
-                                            <strong className="font-bold text-black">Liberdade Financeira Lda.</strong>{" "}
+                                            <strong className="font-bold text-black">{ci?.entity || "Liberdade Financeira"}</strong>{" "}
                                             utilize os meus contactos para me enviar novidades, campanhas e
                                             ofertas. Este consentimento é independente e não é necessário para
                                             avançar com a análise de crédito. Podes cancelar estas comunicações
-                                            a qualquer momento, contactando{" "}
+                                            a qualquer momento, pela ligação de cancelamento do email de
+                                            confirmação que vais receber, contactando{" "}
                                             <span className="font-bold text-black">financiamento@lfimovida.pt</span>{" "}
-                                            ou através da ligação de cancelamento no rodapé dos nossos emails.
+                                            ou falando com o consultor responsável pelo teu processo.
                                             Sabe mais na nossa{" "}
                                             <a
                                                 href={route("privacy-policy")}
@@ -219,7 +294,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
 
                                 <button
                                     type="submit"
-                                    disabled={processing}
+                                    disabled={processing || !data.terms_accepted}
                                     className="mt-7 rounded-full bg-[#E2A90C] px-10 py-3.5 text-base font-bold text-black transition-colors hover:bg-[#c8950a] disabled:cursor-not-allowed disabled:opacity-50"
                                 >
                                     {processing ? "A registar…" : "Autorizar e avançar"}
@@ -309,13 +384,32 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     )}
                                 </dl>
 
+                                {/* A resposta que deste à caixa de marketing. Ficava
+                                    só no backoffice, para o gestor: quem consentiu
+                                    não tinha, em lado nenhum, como ver o que
+                                    respondeu. `null` é um consentimento anterior à
+                                    funcionalidade — nunca perguntado — e nesse caso
+                                    a linha não aparece de todo. */}
+                                {marketingConsent !== null && (
+                                    <p className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black">
+                                        <span className="font-bold">Comunicações de marketing: </span>
+                                        {marketingConsent ? "autorizadas" : "não autorizadas"}.
+                                    </p>
+                                )}
+
                                 {/* Documentos como item explícito da prova — fica claro
                                     que o consentimento abrange também os documentos. */}
-                                <p className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black">
-                                    <span className="font-bold">Documentos: </span>
-                                    os que enviares para a análise do crédito (ex.: cartão de cidadão,
-                                    comprovativos de rendimento, extratos bancários e certidões).
-                                </p>
+                                <div className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black">
+                                    <span className="font-bold">Documentos abrangidos: </span>
+                                    {scopeDocuments.length > 0 ? (
+                                        <span>{scopeDocuments.map((d) => d.title).join(", ")}.</span>
+                                    ) : (
+                                        <span>
+                                            os que enviares para a análise do crédito (ex.: cartão de cidadão,
+                                            comprovativos de rendimento, extratos bancários e certidões).
+                                        </span>
+                                    )}
+                                </div>
                             </div>
 
                             {/* Retirada do consentimento (RGPD Art. 7.3) */}

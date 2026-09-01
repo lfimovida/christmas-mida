@@ -142,6 +142,10 @@ class RgpdMarketingConsentTest extends TestCase
             'email' => 'cliente@example.com',
             'nif'   => '123456789',
             'phone' => '912345678',
+            // Mandatory acceptance of the CGU + Política de Privacidade and of
+            // the sharing with the partner banks (XD «Fluxo 1 — RGPD SEGUIMENTO»).
+            // Server-enforced, so every signing payload carries it.
+            'terms_accepted' => 'on',
         ], $overrides);
     }
 

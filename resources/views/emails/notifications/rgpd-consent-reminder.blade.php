@@ -108,6 +108,11 @@
         </td>
     </tr>
 
+    {{-- ============ ÂMBITO DO CONSENTIMENTO (dados + documentos) ============ --}}
+    {{-- O mesmo bloco do email de pedido: quem recebe o lembrete tem de voltar a
+         ver a que está a consentir, não só que falta assinar. --}}
+    @include('emails.partials.consent-scope')
+
     {{-- ============ CONTACTOS ============ --}}
     @include('emails.partials.help-contacts', ['helpIntro' => 'Caso tenhas alguma dúvida, a nossa equipa poderá ajudar.'])
 

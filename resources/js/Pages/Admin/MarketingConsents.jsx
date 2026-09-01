@@ -14,6 +14,10 @@ const SOURCE_LABELS = {
     recruitment: "Recrutamento",
     financing: "Financiamento",
     simulator: "Simulador",
+    // LF-225: the optional box on the credit process's RGPD signing page. Kept
+    // in this list so these consents read as a named origin and not as a raw
+    // slug — they are the ones a gestor is most likely to be asked about.
+    credit_process: "Processo de crédito",
 };
 
 function StatusBadge({ status }) {
@@ -75,7 +79,7 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                                 Consentimentos de Marketing
                             </h1>
                             <p className="text-gray-500 text-sm">
-                                Estado de cada consentimento recolhido nos formulários públicos. Uma subscrição só conta como ativa depois de confirmada (double opt-in) e enquanto não for retirada.
+                                Estado de cada consentimento recolhido nos formulários públicos e na assinatura do RGPD dos processos de crédito. Uma subscrição só conta como ativa depois de confirmada (double opt-in) e enquanto não for retirada.
                             </p>
                         </div>
 

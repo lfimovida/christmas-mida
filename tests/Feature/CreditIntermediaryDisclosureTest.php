@@ -220,4 +220,50 @@ class CreditIntermediaryDisclosureTest extends TestCase
             );
         }
     }
+
+    /**
+     * No hand-typed copy of the lender list may exist in the front end.
+     *
+     * This card removed three copies and put them behind one config. A fourth
+     * appeared the very next day, in the Mapa de Simulações PDF (#218), already
+     * missing Novo Banco — on a document that goes to the client, whose only
+     * table column, in a Crédito ao Consumo, is NOVOBANCO. Nothing caught it:
+     * the tests above are PHP and the copy was a JSX constant.
+     *
+     * So the guard is a grep. Any JS file naming a registered lender is either
+     * reading the shared `creditIntermediary` prop — in which case it does not
+     * need the name — or it is the next divergence.
+     */
+    public function test_no_javascript_file_hardcodes_the_lender_list(): void
+    {
+        // Two lenders are enough to identify the sentence and cheap to scan for;
+        // the registered legal names appear nowhere else in the front end.
+        $needles = ['Caixa Geral de Depósitos, S.A.', 'Unión de Créditos Inmobiliarios'];
+
+        $offenders = [];
+        $files = new \RecursiveIteratorIterator(
+            new \RecursiveDirectoryIterator(resource_path('js'), \FilesystemIterator::SKIP_DOTS)
+        );
+
+        foreach ($files as $file) {
+            if (! in_array($file->getExtension(), ['js', 'jsx'], true)) {
+                continue;
+            }
+            $contents = file_get_contents($file->getPathname());
+            foreach ($needles as $needle) {
+                if (str_contains($contents, $needle)) {
+                    $offenders[] = str_replace(resource_path('js') . '/', '', $file->getPathname());
+                    break;
+                }
+            }
+        }
+
+        $this->assertSame(
+            [],
+            $offenders,
+            "A lista de mutuantes está escrita à mão em: " . implode(', ', $offenders)
+            . '. É uma declaração registada no Banco de Portugal e tem de vir da prop partilhada '
+            . '`creditIntermediary` (config/credit_intermediary.php), não de uma constante no componente.'
+        );
+    }
 }

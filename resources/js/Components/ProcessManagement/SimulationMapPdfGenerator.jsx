@@ -18,6 +18,8 @@ import React, { useState } from 'react';
 import { Document, Page, Text, View, StyleSheet, pdf, Image } from '@react-pdf/renderer';
 import { saveAs } from 'file-saver';
 import { handleToast } from '@/Components/toast';
+import { usePage } from '@inertiajs/react';
+import { simBankIsCurrentLoan } from '@/lib/simulationMap';
 
 // Brand palette (tailwind.config.js): accent #EAB849, primary #333333.
 const GOLD = '#EAB849';
@@ -30,18 +32,46 @@ const FOOTER_BG = '#000000'; // XD footer band is pure black
 
 const FOOTER_DISCLAIMER =
   'O nosso mapa de simulações serve apenas para fins ilustrativos e não substitui a informação oficial presente na FINE.';
-const FOOTER_LEGAL =
-  'Intermediação de Crédito: Serviços prestados por LIBERDADE FINANCEIRA, LDA (NIF 517750201), pertencente ao GRUPO LIBERDADE FINANCEIRA. ' +
-  'Registo BdP n.º 0007611. Sede: Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão. Mutuantes: Caixa Geral de Depósitos, S.A.; ' +
-  'Banco BPI, S.A.; Banco Santander Totta, S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa Central – Caixa Central de ' +
-  'Crédito Agrícola Mútuo, C.R.L.; Bankinter, S.A. - Sucursal em Portugal. É proibida a receção ou entrega de valores aos consumidores no ' +
-  'âmbito desta atividade. Supervisão: Banco de Portugal.';
+
+/**
+ * A declaração de intermediação de crédito, montada da fonte única
+ * (config/credit_intermediary.php, via a prop Inertia partilhada
+ * `creditIntermediary`, que já entrega a frase dos mutuantes pré-composta —
+ * `lendersSentence` — para as três superfícies não poderem discordar nem no
+ * separador).
+ *
+ * Estava escrita à mão aqui, com a lista de mutuantes por dentro. Era a quarta
+ * cópia da mesma declaração registada no Banco de Portugal e já estava
+ * desatualizada: faltava-lhe o Novo Banco, num PDF que segue para o cliente e
+ * que, num Crédito ao Consumo, tem o NOVOBANCO como única coluna da tabela.
+ *
+ * Devolve null sem a prop. Sem cópia de recurso, de propósito: uma declaração
+ * ausente vê-se; uma desatualizada, não.
+ */
+const buildFooterLegal = (ci) => {
+  if (!ci?.entity || !ci?.lendersSentence) {
+    return null;
+  }
+  return (
+    `Intermediação de Crédito: Serviços prestados por ${ci.entity} (NIF ${ci.nif}), pertencente ao ${ci.group}. ` +
+    `Registo BdP n.º ${ci.bdpRegistrationNumber}. Sede: ${ci.address}. Mutuantes: ${ci.lendersSentence} ` +
+    'É proibida a receção ou entrega de valores aos consumidores no âmbito desta atividade. Supervisão: Banco de Portugal.'
+  );
+};
 
 const styles = StyleSheet.create({
   page: {
     padding: 0,
-    // Reserve the bottom band for the fixed black footer (~68pt tall).
-    paddingBottom: 76,
+    // Reserva para a faixa preta fixa do rodapé, que TEM de ser mais alta do que
+    // o bloco renderizado — se não for, as últimas linhas da tabela ficam
+    // desenhadas por baixo dele.
+    //
+    // Medido no PDF gerado com a declaração atual (sete mutuantes): o bloco ocupa
+    // ~70pt e o topo da faixa cai a ~8pt da fronteira dos 76 antigos, ou seja a
+    // menos de uma linha de folga. A frase legal cresce com a lista de mutuantes
+    // — que é exatamente o que aconteceu esta semana com o Novo Banco — e uma
+    // quarta linha transbordava. 88pt dão essa quarta linha com margem.
+    paddingBottom: 88,
     backgroundColor: PAGE_BG,
     color: INK,
     fontFamily: 'Helvetica',
@@ -362,6 +392,7 @@ const ViewPage = ({
   financingType,
   loanAmount,
   logoUrl,
+  footerLegal,
 }) => {
   const banks = view.banks || [];
   const totalRows =
@@ -369,7 +400,12 @@ const ViewPage = ({
   // Transferência (XD artboards 09–11): the first column is the client's current
   // loan ("ATUAL"); split it into a "Banco Atual" table beside a "Multiopções"
   // table of the banks he can transfer to. Driven off the data, not a label.
-  const isTransfer = String(banks[0] || '').toUpperCase() === 'ATUAL';
+  // simBankIsCurrentLoan, não igualdade estrita a 'ATUAL': a GC renomeia a coluna
+  // base para «BCP ATUAL» para anotar o banco do empréstimo atual (revisão 28/08,
+  // com espelho em PHP e teste de paridade). Com a comparação estrita, o PDF caía
+  // no layout de tabela única e imprimia o empréstimo ATUAL do cliente como se
+  // fosse mais uma oferta de banco.
+  const isTransfer = simBankIsCurrentLoan(banks[0] || '');
   const optionIdxs = banks.map((_, i) => i).slice(1);
   // #190 note: single-scenario processes have no scenarioName → keep a title
   // rather than dropping the "# …" line entirely (falls back to financing type).
@@ -383,7 +419,9 @@ const ViewPage = ({
           {/* Left: title block */}
           <View>
             <Text style={styles.eyebrow}>
-              {processId ? `Grupo L&F – Processo N° GC ${processId}  ` : 'Grupo L&F  '}
+              {processNumber || processId
+                ? `Grupo L&F – Processo N° GC ${processNumber || processId}  `
+                : 'Grupo L&F  '}
               <Text style={styles.eyebrowDate}>{formatarData()}</Text>
             </Text>
             <Text style={styles.titlePill}>Simulações e Comparações</Text>
@@ -459,7 +497,7 @@ const ViewPage = ({
       {/* Footer band + page number */}
       <View style={styles.footer} fixed>
         <Text style={styles.footerDisclaimer}>{FOOTER_DISCLAIMER}</Text>
-        <Text style={styles.footerLegal}>{FOOTER_LEGAL}</Text>
+        {footerLegal ? <Text style={styles.footerLegal}>{footerLegal}</Text> : null}
       </View>
       <Text
         style={styles.pageNumber}
@@ -479,6 +517,7 @@ const SimulationMapDocument = ({
   clientName,
   financingType,
   logoUrl = null,
+  footerLegal = null,
 }) => (
   <Document>
     {views.map((view, i) => (
@@ -492,6 +531,7 @@ const SimulationMapDocument = ({
         financingType={financingType}
         loanAmount={loanAmount}
         logoUrl={logoUrl}
+        footerLegal={footerLegal}
       />
     ))}
   </Document>
@@ -508,13 +548,18 @@ export const useSimulationMapPdfGenerator = ({
   views = [],
 }) => {
   const [isGenerating, setIsGenerating] = useState(false);
+  // A declaração legal vem da fonte única partilhada em todas as páginas Inertia
+  // (HandleInertiaRequests), não de uma constante neste ficheiro.
+  const footerLegal = buildFooterLegal(usePage().props.creditIntermediary);
 
   const getFilename = () => {
     const date = new Date();
     const dateStr = `${date.getDate().toString().padStart(2, '0')}-${(date.getMonth() + 1)
       .toString()
       .padStart(2, '0')}-${date.getFullYear()}`;
-    const processStr = processId ? `_GC${processId}` : '';
+    // O NÚMERO do processo, o mesmo que o cabeçalho da página e o cliente veem.
+    const processRef = processNumber || processId;
+    const processStr = processRef ? `_GC${processRef}` : '';
     const scenarioStr = scenarioName ? `_${String(scenarioName).replace(/\s+/g, '-')}` : '';
     return `mapa_simulacoes${processStr}${scenarioStr}_${dateStr}.pdf`;
   };
@@ -530,6 +575,7 @@ export const useSimulationMapPdfGenerator = ({
         clientName={clientName}
         financingType={financingType}
         logoUrl="/img/logo-black.png"
+        footerLegal={footerLegal}
       />
     ).toBlob();
 
