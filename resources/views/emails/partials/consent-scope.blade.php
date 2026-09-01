@@ -13,7 +13,8 @@
 
     Variáveis (todas opcionais):
       $data['client_name'] $data['client_nif'] $data['client_email'] $data['client_phone']
-      $data['scope_documents'] — array de ['title' => string, 'delivered' => bool]
+      $data['scope_documents'] — array de ['title' => string]
+      $data['scope_note'] — quando os documentos vão ser pedidos (opcional)
 --}}
 @php
     $scopeRows = [
@@ -23,6 +24,11 @@
         'Contacto telefónico' => $data['client_phone'] ?? null,
     ];
     $scopeDocuments = $data['scope_documents'] ?? [];
+    // Nada de estado de entrega: a lista é o âmbito do consentimento, não o
+    // progresso. Quando estes emails saem, o pedido de documentos ainda não foi
+    // feito — um «ainda não entregue» sugeria uma falta que não existe. O que o
+    // cliente precisa de saber é QUANDO lhos vamos pedir.
+    $scopeNote = $data['scope_note'] ?? 'Vamos pedir-te estes documentos depois de autorizares.';
     // Só a confirmação tem resposta ao marketing — no pedido e no lembrete ainda
     // não foi perguntada, e nesse caso a linha não aparece de todo. Sem isto o
     // cliente nunca via, em lado nenhum, a resposta que deu: ficava só no
@@ -68,10 +74,12 @@
                 @foreach ($scopeDocuments as $doc)
                     <tr>
                         <td style="padding: 11px 16px; color: #000000; font-size: 13px; font-weight: bold;">{{ $doc['title'] }}</td>
-                        <td align="right" style="padding: 11px 16px; color: #555555; font-size: 12px;">{{ !empty($doc['delivered']) ? 'Entregue' : 'A submeter (ainda não entregue)' }}</td>
                     </tr>
                 @endforeach
             </table>
+            @if ($scopeNote)
+                <p style="margin: 10px 0 0; color: #888888; font-size: 11px;">{{ $scopeNote }}</p>
+            @endif
         </td>
     </tr>
 @endif

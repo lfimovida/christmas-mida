@@ -29,7 +29,7 @@ use App\Models\Proposal;
 class ConsentDocumentScope
 {
     /**
-     * @return array<int, array{title: string, subtitle: ?string, delivered: bool}>
+     * @return array<int, array{title: string, subtitle: ?string}>
      */
     public static function forProposal(?Proposal $proposal): array
     {
@@ -49,19 +49,17 @@ class ConsentDocumentScope
             return [];
         }
 
-        // Which slots already have a file. Purged uploads (an RGPD withdrawal
-        // erases the files) must not count as delivered — the scope would claim
-        // we still hold a document we deleted.
-        $delivered = $proposal->uploadedRequiredDocumentsQuery()
-            ->whereNull('purged_at')
-            ->pluck('funding_required_document_id')
-            ->unique()
-            ->flip();
-
+        // Sem estado de entrega, de propósito. Nestas superfícies a lista é o
+        // ÂMBITO do consentimento, não o progresso: quando o titular a lê, a
+        // página de upload ainda está em modo de leitura (fica bloqueada até
+        // todos os titulares assinarem) e o pedido de documentos ainda não saiu.
+        // Uma coluna «ainda não entregue» era, na prática, uma constante — e
+        // sugeria uma falta do cliente onde a verdade é que ainda não lhe
+        // pedimos nada. O estado ao vivo continua onde faz sentido: na prova de
+        // consentimento do backoffice, que a gestora lê como evidência.
         return $required->map(fn ($doc) => [
-            'title'     => $doc->title,
-            'subtitle'  => $doc->subtitle,
-            'delivered' => $delivered->has($doc->id),
+            'title'    => $doc->title,
+            'subtitle' => $doc->subtitle,
         ])->values()->all();
     }
 }

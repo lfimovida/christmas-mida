@@ -848,12 +848,11 @@ if (app()->environment('local')) {
         $fdDocs = array_merge($fdBase, $fdExtra[$fdType] ?? []);
         // «Documentos Abrangidos» dos emails de RGPD (LF-225): a mesma lista por
         // tipo de financiamento, na forma que App\Support\ConsentDocumentScope
-        // devolve. ?delivered=2 pré-visualiza os dois primeiros já entregues.
-        $scopeDelivered = (int) request('delivered', 0);
-        $scopeDocs = collect($fdDocs)->values()->map(fn ($d, $i) => [
-            'title'     => $d['title'],
-            'subtitle'  => $d['subtitle'] ?? null,
-            'delivered' => $i < $scopeDelivered,
+        // devolve — só os títulos, porque nestas superfícies a lista é o âmbito
+        // do consentimento e não o progresso da entrega.
+        $scopeDocs = collect($fdDocs)->values()->map(fn ($d) => [
+            'title'    => $d['title'],
+            'subtitle' => $d['subtitle'] ?? null,
         ])->all();
 
         $samples = [
@@ -909,6 +908,7 @@ if (app()->environment('local')) {
                 // a chave de todo e a linha não aparece.
                 'marketing_consent'     => (bool) request('marketing', 1),
                 'scope_documents'       => $scopeDocs,
+                'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
             ],
             'funding-documents-request' => [
                 'client_name'        => 'Maria Silva',

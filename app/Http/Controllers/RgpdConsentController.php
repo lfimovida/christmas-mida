@@ -212,6 +212,9 @@ class RgpdConsentController extends Controller
                         // gestor a via, na prova (LF-225).
                         'marketing_consent'     => $consent->fresh()->marketing_consent,
                         'scope_documents'       => \App\Support\ConsentDocumentScope::forProposal($proposal),
+                        // Este email sai DEPOIS da assinatura: «depois de autorizares»
+                        // já não se aplica.
+                        'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
                     ],
                     $proposal,
                     $consent->client_email

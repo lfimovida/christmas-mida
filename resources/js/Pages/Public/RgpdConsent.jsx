@@ -229,12 +229,9 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             {scopeDocuments.map((doc, i) => (
                                                 <li
                                                     key={i}
-                                                    className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0"
+                                                    className="border-b border-white bg-[#E6E6E6] px-5 py-3 text-sm font-bold text-black last:border-0"
                                                 >
-                                                    <span className="text-sm font-bold text-black">{doc.title}</span>
-                                                    <span className="text-right text-xs text-neutral-500">
-                                                        {doc.delivered ? "Entregue" : "A submeter (ainda não entregue)"}
-                                                    </span>
+                                                    {doc.title}
                                                 </li>
                                             ))}
                                         </ul>
@@ -243,6 +240,13 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             Os documentos necessários serão indicados no pedido de documentação.
                                         </div>
                                     )}
+                                    {/* Diz QUANDO os pedimos. Sem isto, uma lista de documentos
+                                        num ecrã de autorização lê-se como uma lista de coisas em
+                                        falta — e o cliente não pode ter falhado nada: o pedido só
+                                        sai depois de todos os titulares assinarem. */}
+                                    <p className="mt-2 text-sm text-neutral-500">
+                                        Vamos pedir-te estes documentos depois de autorizares.
+                                    </p>
                                 </div>
 
                                 {/* ——— As duas autorizações ———
