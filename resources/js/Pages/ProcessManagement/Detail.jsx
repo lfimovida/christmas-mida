@@ -3284,7 +3284,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
 
             {/* Action Buttons */}
             <div className="flex flex-wrap gap-3">
-                {canEdit && (
+                {/* Num produto vendido através de um único banco não há nada
+                    para acrescentar: só se pode simular com esse banco, e o
+                    servidor recusa a escolha de qualquer outro. O × da coluna já
+                    não aparece quando só existe uma (banks.length > 1), portanto
+                    a coluna também não se perde. */}
+                {canEdit && !exclusiveBankColumn && (
                     <button
                         onClick={handleAddBank}
                         className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors"
