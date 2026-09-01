@@ -2,8 +2,14 @@
 
 namespace Tests\Feature;
 
+use App\Models\BusinessSector;
+use App\Models\FundingProposal;
 use App\Models\FundingRequiredDocument;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
@@ -51,5 +57,67 @@ class ConsumerCreditServiceTest extends TestCase
         $this->assertCount(6, $docs);
         $this->assertTrue($docs->contains('title', 'Cartão de Cidadão'));
         $this->assertTrue($docs->contains('title', 'Mapa de Responsabilidades do Banco de Portugal'));
+    }
+
+    /**
+     * The public form can now create a proposal of this type, so the backoffice
+     * has to be able to manage it. updateFundingDetails re-sends the STORED
+     * type on every save of the funding-details card, and financing_type is
+     * required — so a type missing from its Rule::in does not merely hide an
+     * option, it makes the whole card (notes, values, everything) unsaveable
+     * for these proposals, with the card silently staying in edit mode.
+     */
+    public function test_the_backoffice_can_save_a_consumer_credit_process(): void
+    {
+        foreach (['CreditManager', 'Consultant'] as $roleName) {
+            Role::findOrCreate($roleName, 'web');
+        }
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (!$status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug' => 'funding-pending-validation',
+                'name' => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        $consultant = User::factory()->create();
+        $consultant->assignRole('Consultant');
+
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'creator_id' => $consultant->id,
+            'stage' => 'Em Análise',
+            'priority' => 'media',
+        ]);
+
+        $funding = FundingProposal::create([
+            'proposal_id' => $proposal->id,
+            'requested_capital' => 15000.00,
+            'financing_type' => 'Crédito ao Consumo',
+            'loan_capital' => 15000.00,
+        ]);
+
+        $creditManager = User::factory()->create();
+        $creditManager->assignRole('CreditManager');
+
+        // Exactly what the card posts: the stored type, unchanged, plus the
+        // field the user actually edited.
+        $this->actingAs($creditManager)->patch(
+            route('process.update-funding-details', ['id' => $proposal->id]),
+            [
+                'financing_type' => 'Crédito ao Consumo',
+                'notes' => 'Nota do gestor',
+                'loan_capital' => 15000.00,
+            ]
+        )->assertSessionHasNoErrors();
+
+        $funding->refresh();
+        $this->assertSame('Crédito ao Consumo', $funding->financing_type);
+        $this->assertSame('Nota do gestor', $funding->notes);
     }
 }

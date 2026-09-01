@@ -17,8 +17,8 @@
             comunicações de marketing. Não voltará a receber estas mensagens.
         </p>
         <p style="color: #666; font-size: 13px; margin-top: 24px;">
-            Se mudar de ideias, poderá voltar a subscrever a partir de qualquer
-            formulário no nosso website.
+            Se mudar de ideias e quiser voltar a receber as nossas comunicações,
+            escreva-nos para <a href="mailto:geral@lfimovida.pt" style="color: #1d4ed8;">geral@lfimovida.pt</a>.
         </p>
     </div>
 </body>

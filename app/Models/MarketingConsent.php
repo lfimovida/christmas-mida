@@ -259,14 +259,20 @@ class MarketingConsent extends Model
      */
     public function confirm(?Request $request = null): bool
     {
-        if (!$this->consented || $this->withdrawn_at !== null || $this->confirmTokenExpired()) {
+        if (!$this->consented || $this->withdrawn_at !== null) {
             return false;
         }
 
         if ($this->confirmed_at !== null) {
             // Idempotent: an already-confirmed link clicked twice is still a
-            // confirmed consent, not an error.
+            // confirmed consent, not an error. Answered BEFORE the expiry check
+            // — the token's lifetime governs how long an UNCONFIRMED opt-in may
+            // still be confirmed, and says nothing about one already confirmed.
             return true;
+        }
+
+        if ($this->confirmTokenExpired()) {
+            return false;
         }
 
         $request = $request ?? request();
@@ -299,6 +305,13 @@ class MarketingConsent extends Model
      * unsubscribe is about the person, not one submission — a click has to stop
      * all future sends, including opt-ins from other sources. Returns the number
      * of rows affected.
+     *
+     * Only rows that ARE consents. PR #195 keeps declines on purpose, as the
+     * evidence that this address said no and as the suppression list built from
+     * it. Stamping withdrawn_at on a decline would rewrite that evidence into
+     * "withdrew a consent they never gave" — and, because every status read
+     * tests withdrawn_at first, the admin view would report it as «Retirado»
+     * and the «Recusados» filter would stop finding it.
      */
     public static function withdrawAll(string $email): int
     {
@@ -310,6 +323,7 @@ class MarketingConsent extends Model
 
         return static::query()
             ->where('email', $email)
+            ->where('consented', true)
             ->whereNull('withdrawn_at')
             ->update(['withdrawn_at' => now()]);
     }

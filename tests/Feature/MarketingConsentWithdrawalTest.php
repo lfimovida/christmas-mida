@@ -116,6 +116,32 @@ class MarketingConsentWithdrawalTest extends TestCase
         $this->assertNull($consent->fresh()->confirmed_at);
     }
 
+    /**
+     * The TTL governs how long an UNCONFIRMED opt-in may still be confirmed. It
+     * must not be read back onto one already confirmed: the anchor is the
+     * opt-in date, so an active subscriber returning to the link in their old
+     * email a month later would otherwise be told the link expired and that
+     * they should subscribe again — telling a live subscriber they are not one.
+     */
+    public function test_an_already_confirmed_link_never_reads_as_expired(): void
+    {
+        $consent = MarketingConsent::record(MarketingConsent::SOURCE_SIMULATOR, 'longtime@example.com', true);
+        $consent->confirm();
+        $consent->forceFill([
+            'consented_at' => now()->subDays(MarketingConsent::CONFIRM_TOKEN_TTL_DAYS + 10),
+            'created_at' => now()->subDays(MarketingConsent::CONFIRM_TOKEN_TTL_DAYS + 10),
+        ])->saveQuietly();
+
+        $this->assertTrue($consent->fresh()->isActive());
+
+        $this->get(route('marketing.confirm.show', ['token' => $consent->token]))
+            ->assertStatus(200)
+            ->assertSee('longtime@example.com');
+
+        $this->post(route('marketing.confirm', ['token' => $consent->token]))->assertStatus(200);
+        $this->assertTrue(MarketingConsent::hasActiveConsent('longtime@example.com'));
+    }
+
     // ---- Unsubscribe / withdrawal ----
 
     public function test_unsubscribe_get_is_inert_and_post_withdraws(): void
@@ -148,6 +174,26 @@ class MarketingConsentWithdrawalTest extends TestCase
         $this->assertNotNull($a->fresh()->withdrawn_at);
         $this->assertNotNull($b->fresh()->withdrawn_at);
         $this->assertFalse(MarketingConsent::hasActiveConsent('multi@example.com'));
+    }
+
+    /**
+     * #195 keeps declines as the evidence that this address said no. An
+     * unsubscribe must not stamp them: every status read tests withdrawn_at
+     * first, so a stamped decline reports itself as «Retirado» — a withdrawal
+     * of a consent that was never given — and drops out of the declined filter.
+     */
+    public function test_unsubscribe_leaves_a_decline_reading_as_declined(): void
+    {
+        $decline = MarketingConsent::record(MarketingConsent::SOURCE_CONTACT, 'said.no@example.com', false);
+        $optIn = MarketingConsent::record(MarketingConsent::SOURCE_FINANCING, 'said.no@example.com', true);
+        $optIn->confirm();
+
+        $affected = MarketingConsent::withdrawAll('said.no@example.com');
+
+        $this->assertSame(1, $affected, 'Só o consentimento devia ter sido retirado, não a recusa.');
+        $this->assertNull($decline->fresh()->withdrawn_at, 'Uma recusa nunca é "retirada".');
+        $this->assertNotNull($optIn->fresh()->withdrawn_at);
+        $this->assertFalse(MarketingConsent::hasActiveConsent('said.no@example.com'));
     }
 
     public function test_confirm_after_withdraw_does_not_reactivate(): void

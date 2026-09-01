@@ -27,6 +27,10 @@
                 'pill'  => 'Análise de Crédito',
                 'intro' => 'Para avançarmos com a análise do teu crédito habitação para a aquisição do imóvel, solicitamos o envio dos seguintes documentos.',
             ],
+            'Crédito ao Consumo' => [
+                'pill'  => 'Crédito ao Consumo',
+                'intro' => 'Para avançarmos com a análise do teu crédito ao consumo junto do Novo Banco, solicitamos o envio dos seguintes documentos.',
+            ],
         ];
         $cfg       = $byType[$financingType] ?? $byType['Crédito Pessoal'];
         $pillLabel = $cfg['pill'];

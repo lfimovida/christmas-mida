@@ -25,8 +25,8 @@
             </button>
         </form>
         <p style="color: #888; font-size: 12px; margin-top: 24px;">
-            Se não foi você a pedir esta subscrição, ignore esta página — sem a
-            confirmação, não enviaremos qualquer comunicação de marketing.
+            Se não foi o próprio a pedir esta subscrição, ignore esta página — sem
+            a confirmação, não enviaremos qualquer comunicação de marketing.
         </p>
     </div>
 </body>

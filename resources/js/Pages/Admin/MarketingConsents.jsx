@@ -85,7 +85,7 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                             </div>
                         )}
 
-                        <div className="grid grid-cols-2 md:grid-cols-4 gap-4 mb-6">
+                        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
                             <div className="bg-white rounded-lg shadow-sm p-4">
                                 <div className="text-2xl font-bold text-green-700">{stats?.active ?? 0}</div>
                                 <div className="text-xs text-gray-500 uppercase">Ativos</div>
@@ -97,6 +97,10 @@ export default function MarketingConsents({ auth, consents, filters, stats, conf
                             <div className="bg-white rounded-lg shadow-sm p-4">
                                 <div className="text-2xl font-bold text-red-700">{stats?.withdrawn ?? 0}</div>
                                 <div className="text-xs text-gray-500 uppercase">Retirados</div>
+                            </div>
+                            <div className="bg-white rounded-lg shadow-sm p-4">
+                                <div className="text-2xl font-bold text-gray-600">{stats?.declined ?? 0}</div>
+                                <div className="text-xs text-gray-500 uppercase">Recusados</div>
                             </div>
                             <div className="bg-white rounded-lg shadow-sm p-4">
                                 <div className="text-2xl font-bold text-gray-800">{stats?.total ?? 0}</div>

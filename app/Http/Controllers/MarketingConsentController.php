@@ -39,15 +39,20 @@ class MarketingConsentController extends Controller
             return response()->view('marketing.consent-invalid', ['reason' => 'withdrawn'], 410);
         }
 
-        if ($consent->confirmTokenExpired()) {
-            return response()->view('marketing.consent-invalid', ['reason' => 'expired'], 410);
-        }
-
+        // Already confirmed is answered BEFORE expiry. confirmTokenExpired()
+        // anchors on the opt-in date, not on whether it was ever confirmed, so
+        // an active subscriber returning to the link in their old email a month
+        // later would otherwise be told the link expired and that they should
+        // subscribe again — telling a live subscriber they are not subscribed.
         if ($consent->confirmed_at !== null) {
             return response()->view('marketing.consent-confirmed', [
                 'email' => $consent->email,
                 'unsubscribe_url' => $consent->unsubscribeUrl(),
             ]);
+        }
+
+        if ($consent->confirmTokenExpired()) {
+            return response()->view('marketing.consent-invalid', ['reason' => 'expired'], 410);
         }
 
         return response()->view('marketing.consent-confirm', [
@@ -69,7 +74,9 @@ class MarketingConsentController extends Controller
             return response()->view('marketing.consent-invalid', ['reason' => 'withdrawn'], 410);
         }
 
-        if ($consent->confirmTokenExpired()) {
+        // Same order as showConfirm(): an already-confirmed link clicked again
+        // is a confirmed consent, never an expired one.
+        if ($consent->confirmed_at === null && $consent->confirmTokenExpired()) {
             return response()->view('marketing.consent-invalid', ['reason' => 'expired'], 410);
         }
 

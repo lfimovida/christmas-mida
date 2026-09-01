@@ -87,6 +87,12 @@ class MarketingConsentController extends Controller
                 'pending' => MarketingConsent::where('consented', true)
                     ->whereNull('confirmed_at')->whereNull('withdrawn_at')->count(),
                 'withdrawn' => MarketingConsent::whereNotNull('withdrawn_at')->count(),
+                // Declines are kept on purpose (PR #195) as the evidence that
+                // this address said no. Counted here so the «Recusados» filter
+                // returning nothing reads as "there are none" rather than as a
+                // broken filter.
+                'declined' => MarketingConsent::where('consented', false)
+                    ->whereNull('withdrawn_at')->count(),
                 'total' => MarketingConsent::count(),
             ],
             // When the confirmation email type is off/missing, no double opt-in

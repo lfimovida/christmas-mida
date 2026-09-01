@@ -28,7 +28,7 @@
             </a>
         </div>
 
-        <p style="font-size: 13px; color: #666;">Se não foi você a pedir esta
+        <p style="font-size: 13px; color: #666;">Se não foi o próprio a pedir esta
             subscrição, não precisa de fazer nada — sem esta confirmação, não
             enviaremos qualquer comunicação de marketing para este endereço.</p>
 

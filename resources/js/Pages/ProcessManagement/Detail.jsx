@@ -3490,7 +3490,10 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
 }
 
 // Details Card Component
-const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal'];
+// Must match the Rule::in of ProcessManagementController::updateFundingDetails
+// and the options of the public form (Financiamento.jsx). The card re-submits
+// the stored type on every save, so a type missing here blocks the whole card.
+const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal', 'Crédito ao Consumo'];
 
 function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);

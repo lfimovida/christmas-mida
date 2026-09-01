@@ -83,6 +83,7 @@ export default function FundingDetails({ auth, stepData, previousRoute }) {
                             <option value="Nova Aquisição">Nova Aquisição</option>
                             <option value="Transferência">Transferência</option>
                             <option value="Crédito Pessoal">Crédito Pessoal</option>
+                            <option value="Crédito ao Consumo">Crédito ao Consumo (Novo Banco)</option>
                         </select>
                         {errors.financing_type && (
                             <p className="mt-1 text-sm text-red-600">{errors.financing_type}</p>

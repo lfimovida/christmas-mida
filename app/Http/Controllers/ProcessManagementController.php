@@ -7200,8 +7200,14 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
+            // Keep in step with the public form's enum (FinanciamentoController)
+            // and with FINANCING_TYPES in Detail.jsx. The public form can create
+            // a proposal of any type it offers, and this endpoint re-sends the
+            // stored type on EVERY save of the funding-details card — so a type
+            // missing here does not just hide an option, it makes the whole card
+            // (notes, values, everything) unsaveable for those proposals.
             'financing_type' => ['required', 'string', \Illuminate\Validation\Rule::in([
-                'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal',
+                'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal', 'Crédito ao Consumo',
             ])],
             'notes' => 'nullable|string|max:5000',
             'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],

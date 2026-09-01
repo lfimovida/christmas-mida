@@ -284,6 +284,7 @@ export default function Create({ auth, users = [], canCreateProcesso = false }) 
                                         <option value="Nova Aquisição">Nova Aquisição</option>
                                         <option value="Transferência">Transferência</option>
                                         <option value="Crédito Pessoal">Crédito Pessoal</option>
+                                        <option value="Crédito ao Consumo">Crédito ao Consumo (Novo Banco)</option>
                                     </select>
                                     <InputError message={errors.financing_type} />
                                 </div>

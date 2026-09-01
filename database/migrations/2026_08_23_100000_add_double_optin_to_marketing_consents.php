@@ -104,18 +104,30 @@ return new class extends Migration
             return;
         }
 
-        Schema::table('marketing_consents', function (Blueprint $table) {
-            $uniqueColumns = ['token' => 'marketing_consents_token_unique', 'unsubscribe_token' => 'marketing_consents_unsubscribe_token_unique'];
-            foreach ($uniqueColumns as $column => $index) {
-                if (Schema::hasColumn('marketing_consents', $column)) {
-                    try {
-                        $table->dropUnique($index);
-                    } catch (\Throwable $e) {
-                        // Index may not exist on partial states; ignore.
-                    }
-                }
-            }
+        // Drop the unique indexes first, and only the ones actually present. A
+        // try/catch around $table->dropUnique() would catch nothing: dropUnique
+        // only QUEUES a command on the Blueprint, and the SQL runs when
+        // Schema::table() executes the closure's result — outside the try. On
+        // the partial state that guard was written for (column there, index
+        // not) the rollback would still die. So check the index up front.
+        $existingIndexes = collect(Schema::getIndexes('marketing_consents'))
+            ->pluck('name')
+            ->all();
 
+        $uniqueIndexes = [
+            'token' => 'marketing_consents_token_unique',
+            'unsubscribe_token' => 'marketing_consents_unsubscribe_token_unique',
+        ];
+
+        foreach ($uniqueIndexes as $column => $index) {
+            if (Schema::hasColumn('marketing_consents', $column) && in_array($index, $existingIndexes, true)) {
+                Schema::table('marketing_consents', function (Blueprint $table) use ($index) {
+                    $table->dropUnique($index);
+                });
+            }
+        }
+
+        Schema::table('marketing_consents', function (Blueprint $table) {
             foreach (['token', 'unsubscribe_token', 'confirmed_at', 'confirmed_ip', 'confirmed_user_agent', 'confirmation_sent_at', 'withdrawn_at'] as $column) {
                 if (Schema::hasColumn('marketing_consents', $column)) {
                     $table->dropColumn($column);

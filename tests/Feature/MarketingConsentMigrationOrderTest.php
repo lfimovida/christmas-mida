@@ -68,9 +68,12 @@ class MarketingConsentMigrationOrderTest extends TestCase
     protected function tearDown(): void
     {
         // Put the canonical table back before handing control over, or the rest
-        // of the run inherits whatever shape the last test left behind.
+        // of the run inherits whatever shape the last test left behind. Both
+        // migrations, not just this one: the model writes the double opt-in
+        // columns, so a table without them breaks every later test.
         $this->dropRegisterTable();
         $this->runUp();
+        $this->runDoubleOptInUp();
 
         parent::tearDown();
     }
@@ -116,6 +119,23 @@ class MarketingConsentMigrationOrderTest extends TestCase
     private function runDown(): void
     {
         (require database_path('migrations/2026_08_23_090000_create_marketing_consents_table.php'))->down();
+        $this->restoreTestTransaction();
+    }
+
+    /**
+     * Run the double opt-in migration that sits on top of this one.
+     *
+     * Every test here rebuilds marketing_consents by hand, and the DDL commits
+     * outside the transaction RefreshDatabase would roll back — so whatever
+     * shape the last statement left is the shape the REST OF THE SUITE
+     * inherits. Running only the create migration puts back the pre-double-
+     * opt-in shape, and every later test that touches the model then dies on
+     * "Unknown column 'confirmed_at'". The canonical table is both migrations,
+     * so restoring it means running both.
+     */
+    private function runDoubleOptInUp(): void
+    {
+        (require database_path('migrations/2026_08_23_100000_add_double_optin_to_marketing_consents.php'))->up();
         $this->restoreTestTransaction();
     }
 
@@ -249,7 +269,12 @@ class MarketingConsentMigrationOrderTest extends TestCase
             'A metade em falta do par devia ter sido criada'
         );
 
-        // And the table must actually accept a write afterwards.
+        // And the table must actually accept a write afterwards. The write goes
+        // through the model, whose creating hook mints the double opt-in
+        // tokens, so the double opt-in migration has to have run too — which is
+        // exactly what a real deploy does, both migrations in timestamp order.
+        $this->runDoubleOptInUp();
+
         \App\Models\MarketingConsent::record(
             \App\Models\MarketingConsent::SOURCE_CONTACT,
             'meia.tabela@teste.pt',

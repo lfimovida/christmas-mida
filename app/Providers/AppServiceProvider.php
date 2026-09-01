@@ -59,14 +59,23 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(20)->by($request->ip());
         });
 
-        // Marketing confirm / unsubscribe. Keyed by the TOKEN, not the IP: these
-        // are one-per-address secrets, and a shared corporate IP (NAT / CGNAT /
+        // Marketing confirm / unsubscribe. TWO buckets, and it needs both.
+        //
+        // The per-token bucket is the one that protects the person: these are
+        // one-per-address secrets, and a shared corporate IP (NAT / CGNAT /
         // email click-proxy) must never be able to rate-limit a genuine GDPR
-        // unsubscribe by burning the bucket. The token itself is the natural,
-        // per-person key. Falls back to IP when no token is present.
-        RateLimiter::for('marketing-consent', function (Request $request) {
-            return Limit::perMinute(30)->by($request->route('token') ?: $request->ip());
-        });
+        // unsubscribe by burning a bucket someone else filled.
+        //
+        // But the token is supplied by the caller and the route always has one,
+        // so keyed on the token ALONE every distinct string opens a fresh
+        // bucket — one host could hammer these endpoints without limit simply
+        // by varying the token, and each request costs a DB lookup. The per-IP
+        // bucket is therefore set well above what any real person clicking
+        // links in their mail would reach, purely to cap that.
+        RateLimiter::for('marketing-consent', fn (Request $request) => [
+            Limit::perMinute(30)->by('marketing-consent-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(120)->by('marketing-consent-ip:'.$request->ip()),
+        ]);
         // LF-100143 — as duas superfícies públicas de simulações. O grupo
         // `publico` não declara middleware nenhum e ambas estão isentas de CSRF
         // (bootstrap/app.php), por isso são alcançáveis com um único `curl` e
