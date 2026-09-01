@@ -97,7 +97,7 @@ export default function CreditIntermediationDisclosure({
                             Caixa Geral de Depósitos, S.A.; Banco BPI, S.A.; Banco Santander Totta,
                             S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa
                             Central – Caixa Central de Crédito Agrícola Mútuo, C.R.L.; Bankinter,
-                            S.A. - Sucursal em Portugal.
+                            S.A. - Sucursal em Portugal; Novo Banco, S.A.
                         </dd>
                     </div>
                     <div>

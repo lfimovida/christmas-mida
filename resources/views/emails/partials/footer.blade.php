@@ -51,7 +51,7 @@
         <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" bgcolor="#000000" style="background-color: #000000;">
             <tr>
                 <td style="padding: 20px 32px; color: #FFFFFF; font-size: 10px; line-height: 1.6;">
-                    Intermediação de Crédito: Serviços prestados por LIBERDADE FINANCEIRA, LDA (NIF 517750201), pertencente ao GRUPO LIBERDADE FINANCEIRA. Registo BdP n.º 0007611. Sede: Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão. Mutuantes: Caixa Geral de Depósitos, S.A.; Banco BPI, S.A.; Banco Santander Totta, S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa Central – Caixa Central de Crédito Agrícola Mútuo, C.R.L.; Bankinter, S.A. - Sucursal em Portugal. É proibida a receção ou entrega de valores aos consumidores no âmbito desta atividade. Supervisão: Banco de Portugal.
+                    Intermediação de Crédito: Serviços prestados por LIBERDADE FINANCEIRA, LDA (NIF 517750201), pertencente ao GRUPO LIBERDADE FINANCEIRA. Registo BdP n.º 0007611. Sede: Rua João Pinto Delgado, Lote 17, 6º 9.D, 8500-326 Portimão. Mutuantes: Caixa Geral de Depósitos, S.A.; Banco BPI, S.A.; Banco Santander Totta, S.A.; Unión de Créditos Inmobiliarios, Sucursal em Portugal; Caixa Central – Caixa Central de Crédito Agrícola Mútuo, C.R.L.; Bankinter, S.A. - Sucursal em Portugal; Novo Banco, S.A. É proibida a receção ou entrega de valores aos consumidores no âmbito desta atividade. Supervisão: Banco de Portugal.
                 </td>
             </tr>
         </table>

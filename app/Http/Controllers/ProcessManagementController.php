@@ -21,6 +21,7 @@ use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
+use App\Support\BankEligibility;
 use App\Support\BankNameMatcher;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -3729,8 +3730,14 @@ class ProcessManagementController extends Controller
             // Global bank registry. The columns cover both consumers: the
             // "Comunicação com os Bancos" box (horário/canal preferencial) and the
             // "Bancos Mutuantes" card (id/logo).
-            'bankContacts' => \App\Models\BankContact::orderBy('bank_name')
-                ->get(['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo']),
+            //
+            // Narrowed for a product sold through a single lender (LF-267): a
+            // Crédito ao Consumo process offers only Novo Banco. Filtered HERE
+            // rather than inside SendToBanksModal so the rule lives in one place
+            // and the components stay unaware of it — the server refuses a
+            // disallowed recipient anyway (assertRecipientsAllowedForFinancingType),
+            // this is what stops the GC being offered the choice at all.
+            'bankContacts' => $this->bankContactsFor($proposal),
             'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
             // scheduled_at is formatted here on purpose: Eloquent's JSON
             // serialization converts datetimes to UTC ISO strings, so a reminder
@@ -5195,6 +5202,8 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
+
         $attachments = $this->storeBankEmailAttachments($proposal, $request->file('attachments', []));
 
         try {
@@ -5950,6 +5959,8 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        $this->assertRecipientsAllowedForFinancingType($proposal, $data['recipients']);
+
         // Guarda os contactos (email + dados do gestor) para reutilização futura.
         foreach ($data['recipients'] as $r) {
             \App\Models\BankContact::updateOrCreate(
@@ -6339,6 +6350,62 @@ class ProcessManagementController extends Controller
      * same per-process assignment check used for her other edits
      * (proposalAssignedToGc). Blocks a GC on another team's process.
      */
+    /**
+     * The bank registry as this process may see it (LF-267).
+     *
+     * Every product but the exclusive ones gets the whole registry, unchanged.
+     * A product sold through a single lender gets only that lender — matched
+     * canonically, because the registry spells it "NOVOBANCO" while the rule is
+     * written "Novo Banco".
+     */
+    private function bankContactsFor(Proposal $proposal)
+    {
+        $contacts = \App\Models\BankContact::orderBy('bank_name')
+            ->get(['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo']);
+
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type;
+
+        if (BankEligibility::exclusiveBankFor($financingType) === null) {
+            return $contacts;
+        }
+
+        return $contacts
+            ->filter(fn ($c) => BankEligibility::allows($financingType, $c->bank_name))
+            ->values();
+    }
+
+    /**
+     * Refuse a send whose recipients the product does not allow (LF-267).
+     *
+     * Some financing types are sold through a single lender — see
+     * App\Support\BankEligibility. This has to be enforced HERE and not only by
+     * filtering the list the modal renders: the endpoint trusts the posted
+     * recipients, and dispatchBankDocuments() then updateOrCreates a
+     * bank_contacts row for whatever bank_name it receives. A screen-only
+     * restriction would be bypassed by any direct POST, and would quietly
+     * register a phantom bank on the way.
+     *
+     * @param  array<int, array{bank_name?: string}>  $recipients
+     */
+    private function assertRecipientsAllowedForFinancingType(Proposal $proposal, array $recipients): void
+    {
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type;
+
+        if (BankEligibility::exclusiveBankFor($financingType) === null) {
+            return;
+        }
+
+        foreach ($recipients as $recipient) {
+            if (!BankEligibility::allows($financingType, $recipient['bank_name'] ?? null)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'recipients' => BankEligibility::refusalMessage($financingType),
+                ]);
+            }
+        }
+    }
+
     private function assertBankManagerProcessScope(Proposal $proposal): void
     {
         $user = Auth::user();
