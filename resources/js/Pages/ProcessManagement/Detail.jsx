@@ -2940,7 +2940,20 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx, getInsurancePdfBlob);
     });
 
-    const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
+    // O TEMPLATE não muda: as colunas continuam a repartir o espaço por igual,
+    // e por isso o caso de muitos bancos fica exatamente como está hoje.
+    //
+    // O que muda é um teto na largura do PRÓPRIO grid. Com `1fr repeat(n, 1fr)`
+    // sozinho, um mapa de um só banco dava-lhe 672px — uma caixa de texto do
+    // tamanho de meio ecrã. O teto limita o conjunto a ~220px por coluna, e só
+    // entra em jogo quando é mais apertado do que o espaço disponível: com sete
+    // bancos dá 1760px, acima da largura do cartão, portanto não tem efeito
+    // nenhum. (Uma pista-esponja `1fr` no fim seria o outro caminho, mas essa
+    // roubava espaço às colunas mesmo quando eram muitas — medido: 170px -> 150px.)
+    const gridStyle = {
+        gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)`,
+        maxWidth: `${(banks.length + 1) * 220}px`,
+    };
 
     return (
         <div className="p-4 sm:p-6">
@@ -4201,6 +4214,11 @@ const FINE_BANK_SHORT = {
     "credito agricola": "CA",
     "ca credito agricola": "CA",
     "bankinter": "BANKINTER",
+    // Sem estas duas, uma FINE registada como "Novo Banco" normalizava para
+    // "NOVO BANCO" e não casava com a coluna "NOVOBANCO" do mapa — a FINE
+    // ficava sem coluna, que é exatamente o que este mapa existe para evitar.
+    "novobanco": "NOVOBANCO",
+    "novo banco": "NOVOBANCO",
 };
 const bankNorm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
 const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUpperCase();
@@ -4468,7 +4486,10 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 overrides sem forma de os ver ou limpar — voltou por decisão do
                 produto, agora com a marca "definido neste processo". */}
             <div className="overflow-x-auto">
-                <table className="w-full border-collapse">
+                {/* Mesmo teto do Mapa de Simulações, e pela mesma razão: com
+                    um banco só a sua coluna esticava para 1184px. Sem efeito
+                    quando há muitos — aí o teto fica acima do espaço disponível. */}
+                <table className="w-full border-collapse" style={{ maxWidth: `${(ordered.length + 1) * 220}px` }}>
                     <thead>
                         <tr>
                             <th className="text-left align-bottom font-bold text-gray-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>

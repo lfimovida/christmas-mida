@@ -29,6 +29,7 @@ const SHORT = {
     // the design writes them.
     'BANKINTER': 'Bankinter',
     'SANTANDER': 'Santander',
+    'NOVOBANCO': 'Novobanco',
 };
 
 // One manifest document, written the way the credit manager recognises it.
@@ -652,7 +653,12 @@ export default function BanksCommunicationCard({
         <div className="space-y-2 mb-5">
             {banks.map((b, idx) => (
                 <div key={b.bank_name} className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    <label className="flex items-center gap-2 sm:w-28 shrink-0 cursor-pointer">
+                    {/* w-32, não w-28: a caixa e o intervalo comem 28px, e em
+                        w-28 sobravam 84px para o nome — "Novobanco" precisa de
+                        91 e transbordava por cima do campo do gestor. Largura
+                        fixa (e não min-w) de propósito: é o que mantém os campos
+                        alinhados de linha para linha quando há vários bancos. */}
+                    <label className="flex items-center gap-2 sm:w-32 shrink-0 cursor-pointer">
                         <input
                             type="checkbox"
                             checked={b.include}
