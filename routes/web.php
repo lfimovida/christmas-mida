@@ -909,6 +909,8 @@ if (app()->environment('local')) {
                 'marketing_consent'     => (bool) request('marketing', 1),
                 'scope_documents'       => $scopeDocs,
                 'scope_note'            => 'Vamos pedir-te estes documentos em breve.',
+                // ?marketing=0 tira também o bloco das comunicações de marketing.
+                'marketing_unsubscribe_url' => request('marketing', 1) ? url('/marketing/anular-subscricao/preview-token-1234') : null,
             ],
             'funding-documents-request' => [
                 'client_name'        => 'Maria Silva',

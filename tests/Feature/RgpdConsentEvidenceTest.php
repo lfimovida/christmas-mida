@@ -322,6 +322,77 @@ class RgpdConsentEvidenceTest extends TestCase
         $this->assertNotNull($proof['marketing_registry']['withdrawn_at_formatted']);
     }
 
+    public function test_the_opt_in_is_active_at_signing_and_needs_no_second_confirmation(): void
+    {
+        // Sem segunda camada: a caixa de correio já foi provada pelo token que
+        // trouxe o titular à página de assinatura, e a assinatura — com data, IP e
+        // user-agent — é prova mais forte do que um clique de confirmação. Manter a
+        // camada deixava quem não clicasse com «Autorizado» na prova e uma
+        // subscrição que nunca ativava.
+        \Illuminate\Support\Facades\Notification::fake();
+
+        [$proposal, $holder] = $this->makeProcessWithHolder();
+        $consent = ProposalRgpdConsent::create([
+            'proposal_id'       => $proposal->id,
+            'account_holder_id' => $holder->id,
+            'client_email'      => $holder->email,
+            'client_name'       => $holder->name,
+            'sent_at'           => now(),
+        ]);
+
+        $this->post(
+            route('public.rgpd.accept', ['token' => $consent->token]),
+            $this->signPayload(['marketing_consent' => 'on'])
+        )->assertRedirect();
+
+        $row = MarketingConsent::where('email', 'joao@teste.pt')->firstOrFail();
+
+        // Ativa desde a assinatura...
+        $this->assertNotNull($row->confirmed_at);
+        $this->assertTrue(MarketingConsent::hasActiveConsent('joao@teste.pt'));
+
+        // ...mas com saída: o token de anulação existe e a página funciona.
+        $this->assertNotNull($row->unsubscribe_token, 'Sem token de anulação não há forma de sair.');
+        $this->post(route('marketing.unsubscribe', ['token' => $row->unsubscribe_token]))->assertOk();
+        $this->assertFalse(MarketingConsent::hasActiveConsent('joao@teste.pt'));
+
+        // E não saiu email de confirmação nenhum: não há nada a confirmar.
+        $this->assertNull(
+            $row->confirmation_sent_at,
+            'O opt-in do processo de crédito não pode disparar o email de duplo opt-in do #209.'
+        );
+    }
+
+    public function test_a_public_form_opt_in_still_gets_its_own_confirmation_email(): void
+    {
+        // A supressão é só desta origem: os formulários públicos continuam iguais.
+        // O envio precisa do tipo de notificação semeado, senão
+        // EmailNotificationService::send() devolve false por configuração e o
+        // teste passaria a medir a infraestrutura de email em vez desta regra.
+        $this->seed(\Database\Seeders\EmailNotificationTypesSeeder::class);
+        \Illuminate\Support\Facades\Notification::fake();
+
+        $row = MarketingConsent::record(
+            MarketingConsent::SOURCE_CONTACT,
+            'publico@teste.pt',
+            true,
+        );
+
+        $this->assertNotNull($row);
+        $this->assertNotNull(
+            $row->fresh()->confirmation_sent_at,
+            'O consentimento de um formulário público continua a receber o seu email de confirmação.'
+        );
+
+        // E a mesma escrita, com a origem do processo de crédito, não envia.
+        $credit = MarketingConsent::record(
+            MarketingConsent::SOURCE_CREDIT_PROCESS,
+            'credito@teste.pt',
+            true,
+        );
+        $this->assertNull($credit->fresh()->confirmation_sent_at);
+    }
+
     // ——— The mandatory acceptance ———
 
     public function test_signing_without_accepting_the_terms_is_refused_by_the_server(): void

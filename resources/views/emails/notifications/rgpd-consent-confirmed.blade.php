@@ -71,6 +71,32 @@
         </tr>
     @endif
 
+    {{-- ============ COMUNICAÇÕES DE MARKETING: A SAÍDA ============ --}}
+    {{-- Só para quem marcou a caixa opcional. A subscrição já está ativa — a caixa
+         de correio foi provada pelo token que o trouxe à página de assinatura, e a
+         assinatura é prova mais forte do que um clique de confirmação seria. O que
+         este bloco dá é a saída a um clique, que é também a rede de segurança para
+         o caso de alguém ter escrito aqui o endereço de outra pessoa. --}}
+    @if(!empty($data['marketing_unsubscribe_url']))
+        <tr>
+            <td style="padding: 20px 32px 0;">
+                <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                    <tr>
+                        <td align="center" style="padding: 20px 28px;">
+                            <p style="margin: 0 0 6px; color: #000000; font-size: 14px; font-weight: bold;">Comunicações de marketing</p>
+                            <p style="margin: 0; color: #000000; font-size: 13px; line-height: 1.6;">
+                                Autorizaste receber as nossas novidades, oportunidades e campanhas. Se não
+                                foste tu, ou se mudares de ideias,
+                                <a href="{{ $data['marketing_unsubscribe_url'] }}" style="color: #E2A90C; font-weight: bold; text-decoration: underline;">cancela aqui</a>
+                                — o teu processo de crédito segue exatamente na mesma.
+                            </p>
+                        </td>
+                    </tr>
+                </table>
+            </td>
+        </tr>
+    @endif
+
     {{-- ============ PRÓXIMO PASSO ============ --}}
     <tr>
         <td align="center" style="padding: 20px 32px 0;">

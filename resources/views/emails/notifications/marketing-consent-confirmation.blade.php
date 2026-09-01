@@ -1,50 +1,89 @@
-<!DOCTYPE html>
-<html>
-<head>
-    <meta charset="UTF-8">
-    <title>Confirme a sua subscrição - LF Seguros</title>
-</head>
-<body style="font-family: sans-serif; background: #B8E6F5; padding: 30px;">
-    <div style="max-width: 600px; margin: auto; background: white; border-radius: 8px; padding: 40px;">
-        <div style="text-align: center; margin-bottom: 20px;">
-            <img src="{{ asset('img/logo.png') }}" alt="Logo" style="height: 50px;">
-        </div>
+@extends('emails.layouts.gold-email')
 
-        <h2 style="color: #333; font-weight: bold;">Falta só um passo</h2>
+@section('title', 'Confirma a tua subscrição')
+@section('preheader', 'Falta só um passo para começares a receber as nossas comunicações.')
 
-        <p>Olá{{ !empty($data['name']) ? ' ' : '' }}<strong>{{ $data['name'] ?? '' }}</strong>,</p>
+@section('content')
+    {{-- Passou do HTML azul solto do #209 para o layout dourado dos restantes
+         emails, e do tratamento por «você» para «tu», que é o do resto do fluxo.
+         Este email chega segundos depois de o cliente sair de um ecrã dourado em
+         tu-form; a incoerência lia-se no mesmo minuto.
 
-        <p>Recebemos um pedido para subscrever, com o endereço
-            <strong>{{ $data['email'] ?? '' }}</strong>, as nossas comunicações de
-            marketing e ofertas comerciais.</p>
+         Nota: este email deixou de sair para quem marca a caixa na assinatura do
+         RGPD de um processo de crédito — aí a ligação viaja dentro do «Consentimento
+         registado», para o cliente não receber dois emails ao mesmo segundo. Continua
+         a ser o email dos formulários públicos. --}}
 
-        <p>Para proteger o seu endereço, esta subscrição só fica ativa depois de a
-            confirmar aqui:</p>
+    {{-- ============ TÍTULO ============ --}}
+    <tr>
+        <td align="center" style="padding: 4px 32px 0;">
+            <p style="margin: 0 0 6px; font-size: 13px; font-weight: 900;"><span style="color: #E2A90C;">#</span><span style="color: #000000;">Comunicações de Marketing</span></p>
+            <p style="margin: 0 0 14px; color: #000000; font-size: 22px; font-weight: 900;">Falta só um passo</p>
+        </td>
+    </tr>
 
-        <div style="text-align: center; margin: 30px 0;">
-            <a href="{{ $data['confirm_url'] ?? '#' }}"
-               style="background-color: #1d4ed8; color: #ffffff; text-decoration: none; padding: 14px 28px; border-radius: 9999px; font-weight: bold; display: inline-block;">
-                Confirmar subscrição
-            </a>
-        </div>
+    {{-- ============ CARD DE INTRO ============ --}}
+    <tr>
+        <td style="padding: 20px 32px 0;">
+            <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="background-color: #E6E6E6; border-radius: 16px;">
+                <tr>
+                    <td align="center" style="padding: 26px 28px;">
+                        <p style="margin: 0 0 12px; color: #000000; font-size: 17px; font-weight: bold;">Olá{{ !empty($data['name']) ? ', ' . $data['name'] : '' }}!</p>
+                        <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            Recebemos um pedido para subscrever, com o endereço
+                            <strong>{{ $data['email'] ?? '' }}</strong>, as nossas comunicações de
+                            marketing e ofertas comerciais.
+                        </p>
+                        <p style="margin: 12px 0 0; color: #000000; font-size: 14px; line-height: 1.6;">
+                            Para proteger o teu endereço, esta subscrição só fica ativa depois de a
+                            confirmares.
+                        </p>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <p style="font-size: 13px; color: #666;">Se não foi o próprio a pedir esta
-            subscrição, não precisa de fazer nada — sem esta confirmação, não
-            enviaremos qualquer comunicação de marketing para este endereço.</p>
+    {{-- ============ BOTÃO ============ --}}
+    <tr>
+        <td align="center" style="padding: 28px 32px 0;">
+            <table role="presentation" cellpadding="0" cellspacing="0" border="0" style="margin: 0 auto;">
+                <tr>
+                    <td style="background-color: #E2A90C; border-radius: 30px;">
+                        <a href="{{ $data['confirm_url'] ?? '#' }}" style="display: inline-block; padding: 14px 30px; color: #000000; font-size: 15px; font-weight: bold; text-decoration: none;">Confirmar subscrição</a>
+                    </td>
+                </tr>
+            </table>
+        </td>
+    </tr>
 
-        <hr style="border: none; border-top: 1px solid #e0e0e0; margin: 20px 0;">
+    {{-- ============ SE NÃO FOSTE TU ============ --}}
+    <tr>
+        <td align="center" style="padding: 20px 32px 0;">
+            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.6;">
+                Se não foste tu a pedir esta subscrição, não precisas de fazer nada — sem esta
+                confirmação, não enviamos comunicação de marketing nenhuma para este endereço.
+            </p>
+        </td>
+    </tr>
 
-        {{-- No unsubscribe link here on purpose: this is the PENDING confirmation,
-             there is nothing to unsubscribe from yet, and a one-click unsubscribe
-             next to the confirm link is exactly what an email-link scanner would
-             trip. The unsubscribe link belongs in the actual marketing sends. --}}
-        <p style="margin-top: 10px; font-size: 12px; color: #888;">
-            Poderá retirar o consentimento a qualquer momento, através do link
-            presente em qualquer comunicação de marketing que lhe enviemos.
-        </p>
-        <p style="font-size: 12px; color: #888;">
-            Esta mensagem foi gerada automaticamente. Por favor não responda a este email.
-        </p>
-    </div>
-</body>
-</html>
+    {{-- Sem ligação de anulação aqui, de propósito: esta subscrição ainda está
+         pendente, não há nada de que sair, e um botão de anulação a um clique ao
+         lado do de confirmação é exatamente o que um leitor automático de links
+         dispara. A anulação pertence aos envios de marketing propriamente ditos. --}}
+    <tr>
+        <td align="center" style="padding: 14px 32px 0;">
+            <p style="margin: 0; color: #888888; font-size: 12px; line-height: 1.6;">
+                Podes retirar este consentimento quando quiseres, pela ligação presente em
+                qualquer comunicação de marketing que te enviarmos.
+            </p>
+        </td>
+    </tr>
+
+    {{-- ============ AVISO AUTOMÁTICO ============ --}}
+    <tr>
+        <td align="center" style="padding: 18px 32px 0;">
+            <p style="margin: 0; color: #E2A90C; font-size: 11px; line-height: 1.5;">| Este email foi gerado <strong>automaticamente</strong>. Não é preciso responderes. |</p>
+        </td>
+    </tr>
+@endsection

@@ -162,15 +162,41 @@ class RgpdConsentController extends Controller
             // the marketing register must never take down the mandatory consent the
             // client just gave. record() already logs and returns null on error;
             // the catch covers the notifier the hook fires.
+            $marketingRow = null;
             if ($marketingConsent) {
                 try {
-                    MarketingConsent::record(
+                    $marketingRow = MarketingConsent::record(
                         MarketingConsent::SOURCE_CREDIT_PROCESS,
                         $validated['email'],
                         true,
                         $consent,
                         $validated['name'],
                     );
+
+                    // Ativa já, sem segunda camada de confirmação.
+                    //
+                    // O duplo opt-in do #209 existe para provar que a caixa de
+                    // correio é da pessoa — indispensável num formulário público,
+                    // onde qualquer um escreve o endereço de outro. Aqui isso já
+                    // está provado, e melhor: o titular só chegou à página de
+                    // assinatura através de um token de 64 caracteres que enviámos
+                    // para aquele endereço, e assinou com data, IP e user-agent
+                    // guardados. Um clique de confirmação provaria exatamente o
+                    // mesmo e menos do que a assinatura.
+                    //
+                    // Manter a camada custava consentimentos verdadeiros: quem não
+                    // clicasse ficava com «Autorizado» na prova assinada e uma
+                    // subscrição que nunca ativava — a contradição entre as duas
+                    // fontes que a LF-100128 existe para eliminar, reintroduzida de
+                    // propósito e em silêncio.
+                    //
+                    // A saída fica a um clique: o email de confirmação do RGPD leva
+                    // a ligação de anulação, o que também fecha o caso de alguém ter
+                    // escrito na página o endereço de outra pessoa.
+                    //
+                    // saveQuietly: o carimbo não é um novo consentimento, é o mesmo
+                    // ato registado noutra tabela; não deve acordar observadores.
+                    $marketingRow?->forceFill(['confirmed_at' => now()])->saveQuietly();
                 } catch (\Throwable $e) {
                     Log::warning('RGPD marketing opt-in not mirrored to marketing_consents', [
                         'consent_id' => $consent->id,
@@ -211,6 +237,12 @@ class RgpdConsentController extends Controller
                         // o cliente deu à caixa de marketing — até aqui só o
                         // gestor a via, na prova (LF-225).
                         'marketing_consent'     => $consent->fresh()->marketing_consent,
+                        // A saída, a um clique, para quem autorizou as comunicações
+                        // de marketing — e a rede de segurança para o caso de alguém
+                        // ter escrito na página o endereço de outra pessoa.
+                        'marketing_unsubscribe_url' => ($marketingRow && !empty($marketingRow->unsubscribe_token))
+                            ? $marketingRow->unsubscribeUrl()
+                            : null,
                         'scope_documents'       => \App\Support\ConsentDocumentScope::forProposal($proposal),
                         // Este email sai DEPOIS da assinatura: «depois de autorizares»
                         // já não se aplica.

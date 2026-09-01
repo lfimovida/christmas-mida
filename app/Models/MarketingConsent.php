@@ -112,6 +112,17 @@ class MarketingConsent extends Model
         });
 
         static::created(function (MarketingConsent $consent) {
+            // O consentimento recolhido na assinatura do RGPD de um processo de
+            // crédito NÃO leva email próprio: a ligação de confirmação viaja
+            // dentro do «Consentimento registado» que o cliente recebe na mesma
+            // altura. Sem isto chegavam-lhe dois emails no mesmo segundo, a pedir
+            // coisas parecidas — e um deles logo a seguir a ele já ter marcado a
+            // caixa. O duplo opt-in mantém-se na mesma: a subscrição continua a só
+            // ficar ativa depois de ele clicar (LF-225).
+            if ($consent->source === self::SOURCE_CREDIT_PROCESS) {
+                return;
+            }
+
             if ($consent->consented
                 && $consent->confirmed_at === null
                 && $consent->withdrawn_at === null
