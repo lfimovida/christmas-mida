@@ -85,7 +85,9 @@
                     </td>
                 </tr>
             </table>
-            <p style="margin: 12px 0 0; color: #888888; font-size: 11px;">*Este consentimento poderá ser revogado a qualquer momento</p>
+            {{-- A nota da revogação saiu daqui: o bloco do âmbito, mais abaixo, já a
+                 dá — e dava-a duas vezes, uma delas com um asterisco sem nota a que
+                 pertencer e em «você», quando o resto do email trata por «tu». --}}
         </td>
     </tr>
 
