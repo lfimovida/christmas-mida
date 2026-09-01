@@ -9,6 +9,15 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\URL;
 use Tests\TestCase;
 
+/**
+ * O ecrã de verificação de email vive em /verificar-email (routes/auth.php:
+ * verification.notice). O scaffold batia em /verify-email — 404.
+ *
+ * NOTA (a confirmar com a L&F, ver LF-100136): App\Models\User NÃO implementa
+ * MustVerifyEmail (o import está comentado), por isso o middleware 'verified'
+ * é hoje um no-op em toda a aplicação. As rotas e os controladores existem e
+ * funcionam; o que não existe é a imposição. Isto não é alterado aqui.
+ */
 class EmailVerificationTest extends TestCase
 {
     use RefreshDatabase;
@@ -17,7 +26,7 @@ class EmailVerificationTest extends TestCase
     {
         $user = User::factory()->unverified()->create();
 
-        $response = $this->actingAs($user)->get('/verify-email');
+        $response = $this->actingAs($user)->get('/verificar-email');
 
         $response->assertStatus(200);
     }

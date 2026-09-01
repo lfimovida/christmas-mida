@@ -368,8 +368,17 @@ class ProcessManagementController extends Controller
      * - No consent → create + send.
      * - Pending (sent, unsigned, not rejected) without confirm flag → 422.
      * - Pending with confirm flag → bump sent_at and resend email.
-     * - Signed → 422 (no need to resend).
+     * - Signed BY EVERY TITULAR → 422 (no need to resend).
      * - Rejected → 422 (terminal; new proposal required).
+     *
+     * LF-100147: the request goes to EVERY titular, not just the 1st. Creating
+     * a single consent here while Proposal::pendingRgpdHolderNames() requires
+     * one per titular would leave every two-titular process moved by hand
+     * permanently stuck at «RGPD enviado», so the two changes are one fix.
+     * The per-holder work is delegated to ProposalRgpdConsent::dispatchForHolder(),
+     * the same routine the creation flow and the "adicionar 2.º titular" flow
+     * use — it reuses a live consent, replaces a superseded one, leaves a
+     * decided one alone, and nulls sent_at when the email does not leave.
      */
     private function handleRgpdResendOnStageChange(Proposal $proposal, Request $request): void
     {
@@ -377,10 +386,19 @@ class ProcessManagementController extends Controller
             ->latest('id')
             ->first();
 
-        if ($latestConsent && $latestConsent->signed_at) {
+        // "Already accepted" is a property of the PROCESS, not of the newest
+        // row. Keyed on the newest row, a process whose 1.º titular had signed
+        // rejected this send — which is precisely the send that would have
+        // created the missing 2.º titular's consent (LF-100147).
+        if ($latestConsent && $proposal->pendingRgpdHolderNames() === []) {
+            $signedAt = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                ->whereNotNull('signed_at')
+                ->latest('signed_at')
+                ->value('signed_at');
+
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'O cliente já aceitou o RGPD em '
-                    . $latestConsent->signed_at->format('d/m/Y H:i')
+                    . ($signedAt ? $signedAt->format('d/m/Y H:i') : 'data desconhecida')
                     . '. Não é necessário reenviar.',
             ]);
         }
@@ -403,8 +421,8 @@ class ProcessManagementController extends Controller
         }
 
         $proposal->loadProposalDetails();
-        $firstHolder = $proposal->proposalDetails?->accountHolders?->firstWhere('first_holder', true)
-            ?? $proposal->proposalDetails?->accountHolders?->first();
+        $holders = $proposal->proposalDetails?->accountHolders ?? collect();
+        $firstHolder = $holders->firstWhere('first_holder', true) ?? $holders->first();
 
         if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
@@ -412,39 +430,50 @@ class ProcessManagementController extends Controller
             ]);
         }
 
-        if ($latestConsent) {
-            $latestConsent->update(['sent_at' => now()]);
-            $consent = $latestConsent->fresh();
-        } else {
-            $consent = \App\Models\ProposalRgpdConsent::create([
-                'proposal_id'       => $proposal->id,
-                'account_holder_id' => $firstHolder->id,
-                'consultant_id'     => Auth::id() ?? $proposal->creator_id,
-                'client_email'      => $firstHolder->email,
-                'client_name'       => $firstHolder->name,
-                'sent_at'           => now(),
-            ]);
+        // Um pedido por titular. Um titular com email inválido (ou cujo envio
+        // falha) fica com sent_at a null e aparece na ficha do processo como
+        // "Enviar novo pedido" — mesma convenção do resto do fluxo; não trava
+        // o envio aos restantes.
+        $anyEmailSent = false;
+
+        foreach ($holders as $holder) {
+            try {
+                $consent = \App\Models\ProposalRgpdConsent::dispatchForHolder(
+                    $proposal,
+                    $holder,
+                    Auth::id() ?? $proposal->creator_id
+                );
+
+                // Um consentimento já assinado/recusado é devolvido intacto e
+                // sem email — o sent_at antigo não conta como envio desta vez.
+                if ($consent->sent_at !== null
+                    && $consent->signed_at === null
+                    && $consent->rejected_at === null) {
+                    $anyEmailSent = true;
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Manual RGPD resend failed for holder', [
+                    'proposal_id' => $proposal->id,
+                    'holder_id'   => $holder->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
         }
 
-        $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
-        $ok = \App\Services\EmailNotificationService::send(
-            'rgpd_consent_request',
-            [
-                'client_name'        => $consent->client_name,
-                'consultant_name'    => $proposal->creator?->name,
-                'financing_type'     => $proposal->proposalDetails?->financing_type,
-                'signing_url'        => $signingUrl,
-                'rgpd_withdraw_url'  => $signingUrl,
-                'proposal_id'        => $proposal->id,
-            ],
-            $proposal,
-            $consent->client_email
-        );
+        // The moment a consent exists the process is inside the online flow,
+        // so the pre-flow exemption must not survive: leaving it set would
+        // short-circuit documentsBlockedByPendingRgpd() forever — the public
+        // docs page would never enforce this (or any later) consent, signed,
+        // pending or withdrawn. The per-holder loop above creates the rows,
+        // so this fires even when every email failed (sent_at stays null).
+        if ($proposal->rgpd_consent_flow_exempt
+            && $proposal->proposalRgpdConsents()->exists()) {
+            $proposal->forceFill(['rgpd_consent_flow_exempt' => false])->save();
+        }
 
-        if (!$ok) {
+        if (!$anyEmailSent) {
             Log::warning('Manual RGPD resend failed', [
                 'proposal_id' => $proposal->id,
-                'consent_id'  => $consent->id,
             ]);
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'Não foi possível enviar o pedido de RGPD ao cliente. Verifique a configuração de email ou tente novamente.',
@@ -1459,7 +1488,31 @@ class ProcessManagementController extends Controller
             return false;
         }
 
-        return (bool) $user->is_interno;
+        // Interno, MAS só nos processos que este utilizador já vê.
+        //
+        // Isto era `return (bool) $user->is_interno;` — um sim/não de utilizador,
+        // sem qualquer relação com O PROCESSO pedido. Como
+        // downloadSelectedDocs() carrega a proposta sem scope
+        // (Proposal::where('business_sector_id', 2)->findOrFail($proposalId)),
+        // bastava a um TeamDirector/Coordinator/NationalCoordinator marcado como
+        // interno — cargos que todo o resto deste ficheiro confina à sua equipa —
+        // trocar o id no URL de GET processos/{id}/docs/download-selected para
+        // levar o dossiê completo (CC, recibos de vencimento, extratos) de
+        // QUALQUER processo.
+        //
+        // O scope usado é o mesmo de getFilteredProposalsQuery(), a definição de
+        // "processos que este utilizador vê" partilhada com a listagem e com
+        // canEditProposal(): OperationsDirector/FinancialDirector continuam a ver
+        // tudo, AdministrativeCoordinator os seus, os cargos de rede comercial os
+        // da sua equipa. Assim os documentos nunca são mais visíveis do que o
+        // próprio processo.
+        //
+        // NOTA PARA REVISÃO (André): se a intenção do `is_interno` era mesmo dar
+        // a qualquer interno o dossiê de qualquer processo, isto é um aperto e
+        // reverte-se numa linha. Apertar é a direção segura para cartões de
+        // cidadão e recibos de vencimento, por isso fica assim até confirmação.
+        return (bool) $user->is_interno
+            && $this->getFilteredProposalsQuery()->whereKey($proposal->id)->exists();
     }
 
     /**
@@ -3172,9 +3225,11 @@ class ProcessManagementController extends Controller
                 'rejected_at_formatted' => $latestRgpdConsent->rejected_at?->format('d-m-Y H:i'),
                 'rejected_explicit' => $latestRgpdConsent->rejected_at !== null
                     && $latestRgpdConsent->rejected_ip !== null,
-                'status' => $latestRgpdConsent->signed_at
-                    ? 'signed'
-                    : ($latestRgpdConsent->rejected_at ? 'rejected' : 'pending'),
+                // Same ordering as the per-holder status above: a withdrawal
+                // keeps signed_at, so it has to be asked about last.
+                'status' => $latestRgpdConsent->rejected_at
+                    ? 'rejected'
+                    : ($latestRgpdConsent->signed_at ? 'signed' : 'pending'),
             ] : null,
             // Discriminates between the three ways a proposal can end in
             // 'Recusado RGPD'. Looks at every consent on the proposal — not
@@ -3238,10 +3293,17 @@ class ProcessManagementController extends Controller
                         ];
                     }
 
-                    if ($consent->signed_at) {
-                        $status = 'signed';
-                    } elseif ($consent->rejected_at) {
+                    // rejected_at BEFORE signed_at: a post-acceptance
+                    // withdrawal deliberately keeps signed_at as the legal
+                    // proof that the acceptance happened, so a withdrawn
+                    // consent carries both stamps. Asking about signed_at
+                    // first made the rejected branch unreachable and the
+                    // holder card read "RGPD aceite" on a process the banner
+                    // above it reported as refused.
+                    if ($consent->rejected_at) {
                         $status = 'rejected';
+                    } elseif ($consent->signed_at) {
+                        $status = 'signed';
                     } elseif ($consent->superseded_at) {
                         $status = 'superseded';
                     } elseif ($consent->sent_at === null) {
@@ -6566,6 +6628,20 @@ class ProcessManagementController extends Controller
             return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
         }
 
+        // LF-100094: o relatório ao cliente TEM de passar pelo mesmo portão das
+        // Definições de Email que todo o resto — nunca um envio invisível ao
+        // painel. O tipo "client_report_sent" (Relatório enviado ao cliente)
+        // governa o envio INTEIRO: se estiver desligado no Admin → Definições de
+        // Email, não sai nada (nem ao cliente, nem as cópias internas) e o
+        // processo NÃO avança de estado. Antes, só as cópias internas eram
+        // filtradas por este interruptor e o cliente recebia sempre — contornando
+        // o painel. Verificado ANTES de qualquer mutação (token, estado, "sent").
+        if (!\App\Services\EmailNotificationService::isEnabled('client_report_sent')) {
+            return redirect()->back()->withErrors([
+                'body' => 'O envio do relatório ao cliente está desligado nas Definições de Email. Ativa "Relatório enviado ao cliente" em Admin → Definições de Email para poder enviar.',
+            ]);
+        }
+
         $request->validate([
             'map_pdf' => ['nullable', 'file', 'mimes:pdf', 'max:20480'],
             // LF-1099 — o PDF da simulação do Seguro de Vida (gerado no browser,
@@ -8160,10 +8236,14 @@ class ProcessManagementController extends Controller
 
             // Dispatch RGPD consent request to every holder + advance stage.
             // Best-effort: a failure here must never block the creation flow.
+            // Não bloqueia a criação, mas também não passa em silêncio: um
+            // dispatch que não envia nada é registado pelo próprio
+            // dispatchForProposal, com o motivo — o processo fica bloqueado nos
+            // portões RGPD até o gestor(a) o mover para «RGPD enviado».
             try {
-                \App\Models\ProposalRgpdConsent::dispatchForProposal($proposal);
+                \App\Models\ProposalRgpdConsent::dispatchForProposal($proposal, 'staff create');
             } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to dispatch RGPD consent requests on staff create: ' . $e->getMessage(), [
+                \Illuminate\Support\Facades\Log::error('Failed to dispatch RGPD consent requests on staff create: ' . $e->getMessage(), [
                     'proposal_id' => $proposal->id,
                 ]);
             }

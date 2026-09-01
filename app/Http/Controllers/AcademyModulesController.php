@@ -161,7 +161,11 @@ class AcademyModulesController extends Controller
 
     private function createVideo(AcademyModule $module, $file, ?string $titulo, int $ordem): void
     {
-        $path = $file->store('academy/module-videos', 'public');
+        // LF-100090: os vídeos dos módulos ficam no disco PRIVADO. O acesso é
+        // restrito por papel na rota de streaming; guardá-los em `public`
+        // deixava-os alcançáveis por adivinhação em /storage/... contornando
+        // essa proteção. Só se servem pela rota autenticada (streamVideo).
+        $path = $file->store('academy/module-videos', 'private');
 
         $module->videos()->create([
             'titulo' => $titulo !== null && trim($titulo) !== '' ? trim($titulo) : null,
@@ -175,27 +179,110 @@ class AcademyModulesController extends Controller
 
     private function deleteVideoFile(AcademyModuleVideo $video): void
     {
-        if ($video->path && Storage::disk('public')->exists($video->path)) {
+        if (!$video->path) {
+            return;
+        }
+        // LF-100090: os vídeos vivem agora no disco privado. Limpamos também o
+        // `public` por precaução (ficheiros antigos ainda não migrados), para
+        // não deixar cópias alcançáveis para trás ao apagar um vídeo.
+        if (Storage::disk('private')->exists($video->path)) {
+            Storage::disk('private')->delete($video->path);
+        }
+        if (Storage::disk('public')->exists($video->path)) {
             Storage::disk('public')->delete($video->path);
         }
     }
 
     /**
-     * Stream a module video with HTTP Range support so the player can seek.
-     * (The public storage symlink served by `artisan serve` doesn't honour
-     * Range requests, which breaks fast-forward/seeking in the browser.)
+     * Stream a module video from the PRIVATE disk with HTTP Range support so the
+     * browser player can seek (LF-100090).
+     *
+     * The route is auth + role gated, but role alone is not enough: a Trainee
+     * only sees the modules of their own profile (the listing filters by `tipo`
+     * from the trainee's cargo pretendido). Without a scope check here a trainee
+     * could stream ANY module's video by incrementing the id — so for the Trainee
+     * role we match the video's module `tipo` against the trainee's profile and
+     * 403 on a mismatch. Management/trainer roles stay unrestricted (they see all
+     * modules in the admin area).
+     *
+     * Symfony's BinaryFileResponse honours the Range header natively: with a
+     * Range request it answers 206 Partial Content (Content-Range + the right
+     * Content-Length) and always advertises `Accept-Ranges: bytes`, so seeking /
+     * fast-forward works and the player never has to download the whole file up
+     * front — module videos are large. (The public storage symlink served by
+     * `artisan serve` does NOT honour Range; that is exactly why playback must go
+     * through this route rather than a static /storage URL.)
      */
     public function streamVideo($id)
     {
-        $video = AcademyModuleVideo::findOrFail($id);
+        $video = AcademyModuleVideo::with('module')->findOrFail($id);
 
-        if (!$video->path || !Storage::disk('public')->exists($video->path)) {
+        $this->authorizeVideoScope($video);
+
+        $disk = Storage::disk('private');
+        if (!$video->path || !$disk->exists($video->path)) {
             abort(404, 'Vídeo não encontrado.');
         }
 
-        return response()->file(Storage::disk('public')->path($video->path), [
-            'Content-Type' => $video->mime_type ?: Storage::disk('public')->mimeType($video->path),
+        $mime = $video->mime_type ?: ($disk->mimeType($video->path) ?: 'application/octet-stream');
+
+        $response = response()->file($disk->path($video->path), [
+            'Content-Type' => $mime,
+            'Accept-Ranges' => 'bytes',
         ]);
+
+        // Content-Disposition via a API do Symfony: gera o filename* (RFC 5987)
+        // correto para nomes com acentos (PT) + um fallback ASCII, em vez de um
+        // cabeçalho montado à mão.
+        $response->setContentDisposition(
+            \Symfony\Component\HttpFoundation\ResponseHeaderBag::DISPOSITION_INLINE,
+            $video->original_name ?: basename($video->path)
+        );
+
+        return $response;
+    }
+
+    /**
+     * Um Trainee só pode transmitir vídeos de módulos do seu perfil (mesmo
+     * critério de `tipo` da listagem "Os Meus Módulos"). Papéis de gestão/formador
+     * ficam sem restrição. Sem perfil reconhecido, aplica-se o mesmo fallback da
+     * listagem (vê tudo) para o formando nunca ficar sem conteúdo.
+     */
+    private function authorizeVideoScope(AcademyModuleVideo $video): void
+    {
+        $user = Auth::user();
+        if (!$user) {
+            return;
+        }
+
+        $isPrivileged = $user->hasAnyRole([
+            'AcademyDirector', 'CEO', 'SuperAdmin', 'OperationsDirector',
+            'NationalCoordinator', 'Coordinator', 'AdministrativeCoordinator', 'Trainer',
+        ]);
+        if ($isPrivileged || !$user->hasRole('Trainee')) {
+            return;
+        }
+
+        $trainee = \App\Models\AcademyTrainee::where('user_id', $user->id)->with('candidate')->first();
+
+        // A listagem "Os Meus Módulos" redireciona quem não tem registo de
+        // formando; sem este espelho, o stream deixava esse mesmo utilizador
+        // ver QUALQUER vídeo por id.
+        if (!$trainee) {
+            abort(403, 'Sem registo de formando.');
+        }
+
+        // A listagem só mostra módulos ativos; um vídeo de um módulo arquivado
+        // não deve continuar alcançável por id depois do arquivo.
+        if ($video->module && !$video->module->is_active) {
+            abort(403, 'Este módulo já não está disponível.');
+        }
+
+        $tipo = AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido);
+
+        if ($tipo && $video->module && $video->module->tipo !== $tipo) {
+            abort(403, 'Este módulo não pertence ao teu perfil de formação.');
+        }
     }
 
     /**
