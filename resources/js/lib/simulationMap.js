@@ -328,7 +328,10 @@ export const SIM_BANK_ALIASES = {
     BPI: ['bpi', 'banco bpi', 'bpi banco', 'banco bpi sa'],
     SANTANDER: ['santander', 'banco santander', 'santander totta', 'banco santander totta', 'banco santander consumer'],
     UCI: ['uci', 'union de creditos inmobiliarios', 'uci portugal'],
-    CA: ['ca', 'credito agricola', 'caixa agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo'],
+    // A última é o nome legal registado do Crédito Agrícola, tal como consta da
+    // divulgação ao consumidor (LF-100167). Ver o comentário gémeo em
+    // BankNameMatcher::ALIASES.
+    CA: ['ca', 'credito agricola', 'caixa agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo', 'caixa central caixa central de credito agricola mutuo'],
     BANKINTER: ['bankinter', 'banco bankinter', 'bankinter portugal'],
     NOVOBANCO: ['novobanco', 'novo banco', 'nb'],
     MILLENNIUM: ['millennium', 'millennium bcp', 'bcp', 'banco comercial portugues'],

@@ -125,7 +125,20 @@ return Application::configure(basePath: dirname(__DIR__))
                 ])->toResponse($request)->setStatusCode(404);
             }
 
-            return \Inertia\Inertia::render('Errors/Public404')
+            // Rendered from the exception handler, which is OUTSIDE the Inertia
+            // middleware — measured: every Public404 response carries
+            // "props": [] and an empty version, whatever caused the 404. That
+            // is why Private404 above re-passes `auth` by hand rather than
+            // relying on HandleInertiaRequests.
+            //
+            // This page renders GuestFooter, so it needs the credit
+            // intermediation disclosure passed the same way (LF-100167). Same
+            // single source as everywhere else — config/credit_intermediary.php
+            // through the same accessor — so this duplicates the plumbing, not
+            // the legal text.
+            return \Inertia\Inertia::render('Errors/Public404', [
+                'creditIntermediary' => \App\Support\CreditIntermediary::all(),
+            ])
                 ->toResponse($request)
                 ->setStatusCode(404);
         });
