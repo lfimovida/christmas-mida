@@ -6,10 +6,10 @@ import SeoHead from "@/Components/SeoHead";
 // Fora do componente: uma const dentro do corpo remontava a tabela a cada
 // tecla e os inputs perdiam o foco.
 const DATA_FIELDS = [
-    { key: "name", label: "Nome", type: "text" },
-    { key: "nif", label: "NIF", type: "text", inputMode: "numeric", maxLength: 9, digitsOnly: true },
-    { key: "email", label: "Email", type: "text" },
-    { key: "phone", label: "Contacto telefónico", type: "tel" },
+    { key: "name", label: "Nome", type: "text", placeholder: "Preenche o teu nome" },
+    { key: "nif", label: "NIF", type: "text", inputMode: "numeric", maxLength: 9, digitsOnly: true, placeholder: "Preenche o teu NIF" },
+    { key: "email", label: "Email", type: "text", placeholder: "Preenche o teu email" },
+    { key: "phone", label: "Contacto telefónico", type: "tel", placeholder: "Preenche o teu contacto" },
 ];
 
 export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null }) {
@@ -120,9 +120,21 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 Olá{clientName ? `, ${clientName}` : ""}!
                             </h2>
 
+                            {/* O responsável pelo tratamento é nomeado aqui, dentro da frase
+                                que o XD já tem: é quem está a pedir, e o cliente tem direito a
+                                saber quem é «nós» antes de consentir. Da fonte única
+                                (LF-100167) — sem a prop, a frase cai na forma impessoal do XD
+                                em vez de inventar uma quarta grafia do nome. */}
                             <p className="mt-4 leading-relaxed text-neutral-700">
-                                Para podermos analisar e dar seguimento ao teu pedido de análise de crédito,
-                                precisamos da tua autorização para tratar os teus dados pessoais.
+                                Para podermos analisar e dar seguimento ao teu pedido de análise de crédito,{" "}
+                                {ci?.entity ? (
+                                    <>
+                                        a <span className="font-bold text-black">{ci.entity}</span> precisa
+                                    </>
+                                ) : (
+                                    "precisamos"
+                                )}{" "}
+                                da tua autorização para tratar os teus dados pessoais.
                             </p>
 
                             <form onSubmit={submit} noValidate>
@@ -133,15 +145,33 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 <p className="mt-8 font-bold text-black">
                                     Lista de dados que vais consentir que tratemos:
                                 </p>
+                                {/* Os valores vêm do que o consultor escreveu e há quase sempre
+                                    algum em falta — o NIF, tipicamente, que é o que o titular vem
+                                    cá dar. Dizê-lo aqui evita que o campo vazio seja descoberto só
+                                    ao carregar no botão. */}
+                                <p className="mt-1 text-sm text-neutral-500">
+                                    Confirma os teus dados e preenche o que estiver em falta.
+                                </p>
 
                                 <div className="mt-3 overflow-hidden rounded-xl">
-                                    {DATA_FIELDS.map(({ key, label, ...field }) => (
+                                    {DATA_FIELDS.map(({ key, label, ...field }) => {
+                                        // Vazio lê-se como campo (caixa branca, placeholder e a
+                                        // marca «Em falta»); preenchido lê-se como o valor do XD.
+                                        // A tabela passa a explicar-se sozinha, em vez de o cliente
+                                        // ter de descobrir o que falta ao carregar no botão.
+                                        const missing = !String(data[key] || "").trim();
+                                        return (
                                         <div
                                             key={key}
                                             className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0"
                                         >
-                                            <label htmlFor={key} className="text-sm font-bold text-black">
+                                            <label htmlFor={key} className="flex items-center gap-2 text-sm font-bold text-black">
                                                 {label}
+                                                {missing && (
+                                                    <span className="rounded-full bg-[#E2A90C] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                                        Em falta
+                                                    </span>
+                                                )}
                                             </label>
                                             {/* Editável no próprio sítio, com o aspeto do valor no
                                                 XD. O XD desenha a tabela em leitura com um lápis
@@ -152,7 +182,6 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                             <input
                                                 id={key}
                                                 aria-label={label}
-                                                placeholder="—"
                                                 value={data[key]}
                                                 onChange={(e) =>
                                                     setData(
@@ -165,10 +194,16 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                                 type={field.type}
                                                 inputMode={field.inputMode}
                                                 maxLength={field.maxLength}
-                                                className="w-3/5 border-0 border-b-2 border-transparent bg-transparent p-0 py-0.5 text-right text-sm text-neutral-600 placeholder-neutral-400 focus:border-[#E2A90C] focus:text-black focus:outline-none focus:ring-0"
+                                                placeholder={field.placeholder}
+                                                className={
+                                                    missing
+                                                        ? "w-3/5 rounded-md border border-[#E2A90C] bg-white px-3 py-1.5 text-right text-sm text-black placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#E2A90C]"
+                                                        : "w-3/5 border-0 border-b-2 border-transparent bg-transparent p-0 py-0.5 text-right text-sm text-neutral-600 focus:border-[#E2A90C] focus:text-black focus:outline-none focus:ring-0"
+                                                }
                                             />
                                         </div>
-                                    ))}
+                                        );
+                                    })}
                                 </div>
                                 {DATA_FIELDS.map(({ key, label }) =>
                                     errors[key] ? (
