@@ -1,0 +1,210 @@
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import { Head, Link, router } from "@inertiajs/react";
+import { useState } from "react";
+
+const STATUS_META = {
+    active: { label: "Ativo", className: "bg-green-100 text-green-800" },
+    pending: { label: "Por confirmar", className: "bg-yellow-100 text-yellow-800" },
+    declined: { label: "Recusado", className: "bg-gray-100 text-gray-700" },
+    withdrawn: { label: "Retirado", className: "bg-red-100 text-red-800" },
+};
+
+const SOURCE_LABELS = {
+    contact_form: "Contacto",
+    recruitment: "Recrutamento",
+    financing: "Financiamento",
+    simulator: "Simulador",
+};
+
+function StatusBadge({ status }) {
+    const meta = STATUS_META[status] || {
+        label: status,
+        className: "bg-gray-100 text-gray-700",
+    };
+    return (
+        <span
+            className={`inline-flex px-2 py-1 text-xs font-semibold rounded-full ${meta.className}`}
+        >
+            {meta.label}
+        </span>
+    );
+}
+
+export default function MarketingConsents({ auth, consents, filters, stats, confirmationEmailEnabled = true }) {
+    const items = consents.data ?? [];
+    const [search, setSearch] = useState(filters?.search ?? "");
+    const [status, setStatus] = useState(filters?.status ?? "");
+
+    const applyFilters = (e) => {
+        if (e) e.preventDefault();
+        router.get(
+            route("admin.marketing-consents.index"),
+            { search, status },
+            { preserveState: true, replace: true }
+        );
+    };
+
+    const handleWithdraw = (id, email) => {
+        if (
+            !window.confirm(
+                `Retirar o consentimento de marketing de ${email}? Deixará de receber comunicações.`
+            )
+        ) {
+            return;
+        }
+        router.post(route("admin.marketing-consents.withdraw", id), {}, {
+            preserveScroll: true,
+        });
+    };
+
+    return (
+        <>
+            <Head title="Consentimentos de Marketing" />
+            <AuthenticatedLayout
+                user={auth.user}
+                header={
+                    <h2 className="font-semibold text-xl text-gray-800 leading-tight">
+                        Consentimentos de Marketing
+                    </h2>
+                }
+            >
+                <div className="py-12">
+                    <div className="max-w-6xl mx-auto sm:px-6 lg:px-8">
+                        <div className="mb-6">
+                            <h1 className="text-3xl font-bold text-primary mb-1">
+                                Consentimentos de Marketing
+                            </h1>
+                            <p className="text-gray-500 text-sm">
+                                Estado de cada consentimento recolhido nos formulários públicos. Uma subscrição só conta como ativa depois de confirmada (double opt-in) e enquanto não for retirada.
+                            </p>
+                        </div>
+
+                        {!confirmationEmailEnabled && (
+                            <div className="mb-6 p-4 rounded-lg bg-yellow-50 border border-yellow-300 text-yellow-800 text-sm">
+                                <strong>Aviso:</strong> o email de confirmação de subscrição (double opt-in) está desativado ou em falta nas Definições de Email. Enquanto assim estiver, as novas subscrições não recebem confirmação e ficam permanentemente em "Por confirmar".
+                            </div>
+                        )}
+
+                        <div className="grid grid-cols-2 md:grid-cols-5 gap-4 mb-6">
+                            <div className="bg-white rounded-lg shadow-sm p-4">
+                                <div className="text-2xl font-bold text-green-700">{stats?.active ?? 0}</div>
+                                <div className="text-xs text-gray-500 uppercase">Ativos</div>
+                            </div>
+                            <div className="bg-white rounded-lg shadow-sm p-4">
+                                <div className="text-2xl font-bold text-yellow-600">{stats?.pending ?? 0}</div>
+                                <div className="text-xs text-gray-500 uppercase">Por confirmar</div>
+                            </div>
+                            <div className="bg-white rounded-lg shadow-sm p-4">
+                                <div className="text-2xl font-bold text-red-700">{stats?.withdrawn ?? 0}</div>
+                                <div className="text-xs text-gray-500 uppercase">Retirados</div>
+                            </div>
+                            <div className="bg-white rounded-lg shadow-sm p-4">
+                                <div className="text-2xl font-bold text-gray-600">{stats?.declined ?? 0}</div>
+                                <div className="text-xs text-gray-500 uppercase">Recusados</div>
+                            </div>
+                            <div className="bg-white rounded-lg shadow-sm p-4">
+                                <div className="text-2xl font-bold text-gray-800">{stats?.total ?? 0}</div>
+                                <div className="text-xs text-gray-500 uppercase">Total</div>
+                            </div>
+                        </div>
+
+                        <form onSubmit={applyFilters} className="flex flex-col sm:flex-row gap-3 mb-4">
+                            <input
+                                type="text"
+                                value={search}
+                                onChange={(e) => setSearch(e.target.value)}
+                                placeholder="Pesquisar por email ou nome"
+                                className="flex-1 px-4 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-accent"
+                            />
+                            <select
+                                value={status}
+                                onChange={(e) => setStatus(e.target.value)}
+                                className="px-4 py-2 rounded-lg border border-gray-300 focus:outline-none focus:ring-2 focus:ring-accent"
+                            >
+                                <option value="">Todos os estados</option>
+                                <option value="active">Ativos</option>
+                                <option value="pending">Por confirmar</option>
+                                <option value="withdrawn">Retirados</option>
+                                <option value="declined">Recusados</option>
+                            </select>
+                            <button
+                                type="submit"
+                                className="px-6 py-2 rounded-lg bg-primary text-white font-semibold hover:bg-primary-hover"
+                            >
+                                Filtrar
+                            </button>
+                        </form>
+
+                        <div className="bg-white rounded-lg shadow-sm overflow-hidden">
+                            {items.length > 0 ? (
+                                <div className="overflow-x-auto">
+                                    <table className="min-w-full divide-y divide-gray-200">
+                                        <thead className="bg-gray-50">
+                                            <tr>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Email</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Nome</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Origem</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Estado</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Confirmado</th>
+                                                <th className="px-4 py-3 text-left text-xs font-medium text-gray-500 uppercase tracking-wider">Recolhido</th>
+                                                <th className="px-4 py-3 text-right text-xs font-medium text-gray-500 uppercase tracking-wider">Ações</th>
+                                            </tr>
+                                        </thead>
+                                        <tbody className="bg-white divide-y divide-gray-200">
+                                            {items.map((c) => (
+                                                <tr key={c.id} className="hover:bg-gray-50">
+                                                    <td className="px-4 py-4 whitespace-nowrap text-sm font-medium text-gray-900">{c.email}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">{c.name || "—"}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">{SOURCE_LABELS[c.source] || c.source}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap"><StatusBadge status={c.status} /></td>
+                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">{c.confirmed_at || "—"}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap text-sm text-gray-500">{c.created_at || "—"}</td>
+                                                    <td className="px-4 py-4 whitespace-nowrap text-right text-sm">
+                                                        {c.can_withdraw ? (
+                                                            <button
+                                                                onClick={() => handleWithdraw(c.id, c.email)}
+                                                                className="text-red-600 hover:text-red-800 font-medium"
+                                                            >
+                                                                Retirar
+                                                            </button>
+                                                        ) : (
+                                                            <span className="text-gray-300">—</span>
+                                                        )}
+                                                    </td>
+                                                </tr>
+                                            ))}
+                                        </tbody>
+                                    </table>
+                                </div>
+                            ) : (
+                                <div className="p-8 text-center text-gray-500">
+                                    Nenhum consentimento encontrado.
+                                </div>
+                            )}
+                        </div>
+
+                        {consents.links && consents.links.length > 3 && (
+                            <div className="flex flex-wrap gap-1 justify-center mt-6">
+                                {consents.links.map((link, i) => (
+                                    <Link
+                                        key={i}
+                                        href={link.url || "#"}
+                                        preserveState
+                                        className={`px-3 py-1 rounded text-sm ${
+                                            link.active
+                                                ? "bg-primary text-white"
+                                                : link.url
+                                                ? "bg-white text-gray-700 hover:bg-gray-100"
+                                                : "bg-white text-gray-300 cursor-not-allowed"
+                                        }`}
+                                        dangerouslySetInnerHTML={{ __html: link.label }}
+                                    />
+                                ))}
+                            </div>
+                        )}
+                    </div>
+                </div>
+            </AuthenticatedLayout>
+        </>
+    );
+}

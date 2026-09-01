@@ -51,6 +51,31 @@ class AppServiceProvider extends ServiceProvider
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
 
+        // Public, unauthenticated form + simulator endpoints. These have no auth
+        // and (for the simulators) no CSRF, so they are the widest-open door on
+        // the site — a per-IP cap is the baseline defence the #195 review asked
+        // for (LF-100096). Generous enough for a real person filling forms.
+        RateLimiter::for('public-forms', function (Request $request) {
+            return Limit::perMinute(20)->by($request->ip());
+        });
+
+        // Marketing confirm / unsubscribe. TWO buckets, and it needs both.
+        //
+        // The per-token bucket is the one that protects the person: these are
+        // one-per-address secrets, and a shared corporate IP (NAT / CGNAT /
+        // email click-proxy) must never be able to rate-limit a genuine GDPR
+        // unsubscribe by burning a bucket someone else filled.
+        //
+        // But the token is supplied by the caller and the route always has one,
+        // so keyed on the token ALONE every distinct string opens a fresh
+        // bucket — one host could hammer these endpoints without limit simply
+        // by varying the token, and each request costs a DB lookup. The per-IP
+        // bucket is therefore set well above what any real person clicking
+        // links in their mail would reach, purely to cap that.
+        RateLimiter::for('marketing-consent', fn (Request $request) => [
+            Limit::perMinute(30)->by('marketing-consent-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(120)->by('marketing-consent-ip:'.$request->ip()),
+        ]);
         // LF-100143 — as duas superfícies públicas de simulações. O grupo
         // `publico` não declara middleware nenhum e ambas estão isentas de CSRF
         // (bootstrap/app.php), por isso são alcançáveis com um único `curl` e

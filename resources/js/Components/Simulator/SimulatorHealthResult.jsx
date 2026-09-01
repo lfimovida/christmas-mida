@@ -3,6 +3,7 @@ import { FaCheck, FaPlus, FaSortDown } from "react-icons/fa";
 import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import ContactPreferenceModal from "./ContactPreferenceModal";
+import { toggleHealthOption } from "@/lib/healthOptionSelection";
 
 const CardResult = ({ name, mandatory, optional, optional2, monthlyPremium, planType, onOptionalToggle, frequency, onFrequencyChange, melhorOpcao }) => {
     // Format currency
@@ -304,20 +305,15 @@ export default function SimulatorHealthResult({ data, simulationToken, isPublic 
         return plans;
     };
 
-    // Handle optional coverage toggle
+    // Handle optional coverage toggle. Mutual exclusion within a category is
+    // enforced by toggleHealthOption: a coverage offered at several capital
+    // values is one category, and choosing one value clears any other already
+    // selected in it (LF-213).
     const handleOptionalToggle = (coverageKey, planKey) => {
-        setSelectedOptionals(prev => {
-            const newSet = new Set(prev[planKey]);
-            if (newSet.has(coverageKey)) {
-                newSet.delete(coverageKey);
-            } else {
-                newSet.add(coverageKey);
-            }
-            return {
-                ...prev,
-                [planKey]: newSet
-            };
-        });
+        setSelectedOptionals(prev => ({
+            ...prev,
+            [planKey]: toggleHealthOption(prev[planKey], coverageKey)
+        }));
     };
 
     const processedPlans = processPlans();

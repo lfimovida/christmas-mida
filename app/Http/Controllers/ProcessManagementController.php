@@ -21,6 +21,7 @@ use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
+use App\Support\BankEligibility;
 use App\Support\BankNameMatcher;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -3729,8 +3730,14 @@ class ProcessManagementController extends Controller
             // Global bank registry. The columns cover both consumers: the
             // "Comunicação com os Bancos" box (horário/canal preferencial) and the
             // "Bancos Mutuantes" card (id/logo).
-            'bankContacts' => \App\Models\BankContact::orderBy('bank_name')
-                ->get(['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo']),
+            //
+            // Narrowed for a product sold through a single lender (LF-267): a
+            // Crédito ao Consumo process offers only Novo Banco. Filtered HERE
+            // rather than inside SendToBanksModal so the rule lives in one place
+            // and the components stay unaware of it — the server refuses a
+            // disallowed recipient anyway (assertRecipientsAllowedForFinancingType),
+            // this is what stops the GC being offered the choice at all.
+            'bankContacts' => $this->bankContactsFor($proposal),
             'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
             // scheduled_at is formatted here on purpose: Eloquent's JSON
             // serialization converts datetimes to UTC ISO strings, so a reminder
@@ -3839,11 +3846,16 @@ class ProcessManagementController extends Controller
             // porque a matriz por processo deixou de ter editor; a matriz voltou
             // (BanksProcessCard) e cada célula sobreposta é marcada como
             // "definido neste processo", com um botão para repor o global.
+            // Os dados do gestor são DESTE processo, por banco. Passa pelo mesmo
+            // bankContactsFor() que a lista de envio: num produto vendido através
+            // de um único banco não faz sentido editar o gestor dos outros seis,
+            // que este processo nunca pode alcançar (LF-267). Ler outra vez de
+            // BankContact aqui era o que fazia esta matriz mostrar todos os
+            // bancos enquanto a caixa de envio já só mostrava um.
             'processBankManagers' => (function () use ($proposal) {
                 $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
                     ->get()->keyBy('bank_name');
-                return \App\Models\BankContact::orderBy('bank_name')
-                    ->get(['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
+                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
                     ->map(fn ($bc) => \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null))
                     ->values();
             })(),
@@ -3894,6 +3906,18 @@ class ProcessManagementController extends Controller
                     ->all()
                 : [],
             'showSimulationMap' => $showSimulationMap,
+            // O banco único deste produto, já como a coluna do Mapa de
+            // Simulações se escreve (NOVOBANCO, a par de CGD/BPI/…), ou null
+            // quando o produto pode ir a qualquer banco.
+            //
+            // Vem do servidor de propósito: a regra vive em App\Support\
+            // BankEligibility, e repeti-la em JavaScript criava uma segunda
+            // fonte de verdade que divergiria da primeira.
+            'exclusiveBankColumn' => (function () use ($proposal) {
+                $exclusive = BankEligibility::exclusiveBankFor($proposal->proposalDetails?->financing_type);
+
+                return $exclusive ? BankNameMatcher::canonical($exclusive) : null;
+            })(),
             // The "Comunicação com os Bancos" box only exists once the GC has
             // reached out to the banks on this process (sent, scheduled, or
             // closed the channel). Until then the entry point is the "Enviar
@@ -5195,6 +5219,8 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
+
         $attachments = $this->storeBankEmailAttachments($proposal, $request->file('attachments', []));
 
         try {
@@ -5950,6 +5976,8 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        $this->assertRecipientsAllowedForFinancingType($proposal, $data['recipients']);
+
         // Guarda os contactos (email + dados do gestor) para reutilização futura.
         foreach ($data['recipients'] as $r) {
             \App\Models\BankContact::updateOrCreate(
@@ -6339,6 +6367,61 @@ class ProcessManagementController extends Controller
      * same per-process assignment check used for her other edits
      * (proposalAssignedToGc). Blocks a GC on another team's process.
      */
+    /**
+     * The bank registry as this process may see it (LF-267).
+     *
+     * Every product but the exclusive ones gets the whole registry, unchanged.
+     * A product sold through a single lender gets only that lender — matched
+     * canonically, because the registry spells it "NOVOBANCO" while the rule is
+     * written "Novo Banco".
+     */
+    private function bankContactsFor(Proposal $proposal, array $columns = ['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo'])
+    {
+        $contacts = \App\Models\BankContact::orderBy('bank_name')->get($columns);
+
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type;
+
+        if (BankEligibility::exclusiveBankFor($financingType) === null) {
+            return $contacts;
+        }
+
+        return $contacts
+            ->filter(fn ($c) => BankEligibility::allows($financingType, $c->bank_name))
+            ->values();
+    }
+
+    /**
+     * Refuse a send whose recipients the product does not allow (LF-267).
+     *
+     * Some financing types are sold through a single lender — see
+     * App\Support\BankEligibility. This has to be enforced HERE and not only by
+     * filtering the list the modal renders: the endpoint trusts the posted
+     * recipients, and dispatchBankDocuments() then updateOrCreates a
+     * bank_contacts row for whatever bank_name it receives. A screen-only
+     * restriction would be bypassed by any direct POST, and would quietly
+     * register a phantom bank on the way.
+     *
+     * @param  array<int, array{bank_name?: string}>  $recipients
+     */
+    private function assertRecipientsAllowedForFinancingType(Proposal $proposal, array $recipients): void
+    {
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type;
+
+        if (BankEligibility::exclusiveBankFor($financingType) === null) {
+            return;
+        }
+
+        foreach ($recipients as $recipient) {
+            if (!BankEligibility::allows($financingType, $recipient['bank_name'] ?? null)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'recipients' => BankEligibility::refusalMessage($financingType),
+                ]);
+            }
+        }
+    }
+
     private function assertBankManagerProcessScope(Proposal $proposal): void
     {
         $user = Auth::user();
@@ -7200,8 +7283,14 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
+            // Keep in step with the public form's enum (FinanciamentoController)
+            // and with FINANCING_TYPES in Detail.jsx. The public form can create
+            // a proposal of any type it offers, and this endpoint re-sends the
+            // stored type on EVERY save of the funding-details card — so a type
+            // missing here does not just hide an option, it makes the whole card
+            // (notes, values, everything) unsaveable for those proposals.
             'financing_type' => ['required', 'string', \Illuminate\Validation\Rule::in([
-                'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal',
+                'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal', 'Crédito ao Consumo',
             ])],
             'notes' => 'nullable|string|max:5000',
             'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],

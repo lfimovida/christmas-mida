@@ -16,6 +16,7 @@ import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/Proces
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import AssignmentCard from "@/Components/AssignmentCard";
+import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
 import axios from "axios";
 import {
     SIM_DEFAULT_BANKS,
@@ -2073,7 +2074,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], clientName = "", onRegisterFineAnalyzer = null, onFineAnalyzingChange = null }) {
+function SimulationMapCard({ processId, proposalId, initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], clientName = "", onRegisterFineAnalyzer = null, onFineAnalyzingChange = null }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -2088,7 +2089,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
 
     const buildScenarios = (scen, capital, acquisition) => {
         if (scen && scen.length > 0) return scen.map(s => simScenarioFromBackend(s, capital, acquisition));
-        return [simBlankScenario(0, capital, isTransfer, acquisition)];
+        return [simBlankScenario(0, capital, isTransfer, acquisition, null, exclusiveBankColumn)];
     };
 
     const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
@@ -2211,7 +2212,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
             const source = prev[activeIdx] || prev[0];
             const next = [...prev, source
                 ? blankScenarioLike(source, type)
-                : simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition, type)];
+                : simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition, type, exclusiveBankColumn)];
             setActiveIdx(next.length - 1);
             return next;
         });
@@ -2939,7 +2940,20 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
         if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx, getInsurancePdfBlob);
     });
 
-    const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
+    // O TEMPLATE não muda: as colunas continuam a repartir o espaço por igual,
+    // e por isso o caso de muitos bancos fica exatamente como está hoje.
+    //
+    // O que muda é um teto na largura do PRÓPRIO grid. Com `1fr repeat(n, 1fr)`
+    // sozinho, um mapa de um só banco dava-lhe 672px — uma caixa de texto do
+    // tamanho de meio ecrã. O teto limita o conjunto a ~220px por coluna, e só
+    // entra em jogo quando é mais apertado do que o espaço disponível: com sete
+    // bancos dá 1760px, acima da largura do cartão, portanto não tem efeito
+    // nenhum. (Uma pista-esponja `1fr` no fim seria o outro caminho, mas essa
+    // roubava espaço às colunas mesmo quando eram muitas — medido: 170px -> 150px.)
+    const gridStyle = {
+        gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)`,
+        maxWidth: `${(banks.length + 1) * 220}px`,
+    };
 
     return (
         <div className="p-4 sm:p-6">
@@ -3283,7 +3297,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
 
             {/* Action Buttons */}
             <div className="flex flex-wrap gap-3">
-                {canEdit && (
+                {/* Num produto vendido através de um único banco não há nada
+                    para acrescentar: só se pode simular com esse banco, e o
+                    servidor recusa a escolha de qualquer outro. O × da coluna já
+                    não aparece quando só existe uma (banks.length > 1), portanto
+                    a coluna também não se perde. */}
+                {canEdit && !exclusiveBankColumn && (
                     <button
                         onClick={handleAddBank}
                         className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors"
@@ -3490,7 +3509,11 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], initi
 }
 
 // Details Card Component
-const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal'];
+// The list lives in @/lib/financingTypes — one source shared with the public
+// form and both emission wizards, so a label can never drift from its stored
+// value again. Must stay in step with the Rule::in of
+// ProcessManagementController::updateFundingDetails: the card re-submits the
+// stored type on every save, so a type missing there blocks the whole card.
 
 function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
@@ -3689,7 +3712,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                         >
                             <option value="" disabled>Selecione o tipo de financiamento</option>
                             {FINANCING_TYPES.map((t) => (
-                                <option key={t} value={t}>{t}</option>
+                                <option key={t.value} value={t.value}>{t.label}</option>
                             ))}
                         </select>
                     )}
@@ -3702,7 +3725,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                     )}
                     {!isEditing && (
                         <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
-                            {details.financingType || '\u00A0'}
+                            {financingTypeLabel(details.financingType) || '\u00A0'}
                         </div>
                     )}
                 </div>
@@ -4191,10 +4214,15 @@ const FINE_BANK_SHORT = {
     "credito agricola": "CA",
     "ca credito agricola": "CA",
     "bankinter": "BANKINTER",
+    // Sem estas duas, uma FINE registada como "Novo Banco" normalizava para
+    // "NOVO BANCO" e não casava com a coluna "NOVOBANCO" do mapa — a FINE
+    // ficava sem coluna, que é exatamente o que este mapa existe para evitar.
+    "novobanco": "NOVOBANCO",
+    "novo banco": "NOVOBANCO",
 };
 const bankNorm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
 const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUpperCase();
-const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER", "NOVOBANCO"];
 
 // Marca uma célula cujo valor foi definido NESTE processo (override) em vez de
 // vir do cadastro global do banco. Com permissão de edição é um botão que repõe
@@ -4458,7 +4486,10 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 overrides sem forma de os ver ou limpar — voltou por decisão do
                 produto, agora com a marca "definido neste processo". */}
             <div className="overflow-x-auto">
-                <table className="w-full border-collapse">
+                {/* Mesmo teto do Mapa de Simulações, e pela mesma razão: com
+                    um banco só a sua coluna esticava para 1184px. Sem efeito
+                    quando há muitos — aí o teto fica acima do espaço disponível. */}
+                <table className="w-full border-collapse" style={{ maxWidth: `${(ordered.length + 1) * 220}px` }}>
                     <thead>
                         <tr>
                             <th className="text-left align-bottom font-bold text-gray-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
@@ -4780,6 +4811,10 @@ const LIVE_SYNC_PROPS = [
     'bankFines',
     'clientReport',
     'processBankManagers',
+    // Deriva do tipo de financiamento, tal como o processBankManagers logo
+    // acima — que agora é filtrado por ele. Se um viesse fresco e o outro não,
+    // a matriz do gestor e as colunas do mapa passavam a discordar.
+    'exclusiveBankColumn',
 ];
 
 // Meio minuto: a sentinela é barata, mas em produção corre um único VPS e cada
@@ -4923,7 +4958,7 @@ function useLiveProcessState({ processId, revision, paused }) {
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {}, stateRevision = null }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {}, stateRevision = null }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -6693,6 +6728,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     canEdit={effectivePermissions.canEditSimulationMap}
                                     defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                     financingType={fundingProposal.financing_type || ""}
+                                    exclusiveBankColumn={exclusiveBankColumn}
                                     defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
                                     onRegisterPdf={(fn, idx, insuranceFn) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; insurancePdfBlobRef.current = insuranceFn || null; }}
                                     fineExtractionEnabled={fineExtractionEnabled}

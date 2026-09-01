@@ -7,6 +7,7 @@ import SeoHead from "@/Components/SeoHead";
 import CreditIntermediationDisclosure from "@/Components/Guest/CreditIntermediationDisclosure";
 import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { googleAdsSendTo } from "@/lib/tracking";
+import { FINANCING_TYPES } from "@/lib/financingTypes";
 import { FaUser, FaSpinner } from "react-icons/fa";
 import { useEffect, useState } from "react";
 
@@ -206,11 +207,15 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
                                             className="w-full px-4 py-3 rounded-lg bg-white text-neutral-900 border-none focus:outline-none focus:ring-2 focus:ring-accent transition-all"
                                         >
                                             <option value="" disabled>Selecione o tipo de financiamento</option>
-                                            <option value="Financiamento a 100%">Financiamento a 100%</option>
-                                            <option value="Nova Aquisição">Nova Aquisição</option>
-                                            <option value="Transferência">Transferência</option>
-                                            <option value="Crédito Pessoal">Crédito Pessoal</option>
+                                            {FINANCING_TYPES.map((t) => (
+                                                <option key={t.value} value={t.value}>{t.label}</option>
+                                            ))}
                                         </select>
+                                        {data.financing_type === "Crédito ao Consumo" && (
+                                            <p className="mt-2 text-xs text-neutral-600 leading-relaxed">
+                                                O crédito ao consumo é disponibilizado exclusivamente através do <span className="font-semibold">Novo Banco</span>.
+                                            </p>
+                                        )}
                                         <InputError message={errors.financing_type} />
                                     </div>
 

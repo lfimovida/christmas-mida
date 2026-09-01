@@ -779,6 +779,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email', // Sends to the email from the form
                 ],
             ],
+            [
+                'key' => 'marketing_consent_confirmation',
+                'name' => 'Confirmação de Subscrição de Marketing (Double Opt-in)',
+                'description' => 'Email de confirmação enviado ao endereço que subscreveu comunicações de marketing. A subscrição só fica ativa depois de confirmada a partir deste email.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related', // Sends to the subscriber's own address
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // Dynamic email passed by MarketingConsent
+                ],
+            ],
 
             // Academy
             [
