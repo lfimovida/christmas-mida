@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\FamilyRelationship;
+use App\Models\MarketingConsent;
 use App\Models\PaymentOption;
 use App\Models\PaymentSplitting;
 use App\Models\Simulation;
@@ -1139,7 +1140,7 @@ class SimulateController extends Controller
     /**
      * Save simulation to database or session (if mock mode)
      */
-    private function saveSimulation($simulationType, $formData, $apiResponse, $isPublic = false, $email = null, $phone = null)
+    private function saveSimulation($simulationType, $formData, $apiResponse, $isPublic = false, $email = null, $phone = null, $marketingConsent = false)
     {
         try {
             if ($email !== null && $email !== '') {
@@ -1200,6 +1201,17 @@ class SimulateController extends Controller
                 'capital' => $capital,
                 'deadline' => $deadline,
             ]);
+
+            // Only the public simulators show the marketing checkbox — the
+            // staff-facing ones capture no consent to record.
+            if ($isPublic) {
+                MarketingConsent::record(
+                    MarketingConsent::SOURCE_SIMULATOR,
+                    $email,
+                    (bool) $marketingConsent,
+                    $simulation,
+                );
+            }
 
             // Send email notification if this is a public simulation with contact info
             if ($isPublic && ($email || $phone)) {
@@ -1331,7 +1343,8 @@ class SimulateController extends Controller
                 $result,
                 true,
                 $request->input('email'),
-                $request->input('phone')
+                $request->input('phone'),
+                $request->boolean('marketing_consent')
             );
 
             return response()->json([
@@ -1392,7 +1405,8 @@ class SimulateController extends Controller
                 $result,
                 true,
                 $request->input('email'),
-                $request->input('phone')
+                $request->input('phone'),
+                $request->boolean('marketing_consent')
             );
 
             return response()->json([
@@ -1438,7 +1452,8 @@ class SimulateController extends Controller
                 $result,
                 true,
                 $request->input('email'),
-                $request->input('phone')
+                $request->input('phone'),
+                $request->boolean('marketing_consent')
             );
 
             return response()->json([
@@ -1521,7 +1536,8 @@ class SimulateController extends Controller
                 $result,
                 true,
                 $request->input('email'),
-                $request->input('phone')
+                $request->input('phone'),
+                $request->boolean('marketing_consent')
             );
 
             return response()->json([
@@ -1554,7 +1570,8 @@ class SimulateController extends Controller
                 $result,
                 true,
                 $request->input('email'),
-                $request->input('phone')
+                $request->input('phone'),
+                $request->boolean('marketing_consent')
             );
 
             return response()->json([

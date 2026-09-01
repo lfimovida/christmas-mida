@@ -90,14 +90,35 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
     }
 
     if (consent.status === 'rejected') {
+        // The proof stays reachable after a withdrawal: the burden of proving
+        // what was consented to is still ours (RGPD Art. 7.1), and the gestor
+        // may need to see exactly what the client had agreed to before
+        // changing their mind. Only offered when a signature actually happened
+        // — an expired request never produced one.
+        const canOpenProof = !!(consent.proof && onShowProof);
+        const Wrapper = canOpenProof ? 'button' : 'div';
         return (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs sm:text-sm">
-                <span>🔴</span>
-                <span>
-                    RGPD {consent.rejected_explicit ? 'recusado' : 'expirado'} em
-                    {' '}<strong>{consent.rejected_at_formatted}</strong>
+            <Wrapper
+                {...(canOpenProof
+                    ? { type: 'button', onClick: onShowProof, title: 'Ver dados consentidos' }
+                    : {})}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs sm:text-sm text-left ${
+                    canOpenProof ? 'hover:bg-red-100 cursor-pointer' : ''
+                }`}
+            >
+                <span className="flex items-center gap-2">
+                    <span>🔴</span>
+                    <span>
+                        RGPD {consent.rejected_explicit ? 'recusado' : 'expirado'} em
+                        {' '}<strong>{consent.rejected_at_formatted}</strong>
+                    </span>
                 </span>
-            </div>
+                {canOpenProof && (
+                    <span className="text-red-700/70 font-semibold whitespace-nowrap">
+                        Ver prova →
+                    </span>
+                )}
+            </Wrapper>
         );
     }
 

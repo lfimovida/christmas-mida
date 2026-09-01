@@ -1,4 +1,5 @@
 import { Link } from "@inertiajs/react";
+import { openCookiePreferences } from "@/lib/cookieConsent";
 import { FaPhone } from "react-icons/fa6";
 import { IoIosMail } from "react-icons/io";
 import { FaLocationDot } from "react-icons/fa6";
@@ -92,6 +93,10 @@ export default function GuestFooter({ variant = "default" }) {
                         <Link href={route("privacy-policy")} className="hover:text-white hover:underline transition-colors">Política de Privacidade</Link>
                         <span className="text-white/40">·</span>
                         <Link href={route("cookies")} className="hover:text-white hover:underline transition-colors">Cookies</Link>
+                        <span className="text-white/40">·</span>
+                        {/* The cookie policy promises the visitor can change
+                            their mind "a qualquer momento" — this is that door. */}
+                        <button type="button" onClick={openCookiePreferences} className="hover:text-white hover:underline transition-colors">Definições de cookies</button>
                         <span className="text-white/40">·</span>
                         <a href="https://www.livroreclamacoes.pt" target="_blank" rel="noopener noreferrer" className="hover:text-white hover:underline transition-colors">Livro de reclamações</a>
                     </nav>

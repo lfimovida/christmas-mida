@@ -136,6 +136,114 @@ class RgpdEmailLogPurgeTest extends TestCase
      * client's own filenames — the LF-1119 dossier-incompleto message names
      * them one by one.
      */
+    /**
+     * The withdrawal's own notifications are sent AFTER the transaction, on
+     * purpose, so a mail failure cannot roll back the erasure. But every mail
+     * notification is logged by LogProposalEmail, which writes the address it
+     * went to — putting the client's email back into `proposal_email_logs`
+     * seconds after anonymiseEmailLogs() had cleared it. The process detail
+     * page then read it straight back out, showing "Para: cliente@exemplo.pt"
+     * on a process it also reported as erased.
+     */
+    public function test_the_withdrawals_own_notifications_do_not_write_the_email_back(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $this->enableClientRejectionEmail();
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $rows = DB::table('proposal_email_logs')
+            ->where('proposal_id', $proposal->id)
+            ->where('email_type_key', 'rgpd_consent_rejected')
+            ->get();
+
+        // Guard against a vacuous pass: if the notification never went out,
+        // there is no row to leak and the assertion below proves nothing.
+        $this->assertNotEmpty($rows, 'The client rejection email should have been sent and logged.');
+
+        foreach ($rows as $row) {
+            $this->assertNotSame(
+                'joana@teste.pt',
+                mb_strtolower(trim((string) $row->recipient_email)),
+                "The client's address must not survive on the rows the withdrawal itself creates.",
+            );
+        }
+    }
+
+    /**
+     * The client rejection email is off by default in a fresh test database —
+     * without this the notifier returns early, no row is written, and the test
+     * above would pass whether or not the leak exists.
+     */
+    private function enableClientRejectionEmail(): void
+    {
+        $type = \App\Models\EmailNotificationType::create([
+            'key'       => 'rgpd_consent_rejected',
+            'name'      => 'Proposta Recusada (RGPD não aceite)',
+            'category'  => 'rgpd',
+            'is_active' => true,
+        ]);
+
+        \App\Models\EmailNotificationSetting::create([
+            'email_notification_type_id' => $type->id,
+            'is_enabled'                 => true,
+            'recipient_type'             => 'user_related',
+            'recipient_roles'            => [],
+            'recipient_emails'           => [],
+            'user_related_field'         => 'form_email',
+            'include_supervisor'         => false,
+            'include_assigned'           => false,
+        ]);
+    }
+
+    /**
+     * The NIF is a national identifier, and the sibling column on
+     * account_holders is already nulled by this same service — but the copy on
+     * the consent row was not, and it surfaced in clear text in the
+     * consent-proof dialog on a process the page reported as erased.
+     */
+    public function test_withdrawal_erases_the_nif_from_the_consent_too(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $this->assertNull(
+            $consent->fresh()->client_nif,
+            'The NIF must not survive the erasure — account_holders.nif does not.',
+        );
+
+        // The proof of WHEN it was signed is deliberately kept; only the
+        // identifying data goes.
+        $this->assertNotNull($consent->fresh()->signed_at);
+        $this->assertNotNull($consent->fresh()->rejected_at);
+    }
+
+    /**
+     * A withdrawal deliberately keeps signed_at as the legal proof that the
+     * acceptance happened, so a withdrawn consent carries BOTH stamps. Both
+     * status computations asked about signed_at first, which made the rejected
+     * branch unreachable: the holder card read "RGPD aceite" on a process
+     * whose own banner, right above it, said the client had withdrawn.
+     *
+     * Asserted against the real page props, not against a copy of the rule.
+     */
+    public function test_the_process_detail_reports_a_withdrawn_consent_as_rejected(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $staff = User::factory()->create();
+        $staff->assignRole('CEO');
+
+        $this->actingAs($staff)
+            ->get("/processos/detalhe/{$proposal->id}")
+            ->assertInertia(fn ($page) => $page
+                ->where('proposal.rgpdConsent.status', 'rejected')
+                ->where('proposal.rgpdConsentsByHolder.0.status', 'rejected'));
+    }
+
     public function test_withdrawal_purges_the_text_of_scheduled_bank_sends(): void
     {
         [$proposal, $consent] = $this->makeConsentedProcess();

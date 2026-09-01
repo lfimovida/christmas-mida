@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\AcademyCandidate;
+use App\Models\MarketingConsent;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -43,6 +44,9 @@ class RecrutamentoController extends Controller
                     }
                 },
             ],
+            // Optional by design: marketing consent must never gate an
+            // application.
+            'marketing_consent' => 'sometimes|boolean',
         ], [
             'nomeCompleto.required' => 'O nome completo é obrigatório.',
             'nomeCompleto.min' => 'O nome completo deve ter pelo menos 2 caracteres.',
@@ -53,6 +57,11 @@ class RecrutamentoController extends Controller
             'contacto.required' => 'O contacto é obrigatório.',
             'contacto.max' => 'O contacto não pode exceder 255 caracteres.',
         ]);
+
+        // Kept out of $validated so it does not leak into the log line or the
+        // notification template's payload.
+        unset($validated['marketing_consent']);
+        $marketingConsent = $request->boolean('marketing_consent');
 
         // Public, unauthenticated route: the body is a candidate's name, email
         // and phone number, so only the shape of the submission is logged. The
@@ -74,6 +83,14 @@ class RecrutamentoController extends Controller
             Log::info('Academy candidate created', [
                 'candidate_id' => $candidate->id,
             ]);
+
+            MarketingConsent::record(
+                MarketingConsent::SOURCE_RECRUITMENT,
+                $candidate->email,
+                $marketingConsent,
+                $candidate,
+                $candidate->nome_completo,
+            );
 
             // Add submission timestamp and candidate ID to data
             $dataWithTimestamp = array_merge($validated, [

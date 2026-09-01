@@ -4,6 +4,7 @@ namespace App\Services;
 
 use App\Models\AccountHolder;
 use App\Models\Document;
+use App\Models\MarketingConsent;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
@@ -31,6 +32,13 @@ class RgpdConsentWithdrawalService
     public const RESULT_BLOCKED_FUNDING   = 'blocked_funding';
     public const RESULT_NIF_MISMATCH      = 'nif_mismatch';
     public const RESULT_ALREADY_WITHDRAWN = 'already_withdrawn';
+
+    /**
+     * Context keys on an email-log row that describe the PROCESS, not the
+     * person, and so survive the RGPD purge. Shared by both sweeps so the two
+     * cannot drift apart.
+     */
+    private const EMAIL_LOG_KEEP_CONTEXT_KEYS = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed'];
 
     /**
      * Returns one of the RESULT_* constants describing the outcome.
@@ -82,6 +90,10 @@ class RgpdConsentWithdrawalService
 
         DB::transaction(function () use ($consent, $request, $proposal) {
             self::markConsentRejected($consent, $request);
+            // First, while the emails are still readable: the two steps below
+            // replace them with placeholders, and marketing_consents is keyed
+            // by email.
+            self::deleteMarketingConsents($proposal, $consent);
             self::anonymiseAllConsents($proposal);
             // Before anonymiseAccountHolders(), which is what it reads to tell
             // a row addressed to the client from one addressed to a bank.
@@ -103,6 +115,15 @@ class RgpdConsentWithdrawalService
             RgpdCancellationNotifier::notify($proposal, $context['co_holders'] ?? []);
         }
 
+        // The three notifiers above run outside the transaction on purpose, so
+        // a mail failure cannot roll back the erasure — but the mail layer logs
+        // the address it sent to. That writes the client's email straight back
+        // into proposal_email_logs, seconds after anonymiseEmailLogs() cleared
+        // it, and the process detail reads it right back out. Sweep once more,
+        // with the addresses captured before anonymisation, since the holders
+        // no longer carry them.
+        self::purgeLateNotificationLogs($proposal, $context);
+
         return self::RESULT_OK;
     }
 
@@ -116,10 +137,73 @@ class RgpdConsentWithdrawalService
     }
 
     /**
+     * Marketing opt-ins are a separate register, keyed by email rather than by
+     * proposal, so the anonymisation the rest of this service does would leave
+     * them untouched — a standing record of the person, with their email, IP
+     * and user agent, surviving a withdrawal.
+     *
+     * These rows are deleted rather than anonymised: nothing references their
+     * id, so unlike documents (kept with purged_at so the audit chain holds)
+     * there is no chain to preserve, and an anonymised row could no longer
+     * serve as the suppression list that was the reason to keep declines.
+     *
+     * MUST run before anonymiseAllConsents()/anonymiseAccountHolders(), which
+     * overwrite the very emails this looks up.
+     */
+    private static function deleteMarketingConsents(?Proposal $proposal, ProposalRgpdConsent $consent): void
+    {
+        $normalise = fn ($email) => mb_strtolower(trim((string) $email));
+
+        $emails = collect([$consent->client_email]);
+
+        if ($proposal) {
+            $emails = $emails->merge(
+                $proposal->proposalRgpdConsents()->pluck('client_email')
+            );
+
+            $proposal->loadProposalDetails();
+            $emails = $emails->merge(
+                collect($proposal->proposalDetails?->accountHolders ?? [])->pluck('email')
+            );
+        }
+
+        $emails = $emails->map($normalise)->filter()->unique()->values();
+
+        if ($emails->isEmpty() && ! $proposal) {
+            return;
+        }
+
+        MarketingConsent::query()
+            ->where(function ($q) use ($emails, $proposal) {
+                if ($emails->isNotEmpty()) {
+                    $q->whereIn('email', $emails->all());
+                }
+
+                // The financing form links the row to the proposal itself, so
+                // catch it even if the email has since changed. Grouped so the
+                // orWhere cannot widen the delete beyond this proposal.
+                if ($proposal) {
+                    $q->orWhere(function ($inner) use ($proposal) {
+                        $inner->where('consentable_type', $proposal->getMorphClass())
+                            ->where('consentable_id', $proposal->getKey());
+                    });
+                }
+            })
+            ->delete();
+    }
+
+    /**
      * Strips identifying data from every consent row tied to the proposal
      * (covers the case where a 2nd holder also has a consent record). Keeps
      * timestamps (signed_at, rejected_at) + IPs as legal proof that the
      * acceptance and the withdrawal both took place.
+     *
+     * client_nif goes too: it is a national identifier, the sibling column on
+     * account_holders is already nulled here, and it was surfacing in clear
+     * text in the consent-proof dialog on a process reported as erased. The
+     * NIF is only needed to authenticate the withdrawal itself, and withdraw()
+     * returns ALREADY_WITHDRAWN before it ever reaches that check on a consent
+     * that has been through here.
      */
     private static function anonymiseAllConsents(?Proposal $proposal): void
     {
@@ -130,6 +214,7 @@ class RgpdConsentWithdrawalService
             $c->update([
                 'client_name'        => self::PURGED_PLACEHOLDER,
                 'client_email'       => self::PURGED_PLACEHOLDER,
+                'client_nif'         => null,
                 'client_phone'       => null,
                 'signed_user_agent'  => null,
             ]);
@@ -271,7 +356,7 @@ class RgpdConsentWithdrawalService
         // `failed` marks an attempt that never left (LF-1118) — a fact about
         // the process's own plumbing, not about the person. Its sibling
         // `failure_reason` can quote the raw SMTP dialogue, so it is dropped.
-        $keepContextKeys = ['bank_name', 'daily_reminder', 'has_documents', 'document_categories', 'failed'];
+        $keepContextKeys = self::EMAIL_LOG_KEEP_CONTEXT_KEYS;
 
         $proposal->loadProposalDetails();
         $holderEmails = collect($proposal->proposalDetails?->accountHolders ?? [])
@@ -280,10 +365,23 @@ class RgpdConsentWithdrawalService
             ->map(fn ($e) => mb_strtolower(trim((string) $e)))
             ->all();
 
+        self::purgeEmailLogRows($proposal, $holderEmails, $keepContextKeys);
+    }
+
+    /**
+     * Strip one sweep of email-log rows. Split out of anonymiseEmailLogs()
+     * because the same rule has to be applied a second time, after the
+     * post-transaction notifiers have written their own rows.
+     *
+     * @param array<int, string> $clientEmails lowercased, trimmed
+     * @param array<int, string> $keepContextKeys
+     */
+    private static function purgeEmailLogRows(Proposal $proposal, array $clientEmails, array $keepContextKeys): void
+    {
         DB::table('proposal_email_logs')
             ->where('proposal_id', $proposal->id)
             ->orderBy('id')
-            ->each(function ($row) use ($keepContextKeys, $holderEmails) {
+            ->each(function ($row) use ($keepContextKeys, $clientEmails) {
                 $context = [];
                 if ($row->context) {
                     $decoded = json_decode((string) $row->context, true);
@@ -300,13 +398,43 @@ class RgpdConsentWithdrawalService
 
                 // A row whose recipient IS the client loses the recipient as
                 // well; a row addressed to a bank keeps it.
-                if (in_array(mb_strtolower(trim((string) $row->recipient_email)), $holderEmails, true)) {
+                if (in_array(mb_strtolower(trim((string) $row->recipient_email)), $clientEmails, true)) {
                     $update['recipient_email'] = self::PURGED_PLACEHOLDER;
                     $update['recipient_name']  = self::PURGED_PLACEHOLDER;
                 }
 
                 DB::table('proposal_email_logs')->where('id', $row->id)->update($update);
             });
+    }
+
+    /**
+     * Second pass over the email history, for the rows the withdrawal's own
+     * notifications create after the transaction has closed.
+     *
+     * Uses the addresses captured in $context before anonymisation: by now the
+     * account holders read `removido@removido.local`, so the first pass's rule
+     * — "does this recipient match a holder?" — can no longer recognise them.
+     */
+    private static function purgeLateNotificationLogs(?Proposal $proposal, array $context): void
+    {
+        if (!$proposal) {
+            return;
+        }
+
+        $clientEmails = collect([$context['client_email'] ?? null])
+            ->merge(collect($context['co_holders'] ?? [])->pluck('email'))
+            ->map(fn ($e) => mb_strtolower(trim((string) $e)))
+            ->filter()
+            ->unique()
+            ->all();
+
+        if ($clientEmails === []) {
+            return;
+        }
+
+        // Same keep-list as the first pass: these rows are about the process,
+        // never about the person.
+        self::purgeEmailLogRows($proposal, $clientEmails, self::EMAIL_LOG_KEEP_CONTEXT_KEYS);
     }
 
     private static function anonymiseProcessNotes(?Proposal $proposal): void
