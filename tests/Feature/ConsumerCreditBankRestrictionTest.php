@@ -40,6 +40,10 @@ class ConsumerCreditBankRestrictionTest extends TestCase
     {
         parent::setUp();
 
+        // O detalhe do processo monta o menu lateral a partir do conjunto
+        // completo de papéis, por isso não chega criar os quatro que este teste
+        // usa — mesmo padrão do BankCommunicationTest.
+        $this->seed(\Database\Seeders\RolesSeeder::class);
         foreach (['CEO', 'CreditManager', 'CreditTeamManager', 'Consultant'] as $role) {
             Role::findOrCreate($role, 'web');
         }
@@ -202,6 +206,46 @@ class ConsumerCreditBankRestrictionTest extends TestCase
         // Nothing may be parked for later either — the scheduler replays this
         // payload verbatim, so a row written here would go out unchecked.
         $this->assertSame(0, ScheduledBankSend::where('proposal_id', $proposal->id)->count());
+    }
+
+    // ---- What the process detail page is even allowed to offer ----
+
+    /**
+     * Every bank list on the process detail has to obey the rule, not just the
+     * one that sends. They are built by SEPARATE queries — bankContacts for the
+     * send box and processBankManagers for the "Dados do Gestor Responsável"
+     * matrix — and filtering only the first left the matrix offering the gestor
+     * of six banks this process can never reach. Ricardo found it on screen.
+     */
+    public function test_every_bank_list_on_the_detail_page_is_narrowed(): void
+    {
+        $proposal = $this->makeProcess('Crédito ao Consumo');
+
+        $props = $this->actingAs($this->creditManager)
+            ->get(route('process.detail', ['processId' => $proposal->id]))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $this->assertSame(['NOVOBANCO'], collect($props['bankContacts'])->pluck('bank_name')->all());
+        $this->assertSame(['NOVOBANCO'], collect($props['processBankManagers'])->pluck('bank_name')->all());
+
+        // The column the Mapa de Simulações starts from, so a blank map opens on
+        // the only bank the process may use instead of six it may not.
+        $this->assertSame('NOVOBANCO', $props['exclusiveBankColumn']);
+    }
+
+    public function test_another_product_still_sees_every_bank_on_the_detail_page(): void
+    {
+        $proposal = $this->makeProcess('Crédito Pessoal');
+
+        $props = $this->actingAs($this->creditManager)
+            ->get(route('process.detail', ['processId' => $proposal->id]))
+            ->assertOk()
+            ->viewData('page')['props'];
+
+        $this->assertGreaterThan(1, count($props['bankContacts']));
+        $this->assertGreaterThan(1, count($props['processBankManagers']));
+        $this->assertNull($props['exclusiveBankColumn'], 'Sem banco exclusivo, o mapa mantém as colunas por omissão.');
     }
 
     // ---- The client's own choice ----

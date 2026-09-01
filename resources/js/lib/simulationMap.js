@@ -271,12 +271,21 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
     };
 }
 
-export function simBlankScenario(indexForName, capital, isTransfer = false, acquisition = "", type = null) {
+export function simBlankScenario(indexForName, capital, isTransfer = false, acquisition = "", type = null, exclusiveBank = null) {
     const cap = capital ? simFmtMoney(simParseNum(capital)) : "";
     const acq = acquisition ? simFmtMoney(simParseNum(acquisition)) : "";
+    // Um produto vendido através de um único banco arranca com a coluna desse
+    // banco e mais nenhuma (LF-267): as seis colunas por omissão eram bancos que
+    // o processo não pode sequer alcançar, e o único que podia não aparecia.
+    // Continua a ser só o ponto de partida — as colunas são texto livre e a GC
+    // acrescenta ou muda o que quiser.
+    //
+    // exclusiveBank vem do servidor (prop exclusiveBankColumn), já na forma da
+    // coluna. A regra não é repetida aqui para não haver duas fontes de verdade.
+    const options = exclusiveBank ? [exclusiveBank] : [...SIM_DEFAULT_BANKS];
     // Transferência: 1ª coluna "ATUAL" (situação atual do empréstimo do cliente)
     // + os bancos-opção para onde ele pode transferir.
-    const banks = isTransfer ? ["ATUAL", ...SIM_DEFAULT_BANKS] : [...SIM_DEFAULT_BANKS];
+    const banks = isTransfer ? ["ATUAL", ...options] : [...options];
     const n = banks.length;
     return {
         name: type ? "" : `Cenário ${indexForName + 1}`,

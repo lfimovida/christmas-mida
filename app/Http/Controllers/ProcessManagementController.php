@@ -3846,11 +3846,16 @@ class ProcessManagementController extends Controller
             // porque a matriz por processo deixou de ter editor; a matriz voltou
             // (BanksProcessCard) e cada célula sobreposta é marcada como
             // "definido neste processo", com um botão para repor o global.
+            // Os dados do gestor são DESTE processo, por banco. Passa pelo mesmo
+            // bankContactsFor() que a lista de envio: num produto vendido através
+            // de um único banco não faz sentido editar o gestor dos outros seis,
+            // que este processo nunca pode alcançar (LF-267). Ler outra vez de
+            // BankContact aqui era o que fazia esta matriz mostrar todos os
+            // bancos enquanto a caixa de envio já só mostrava um.
             'processBankManagers' => (function () use ($proposal) {
                 $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
                     ->get()->keyBy('bank_name');
-                return \App\Models\BankContact::orderBy('bank_name')
-                    ->get(['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
+                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
                     ->map(fn ($bc) => \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null))
                     ->values();
             })(),
@@ -3901,6 +3906,18 @@ class ProcessManagementController extends Controller
                     ->all()
                 : [],
             'showSimulationMap' => $showSimulationMap,
+            // O banco único deste produto, já como a coluna do Mapa de
+            // Simulações se escreve (NOVOBANCO, a par de CGD/BPI/…), ou null
+            // quando o produto pode ir a qualquer banco.
+            //
+            // Vem do servidor de propósito: a regra vive em App\Support\
+            // BankEligibility, e repeti-la em JavaScript criava uma segunda
+            // fonte de verdade que divergiria da primeira.
+            'exclusiveBankColumn' => (function () use ($proposal) {
+                $exclusive = BankEligibility::exclusiveBankFor($proposal->proposalDetails?->financing_type);
+
+                return $exclusive ? BankNameMatcher::canonical($exclusive) : null;
+            })(),
             // The "Comunicação com os Bancos" box only exists once the GC has
             // reached out to the banks on this process (sent, scheduled, or
             // closed the channel). Until then the entry point is the "Enviar
@@ -6358,10 +6375,9 @@ class ProcessManagementController extends Controller
      * canonically, because the registry spells it "NOVOBANCO" while the rule is
      * written "Novo Banco".
      */
-    private function bankContactsFor(Proposal $proposal)
+    private function bankContactsFor(Proposal $proposal, array $columns = ['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo'])
     {
-        $contacts = \App\Models\BankContact::orderBy('bank_name')
-            ->get(['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo']);
+        $contacts = \App\Models\BankContact::orderBy('bank_name')->get($columns);
 
         $proposal->loadProposalDetails();
         $financingType = $proposal->proposalDetails?->financing_type;
