@@ -230,8 +230,14 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 Ao clicar em "Autorizar e avançar", permites que a{" "}
                                 <strong className="font-bold text-black">Liberdade Financeira Lda.</strong> utilize
                                 as tuas informações e os documentos que nos venhas a entregar
-                                exclusivamente para os fins desta proposta de crédito
-                                — incluindo a partilha com os mutuantes parceiros indicados no rodapé —
+                                exclusivamente para os fins desta proposta de crédito{" "}
+                                {/* Dizia "os mutuantes parceiros indicados no rodapé", e esta
+                                    página não tem rodapé nenhum — mandava o cliente procurar,
+                                    antes de assinar, uma lista que ali não existe (e que a
+                                    Política de Privacidade também não reproduz). Sem apontador:
+                                    a frase passa a ser verdadeira por si só. */}
+                                — incluindo a partilha com as instituições de crédito parceiras
+                                do Grupo L&amp;F —
                                 de acordo com a nossa{" "}
                                 <a
                                     href={route("privacy-policy")}

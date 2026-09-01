@@ -14,6 +14,7 @@ import ContactPreferenceModal from "./ContactPreferenceModal";
 import ProfessionAutocomplete from "./ProfessionAutocomplete";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 
 export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [isResult, setIsResult] = useState(false);
@@ -31,6 +32,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
         policyHolderNIFIsForeign: false,
         email: "",
         phone: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
         birthday: "",
         payment: "",
         version: "",
@@ -294,6 +297,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             policyHolderNIF: formData.policyHolderNIF || undefined,
             email: isPublic ? formData.email : undefined,
             phone: isPublic ? formData.phone : undefined,
+            marketing_consent: isPublic ? formData.marketing_consent : undefined,
         };
 
         setLoading(true);
@@ -341,10 +345,12 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 return;
             }
 
-            // Store result data with simulation_id
+            // Store result data with simulation_id + public token (LF-100143: the
+            // contact-preference call authenticates with the token, not the id).
             const resultDataWithId = {
                 ...result.data,
-                simulation_id: result.simulation_id || null
+                simulation_id: result.simulation_id || null,
+                simulation_token: result.simulation_token || null
             };
             setResultData(resultDataWithId);
             setIsResult(true);
@@ -432,6 +438,10 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                                         />
                                     </div>
                                 </div>
+                                <MarketingConsentCheckbox
+                                    checked={formData.marketing_consent}
+                                    onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
+                                />
                             </section>
                         )}
                         {/* Required Fields Section */}
@@ -749,8 +759,8 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                     </div>
                 )}
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_id && isPublic && (
-                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            {isResult && resultData && resultData.simulation_token && isPublic && (
+                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
             )}
         </>
     );

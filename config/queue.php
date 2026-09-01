@@ -11,9 +11,38 @@ return [
     | API, giving you convenient access to each backend using identical
     | syntax for each. The default queue connection is defined below.
     |
+    | LF-100160 — o fallback é `sync`, NÃO o `database` que vem de origem no
+    | Laravel. Este deployment não tem worker de filas (docker-compose.yml só
+    | tem app/scheduler/db) e todas as notificações implementam ShouldQueue,
+    | por isso `sync` — que executa o job inline — é a única razão por que os
+    | emails saem. Com um driver real e sem worker nada falha e nada é
+    | registado: os emails simplesmente deixam de existir.
+    |
+    | O `?:` (em vez do 2.º argumento do env()) é deliberado: o Coolify passa
+    | uma variável não definida como "" e não como ausente, e "" não é um
+    | driver válido.
+    |
     */
 
-    'default' => env('QUEUE_CONNECTION', 'database'),
+    'default' => env('QUEUE_CONNECTION') ?: 'sync',
+
+    /*
+    |--------------------------------------------------------------------------
+    | Queue Worker Present (LF-100160)
+    |--------------------------------------------------------------------------
+    |
+    | Escape hatch do App\Support\QueueWorkerGuard. Enquanto for false, arrancar
+    | com um driver de filas a sério gera um log de nível `error` (→ Sentry) a
+    | dizer que nenhum email será entregue. Quem acrescentar mesmo um worker
+    | (`php artisan queue:work`) define QUEUE_WORKER_RUNNING=true e o aviso
+    | desaparece — o guarda avisa, nunca bloqueia.
+    |
+    */
+
+    'worker_present' => filter_var(
+        env('QUEUE_WORKER_RUNNING', false),
+        FILTER_VALIDATE_BOOLEAN
+    ),
 
     /*
     |--------------------------------------------------------------------------

@@ -13,6 +13,7 @@ import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import { SIM_VIEWS, simBuildView, simScenarioFromBackend } from "@/lib/simulationMap";
+import { financingTypeLabel } from "@/lib/financingTypes";
 
 // Nomes de exibição — o mapa guarda os bancos em maiúsculas.
 const DISPLAY = {
@@ -111,7 +112,7 @@ export default function BankChoice({
                         </div>
                         <div className="flex flex-col items-start lg:items-end gap-2">
                             {financingType && (
-                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">{financingType}</span>
+                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">{financingTypeLabel(financingType)}</span>
                             )}
                             <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
                                 Número do Processo: <strong>{processNumber}</strong>

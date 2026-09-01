@@ -163,18 +163,16 @@ class RgpdConsentController extends Controller
                 ]);
             }
 
-            // Only advance the funnel when EVERY active (non-superseded) consent
-            // for the proposal is signed. With multiple holders, the slowest one
-            // gates the transition.
+            // Only advance the funnel when EVERY titular has a signed, live
+            // consent. With multiple holders, the slowest one gates the
+            // transition. Counting pending ROWS here instead let a process with
+            // a titular who never got a row (LF-100147) advance and email a
+            // docs-request link its own upload page then refuses — the same
+            // holder-counting the stage gate and the public docs page use, so
+            // the three cannot disagree.
             $proposal = $consent->proposal;
             if ($proposal && in_array($proposal->stage, ['Novo', 'RGPD enviado'], true)) {
-                $pendingCount = $proposal->proposalRgpdConsents()
-                    ->whereNull('signed_at')
-                    ->whereNull('rejected_at')
-                    ->whereNull('superseded_at')
-                    ->count();
-
-                if ($pendingCount === 0) {
+                if ($proposal->pendingRgpdHolderNames() === []) {
                     // All holders signed. We deliberately skip an intermediate
                     // "RGPD Submetido" stage write — it would be overwritten in
                     // the next call. The acceptance milestone is captured by the

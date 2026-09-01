@@ -16,6 +16,7 @@ import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/Proces
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import AssignmentCard from "@/Components/AssignmentCard";
+import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
 import axios from "axios";
 import {
     SIM_DEFAULT_BANKS,
@@ -57,7 +58,7 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
         return (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs sm:text-sm">
                 <span>⚠️</span>
-                <span>Sem pedido de RGPD — processo antigo, anterior ao fluxo online (a tratar manualmente com o cliente).</span>
+                <span>Sem pedido de RGPD registado para este titular — ver o aviso no topo da página.</span>
             </div>
         );
     }
@@ -90,14 +91,35 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
     }
 
     if (consent.status === 'rejected') {
+        // The proof stays reachable after a withdrawal: the burden of proving
+        // what was consented to is still ours (RGPD Art. 7.1), and the gestor
+        // may need to see exactly what the client had agreed to before
+        // changing their mind. Only offered when a signature actually happened
+        // — an expired request never produced one.
+        const canOpenProof = !!(consent.proof && onShowProof);
+        const Wrapper = canOpenProof ? 'button' : 'div';
         return (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs sm:text-sm">
-                <span>🔴</span>
-                <span>
-                    RGPD {consent.rejected_explicit ? 'recusado' : 'expirado'} em
-                    {' '}<strong>{consent.rejected_at_formatted}</strong>
+            <Wrapper
+                {...(canOpenProof
+                    ? { type: 'button', onClick: onShowProof, title: 'Ver dados consentidos' }
+                    : {})}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs sm:text-sm text-left ${
+                    canOpenProof ? 'hover:bg-red-100 cursor-pointer' : ''
+                }`}
+            >
+                <span className="flex items-center gap-2">
+                    <span>🔴</span>
+                    <span>
+                        RGPD {consent.rejected_explicit ? 'recusado' : 'expirado'} em
+                        {' '}<strong>{consent.rejected_at_formatted}</strong>
+                    </span>
                 </span>
-            </div>
+                {canOpenProof && (
+                    <span className="text-red-700/70 font-semibold whitespace-nowrap">
+                        Ver prova →
+                    </span>
+                )}
+            </Wrapper>
         );
     }
 
@@ -111,7 +133,10 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
             <div className="flex items-center gap-2">
                 <span>{isEmailInvalid || isSuperseded ? '⚠️' : '🟡'}</span>
                 {isEmailInvalid ? (
-                    <span>Email inválido — corrige os dados acima e reenvia.</span>
+                    // O pedido pode não ter saído por o endereço ser inválido
+                    // ou por avaria de envio (LF-100145) — a cópia não culpa o
+                    // email, porque nem sempre é ele o responsável.
+                    <span>O pedido não foi enviado — confirma o email acima e reenvia.</span>
                 ) : isSuperseded ? (
                     <span>Email alterado — pedido anterior obsoleto.</span>
                 ) : (
@@ -2236,7 +2261,7 @@ function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave 
 }
 
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null }) {
+function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
@@ -2251,7 +2276,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
 
     const buildScenarios = (scen, capital, acquisition) => {
         if (scen && scen.length > 0) return scen.map(s => simScenarioFromBackend(s, capital, acquisition));
-        return [simBlankScenario(0, capital, isTransfer, acquisition)];
+        return [simBlankScenario(0, capital, isTransfer, acquisition, null, exclusiveBankColumn)];
     };
 
     const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
@@ -2374,7 +2399,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             const source = prev[activeIdx] || prev[0];
             const next = [...prev, source
                 ? blankScenarioLike(source, type)
-                : simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition, type)];
+                : simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition, type, exclusiveBankColumn)];
             setActiveIdx(next.length - 1);
             return next;
         });
@@ -3116,7 +3141,20 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx, getInsurancePdfBlob);
     });
 
-    const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
+    // O TEMPLATE não muda: as colunas continuam a repartir o espaço por igual,
+    // e por isso o caso de muitos bancos fica exatamente como está hoje.
+    //
+    // O que muda é um teto na largura do PRÓPRIO grid. Com `1fr repeat(n, 1fr)`
+    // sozinho, um mapa de um só banco dava-lhe 672px — uma caixa de texto do
+    // tamanho de meio ecrã. O teto limita o conjunto a ~220px por coluna, e só
+    // entra em jogo quando é mais apertado do que o espaço disponível: com sete
+    // bancos dá 1760px, acima da largura do cartão, portanto não tem efeito
+    // nenhum. (Uma pista-esponja `1fr` no fim seria o outro caminho, mas essa
+    // roubava espaço às colunas mesmo quando eram muitas — medido: 170px -> 150px.)
+    const gridStyle = {
+        gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)`,
+        maxWidth: `${(banks.length + 1) * 220}px`,
+    };
 
     return (
         <div className="p-4 sm:p-6">
@@ -3460,7 +3498,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
 
             {/* Action Buttons */}
             <div className="flex flex-wrap gap-3">
-                {canEdit && (
+                {/* Num produto vendido através de um único banco não há nada
+                    para acrescentar: só se pode simular com esse banco, e o
+                    servidor recusa a escolha de qualquer outro. O × da coluna já
+                    não aparece quando só existe uma (banks.length > 1), portanto
+                    a coluna também não se perde. */}
+                {canEdit && !exclusiveBankColumn && (
                     <button
                         onClick={handleAddBank}
                         className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors"
@@ -3667,7 +3710,11 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
 }
 
 // Details Card Component
-const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal'];
+// The list lives in @/lib/financingTypes — one source shared with the public
+// form and both emission wizards, so a label can never drift from its stored
+// value again. Must stay in step with the Rule::in of
+// ProcessManagementController::updateFundingDetails: the card re-submits the
+// stored type on every save, so a type missing there blocks the whole card.
 
 function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
@@ -3866,7 +3913,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                         >
                             <option value="" disabled>Selecione o tipo de financiamento</option>
                             {FINANCING_TYPES.map((t) => (
-                                <option key={t} value={t}>{t}</option>
+                                <option key={t.value} value={t.value}>{t.label}</option>
                             ))}
                         </select>
                     )}
@@ -3879,7 +3926,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                     )}
                     {!isEditing && (
                         <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
-                            {details.financingType || '\u00A0'}
+                            {financingTypeLabel(details.financingType) || '\u00A0'}
                         </div>
                     )}
                 </div>
@@ -4368,10 +4415,15 @@ const FINE_BANK_SHORT = {
     "credito agricola": "CA",
     "ca credito agricola": "CA",
     "bankinter": "BANKINTER",
+    // Sem estas duas, uma FINE registada como "Novo Banco" normalizava para
+    // "NOVO BANCO" e não casava com a coluna "NOVOBANCO" do mapa — a FINE
+    // ficava sem coluna, que é exatamente o que este mapa existe para evitar.
+    "novobanco": "NOVOBANCO",
+    "novo banco": "NOVOBANCO",
 };
 const bankNorm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
 const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUpperCase();
-const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER", "NOVOBANCO"];
 
 // Marca uma célula cujo valor foi definido NESTE processo (override) em vez de
 // vir do cadastro global do banco. Com permissão de edição é um botão que repõe
@@ -4635,7 +4687,10 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 overrides sem forma de os ver ou limpar — voltou por decisão do
                 produto, agora com a marca "definido neste processo". */}
             <div className="overflow-x-auto">
-                <table className="w-full border-collapse">
+                {/* Mesmo teto do Mapa de Simulações, e pela mesma razão: com
+                    um banco só a sua coluna esticava para 1184px. Sem efeito
+                    quando há muitos — aí o teto fica acima do espaço disponível. */}
+                <table className="w-full border-collapse" style={{ maxWidth: `${(ordered.length + 1) * 220}px` }}>
                     <thead>
                         <tr>
                             <th className="text-left align-bottom font-bold text-gray-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
@@ -4957,6 +5012,10 @@ const LIVE_SYNC_PROPS = [
     'bankFines',
     'clientReport',
     'processBankManagers',
+    // Deriva do tipo de financiamento, tal como o processBankManagers logo
+    // acima — que agora é filtrado por ele. Se um viesse fresco e o outro não,
+    // a matriz do gestor e as colunas do mapa passavam a discordar.
+    'exclusiveBankColumn',
 ];
 
 // Meio minuto: a sentinela é barata, mas em produção corre um único VPS e cada
@@ -5100,7 +5159,7 @@ function useLiveProcessState({ processId, revision, paused }) {
     }, [processId]);
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {}, stateRevision = null }) {
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {}, stateRevision = null }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -5246,11 +5305,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         const labelFor = (c) =>
             (totalHolders > 1 ? `${c.is_first_holder ? '1º titular' : '2º titular'} (${c.holder_name})` : c.holder_name);
 
-        // Case: every holder is missing a consent record (legacy proposal that
-        // never went through the RGPD flow). Surface this prominently — the
-        // consultor needs to know the process is operating without consent
-        // coverage even though no per-card action is available.
+        // Case: every holder is missing a consent record. Two very different
+        // situations share this shape and the message must not confuse them
+        // (LF-100141): a LEGACY process predates the flow and is handled
+        // manually; a NON-legacy one should have consents and the dispatch
+        // silently no-opped — the remedy there is the opposite: move the
+        // process to «RGPD enviado», which creates and sends the missing
+        // requests. isLegacyProcess comes from the backend and reads the
+        // explicit rgpd_consent_flow_exempt column.
         if (active.length === 0 && missing.length > 0) {
+            const isLegacy = !!proposal?.isLegacyProcess;
             return {
                 tone: 'orange',
                 icon: '⚠️',
@@ -5264,9 +5328,20 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </span>
                         ))}
                         {' '}{missing.length > 1 ? 'não receberam' : 'não recebeu'} pedido de consentimento RGPD.
-                        {' '}Este processo é <strong>anterior ao fluxo de RGPD e documentos online</strong>, por isso
-                        o pedido de RGPD <strong>não pode ser enviado nem reenviado pela plataforma</strong> — o
-                        consentimento e a documentação têm de ser tratados <strong>manualmente</strong> com o cliente.
+                        {isLegacy ? (
+                            <>
+                                {' '}Este processo é <strong>anterior ao fluxo de RGPD e documentos online</strong>, por isso
+                                o pedido de RGPD <strong>não pode ser enviado nem reenviado pela plataforma</strong> — o
+                                consentimento e a documentação têm de ser tratados <strong>manualmente</strong> com o cliente.
+                            </>
+                        ) : (
+                            <>
+                                {' '}Este processo <strong>devia ter consentimentos e não tem nenhum</strong> — o pedido
+                                não chegou a ser criado. Move o processo para a etapa <strong>«RGPD enviado»</strong> para
+                                criar e enviar os pedidos em falta; até lá, o processo <strong>não pode avançar</strong> e a
+                                página de documentos do cliente fica bloqueada.
+                            </>
+                        )}
                     </>
                 ),
             };
@@ -5303,9 +5378,18 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
                             </span>
                         ))}
-                        {' '}{missing.length > 1 ? 'não têm' : 'não tem'} pedido de RGPD registado — parte
-                        <strong> anterior ao fluxo online</strong>, que tem de ser tratada <strong>manualmente</strong>
-                        com o cliente (não é possível enviar o RGPD pela plataforma).{' '}
+                        {' '}{missing.length > 1 ? 'não têm' : 'não tem'} pedido de RGPD registado
+                        {proposal?.isLegacyProcess ? (
+                            <>
+                                {' '}— parte <strong>anterior ao fluxo online</strong>, que tem de ser tratada{' '}
+                                <strong>manualmente</strong> com o cliente (não é possível enviar o RGPD pela plataforma).
+                            </>
+                        ) : (
+                            <>
+                                {' '}— o pedido em falta tem de ser <strong>criado e enviado</strong> (mover o processo
+                                para <strong>«RGPD enviado»</strong>) antes de o processo poder avançar.
+                            </>
+                        )}{' '}
                         {origRender(HolderLink)}
                     </>
                 ),
@@ -5326,7 +5410,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {idx > 0 ? ' ' : ''}
                                 <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
                                 {c.status === 'email_invalid'
-                                    ? ' — email inválido, o pedido não foi enviado.'
+                                    ? ' — o pedido não foi enviado; confirma o email e reenvia.'
                                     : ' — email alterado, o pedido anterior está obsoleto.'}
                             </span>
                         ))}
@@ -6847,6 +6931,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     canEdit={effectivePermissions.canEditSimulationMap}
                                     defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                     financingType={fundingProposal.financing_type || ""}
+                                    exclusiveBankColumn={exclusiveBankColumn}
                                     defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
                                     onRegisterPdf={(fn, idx, insuranceFn) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; insurancePdfBlobRef.current = insuranceFn || null; }}
                                     fineExtractionEnabled={fineExtractionEnabled}

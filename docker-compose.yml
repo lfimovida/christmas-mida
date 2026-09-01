@@ -15,6 +15,10 @@ services:
         VITE_SENTRY_TRACES_SAMPLE_RATE: ${VITE_SENTRY_TRACES_SAMPLE_RATE}
     restart: unless-stopped
     environment:
+      # Migrações (LF-100121): exatamente UM contentor migra — este. O scheduler
+      # partilha o mesmo ENTRYPOINT e arranca ao mesmo tempo, por isso opta por
+      # não migrar (RUN_MIGRATIONS: "false" no bloco dele, mais abaixo).
+      RUN_MIGRATIONS: "true"
       # App
       APP_NAME: ${APP_NAME}
       APP_ENV: ${APP_ENV}
@@ -43,7 +47,12 @@ services:
       SESSION_DOMAIN: ${SESSION_DOMAIN}
       CACHE_STORE: ${CACHE_STORE}
       CACHE_PREFIX: ${CACHE_PREFIX}
+      # LF-100160 — TEM de ser `sync`. Não há serviço de worker nesta stack
+      # (só app/scheduler/db) e todas as notificações implementam ShouldQueue:
+      # com um driver de filas a sério, TODOS os emails param, em silêncio.
+      # Ver README.md → Deploy antes de mexer.
       QUEUE_CONNECTION: ${QUEUE_CONNECTION}
+      QUEUE_WORKER_RUNNING: ${QUEUE_WORKER_RUNNING}
       BROADCAST_CONNECTION: ${BROADCAST_CONNECTION}
       FILESYSTEM_DISK: ${FILESYSTEM_DISK}
       # Logging
@@ -91,6 +100,14 @@ services:
       FINE_EXTRACTION_ENABLED: ${FINE_EXTRACTION_ENABLED}
       FINE_LOW_CONFIDENCE_THRESHOLD: ${FINE_LOW_CONFIDENCE_THRESHOLD}
       FINE_PDFTOTEXT_BIN: ${FINE_PDFTOTEXT_BIN}
+      # LF-100081 — data de vigência do cancelamento automático da janela de
+      # 30 dias. Sem esta variável o comando cai no guarda das 7 dias de folga,
+      # que NÃO chega: um processo exatamente no dia 37 fica dentro da folga e
+      # seria cancelado, apesar de a sua janela ter aberto sob a regra antiga
+      # dos 90 dias. Declarada aqui para o `app` (execuções manuais) e no
+      # `scheduler` (onde o cron corre de facto) — uma variável que a Coolify
+      # guarda mas que o compose não passa nunca chega ao contentor.
+      DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
@@ -109,6 +126,10 @@ services:
     restart: unless-stopped
     command: php artisan schedule:work
     environment:
+      # Migrações (LF-100121): quem migra é o contentor `app`. Este espera (com
+      # limite de tempo) que não haja migrações pendentes e só depois arranca o
+      # scheduler, para não correr tarefas contra um esquema meio migrado.
+      RUN_MIGRATIONS: "false"
       APP_NAME: ${APP_NAME}
       APP_ENV: ${APP_ENV}
       APP_KEY: ${APP_KEY}
@@ -126,7 +147,11 @@ services:
       SESSION_DRIVER: ${SESSION_DRIVER}
       CACHE_STORE: ${CACHE_STORE}
       CACHE_PREFIX: ${CACHE_PREFIX}
+      # LF-100160 — ver a nota no serviço `app` acima. O scheduler dispara as
+      # notificações dos comandos agendados (lembretes, bancos); sem `sync`
+      # também elas ficam por entregar.
       QUEUE_CONNECTION: ${QUEUE_CONNECTION}
+      QUEUE_WORKER_RUNNING: ${QUEUE_WORKER_RUNNING}
       FILESYSTEM_DISK: ${FILESYSTEM_DISK}
       MAIL_MAILER: ${MAIL_MAILER}
       MAIL_HOST: ${MAIL_HOST}
@@ -147,6 +172,10 @@ services:
       RV_PASSWORD_VH: ${RV_PASSWORD_VH}
       RV_USERNAME_VP: ${RV_USERNAME_VP}
       RV_PASSWORD_VP: ${RV_PASSWORD_VP}
+      # LF-100081 — ver a nota no serviço `app`. É ESTE contentor que corre
+      # `docs:check-expired` às 07:05, por isso o corte de vigência tem
+      # obrigatoriamente de existir aqui.
+      DOCS_CANCEL_NOT_BEFORE: ${DOCS_CANCEL_NOT_BEFORE}
     volumes:
       - storage:/var/www/html/storage
     depends_on:
