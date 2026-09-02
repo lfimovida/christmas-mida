@@ -8,11 +8,12 @@ import TextAreaInput from '@/Components/TextAreaInput';
 import InputError from '@/Components/InputError';
 import SessionEditor from '@/Components/Academy/SessionEditor';
 
-export default function Create({ auth, classes, modules, trainers, trainees, isTrainer, defaultTrainerId }) {
+export default function Create({ auth, classes, modules, trainers, trainees, documents, isTrainer, defaultTrainerId }) {
     const { data, setData, post, processing, errors } = useForm({
         schedule_type: 'other',
         class_id: '',
         module_id: '',
+        document_id: '',
         formador_id: defaultTrainerId || '',
         trainee_id: '',
         title: '',
@@ -193,6 +194,28 @@ export default function Create({ auth, classes, modules, trainers, trainees, isT
                                             ) : null}
                                         </select>
                                         <InputError message={errors.module_id} />
+                                    </div>
+                                    {/* Day's document (LF-258): issued to the trainee when they finish this day's test. */}
+                                    <div className="md:col-span-2">
+                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                            Documento do dia (opcional)
+                                        </label>
+                                        <select
+                                            value={String(data.document_id || '')}
+                                            onChange={(e) => setData('document_id', e.target.value)}
+                                            className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                        >
+                                            <option value="">Sem documento</option>
+                                            {documents?.map((doc) => (
+                                                <option key={doc.id} value={String(doc.id)}>
+                                                    {doc.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                        <p className="mt-1 text-xs text-gray-500">
+                                            Enviado automaticamente ao formando quando este concluir o teste deste dia.
+                                        </p>
+                                        <InputError message={errors.document_id} />
                                     </div>
                                 </div>
                             )}

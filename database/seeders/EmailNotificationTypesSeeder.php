@@ -929,6 +929,51 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'sent_by', // The director who sent the form
                 ],
             ],
+            // LF-306 — notify the DA (Diretor de Academia) when a trainee submits the test.
+            [
+                'key' => 'test_submitted',
+                'name' => 'Formando Submeteu o Teste (Notificação ao DA)',
+                'description' => 'Dispara quando um formando submete o teste de avaliação. Notifica o Diretor de Academia (DA).',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['AcademyDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            // LF-258 — issue the day's document to the trainee once the test is completed.
+            [
+                'key' => 'academy_day_document_issued',
+                'name' => 'Documento da Formação Emitido ao Formando',
+                'description' => 'Dispara quando um formando conclui o teste do dia; envia-lhe o documento referente à formação desse dia.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
+            // LF-261 — trainee moved to the next training after a justified absence.
+            [
+                'key' => 'academy_absence_advanced',
+                'name' => 'Formando Movido para a Próxima Formação',
+                'description' => 'Dispara quando um formando com falta justificada é automaticamente movido para a próxima formação. Notifica o formando.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
         ];
 
         // Internal process notifications (seguros + financiamentos) that should

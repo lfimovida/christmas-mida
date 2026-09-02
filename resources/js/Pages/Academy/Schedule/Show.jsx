@@ -12,7 +12,7 @@ import DeleteConfirmationDialog from '@/Components/DeleteConfirmationDialog';
 import Modal from '@/Components/Modal';
 import { handleToast } from '@/Components/toast';
 
-export default function Show({ auth, schedule, classes, modules, trainers, trainees, enrollments = [], isTrainer = false, isAcademyDirector = false }) {
+export default function Show({ auth, schedule, classes, modules, trainers, trainees, documents = [], enrollments = [], isTrainer = false, isAcademyDirector = false }) {
     const [isEditing, setIsEditing] = useState(false);
     const [markingComplete, setMarkingComplete] = useState(false);
     const [showDeleteDialog, setShowDeleteDialog] = useState(false);
@@ -47,6 +47,45 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
         return bySession;
     };
     const [attendanceBySession, setAttendanceBySession] = useState(buildAttendanceBySession);
+
+    // Justification per session: { [sessionId]: { [traineeId]: { justified, justification } } }
+    // A justified absence auto-moves the trainee to the next training (LF-261).
+    const buildJustifyBySession = () => {
+        const bySession = {};
+        sessions.forEach((s) => {
+            const map = {};
+            (enrollments || []).forEach((e) => {
+                const existing = (s.attendances || []).find((a) => a.trainee_id === e.trainee_id);
+                map[e.trainee_id] = {
+                    justified: existing ? !!existing.justified : false,
+                    justification: existing?.justification || '',
+                };
+            });
+            bySession[s.id] = map;
+        });
+        return bySession;
+    };
+    const [justifyBySession, setJustifyBySession] = useState(buildJustifyBySession);
+
+    const setJustified = (sid, traineeId, justified) => {
+        setJustifyBySession((prev) => ({
+            ...prev,
+            [sid]: {
+                ...(prev[sid] || {}),
+                [traineeId]: { ...((prev[sid] || {})[traineeId] || {}), justified },
+            },
+        }));
+    };
+    const setJustificationText = (sid, traineeId, justification) => {
+        setJustifyBySession((prev) => ({
+            ...prev,
+            [sid]: {
+                ...(prev[sid] || {}),
+                [traineeId]: { ...((prev[sid] || {})[traineeId] || {}), justification },
+            },
+        }));
+    };
+    const justifyFor = (sid, traineeId) => (justifyBySession[sid] || {})[traineeId] || { justified: false, justification: '' };
 
     // Responsible formador per session.
     const [responsibleBySession, setResponsibleBySession] = useState(() => {
@@ -99,6 +138,7 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
         schedule_type: schedule.schedule_type || 'other',
         class_id: schedule.class_id || '',
         module_id: schedule.module_id || '',
+        document_id: schedule.document_id || '',
         formador_id: schedule.formador_id || '',
         trainee_id: schedule.trainee_id || '',
         title: schedule.title || '',
@@ -225,7 +265,17 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
         const map = attendanceBySession[sid] || {};
         const attendances = Object.entries(map)
             .filter(([, status]) => status !== null)
-            .map(([traineeId, status]) => ({ trainee_id: parseInt(traineeId), status }));
+            .map(([traineeId, status]) => {
+                const row = { trainee_id: parseInt(traineeId), status };
+                if (status === 'absent') {
+                    const j = justifyFor(sid, traineeId);
+                    row.justified = !!j.justified;
+                    if (j.justified && j.justification) {
+                        row.justification = j.justification;
+                    }
+                }
+                return row;
+            });
 
         if (attendances.length === 0) {
             return;
@@ -375,6 +425,22 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                 ))}
                                             </select>
                                             <InputError message={errors.module_id} />
+                                        </div>
+                                        {/* Day's document (LF-258): issued to the trainee on finishing this day's test. */}
+                                        <div className="md:col-span-2">
+                                            <label className="block text-sm font-medium text-gray-700 mb-2">Documento do dia (opcional)</label>
+                                            <select
+                                                value={String(data.document_id || '')}
+                                                onChange={(e) => setData('document_id', e.target.value)}
+                                                className="w-full rounded-md border-gray-300 shadow-sm focus:border-blue-500 focus:ring-blue-500"
+                                            >
+                                                <option value="">Sem documento</option>
+                                                {documents?.map((doc) => (
+                                                    <option key={doc.id} value={String(doc.id)}>{doc.name}</option>
+                                                ))}
+                                            </select>
+                                            <p className="mt-1 text-xs text-gray-500">Enviado ao formando quando concluir o teste deste dia.</p>
+                                            <InputError message={errors.document_id} />
                                         </div>
                                     </div>
                                 )}
@@ -759,6 +825,20 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                                                     <button type="button" onClick={() => toggleAttendance(session.id, traineeId, 'absent')} className={`px-4 py-1.5 text-sm font-medium transition-all ${status === 'absent' ? 'bg-red-600 text-white shadow-inner' : 'bg-white text-gray-500 hover:bg-red-50 hover:text-red-700'}`}>Falta</button>
                                                                                 </div>
                                                                             </div>
+                                                                            {status === 'absent' && (
+                                                                                <div className="mt-2 flex flex-col items-center gap-1">
+                                                                                    <label className="inline-flex items-center gap-2 text-sm text-gray-700">
+                                                                                        <input type="checkbox" className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" checked={justifyFor(session.id, traineeId).justified} onChange={(e) => setJustified(session.id, traineeId, e.target.checked)} />
+                                                                                        Falta justificada
+                                                                                    </label>
+                                                                                    {justifyFor(session.id, traineeId).justified && (
+                                                                                        <input type="text" value={justifyFor(session.id, traineeId).justification} onChange={(e) => setJustificationText(session.id, traineeId, e.target.value)} placeholder="Motivo (ex: atestado médico)" className="w-full max-w-xs rounded-md border-gray-300 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500" />
+                                                                                    )}
+                                                                                    {justifyFor(session.id, traineeId).justified && (
+                                                                                        <p className="text-xs text-gray-500 text-center">Ao guardar, o formando é movido para a próxima formação.</p>
+                                                                                    )}
+                                                                                </div>
+                                                                            )}
                                                                         </td>
                                                                     </tr>
                                                                 );
@@ -779,6 +859,20 @@ export default function Show({ auth, schedule, classes, modules, trainers, train
                                                                     <button type="button" onClick={() => toggleAttendance(session.id, traineeId, 'present')} className={`flex-1 px-3 py-2 text-sm font-medium transition-all border-r border-gray-300 ${status === 'present' ? 'bg-green-600 text-white shadow-inner' : 'bg-white text-gray-500 hover:bg-green-50'}`}>Presente</button>
                                                                     <button type="button" onClick={() => toggleAttendance(session.id, traineeId, 'absent')} className={`flex-1 px-3 py-2 text-sm font-medium transition-all ${status === 'absent' ? 'bg-red-600 text-white shadow-inner' : 'bg-white text-gray-500 hover:bg-red-50'}`}>Falta</button>
                                                                 </div>
+                                                                {status === 'absent' && (
+                                                                    <div className="mt-2 flex flex-col gap-1">
+                                                                        <label className="inline-flex items-center gap-2 text-sm text-gray-700">
+                                                                            <input type="checkbox" className="rounded border-gray-300 text-blue-600 focus:ring-blue-500" checked={justifyFor(session.id, traineeId).justified} onChange={(e) => setJustified(session.id, traineeId, e.target.checked)} />
+                                                                            Falta justificada
+                                                                        </label>
+                                                                        {justifyFor(session.id, traineeId).justified && (
+                                                                            <input type="text" value={justifyFor(session.id, traineeId).justification} onChange={(e) => setJustificationText(session.id, traineeId, e.target.value)} placeholder="Motivo (ex: atestado médico)" className="w-full rounded-md border-gray-300 text-sm shadow-sm focus:border-blue-500 focus:ring-blue-500" />
+                                                                        )}
+                                                                        {justifyFor(session.id, traineeId).justified && (
+                                                                            <p className="text-xs text-gray-500">Ao guardar, o formando é movido para a próxima formação.</p>
+                                                                        )}
+                                                                    </div>
+                                                                )}
                                                             </div>
                                                         );
                                                     })}
