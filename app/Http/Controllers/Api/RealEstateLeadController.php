@@ -26,17 +26,20 @@ class RealEstateLeadController extends Controller
             // client-supplied agent_id let anyone assign (and flood) any user's
             // board. A house with no agent yields a null agent, so the lead lands
             // in the pool rather than on a spoofed desk.
-            // (Same fix as claude/leads-phase1, pulled forward so it isn't gated
-            // behind all of #146.)
             $agentId = House::whereKey($validated['house_id'])->value('agent_id');
 
-            RealEstateLead::create([
+            $realEstateLead = RealEstateLead::create([
                 'house_id' => $validated['house_id'],
                 'agent_id' => $agentId,
                 'source' => $validated['source'] ?? 'whatsapp_contact',
                 'ip_address' => $request->ip(),
                 'user_agent' => $request->userAgent(),
             ]);
+
+            // Reconcile into the general CRM pipeline (de-duped by the
+            // real-estate link so a re-tracked interest never double-creates).
+            // Best-effort — the tracker endpoint must always return 201.
+            \App\Services\LeadCaptureService::captureFromRealEstate($realEstateLead);
 
             return response()->json(['success' => true], 201);
         } catch (\Exception $e) {

@@ -299,6 +299,27 @@ Route::middleware('auth')->group(function () {
         Route::get('/producao', [DashboardController::class, 'production'])->name('dashboard.production');
     });
 
+    // Leads (CRM) — general consultant leads pipeline. Visibility is scoped in
+    // the controller (consultant: own/assigned, manager: structure, top roles:
+    // all), so the group only needs auth. Verified keeps it consistent with the
+    // other authenticated tooling.
+    Route::group(['prefix' => 'leads', 'middleware' => ['verified']], function () {
+        Route::get('/', [\App\Http\Controllers\LeadController::class, 'index'])->name('leads.index');
+        Route::get('/relatorio', [\App\Http\Controllers\LeadController::class, 'report'])->name('leads.report');
+        Route::post('/', [\App\Http\Controllers\LeadController::class, 'store'])->name('leads.store');
+        Route::get('/{id}', [\App\Http\Controllers\LeadController::class, 'show'])->whereNumber('id')->name('leads.show');
+        Route::put('/{id}', [\App\Http\Controllers\LeadController::class, 'update'])->whereNumber('id')->name('leads.update');
+        Route::patch('/{id}/mover', [\App\Http\Controllers\LeadController::class, 'move'])->whereNumber('id')->name('leads.move');
+        Route::patch('/{id}/atribuir', [\App\Http\Controllers\LeadController::class, 'assign'])->whereNumber('id')->name('leads.assign');
+        Route::patch('/{id}/sinalizar', [\App\Http\Controllers\LeadController::class, 'updateFlags'])->whereNumber('id')->name('leads.flags');
+        Route::post('/{id}/apanhar', [\App\Http\Controllers\LeadController::class, 'claim'])->whereNumber('id')->name('leads.claim');
+        Route::post('/{id}/distribuir', [\App\Http\Controllers\LeadController::class, 'distribute'])->whereNumber('id')->name('leads.distribute');
+        Route::post('/{id}/tentativa', [\App\Http\Controllers\LeadController::class, 'recordAttempt'])->whereNumber('id')->name('leads.attempt');
+        Route::post('/{id}/resgatar', [\App\Http\Controllers\LeadController::class, 'rescue'])->whereNumber('id')->name('leads.rescue');
+        Route::post('/{id}/nota', [\App\Http\Controllers\LeadController::class, 'addNote'])->whereNumber('id')->name('leads.note');
+        Route::post('/{id}/converter', [\App\Http\Controllers\LeadController::class, 'convertToProposal'])->whereNumber('id')->name('leads.convert');
+    });
+
     // Commission generation is a company-wide financial close — restricted to
     // CEO/FinancialDirector. Other roles (e.g. CreditTeamManager) only receive
     // and view commissions, never generate them.

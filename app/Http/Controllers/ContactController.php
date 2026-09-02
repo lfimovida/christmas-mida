@@ -49,6 +49,17 @@ class ContactController extends Controller
             // Use the new notification service
             EmailNotificationService::send('contact_form_submitted', $validated);
 
+            // CRM capture: a website contact is a lead too (de-duped by
+            // phone/email). Best-effort — never block the contact form on it.
+            \App\Services\LeadCaptureService::capture([
+                'source' => 'microsite',
+                'interest' => 'seguro',
+                'name' => $validated['name'],
+                'email' => $validated['email'],
+                'phone' => $validated['phone'],
+                'notes' => $validated['message'] ?? null,
+            ]);
+
             // The contact form persists nothing else, so the consent row is the
             // only record that the question was asked and how it was answered.
             MarketingConsent::record(
