@@ -217,6 +217,14 @@ class AcademyQuizAttemptsController extends Controller
             } catch (\Throwable $e) {
                 \Illuminate\Support\Facades\Log::warning('Falha ao emitir documento do dia: ' . $e->getMessage());
             }
+
+            // LF-100170 — avaliação positiva na escolha múltipla: se a Academia
+            // ficou concluída, gera a minuta do contrato de consultor.
+            try {
+                app(\App\Services\Academy\AcademyConsultantContractService::class)->handleEvaluatedAttempt($attempt);
+            } catch (\Throwable $e) {
+                \Illuminate\Support\Facades\Log::warning('Falha ao gerar contrato de consultor: ' . $e->getMessage());
+            }
         }
 
         if ($isTrainee) {
@@ -377,6 +385,14 @@ class AcademyQuizAttemptsController extends Controller
             }
         } catch (\Exception $e) {
             \Illuminate\Support\Facades\Log::warning('Failed to send trainee reproved notification: ' . $e->getMessage());
+        }
+
+        // LF-100170 — a correção manual também pode fechar a Academia com
+        // aproveitamento (perguntas de texto / opção "Outra").
+        try {
+            app(\App\Services\Academy\AcademyConsultantContractService::class)->handleEvaluatedAttempt($attempt->fresh());
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Falha ao gerar contrato de consultor: ' . $e->getMessage());
         }
 
         return redirect()->back()->with('success', 'Teste de avaliação avaliado com sucesso.');

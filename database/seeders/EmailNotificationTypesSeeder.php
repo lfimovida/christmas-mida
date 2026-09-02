@@ -974,6 +974,65 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email', // dynamic email (trainee)
                 ],
             ],
+            // LF-100170 — Academia → Consultor: contrato pré-preenchido, devolução
+            // assinada + BI/CC, validação. Desligados por defeito: a L&F liga-os em
+            // Admin → Definições de Email quando o texto do contrato estiver fechado.
+            [
+                'key' => 'academy_contract_ready',
+                'name' => 'Contrato de Consultor Pronto para Assinar',
+                'description' => 'Dispara quando um formando conclui os testes da Academia com aproveitamento e a minuta do contrato fica disponível. Notifica o formando.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
+            [
+                'key' => 'academy_contract_received',
+                'name' => 'Contrato Assinado Recebido (Notificação à Academia)',
+                'description' => 'Dispara quando um formando devolve o contrato assinado e a cópia do BI/CC. Notifica quem valida a assinatura.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['AcademyDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                'key' => 'academy_contract_validated',
+                'name' => 'Contrato de Consultor Validado',
+                'description' => 'Dispara quando a Academia valida a assinatura do contrato contra o BI/CC e o formando passa a consultor com acesso à plataforma. Notifica o formando.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
+            [
+                'key' => 'academy_contract_rejected',
+                'name' => 'Entrega do Contrato Rejeitada',
+                'description' => 'Dispara quando a Academia rejeita a entrega (contrato assinado + BI/CC) com motivo. Notifica o formando para voltar a submeter.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => false,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
         ];
 
         // Internal process notifications (seguros + financiamentos) that should

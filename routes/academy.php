@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\AcademyController;
 use App\Http\Controllers\AcademyCandidatesController;
+use App\Http\Controllers\AcademyConsultantContractController;
 use App\Http\Controllers\AcademyModulesController;
 use App\Http\Controllers\AcademyClassesController;
 use App\Http\Controllers\AcademyTraineesController;
@@ -115,6 +116,17 @@ Route::middleware(['auth', 'role:AcademyDirector|CEO|SuperAdmin'])->prefix('acad
 
     // Trainees - management actions
     Route::post('/formandos/{id}/concluir', [AcademyTraineesController::class, 'complete'])->name('academy.trainees.complete');
+
+    // LF-100170 — contrato de consultor: ver ficheiros, validar assinatura (= converter em consultor), rejeitar
+    Route::get('/formandos/{id}/contrato/{kind}', [AcademyConsultantContractController::class, 'managementFile'])
+        ->where(['id' => '[0-9]+', 'kind' => 'minuta|assinado|identificacao'])
+        ->name('academy.trainees.contract.file');
+    Route::post('/formandos/{id}/contrato/validar', [AcademyConsultantContractController::class, 'validateContract'])
+        ->where('id', '[0-9]+')
+        ->name('academy.trainees.contract.validate');
+    Route::post('/formandos/{id}/contrato/rejeitar', [AcademyConsultantContractController::class, 'rejectContract'])
+        ->where('id', '[0-9]+')
+        ->name('academy.trainees.contract.reject');
 });
 
 // Candidates routes (CEO, SuperAdmin, AcademyDirector = full access; supervisors = read-only)
@@ -226,6 +238,13 @@ Route::middleware(['auth', 'role:Trainee'])->prefix('academia')->group(function 
     Route::get('/meus-documentos', [AcademyDocumentsController::class, 'traineeDocuments'])->name('academy.trainee.documents');
     Route::get('/meu-progresso', [AcademyTraineesController::class, 'myProgress'])->name('academy.trainee.progress');
     Route::get('/meus-quizzes', [AcademyQuizzesController::class, 'traineeQuizzes'])->name('academy.trainee.quizzes');
+
+    // LF-100170 — o meu contrato de consultor: minuta, devolução assinada + BI/CC
+    Route::get('/contrato', [AcademyConsultantContractController::class, 'show'])->name('academy.trainee.contract');
+    Route::get('/contrato/ficheiro/{kind}', [AcademyConsultantContractController::class, 'file'])
+        ->where('kind', 'minuta|assinado|identificacao')
+        ->name('academy.trainee.contract.file');
+    Route::post('/contrato/submeter', [AcademyConsultantContractController::class, 'submit'])->name('academy.trainee.contract.submit');
 
     // Módulos do formando (vídeos + conclusão)
     Route::get('/meus-modulos', [AcademyTraineeModulesController::class, 'index'])->name('academy.trainee.modules');
