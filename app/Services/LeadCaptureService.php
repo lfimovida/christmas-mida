@@ -22,7 +22,8 @@ class LeadCaptureService
      *
      * @param array{
      *   source:string, interest:string, name:?string, email:?string, phone:?string,
-     *   notes:?string, assigned_consultant_id:?int, real_estate_lead_id:?int, proposal_id:?int
+     *   notes:?string, owner_id:?int, assigned_consultant_id:?int,
+     *   real_estate_lead_id:?int, proposal_id:?int
      * } $data
      */
     public static function capture(array $data): ?Lead
@@ -40,7 +41,14 @@ class LeadCaptureService
                 return null;
             }
 
-            $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null);
+            // Dedupe é OWNER-SCOPED quando a captura traz dono (microsite /
+            // percurso pessoal): só reaproveita uma lead do MESMO dono. Uma lead
+            // sem dono, de outro agente ou no centro (pool) NÃO é considerada
+            // duplicado — cada agente que trabalha o mesmo contacto tem a sua
+            // própria lead. Capturas anónimas (sem owner_id) mantêm o dedupe
+            // global de sempre.
+            $ownerId = ! empty($data['owner_id']) ? (int) $data['owner_id'] : null;
+            $existing = self::findDuplicate($email, $phone, $data['real_estate_lead_id'] ?? null, $ownerId);
 
             if ($existing) {
                 // Reconcile: enrich blanks and record the fresh touch, never duplicate.
@@ -55,10 +63,32 @@ class LeadCaptureService
                     $existing->proposal_id = $data['proposal_id'];
                     $dirty = true;
                 }
+                // Uma captura com dono só chega aqui se a lead já pertencer ao
+                // MESMO dono (dedupe owner-scoped em findDuplicate), pelo que
+                // preencher owner_id é, na prática, um no-op. Mantemos o guarda
+                // de pool como defesa em profundidade: uma lead disponível no
+                // centro (pool) NUNCA pode ser reclamada por esta via.
+                if (! $existing->owner_id && ! empty($data['owner_id']) && ! $existing->isAvailableInPool()) {
+                    $existing->owner_id = $data['owner_id'];
+                    $dirty = true;
+                }
+                // Idem para o consultor atribuído: capturas anónimas (ex.:
+                // imobiliário) preenchem o consultor de uma lead órfã, mas nunca
+                // "apanham"/reatribuem uma lead que está no centro (pool).
+                if (! $existing->assigned_consultant_id && ! empty($data['assigned_consultant_id']) && ! $existing->isAvailableInPool()) {
+                    $existing->assigned_consultant_id = $data['assigned_consultant_id'];
+                    $dirty = true;
+                }
                 if ($dirty) {
                     $existing->save();
                 }
-                $existing->logActivity('note', null, 'Novo contacto via ' . self::sourceLabel($source) . '.', [
+                // Keep the fresh submission's content: the message would be
+                // lost otherwise because the card's own notes are not touched.
+                $touchNote = 'Novo contacto via ' . self::sourceLabel($source) . '.';
+                if (! empty($data['notes'])) {
+                    $touchNote .= "\n" . $data['notes'];
+                }
+                $existing->logActivity('note', null, $touchNote, [
                     'source' => $source,
                 ]);
 
@@ -72,6 +102,7 @@ class LeadCaptureService
                 'interest' => $interest,
                 'status' => 'novo',
                 'notes' => $data['notes'] ?? null,
+                'owner_id' => $data['owner_id'] ?? null,
                 'assigned_consultant_id' => $data['assigned_consultant_id'] ?? null,
                 'real_estate_lead_id' => $data['real_estate_lead_id'] ?? null,
                 'proposal_id' => $data['proposal_id'] ?? null,
@@ -121,10 +152,19 @@ class LeadCaptureService
         ]);
     }
 
-    /** An existing Lead matching this real-estate link, email or phone. */
-    private static function findDuplicate(?string $email, ?string $phone, ?int $realEstateLeadId): ?Lead
+    /**
+     * An existing Lead matching this real-estate link, email or phone.
+     *
+     * Quando $ownerId é dado (captura com dono: microsite / pessoal), o dedupe
+     * por email/telefone é RESTRINGIDO a leads do MESMO dono — leads sem dono,
+     * de outro agente ou no centro (pool) ficam de fora e dão origem a uma lead
+     * nova. Sem $ownerId (captura anónima) mantém-se o dedupe global.
+     */
+    private static function findDuplicate(?string $email, ?string $phone, ?int $realEstateLeadId, ?int $ownerId = null): ?Lead
     {
         if ($realEstateLeadId) {
+            // Ligação 1:1 explícita a uma lead imobiliária — match direto,
+            // independente do dono, para não duplicar re-submissões.
             $byLink = Lead::where('real_estate_lead_id', $realEstateLeadId)->first();
             if ($byLink) {
                 return $byLink;
@@ -149,6 +189,8 @@ class LeadCaptureService
                     $q->whereRaw('1 = 0');
                 }
             })
+            // Owner-scoping: só considera duplicado uma lead do mesmo dono.
+            ->when($ownerId, fn ($q) => $q->where('owner_id', $ownerId))
             ->latest('id')
             ->first();
     }

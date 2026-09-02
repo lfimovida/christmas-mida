@@ -456,4 +456,53 @@ class LeadPoolTest extends TestCase
                 ->etc()
             );
     }
+
+    // --- Merge lock: every mutating action stays on findOwnedLead -------
+
+    /**
+     * The whole mutating surface, in one test, against an unclaimed pool lead.
+     *
+     * This exists because of a merge-order hazard, not a code bug. Fase 2 (#166)
+     * branched off #146 before findOwnedLead() was introduced and never touched
+     * LeadController, so its copy of the file still routed all five mutating
+     * actions through the looser findScopedLead() — which accepts pool
+     * availability as access. Merging in the wrong order, or resolving a future
+     * conflict in this file by taking the fase-2 side, silently reopens
+     * "mutate someone else's unclaimed pool lead".
+     *
+     * move and convert already had single-action tests; update, sinalizar and
+     * nota did not. Covering all five together means the lock fails loudly for
+     * whichever action a bad resolution regresses.
+     */
+    public function test_consultant_cannot_mutate_an_unclaimed_pool_lead_through_any_action(): void
+    {
+        $consultant = $this->makeUser('Consultant');
+        $lead = $this->poolLead([
+            'interest' => 'financiamento',
+            'notes' => 'intacta',
+        ]);
+
+        $this->actingAs($consultant);
+
+        // Every one of these is a findOwnedLead() call site on #146.
+        $this->put(route('leads.update', $lead->id), [
+            'name' => 'Roubada', 'phone' => '912222222', 'interest' => 'seguro', 'status' => 'novo',
+        ])->assertStatus(403);
+        $this->patch(route('leads.move', $lead->id), ['status' => 'ganho'])->assertStatus(403);
+        $this->patch(route('leads.flags', $lead->id), ['priority_flag' => true, 'rating' => 5])->assertStatus(403);
+        $this->post(route('leads.note', $lead->id), ['note' => 'minha'])->assertStatus(403);
+        $this->post(route('leads.convert', $lead->id))->assertStatus(403);
+
+        // Nothing was written by any of them.
+        $lead->refresh();
+        $this->assertSame('Pool Lead', $lead->name);
+        $this->assertSame('novo', $lead->status);
+        $this->assertFalse((bool) $lead->priority_flag);
+        $this->assertSame(0, (int) $lead->rating);
+        $this->assertSame('intacta', $lead->notes);
+        $this->assertNull($lead->proposal_id);
+
+        // The lead is still in the pool for whoever legitimately claims it.
+        $this->assertTrue($lead->isAvailableInPool());
+    }
 }

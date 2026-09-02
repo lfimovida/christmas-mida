@@ -49,6 +49,13 @@ Route::get('/cookies', function () {
     return Inertia::render('Cookies');
 })->name('cookies');
 
+// Per-agent lead-generation microsite (Leads Fase 2, LF-100053) — public, no
+// auth: these pages are shared on social media / WhatsApp.
+Route::get('/consultor/{slug}', [\App\Http\Controllers\MicrositeController::class, 'show'])->name('microsite.show');
+Route::post('/consultor/{slug}/contacto', [\App\Http\Controllers\MicrositeController::class, 'store'])
+    ->middleware('throttle:10,1')
+    ->name('microsite.store');
+
 Route::get('/imobiliario', [RealEstateController::class, 'index'])->name('real-estate');
 Route::get('/imobiliario/search', [RealEstateController::class, 'search'])->name('real-estate.search');
 Route::get('/imobiliario/{id}', [RealEstateController::class, 'show'])->name('property-details');
