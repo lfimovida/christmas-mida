@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Support\Facades\DB;
 
 class CancellationDebtBalance extends Model
 {
@@ -71,9 +70,12 @@ class CancellationDebtBalance extends Model
             }
         }
 
+        // Through the Eloquent builder rather than DB::table(): a money ledger
+        // row must not change value without a trace, and the Eloquent builder
+        // stamps updated_at for free. It still skips model events, which is what
+        // the raw query was there for.
         foreach ($dirty as $item) {
-            DB::table('cancellation_debt_balances')
-                ->where('id', $item['id'])
+            static::where('id', $item['id'])
                 ->update(['balance_after' => $item['balance_after']]);
         }
     }

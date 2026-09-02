@@ -5,6 +5,7 @@ import SeoHead from "@/Components/SeoHead";
 import ApplicationLogo from "@/Components/ApplicationLogo";
 import GuestFooter from "@/Components/Guest/GuestFooter";
 import { maybeCompressImage } from "@/lib/compressImage";
+import { financingTypeLabel } from "@/lib/financingTypes";
 
 const MAX_UPLOAD_BYTES = 16 * 1024 * 1024; // 16MB — matches server max:16384 and PHP upload_max_filesize
 const SIZE_ERROR_MESSAGE = "O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.";
@@ -379,7 +380,7 @@ export default function DocumentsRequest({
                         </div>
                         {financingType && (
                             <p className="text-sm font-black">
-                                <span className="text-[#E2A90C]">#</span><span className="text-black">{financingType}</span>
+                                <span className="text-[#E2A90C]">#</span><span className="text-black">{financingTypeLabel(financingType)}</span>
                             </p>
                         )}
                         <h1 className="text-black font-black text-2xl sm:text-3xl mt-2">

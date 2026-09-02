@@ -50,6 +50,11 @@ class FundingRequiredDocumentsSeeder extends Seeder
             // Predial, Certidão Permanente) deixaram de ser pedidos a pedido
             // do cliente, em nenhum tipo de financiamento.
             'Nova Aquisição' => $base,
+
+            // Crédito ao consumo (Novo Banco) — LF-267. Sem garantia real, por
+            // isso parte da base 6, tal como o Crédito Pessoal. NOTA: conjunto a
+            // CONFIRMAR com a L&F; assumido = base 6 até indicação em contrário.
+            'Crédito ao Consumo' => $base,
         ];
 
         // Clean up rows whose title is no longer part of any list (e.g., the

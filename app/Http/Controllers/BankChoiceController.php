@@ -7,6 +7,7 @@ use App\Models\FundingSimulationMap;
 use App\Models\Proposal;
 use App\Services\EmailNotificationService;
 use App\Services\SimulationMapService;
+use App\Support\BankEligibility;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -187,6 +188,16 @@ class BankChoiceController extends Controller
 
         if (mb_strtoupper($bankName) === self::PSEUDO_BANK || !in_array(mb_strtoupper($bankName), $selectable, true)) {
             return back()->withErrors(['bank_name' => 'Escolhe um dos bancos apresentados.']);
+        }
+
+        // Defence in depth for a product sold through a single lender (LF-267).
+        // The scenario columns are free text typed by the GC into the Mapa de
+        // Simulações, so the check above only proves the client picked one of
+        // the columns — not that the column was a bank this product may use.
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type;
+        if (!BankEligibility::allows($financingType, $bankName)) {
+            return back()->withErrors(['bank_name' => BankEligibility::refusalMessage($financingType)]);
         }
 
         // The scenario label recorded in the history line so staff know which

@@ -30,12 +30,20 @@ Route::middleware('guest')->group(function () {
         ->name('password.store');
 });
 
-Route::middleware('auth')->group(function () {
+// Staff creation for day-to-day use lives at /equipa/criar (StaffController, guarded by
+// the 'staff.access' middleware). This route is the SuperAdmin-only escape hatch and is the
+// only path that can mint a SuperAdmin, so BOTH verbs must carry the role guard: gating only
+// the GET hides the form while leaving the POST that actually creates the user wide open.
+Route::middleware(['auth', 'role:SuperAdmin'])->group(function () {
 
     Route::get('registar', [RegisteredUserController::class, 'create'])
         ->name('register');
 
-    Route::post('registar', [RegisteredUserController::class, 'store']);
+    Route::post('registar', [RegisteredUserController::class, 'store'])
+        ->name('register.store');
+});
+
+Route::middleware('auth')->group(function () {
 
     Route::get('verificar-email', EmailVerificationPromptController::class)
         ->name('verification.notice');

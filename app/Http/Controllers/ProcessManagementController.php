@@ -21,6 +21,7 @@ use App\Services\FundingDocumentRequestService;
 use App\Services\MockModeService;
 use App\Services\PdfCompressionService;
 use App\Services\ProcessAssignmentService;
+use App\Support\BankEligibility;
 use App\Support\BankNameMatcher;
 use Carbon\Carbon;
 use Illuminate\Support\Facades\DB;
@@ -368,8 +369,17 @@ class ProcessManagementController extends Controller
      * - No consent → create + send.
      * - Pending (sent, unsigned, not rejected) without confirm flag → 422.
      * - Pending with confirm flag → bump sent_at and resend email.
-     * - Signed → 422 (no need to resend).
+     * - Signed BY EVERY TITULAR → 422 (no need to resend).
      * - Rejected → 422 (terminal; new proposal required).
+     *
+     * LF-100147: the request goes to EVERY titular, not just the 1st. Creating
+     * a single consent here while Proposal::pendingRgpdHolderNames() requires
+     * one per titular would leave every two-titular process moved by hand
+     * permanently stuck at «RGPD enviado», so the two changes are one fix.
+     * The per-holder work is delegated to ProposalRgpdConsent::dispatchForHolder(),
+     * the same routine the creation flow and the "adicionar 2.º titular" flow
+     * use — it reuses a live consent, replaces a superseded one, leaves a
+     * decided one alone, and nulls sent_at when the email does not leave.
      */
     private function handleRgpdResendOnStageChange(Proposal $proposal, Request $request): void
     {
@@ -377,10 +387,19 @@ class ProcessManagementController extends Controller
             ->latest('id')
             ->first();
 
-        if ($latestConsent && $latestConsent->signed_at) {
+        // "Already accepted" is a property of the PROCESS, not of the newest
+        // row. Keyed on the newest row, a process whose 1.º titular had signed
+        // rejected this send — which is precisely the send that would have
+        // created the missing 2.º titular's consent (LF-100147).
+        if ($latestConsent && $proposal->pendingRgpdHolderNames() === []) {
+            $signedAt = \App\Models\ProposalRgpdConsent::where('proposal_id', $proposal->id)
+                ->whereNotNull('signed_at')
+                ->latest('signed_at')
+                ->value('signed_at');
+
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'O cliente já aceitou o RGPD em '
-                    . $latestConsent->signed_at->format('d/m/Y H:i')
+                    . ($signedAt ? $signedAt->format('d/m/Y H:i') : 'data desconhecida')
                     . '. Não é necessário reenviar.',
             ]);
         }
@@ -403,8 +422,8 @@ class ProcessManagementController extends Controller
         }
 
         $proposal->loadProposalDetails();
-        $firstHolder = $proposal->proposalDetails?->accountHolders?->firstWhere('first_holder', true)
-            ?? $proposal->proposalDetails?->accountHolders?->first();
+        $holders = $proposal->proposalDetails?->accountHolders ?? collect();
+        $firstHolder = $holders->firstWhere('first_holder', true) ?? $holders->first();
 
         if (!$firstHolder || !filter_var($firstHolder->email, FILTER_VALIDATE_EMAIL)) {
             throw \Illuminate\Validation\ValidationException::withMessages([
@@ -412,39 +431,50 @@ class ProcessManagementController extends Controller
             ]);
         }
 
-        if ($latestConsent) {
-            $latestConsent->update(['sent_at' => now()]);
-            $consent = $latestConsent->fresh();
-        } else {
-            $consent = \App\Models\ProposalRgpdConsent::create([
-                'proposal_id'       => $proposal->id,
-                'account_holder_id' => $firstHolder->id,
-                'consultant_id'     => Auth::id() ?? $proposal->creator_id,
-                'client_email'      => $firstHolder->email,
-                'client_name'       => $firstHolder->name,
-                'sent_at'           => now(),
-            ]);
+        // Um pedido por titular. Um titular com email inválido (ou cujo envio
+        // falha) fica com sent_at a null e aparece na ficha do processo como
+        // "Enviar novo pedido" — mesma convenção do resto do fluxo; não trava
+        // o envio aos restantes.
+        $anyEmailSent = false;
+
+        foreach ($holders as $holder) {
+            try {
+                $consent = \App\Models\ProposalRgpdConsent::dispatchForHolder(
+                    $proposal,
+                    $holder,
+                    Auth::id() ?? $proposal->creator_id
+                );
+
+                // Um consentimento já assinado/recusado é devolvido intacto e
+                // sem email — o sent_at antigo não conta como envio desta vez.
+                if ($consent->sent_at !== null
+                    && $consent->signed_at === null
+                    && $consent->rejected_at === null) {
+                    $anyEmailSent = true;
+                }
+            } catch (\Throwable $e) {
+                Log::warning('Manual RGPD resend failed for holder', [
+                    'proposal_id' => $proposal->id,
+                    'holder_id'   => $holder->id,
+                    'error'       => $e->getMessage(),
+                ]);
+            }
         }
 
-        $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
-        $ok = \App\Services\EmailNotificationService::send(
-            'rgpd_consent_request',
-            [
-                'client_name'        => $consent->client_name,
-                'consultant_name'    => $proposal->creator?->name,
-                'financing_type'     => $proposal->proposalDetails?->financing_type,
-                'signing_url'        => $signingUrl,
-                'rgpd_withdraw_url'  => $signingUrl,
-                'proposal_id'        => $proposal->id,
-            ],
-            $proposal,
-            $consent->client_email
-        );
+        // The moment a consent exists the process is inside the online flow,
+        // so the pre-flow exemption must not survive: leaving it set would
+        // short-circuit documentsBlockedByPendingRgpd() forever — the public
+        // docs page would never enforce this (or any later) consent, signed,
+        // pending or withdrawn. The per-holder loop above creates the rows,
+        // so this fires even when every email failed (sent_at stays null).
+        if ($proposal->rgpd_consent_flow_exempt
+            && $proposal->proposalRgpdConsents()->exists()) {
+            $proposal->forceFill(['rgpd_consent_flow_exempt' => false])->save();
+        }
 
-        if (!$ok) {
+        if (!$anyEmailSent) {
             Log::warning('Manual RGPD resend failed', [
                 'proposal_id' => $proposal->id,
-                'consent_id'  => $consent->id,
             ]);
             throw \Illuminate\Validation\ValidationException::withMessages([
                 'stage' => 'Não foi possível enviar o pedido de RGPD ao cliente. Verifique a configuração de email ou tente novamente.',
@@ -1459,7 +1489,31 @@ class ProcessManagementController extends Controller
             return false;
         }
 
-        return (bool) $user->is_interno;
+        // Interno, MAS só nos processos que este utilizador já vê.
+        //
+        // Isto era `return (bool) $user->is_interno;` — um sim/não de utilizador,
+        // sem qualquer relação com O PROCESSO pedido. Como
+        // downloadSelectedDocs() carrega a proposta sem scope
+        // (Proposal::where('business_sector_id', 2)->findOrFail($proposalId)),
+        // bastava a um TeamDirector/Coordinator/NationalCoordinator marcado como
+        // interno — cargos que todo o resto deste ficheiro confina à sua equipa —
+        // trocar o id no URL de GET processos/{id}/docs/download-selected para
+        // levar o dossiê completo (CC, recibos de vencimento, extratos) de
+        // QUALQUER processo.
+        //
+        // O scope usado é o mesmo de getFilteredProposalsQuery(), a definição de
+        // "processos que este utilizador vê" partilhada com a listagem e com
+        // canEditProposal(): OperationsDirector/FinancialDirector continuam a ver
+        // tudo, AdministrativeCoordinator os seus, os cargos de rede comercial os
+        // da sua equipa. Assim os documentos nunca são mais visíveis do que o
+        // próprio processo.
+        //
+        // NOTA PARA REVISÃO (André): se a intenção do `is_interno` era mesmo dar
+        // a qualquer interno o dossiê de qualquer processo, isto é um aperto e
+        // reverte-se numa linha. Apertar é a direção segura para cartões de
+        // cidadão e recibos de vencimento, por isso fica assim até confirmação.
+        return (bool) $user->is_interno
+            && $this->getFilteredProposalsQuery()->whereKey($proposal->id)->exists();
     }
 
     /**
@@ -3172,9 +3226,11 @@ class ProcessManagementController extends Controller
                 'rejected_at_formatted' => $latestRgpdConsent->rejected_at?->format('d-m-Y H:i'),
                 'rejected_explicit' => $latestRgpdConsent->rejected_at !== null
                     && $latestRgpdConsent->rejected_ip !== null,
-                'status' => $latestRgpdConsent->signed_at
-                    ? 'signed'
-                    : ($latestRgpdConsent->rejected_at ? 'rejected' : 'pending'),
+                // Same ordering as the per-holder status above: a withdrawal
+                // keeps signed_at, so it has to be asked about last.
+                'status' => $latestRgpdConsent->rejected_at
+                    ? 'rejected'
+                    : ($latestRgpdConsent->signed_at ? 'signed' : 'pending'),
             ] : null,
             // Discriminates between the three ways a proposal can end in
             // 'Recusado RGPD'. Looks at every consent on the proposal — not
@@ -3219,7 +3275,43 @@ class ProcessManagementController extends Controller
                     ->get()
                     ->groupBy('account_holder_id');
 
-                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments) {
+                // Consultor responsável name for the proof header (XD section 1).
+                // Resolved in a single query to respect preventLazyLoading.
+                $consultantIds = $allConsents->flatten()
+                    ->pluck('consultant_id')->filter()->unique()->all();
+                $consultantNames = !empty($consultantIds)
+                    ? \App\Models\User::whereIn('id', $consultantIds)->pluck('name', 'id')
+                    : collect();
+
+                // GC process number the XD stamps in the title ("Processo N° GC …").
+                // The NUMBER, not the primary key: `number` is what the page
+                // header, the bank subject token and the client's own
+                // confirmation email all show. Printing the id here made the
+                // legal proof say "GC 284" for a process everyone else — the
+                // client included — calls 5048. Falls back to the id only for a
+                // legacy row that never got numbered.
+                $processGc = $proposal->number ?? $proposal->id;
+
+                // The OPERATIONAL marketing state, for the consents on this
+                // process (LF-100128). The column on the consent row is the Art. 7
+                // evidence of what was answered at signing and is never rewritten;
+                // this is what the person can act on afterwards — the register
+                // that holds the unsubscribe token. Showing both side by side is
+                // what stops the two stores from silently disagreeing.
+                //
+                // Keyed by the morph FK, not by email: a withdrawal anonymises
+                // client_email, and an email lookup would go blind exactly when
+                // the withdrawal is the thing worth showing. One query.
+                $marketingRegistry = \App\Models\MarketingConsent::query()
+                    ->where('consentable_type', (new \App\Models\ProposalRgpdConsent)->getMorphClass())
+                    ->whereIn('consentable_id', $allConsents->flatten()->pluck('id'))
+                    ->get()
+                    ->keyBy('consentable_id');
+                // Reuse the already-fetched $details rather than re-resolving the
+                // proposalDetails relation.
+                $financingType = $details->financing_type;
+
+                return $holders->map(function ($holder) use ($allConsents, $isCoordinator, $proposal, $requiredChecklist, $sharedChecklist, $canViewDocuments, $consultantNames, $processGc, $financingType, $marketingRegistry) {
                     $holderConsents = $allConsents->get($holder->id) ?? collect();
                     $consent = $holderConsents->firstWhere('superseded_at', null)
                         ?? $holderConsents->first();
@@ -3238,10 +3330,17 @@ class ProcessManagementController extends Controller
                         ];
                     }
 
-                    if ($consent->signed_at) {
-                        $status = 'signed';
-                    } elseif ($consent->rejected_at) {
+                    // rejected_at BEFORE signed_at: a post-acceptance
+                    // withdrawal deliberately keeps signed_at as the legal
+                    // proof that the acceptance happened, so a withdrawn
+                    // consent carries both stamps. Asking about signed_at
+                    // first made the rejected branch unreachable and the
+                    // holder card read "RGPD aceite" on a process the banner
+                    // above it reported as refused.
+                    if ($consent->rejected_at) {
                         $status = 'rejected';
+                    } elseif ($consent->signed_at) {
+                        $status = 'signed';
                     } elseif ($consent->superseded_at) {
                         $status = 'superseded';
                     } elseif ($consent->sent_at === null) {
@@ -3259,7 +3358,36 @@ class ProcessManagementController extends Controller
                         'client_email' => $isCoordinator ? 'anonymized@example.com' : $consent->client_email,
                         'client_nif'   => $isCoordinator ? 'N/A' : $consent->client_nif,
                         'client_phone' => $isCoordinator ? 'N/A' : $consent->client_phone,
+                        // Header fields for the branded proof document (LF-225 XD).
+                        'process_gc'      => $processGc,
+                        'consultant_name' => $consultantNames->get($consent->consultant_id),
+                        'financing_type'  => $financingType,
                         'signed_at_formatted' => $consent->signed_at?->format('d-m-Y H:i:s'),
+                        // Granular marketing consent — the REAL recorded value:
+                        // true → "Autorizado", false → "Não Autorizado",
+                        // null → "Não recolhido" (consent predates the feature).
+                        // Not a fabricated static row; reads what the client
+                        // actually answered at signing time.
+                        'marketing_consent' => $consent->marketing_consent,
+                        // O estado operacional do mesmo consentimento, do registo
+                        // de marketing (LF-100128). A coluna acima diz o que foi
+                        // respondido na assinatura e não se reescreve; isto diz o
+                        // que vale hoje. Vence sempre o mais recente no tempo —
+                        // uma retirada posterior não pode perder para um
+                        // consentimento anterior — e é por isto que a prova nunca
+                        // afirma o contrário do que o registo diz.
+                        'marketing_registry' => (function () use ($consent, $marketingRegistry) {
+                            $row = $marketingRegistry->get($consent->id);
+                            if (!$row) {
+                                return null;
+                            }
+
+                            return [
+                                'consented_at_formatted' => $row->consented_at?->format('d-m-Y H:i'),
+                                'confirmed_at_formatted' => $row->confirmed_at?->format('d-m-Y H:i'),
+                                'withdrawn_at_formatted' => $row->withdrawn_at?->format('d-m-Y H:i'),
+                            ];
+                        })(),
                         // Documentos abrangidos por este consentimento: os documentos
                         // exigidos do tipo de financiamento (âmbito conhecido à partida,
                         // mesmo antes da submissão) + os partilhados. Vista ao vivo —
@@ -3667,8 +3795,14 @@ class ProcessManagementController extends Controller
             // Global bank registry. The columns cover both consumers: the
             // "Comunicação com os Bancos" box (horário/canal preferencial) and the
             // "Bancos Mutuantes" card (id/logo).
-            'bankContacts' => \App\Models\BankContact::orderBy('bank_name')
-                ->get(['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo']),
+            //
+            // Narrowed for a product sold through a single lender (LF-267): a
+            // Crédito ao Consumo process offers only Novo Banco. Filtered HERE
+            // rather than inside SendToBanksModal so the rule lives in one place
+            // and the components stay unaware of it — the server refuses a
+            // disallowed recipient anyway (assertRecipientsAllowedForFinancingType),
+            // this is what stops the GC being offered the choice at all.
+            'bankContacts' => $this->bankContactsFor($proposal),
             'bankSendDraft' => \App\Models\BankSendDraft::where('proposal_id', $proposal->id)->first(),
             // scheduled_at is formatted here on purpose: Eloquent's JSON
             // serialization converts datetimes to UTC ISO strings, so a reminder
@@ -3777,11 +3911,16 @@ class ProcessManagementController extends Controller
             // porque a matriz por processo deixou de ter editor; a matriz voltou
             // (BanksProcessCard) e cada célula sobreposta é marcada como
             // "definido neste processo", com um botão para repor o global.
+            // Os dados do gestor são DESTE processo, por banco. Passa pelo mesmo
+            // bankContactsFor() que a lista de envio: num produto vendido através
+            // de um único banco não faz sentido editar o gestor dos outros seis,
+            // que este processo nunca pode alcançar (LF-267). Ler outra vez de
+            // BankContact aqui era o que fazia esta matriz mostrar todos os
+            // bancos enquanto a caixa de envio já só mostrava um.
             'processBankManagers' => (function () use ($proposal) {
                 $pm = \App\Models\ProposalBankManager::where('proposal_id', $proposal->id)
                     ->get()->keyBy('bank_name');
-                return \App\Models\BankContact::orderBy('bank_name')
-                    ->get(['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
+                return $this->bankContactsFor($proposal, ['id', 'bank_name', 'gestor_nome', 'email', 'gestor_contacto'])
                     ->map(fn ($bc) => \App\Support\BankManagerPrecedence::merge($bc, $pm[$bc->bank_name] ?? null))
                     ->values();
             })(),
@@ -3832,6 +3971,18 @@ class ProcessManagementController extends Controller
                     ->all()
                 : [],
             'showSimulationMap' => $showSimulationMap,
+            // O banco único deste produto, já como a coluna do Mapa de
+            // Simulações se escreve (NOVOBANCO, a par de CGD/BPI/…), ou null
+            // quando o produto pode ir a qualquer banco.
+            //
+            // Vem do servidor de propósito: a regra vive em App\Support\
+            // BankEligibility, e repeti-la em JavaScript criava uma segunda
+            // fonte de verdade que divergiria da primeira.
+            'exclusiveBankColumn' => (function () use ($proposal) {
+                $exclusive = BankEligibility::exclusiveBankFor($proposal->proposalDetails?->financing_type);
+
+                return $exclusive ? BankNameMatcher::canonical($exclusive) : null;
+            })(),
             // The "Comunicação com os Bancos" box only exists once the GC has
             // reached out to the banks on this process (sent, scheduled, or
             // closed the channel). Until then the entry point is the "Enviar
@@ -5133,6 +5284,8 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        $this->assertRecipientsAllowedForFinancingType($proposal, $validated['recipients']);
+
         $attachments = $this->storeBankEmailAttachments($proposal, $request->file('attachments', []));
 
         try {
@@ -5888,6 +6041,8 @@ class ProcessManagementController extends Controller
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
         $this->assertBankManagerProcessScope($proposal);
 
+        $this->assertRecipientsAllowedForFinancingType($proposal, $data['recipients']);
+
         // Guarda os contactos (email + dados do gestor) para reutilização futura.
         foreach ($data['recipients'] as $r) {
             \App\Models\BankContact::updateOrCreate(
@@ -6277,6 +6432,61 @@ class ProcessManagementController extends Controller
      * same per-process assignment check used for her other edits
      * (proposalAssignedToGc). Blocks a GC on another team's process.
      */
+    /**
+     * The bank registry as this process may see it (LF-267).
+     *
+     * Every product but the exclusive ones gets the whole registry, unchanged.
+     * A product sold through a single lender gets only that lender — matched
+     * canonically, because the registry spells it "NOVOBANCO" while the rule is
+     * written "Novo Banco".
+     */
+    private function bankContactsFor(Proposal $proposal, array $columns = ['id', 'bank_name', 'email', 'gestor_nome', 'gestor_contacto', 'horario', 'canal_preferencial', 'logo'])
+    {
+        $contacts = \App\Models\BankContact::orderBy('bank_name')->get($columns);
+
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type;
+
+        if (BankEligibility::exclusiveBankFor($financingType) === null) {
+            return $contacts;
+        }
+
+        return $contacts
+            ->filter(fn ($c) => BankEligibility::allows($financingType, $c->bank_name))
+            ->values();
+    }
+
+    /**
+     * Refuse a send whose recipients the product does not allow (LF-267).
+     *
+     * Some financing types are sold through a single lender — see
+     * App\Support\BankEligibility. This has to be enforced HERE and not only by
+     * filtering the list the modal renders: the endpoint trusts the posted
+     * recipients, and dispatchBankDocuments() then updateOrCreates a
+     * bank_contacts row for whatever bank_name it receives. A screen-only
+     * restriction would be bypassed by any direct POST, and would quietly
+     * register a phantom bank on the way.
+     *
+     * @param  array<int, array{bank_name?: string}>  $recipients
+     */
+    private function assertRecipientsAllowedForFinancingType(Proposal $proposal, array $recipients): void
+    {
+        $proposal->loadProposalDetails();
+        $financingType = $proposal->proposalDetails?->financing_type;
+
+        if (BankEligibility::exclusiveBankFor($financingType) === null) {
+            return;
+        }
+
+        foreach ($recipients as $recipient) {
+            if (!BankEligibility::allows($financingType, $recipient['bank_name'] ?? null)) {
+                throw \Illuminate\Validation\ValidationException::withMessages([
+                    'recipients' => BankEligibility::refusalMessage($financingType),
+                ]);
+            }
+        }
+    }
+
     private function assertBankManagerProcessScope(Proposal $proposal): void
     {
         $user = Auth::user();
@@ -6564,6 +6774,20 @@ class ProcessManagementController extends Controller
         // action === 'send'
         if (trim((string) $report->body) === '') {
             return redirect()->back()->withErrors(['body' => 'Escreve o relatório antes de enviar.']);
+        }
+
+        // LF-100094: o relatório ao cliente TEM de passar pelo mesmo portão das
+        // Definições de Email que todo o resto — nunca um envio invisível ao
+        // painel. O tipo "client_report_sent" (Relatório enviado ao cliente)
+        // governa o envio INTEIRO: se estiver desligado no Admin → Definições de
+        // Email, não sai nada (nem ao cliente, nem as cópias internas) e o
+        // processo NÃO avança de estado. Antes, só as cópias internas eram
+        // filtradas por este interruptor e o cliente recebia sempre — contornando
+        // o painel. Verificado ANTES de qualquer mutação (token, estado, "sent").
+        if (!\App\Services\EmailNotificationService::isEnabled('client_report_sent')) {
+            return redirect()->back()->withErrors([
+                'body' => 'O envio do relatório ao cliente está desligado nas Definições de Email. Ativa "Relatório enviado ao cliente" em Admin → Definições de Email para poder enviar.',
+            ]);
         }
 
         $request->validate([
@@ -7139,8 +7363,14 @@ class ProcessManagementController extends Controller
         $this->checkAccess();
 
         $validated = $request->validate([
+            // Keep in step with the public form's enum (FinanciamentoController)
+            // and with FINANCING_TYPES in Detail.jsx. The public form can create
+            // a proposal of any type it offers, and this endpoint re-sends the
+            // stored type on EVERY save of the funding-details card — so a type
+            // missing here does not just hide an option, it makes the whole card
+            // (notes, values, everything) unsaveable for those proposals.
             'financing_type' => ['required', 'string', \Illuminate\Validation\Rule::in([
-                'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal',
+                'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal', 'Crédito ao Consumo',
             ])],
             'notes' => 'nullable|string|max:5000',
             'down_payment' => ['nullable', 'numeric', 'min:0', 'max:999999999999.99', 'regex:/^\d+(\.\d{1,2})?$/'],
@@ -8175,10 +8405,14 @@ class ProcessManagementController extends Controller
 
             // Dispatch RGPD consent request to every holder + advance stage.
             // Best-effort: a failure here must never block the creation flow.
+            // Não bloqueia a criação, mas também não passa em silêncio: um
+            // dispatch que não envia nada é registado pelo próprio
+            // dispatchForProposal, com o motivo — o processo fica bloqueado nos
+            // portões RGPD até o gestor(a) o mover para «RGPD enviado».
             try {
-                \App\Models\ProposalRgpdConsent::dispatchForProposal($proposal);
+                \App\Models\ProposalRgpdConsent::dispatchForProposal($proposal, 'staff create');
             } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to dispatch RGPD consent requests on staff create: ' . $e->getMessage(), [
+                \Illuminate\Support\Facades\Log::error('Failed to dispatch RGPD consent requests on staff create: ' . $e->getMessage(), [
                     'proposal_id' => $proposal->id,
                 ]);
             }

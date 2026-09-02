@@ -14,6 +14,7 @@ import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
 import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
@@ -42,6 +43,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         risks: [],
         email: "",
         phone: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
     });
 
     const handleInputChange = (e) => {
@@ -199,6 +202,10 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     />
                                 </div>
                             </div>
+                            <MarketingConsentCheckbox
+                                checked={formData.marketing_consent}
+                                onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
+                            />
                         </section>
                     )}
                     {!isPublic && (
@@ -668,10 +675,12 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         return;
                                     }
 
-                                    // Store result data with simulation_id
+                                    // Store result data with simulation_id + public token (LF-100143: the
+                                    // contact-preference call authenticates with the token, not the id).
                                     const resultDataWithId = {
                                         ...result.data,
-                                        simulation_id: result.simulation_id || null
+                                        simulation_id: result.simulation_id || null,
+                                        simulation_token: result.simulation_token || null
                                     };
                                     
                                     // Validate and adjust fracionamento if needed
@@ -1057,8 +1066,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                     </div>
                 )}
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_id && isPublic && (
-                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            {isResult && resultData && resultData.simulation_token && isPublic && (
+                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
             )}
         </>
     );
