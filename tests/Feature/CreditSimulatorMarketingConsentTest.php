@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Http\Controllers\CreditSimulatorController;
 use App\Models\CreditSimulationLead;
 use App\Models\MarketingConsent;
+use App\Models\User;
 use App\Notifications\MarketingConsentConfirmationNotification;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
 use Database\Seeders\EmailNotificationTypesSeeder;
@@ -13,6 +14,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Notification;
 use Inertia\Testing\AssertableInertia;
+use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
@@ -63,6 +65,31 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         // nenhuma e sai um aviso — que é ruído, não o defeito que estes testes
         // procuram.
         $this->seed(EmailNotificationTypesSeeder::class);
+
+        // LF-1131 — publicStore() now also fires the `new_credit_simulation_lead`
+        // notice, whose recipients are the CEO and CreditManager ROLES. Several
+        // tests below assert the happy path emits neither warnings nor errors,
+        // and without this fixture it emitted both:
+        //
+        //   - with the roles MISSING, the Spatie scope the service uses
+        //     (`User::role([...])`) THROWS RoleDoesNotExist; the service
+        //     swallows it and writes a Log::error;
+        //   - with the roles present but NOBODY holding them, it writes
+        //     "No recipients found" as a Log::warning.
+        //
+        // A real recipient, not just the role name, is what production actually
+        // looks like — and it is the scenario these tests mean to describe: an
+        // ordinary submission with nothing broken.
+        //
+        // The underlying fragility is the service's, not this test's: a public
+        // submission should not log an error because a role was renamed. That
+        // is [[LF-100169]] — the same trap CreditSimulationLeadController
+        // documents in assignableUsers(), where it uses whereHas instead.
+        foreach (['CEO', 'CreditManager'] as $role) {
+            Role::findOrCreate($role, 'web');
+        }
+
+        User::factory()->create()->assignRole('CEO');
     }
 
     private function payload(array $overrides = []): array
@@ -146,6 +173,54 @@ class CreditSimulatorMarketingConsentTest extends TestCase
             CreditSimulatorController::MARKETING_CONSENT_TEXT,
             DB::table('marketing_consents')->value('consent_text')
         );
+    }
+
+    // =================================================== LF-1131 (transições)
+
+    /**
+     * O registo é de TRANSIÇÕES, não de submissões.
+     *
+     * Dentro da janela de dedupe é a mesma pessoa a corrigir a simulação (o
+     * lead é reaproveitado). Se cada carregar no botão escrevesse uma linha,
+     * cinco correções em meia hora davam 1 lead e 5 linhas idênticas — e quem
+     * responde a um pedido de cancelamento tinha de as ler todas para
+     * descobrir que dizem o mesmo.
+     */
+    public function test_resubmitting_within_the_dedupe_window_does_not_duplicate_the_consent_row(): void
+    {
+        $this->mockInsurer();
+
+        for ($i = 0; $i < 5; $i++) {
+            $this->post(route('credit-simulator.public.store'), $this->payload([
+                'marketing_consent' => true,
+                // O que muda entre submissões é a simulação, não a pessoa.
+                'term_years' => 25 + $i,
+            ]))->assertRedirect(route('credit-simulator.public.results'));
+        }
+
+        $this->assertSame(1, CreditSimulationLead::count(), 'o dedupe do lead deixou de funcionar');
+        $this->assertSame(1, DB::table('marketing_consents')->count());
+    }
+
+    /**
+     * O contraponto: a RETIRADA dentro da mesma janela é um estado novo e tem
+     * de ficar gravada — é ela que faz o registo valer como lista de
+     * supressão. Uma dedupe que engolisse isto seria pior do que o ruído.
+     */
+    public function test_changing_the_consent_within_the_window_is_recorded_as_a_new_state(): void
+    {
+        $this->mockInsurer();
+
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => false]));
+
+        $this->assertSame(1, CreditSimulationLead::count());
+
+        $rows = DB::table('marketing_consents')->orderBy('id')->get();
+        $this->assertCount(2, $rows);
+        $this->assertSame(1, (int) $rows[0]->consented);
+        $this->assertSame(0, (int) $rows[1]->consented);
+        $this->assertNull($rows[1]->consented_at);
     }
 
     // =========================================================== H-D
@@ -234,7 +309,14 @@ class CreditSimulatorMarketingConsentTest extends TestCase
 
         $this->assertNull($row->token);
         $this->assertNull($row->unsubscribe_token);
-        Notification::assertNothingSent();
+
+        // O que este teste prova é que uma RECUSA não pede confirmação nenhuma.
+        // `assertNothingSent()` dizia mais do que isso: desde a LF-1131 a mesma
+        // submissão dispara também o aviso INTERNO de lead nova, que é outra
+        // coisa e sai na mesma — a captura da lead não depende da resposta ao
+        // marketing. Afirmar a ausência do email que interessa mantém o teste
+        // honesto sem o pôr a guardar um comportamento que não é o dele.
+        Notification::assertSentOnDemandTimes(MarketingConsentConfirmationNotification::class, 0);
     }
 
     /**

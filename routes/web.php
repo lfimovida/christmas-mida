@@ -809,6 +809,21 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/alternar-estado', [\App\Http\Controllers\Admin\ManualController::class, 'toggleStatus'])->name('admin.manual.toggle-status');
     });
 
+    // LF-1131 — leads do simulador de crédito público. Sem estas rotas a tabela
+    // credit_simulation_leads é write-only e um pedido de acesso/apagamento
+    // (RGPD) não é servível. Papéis autorizados: CreditLeadsManagementAccess.
+    Route::group(['prefix' => 'admin/leads-simulador', 'middleware' => [\App\Http\Middleware\CreditLeadsManagementAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'index'])->name('admin.credit-leads.index');
+        // Antes de /{lead} — "exportar" nunca pode ser lido como um id.
+        Route::get('/exportar', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'export'])->name('admin.credit-leads.export');
+        Route::get('/{lead}', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'show'])->whereNumber('lead')->name('admin.credit-leads.show');
+        // Atribuição (decisão do Francisco, 29/08): a Super Gestor(a) de Crédito
+        // distribui as leads. O acesso total é reconfirmado no controlador —
+        // este grupo também deixa passar quem só tem leads atribuídas.
+        Route::patch('/{lead}/atribuir', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'assign'])->whereNumber('lead')->name('admin.credit-leads.assign');
+        Route::delete('/{lead}', [\App\Http\Controllers\Admin\CreditSimulationLeadController::class, 'destroy'])->whereNumber('lead')->name('admin.credit-leads.destroy');
+    });
+
     // Ranking Nacional (DDJ / DE / Consultores × Seguros / Crédito). Everyone sees everyone.
     Route::get('/ranking', [\App\Http\Controllers\RankingController::class, 'index'])->name('ranking.index');
 
