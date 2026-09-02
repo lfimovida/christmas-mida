@@ -447,18 +447,27 @@ class CreditSimulatorTest extends TestCase
      * CEO (grupo Gestão de Crédito).
      */
     /**
-     * A4 — o caminho que interessa se o #240 for mergado ANTES do #195: sem a
-     * tabela `marketing_consents` o simulador não pode partir. O consentimento
-     * fica nas colunas do próprio lead, exatamente como antes, e a submissão
-     * chega ao fim. (Neste ramo a tabela ainda não existe — é o #195 que a
-     * cria — por isso este é o estado natural aqui.)
+     * A4 — o caminho que interessava se o #240 fosse mergado ANTES do #195: sem
+     * a tabela `marketing_consents` o simulador não podia partir, e o
+     * consentimento ficava nas colunas do próprio lead.
+     *
+     * Esse cenário deixou de existir: o #195 entrou em `main` a 01/09, portanto
+     * a migração cria sempre a tabela. Até aqui este teste só passava porque o
+     * CreditSimulatorMarketingConsentTest largava a tabela no seu tearDown e
+     * corre antes deste por ordem alfabética — ou seja, a asserção dependia de
+     * um efeito secundário de outra classe, e esse tearDown derrubava seis
+     * testes de três classes alheias ao simulador. Segue o mesmo caminho dos
+     * quatro testes do CreditSimulatorConsentFallbackTest, que se desativam a
+     * si próprios pela mesma razão.
      */
     public function test_the_public_flow_survives_without_the_marketing_consent_register(): void
     {
-        $this->assertFalse(
-            \Illuminate\Support\Facades\Schema::hasTable('marketing_consents'),
-            'a tabela do #195 já existe neste ramo — este teste deixou de cobrir o que diz cobrir'
-        );
+        if (\Illuminate\Support\Facades\Schema::hasTable('marketing_consents')) {
+            $this->markTestSkipped(
+                'A tabela do #195 já está publicada: a janela "#240 antes do #195" deixou de existir '
+                .'e este caminho é inalcançável.'
+            );
+        }
 
         $this->mockInsurerQuote();
 
@@ -493,5 +502,66 @@ class CreditSimulatorTest extends TestCase
             file_get_contents($dir.'/TopLevel/CreditManagementResponsibilities.jsx'),
             'A área do CEO (Gestão de Crédito) está sem o cartão do Simulador de Crédito'
         );
+    }
+
+    /**
+     * Uma rota pública sem autenticação não pode responder 500 a input mal
+     * formado. O `client_email` era posto em minúsculas ANTES da validação, e
+     * `client_email[]=x` chegava ao `Str::lower()` como array: TypeError do
+     * `mb_strtolower()` e 500. Agora só se normaliza o que já é texto, e é a
+     * regra `string` que o rejeita — 422, como qualquer outro campo inválido.
+     */
+    public function test_a_non_string_email_is_rejected_instead_of_crashing(): void
+    {
+        $payload = $this->validPublicPayload();
+        $payload['client_email'] = ['x'];
+
+        $this->post(route('credit-simulator.public.store'), $payload)
+            ->assertStatus(302)
+            ->assertSessionHasErrors('client_email');
+
+        $this->assertDatabaseCount('credit_simulation_leads', 0);
+    }
+
+    /**
+     * O B-1 guarda as falhas para um refresh não voltar a chamar o segurador —
+     * mas guardá-las PARA SEMPRE fazia de um timeout de um segundo um
+     * "indicativo indisponível" permanente: o quoteScenarios corta a direito à
+     * primeira falha, portanto marca os quatro cenários, e a única saída era a
+     * pessoa mudar um input, coisa que não tem como adivinhar.
+     *
+     * Passada a janela, a falha cai e volta a ser tentada.
+     */
+    public function test_a_stale_quote_failure_is_retried_so_a_blip_can_recover(): void
+    {
+        $calls = 0;
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) use (&$calls) {
+            $mock->shouldReceive('quoteMonthly')->andReturnUsing(function () use (&$calls) {
+                $calls++;
+                if ($calls === 1) {
+                    throw new RuntimeException('SOAP em baixo');
+                }
+
+                return ['monthly' => 23.45, 'annual' => 281.40, 'raw' => []];
+            });
+        });
+
+        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload())
+            ->assertRedirect(route('credit-simulator.public.results'));
+
+        // Dentro da janela: continua indisponível e o segurador não é chamado
+        // outra vez (é o B-1, que esta correção não pode partir).
+        $this->get(route('credit-simulator.public.results'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceUnavailable', true));
+        $this->assertSame(1, $calls, 'o refresh dentro da janela não pode chamar o segurador');
+
+        // Passada a janela, tenta outra vez — e recupera.
+        $this->travel(3)->minutes();
+
+        $this->get(route('credit-simulator.public.results'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceUnavailable', false));
+        $this->assertGreaterThan(1, $calls, 'passada a janela, a cotação tinha de ser tentada de novo');
     }
 }

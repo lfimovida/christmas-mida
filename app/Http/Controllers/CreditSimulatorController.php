@@ -35,6 +35,14 @@ class CreditSimulatorController extends Controller
     private const HONEYPOT_FIELD = 'website';
 
     /**
+     * Quanto tempo uma cotação FALHADA fica em sessão antes de valer a pena
+     * tentar outra vez. Curto de propósito: é o suficiente para um refresh em
+     * cadeia não chegar ao segurador (B-1), e curto que baste para uma falha
+     * transitória não sobreviver à paciência de quem está à espera.
+     */
+    private const QUOTE_FAILURE_TTL_SECONDS = 120;
+
+    /**
      * A REDAÇÃO EXATA mostrada ao lado da caixa de marketing. Vive aqui, é
      * enviada para o React que a desenha, e é a mesma string que fica no
      * registo de consentimentos — a prova do que a pessoa leu não pode
@@ -90,7 +98,14 @@ class CreditSimulatorController extends Controller
             return redirect()->route('credit-simulator.public');
         }
 
-        $request->merge(['client_email' => $request->client_email ? Str::lower($request->client_email) : '']);
+        // Só normalizar o que JÁ É texto. Isto corre antes da validação, sobre
+        // input cru de uma rota pública sem autenticação: com `client_email[]=x`
+        // o valor é um array, é truthy, e o `Str::lower()` rebentava com um
+        // TypeError do `mb_strtolower()` — 500 em vez do 422 que a validação
+        // daria a seguir. Deixando o array passar intacto, é a regra `string`
+        // que o rejeita, como deve ser.
+        $email = $request->input('client_email');
+        $request->merge(['client_email' => is_string($email) ? Str::lower($email) : $email]);
         $validated = $request->validate([
             'client_name' => 'required|string|max:255',
             'client_email' => 'required|string|email|max:255',
@@ -125,13 +140,27 @@ class CreditSimulatorController extends Controller
         // lead (email + telefone) e atualizamo-lo com a simulação mais recente,
         // em vez de encher a tabela de linhas iguais.
         $lead = $this->recentLeadFor($validated['client_email'], $validated['client_phone']);
+        // O estado de consentimento ANTES desta submissão — tem de ser lido
+        // antes do fill(), que já o substitui. `null` = não havia lead.
+        $previousConsent = $lead ? (bool) $lead->marketing_consent : null;
+
         if ($lead) {
             $lead->fill($attributes)->save();
         } else {
             $lead = CreditSimulationLead::create($attributes);
         }
 
-        $this->recordMarketingConsent($lead, (bool) $attributes['marketing_consent']);
+        // Só se regista uma ALTERAÇÃO de estado. Sem isto, quem volta atrás
+        // para corrigir o prazo cinco vezes em meia hora ficava com 1 lead e 5
+        // linhas em marketing_consents, todas iguais: quem responde a um
+        // pedido de cancelamento passa a ter de as ler todas para descobrir
+        // que dizem o mesmo, e o registo perde valor probatório por ruído. O
+        // que tem de ficar gravado é cada transição (deu / retirou), e essa
+        // continua a ficar — incluindo a retirada dentro da janela de dedupe.
+        $consented = (bool) $attributes['marketing_consent'];
+        if ($previousConsent === null || $previousConsent !== $consented) {
+            $this->recordMarketingConsent($lead, $consented);
+        }
 
         session([self::SESSION_KEY => [
             'lead_id' => $lead->id,
@@ -161,11 +190,25 @@ class CreditSimulatorController extends Controller
         $quotesKey = $this->quotesKey($state['inputs']);
         $cached = ($state['quotes_key'] ?? null) === $quotesKey ? ($state['quotes'] ?? []) : [];
 
+        // Mas as falhas não ficam guardadas PARA SEMPRE. Uma só falha marca os
+        // quatro cenários (o quoteScenarios corta a direito à primeira), e como
+        // o refresh nunca repetia a chamada, um timeout de um segundo fixava
+        // "indicativo indisponível" até a pessoa mudar um input — coisa que ela
+        // não tem razão nenhuma para adivinhar. Passada a janela abaixo, as
+        // falhas caem e voltam a ser tentadas; os sucessos ficam. O B-1
+        // mantém-se inteiro dentro da janela, que é o que ele existe para
+        // proteger.
+        $failedAt = $state['quotes_failed_at'] ?? null;
+        if ($failedAt !== null && now()->timestamp - $failedAt >= self::QUOTE_FAILURE_TTL_SECONDS) {
+            $cached = array_filter($cached, fn ($quote) => $quote !== false);
+        }
+
         $result = $this->runSimulation($simulator, $insurer, $state['inputs'], $cached);
 
         if ($result['quotes'] !== $cached || ($state['quotes_key'] ?? null) !== $quotesKey) {
             $state['quotes_key'] = $quotesKey;
             $state['quotes'] = $result['quotes'];
+            $state['quotes_failed_at'] = in_array(false, $result['quotes'], true) ? now()->timestamp : null;
             session([self::SESSION_KEY => $state]);
         }
 

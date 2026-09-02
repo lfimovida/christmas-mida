@@ -15,6 +15,8 @@ import {
 // Diferenças deliberadas face ao mapa da GC:
 //  - a linha "Multirriscos" é escondida (o simulador genérico não conhece o
 //    imóvel; dizemo-lo em nota em vez de mostrar 0,00€);
+//  - e a linha "Valor de Aquisição" também, quando não foi indicado — o caso
+//    normal de uma transferência de crédito;
 //  - com a cotação do seguro de vida em baixo, a linha mostra
 //    "indicativo indisponível" em vez de 0,00€. O seguro é cotado POR CENÁRIO
 //    (as quatro TAN são diferentes), por isso a falta é avaliada no cenário
@@ -22,6 +24,7 @@ import {
 //    0,00€ enquanto os outros mostravam o valor.
 const SEGURO_VIDA_LABEL = "Seguro de Vida";
 const MULTIRRISCOS_LABEL = "Multirriscos";
+const VALOR_AQUISICAO_LABEL = "Valor de Aquisição";
 
 // LF-264 (A3) — a vista "Até fim do empréstimo" é a que traz a linha "Custo
 // total da operação". Escondê-la na página pública é uma decisão de produto
@@ -97,7 +100,20 @@ export default function SimulationResults({
         }
         return value;
     };
-    const expenseRows = table.expenseRows.filter((row) => row.label !== MULTIRRISCOS_LABEL);
+    // Numa transferência de crédito não se pede valor de aquisição — a própria
+    // página convida a deixá-lo vazio ("deixe vazio numa transferência"). O
+    // servidor manda "" como deve, mas o formatador do Mapa transforma "" em
+    // "0,00€", e uma linha a dizer que o imóvel vale zero euros é pior do que
+    // linha nenhuma. Mesmo tratamento do Multirriscos: sem valor, sem linha.
+    // (Corrige-se aqui e não em simulationMap.js de propósito: esse ficheiro é
+    // partilhado com o Mapa de Simulações da GC, onde a célula é editável e o
+    // "0,00€" é o ponto de partida esperado.)
+    const acquisitionMissing = !String(scenarios[scenarioIdx]?.banks?.[0]?.valor_aquisicao ?? "").trim();
+    const expenseRows = table.expenseRows.filter(
+        (row) =>
+            row.label !== MULTIRRISCOS_LABEL &&
+            !(acquisitionMissing && row.label === VALOR_AQUISICAO_LABEL)
+    );
 
     const copyValues = async () => {
         const lines = [
