@@ -9,6 +9,8 @@ import { QueryClientProvider } from '@tanstack/react-query';
 import { queryClient } from './lib/react-query';
 import { Toaster } from 'sonner';
 import MidaWidget from '@/Components/Mida/MidaWidget';
+import CookieConsentBanner from '@/Components/CookieConsent/CookieConsentBanner';
+import { initTracking } from './lib/tracking';
 
 // Only initialise Glitchtip outside of local — set VITE_SENTRY_ENVIRONMENT to
 // development|production on the dev/prod servers to opt in.
@@ -35,6 +37,10 @@ window.addEventListener('popstate', (event) => {
     }
 }, true); // capture phase — runs before Inertia's bubble-phase listener
 
+// Loads Google Ads / Meta Pixel only once the visitor has accepted the
+// "marketing" cookie category, and reacts to later changes of mind.
+initTracking();
+
 const appName = import.meta.env.VITE_APP_NAME || 'Grupo L&F';
 
 createInertiaApp({
@@ -48,6 +54,7 @@ createInertiaApp({
                 <App {...props} />
                 <Toaster />
                 <MidaWidget enabled={!!props?.initialPage?.props?.midaEnabled} />
+                <CookieConsentBanner />
             </QueryClientProvider>
         )
 

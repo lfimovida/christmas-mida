@@ -299,13 +299,28 @@ class DocumentUploadController extends Controller
             ]);
         }
 
+        // O titular tem de ser DESTE processo. `exists:account_holders,id`
+        // sozinho aceitava o id de um titular de qualquer outra proposta: esta
+        // rota é pública (o token é o acesso) e o serviço grava o valor tal e
+        // qual em documents.account_holder_id, pelo que um id alheio arquivava
+        // o ficheiro na pasta de outro cliente — e passava a ser servido a esse
+        // cliente, que viewDocument() autoriza por titular. viewDocument() e
+        // deleteUpload() já faziam este scope; o upload era o que faltava.
+        $proposal->loadProposalDetails();
+        $holderIds = $proposal->proposalDetails?->accountHolders()->pluck('id')->all() ?? [];
+
         $validated = $request->validate([
             'required_document_id' => 'required|integer|exists:funding_required_documents,id',
-            'account_holder_id'    => 'nullable|integer|exists:account_holders,id',
+            'account_holder_id'    => [
+                'nullable',
+                'integer',
+                \Illuminate\Validation\Rule::in($holderIds),
+            ],
             'cc_side'              => 'nullable|in:front,back',
             'file'                 => 'required|file|mimes:pdf,jpg,jpeg,png|max:16384', // 16MB
         ], [
             'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'account_holder_id.in' => 'Titular inválido para este processo.',
         ]);
 
         $requiredDoc = FundingRequiredDocument::findOrFail($validated['required_document_id']);

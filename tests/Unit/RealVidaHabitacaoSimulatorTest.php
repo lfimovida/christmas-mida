@@ -67,4 +67,50 @@ class RealVidaHabitacaoSimulatorTest extends TestCase
             $this->assertLessThanOrEqual($max, FineFieldMapper::durationToYears($cell, $max));
         }
     }
+
+    /**
+     * A mina: env() dentro de um serviço. Funciona hoje só porque ninguém corre
+     * `config:cache` — nesse dia o Laravel salta o LoadEnvironmentVariables, as
+     * credenciais viriam vazias, a cotação falharia em TODOS os processos e a
+     * célula do Seguro de Vida ficaria em branco em todos eles ao mesmo tempo
+     * (que é exatamente o H1 deste PR, mas em massa).
+     *
+     * O teste corre sem nenhuma variável de ambiente correspondente e com a
+     * config posta à mão: só passa se a leitura for por config().
+     */
+    public function test_the_insurer_credentials_come_from_config_not_from_env(): void
+    {
+        foreach (['RV_USERNAME_VH', 'RV_USERNAME', 'RV_PASSWORD_VH', 'RV_PASSWORD'] as $var) {
+            putenv($var);
+            unset($_ENV[$var], $_SERVER[$var]);
+        }
+
+        config([
+            'services.real_vida.vh.username' => 'utilizador-de-config',
+            'services.real_vida.vh.password' => 'palavra-de-config',
+        ]);
+
+        \Illuminate\Support\Facades\Http::fake([
+            '*' => \Illuminate\Support\Facades\Http::response('<soap/>', 200),
+        ]);
+
+        try {
+            (new RealVidaHabitacaoSimulator())->simulate([
+                'numPessoas'      => 1,
+                'prazo'           => 30,
+                'capital'         => 100000,
+                'dataNascimento1' => '1980-01-01',
+            ]);
+        } catch (\Throwable $e) {
+            // A resposta falsa não é um envelope SOAP válido — o que interessa
+            // aqui é o que foi ENVIADO.
+        }
+
+        \Illuminate\Support\Facades\Http::assertSent(function ($request) {
+            $body = (string) $request->body();
+
+            return str_contains($body, 'utilizador-de-config')
+                && str_contains($body, 'palavra-de-config');
+        });
+    }
 }

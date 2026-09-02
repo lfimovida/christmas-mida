@@ -64,11 +64,20 @@ return new class extends Migration
      */
     public function down(): void
     {
+        // Drop the foreign keys BEFORE their backing indexes: the commission_id /
+        // salary_payment_id FKs are backed by the indexes created here, so InnoDB
+        // refuses to drop those indexes while the FKs exist (errno 1553). (LF-100114.)
+        // NOTE: down() is unguarded (unlike a hasColumn-guarded up() would be) —
+        // it assumes up() ran fully, which holds for the rollback-only cycle it
+        // targets.
+        Schema::table('documents', function (Blueprint $table) {
+            $table->dropForeign(['commission_id']);
+            $table->dropForeign(['salary_payment_id']);
+        });
+
         Schema::table('documents', function (Blueprint $table) {
             $table->dropIndex(['commission_id']);
             $table->dropIndex(['salary_payment_id']);
-            $table->dropForeign(['commission_id']);
-            $table->dropForeign(['salary_payment_id']);
             $table->dropColumn([
                 'commission_id',
                 'salary_payment_id'
