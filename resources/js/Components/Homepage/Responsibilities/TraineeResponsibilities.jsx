@@ -5,10 +5,17 @@ import {
     PersonIcon
 } from "@/Components/Icons";
 import ResponsibilityCard from "../ResponsibilityCard";
+import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 export default function TraineeResponsibilities() {
     return (
         <div className="flex flex-wrap justify-center gap-4 sm:gap-6 md:gap-8 px-4">
+            <ResponsibilityCard
+                title="Os Meus Módulos"
+                Icon={BooksIcon}
+                onClick={route("academy.trainee.modules")}
+                invertColors
+            />
             <ResponsibilityCard
                 title="Meu Progresso"
                 Icon={PersonIcon}
@@ -33,6 +40,7 @@ export default function TraineeResponsibilities() {
                 onClick={route("academy.trainee.schedule")}
                 invertColors
             />
+            <CreditSimulatorCard invertColors />
         </div>
     );
 }

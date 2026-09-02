@@ -6,6 +6,25 @@
 # Vite output is trusted (the team builds locally and commits per deploy.sh),
 # so no Node build stage is needed.
 
+# Vite assets are built INSIDE the image — the committed public/build is no
+# longer the source of truth (it can be removed from the repo once this has
+# baked). VITE_* values arrive as build args from docker-compose.yml.
+FROM node:20-alpine AS assets
+WORKDIR /app
+ARG VITE_APP_NAME
+ARG VITE_SENTRY_DSN
+ARG VITE_SENTRY_ENVIRONMENT
+ARG VITE_SENTRY_TRACES_SAMPLE_RATE
+ENV VITE_APP_NAME=$VITE_APP_NAME \
+    VITE_SENTRY_DSN=$VITE_SENTRY_DSN \
+    VITE_SENTRY_ENVIRONMENT=$VITE_SENTRY_ENVIRONMENT \
+    VITE_SENTRY_TRACES_SAMPLE_RATE=$VITE_SENTRY_TRACES_SAMPLE_RATE
+COPY package.json package-lock.json ./
+RUN npm ci --no-audit --no-fund
+COPY vite.config.js tailwind.config.js postcss.config.js jsconfig.json components.json ./
+COPY resources/ ./resources/
+RUN npm run build
+
 FROM composer:2 AS vendor
 WORKDIR /app
 COPY composer.json composer.lock ./
@@ -74,13 +93,24 @@ RUN sed -ri -e 's!/var/www/html!/var/www/html/public!g' /etc/apache2/sites-avail
     && a2enmod rewrite headers expires remoteip \
     && printf 'SetEnvIf X-Forwarded-Proto https HTTPS=on\nRemoteIPHeader X-Forwarded-For\nRemoteIPInternalProxy 10.0.0.0/8\nRemoteIPInternalProxy 172.16.0.0/12\n' \
        > /etc/apache2/conf-available/zz-forward-proto.conf \
-    && a2enconf zz-forward-proto
+    && a2enconf zz-forward-proto \
+    # Apache >= 2.4.54 defaults LimitRequestBody to 1 GiB — the app accepts
+    # uploads up to 2 GB, so raise the cap explicitly (2.2 GB headroom).
+    && printf 'LimitRequestBody 2306867200\n' > /etc/apache2/conf-available/zz-body-limit.conf \
+    && a2enconf zz-body-limit
+
+# Activate PHP's production ini: the official image ships with NO php.ini,
+# so compiled defaults apply — display_errors=1 (raw errors printed to the
+# browser) and log_errors=0 (and never logged). php.ini-production flips
+# both the right way; everything below still overrides it via conf.d.
+RUN mv /usr/local/etc/php/php.ini-production /usr/local/etc/php/php.ini
 
 # PHP runtime tuning to match Bluehost test env php.ini.
 RUN { \
         echo 'memory_limit=512M'; \
-        echo 'upload_max_filesize=512M'; \
-        echo 'post_max_size=516M'; \
+        echo 'upload_max_filesize=2048M'; \
+        echo 'post_max_size=2100M'; \
+        echo 'max_input_time=3600'; \
         echo 'max_execution_time=0'; \
         echo 'date.timezone=Europe/Lisbon'; \
         echo 'expose_php=Off'; \
@@ -100,6 +130,8 @@ WORKDIR /var/www/html
 # App code first, then vendored deps and final autoload optimization.
 COPY --chown=www-data:www-data . /var/www/html
 COPY --from=vendor --chown=www-data:www-data /app/vendor /var/www/html/vendor
+# In-image Vite build wins over whatever public/build the repo carries.
+COPY --from=assets --chown=www-data:www-data /app/public/build /var/www/html/public/build
 
 # Patch public/.htaccess force-HTTPS rule to also check X-Forwarded-Proto.
 # %{HTTPS} is only set by mod_ssl on direct SSL connections; behind Traefik

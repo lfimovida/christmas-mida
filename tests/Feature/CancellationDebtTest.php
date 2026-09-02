@@ -6,14 +6,19 @@ use App\Models\CancellationDebtBalance;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Spatie\Permission\Models\Role;
+use Tests\Concerns\SeedsAForeignTenant;
 use Tests\TestCase;
 
 class CancellationDebtTest extends TestCase
 {
     use RefreshDatabase;
+    use SeedsAForeignTenant;
 
     protected User $ceo;
     protected User $agent;
+
+    /** The other team's user, who owns ledger rows of his own. */
+    protected User $foreignUser;
 
     protected function setUp(): void
     {
@@ -28,15 +33,52 @@ class CancellationDebtTest extends TestCase
 
         $this->agent = User::factory()->create();
         $this->agent->assignRole('Consultant');
+
+        // A SECOND user with ledger rows, seeded FIRST so his ids are the low
+        // ones (LF-100150). Everything below already asserted exact euro
+        // figures; with only one user in cancellation_debt_balances those
+        // assertions held identically whether or not latestBalanceFor() and
+        // recalculateBalancesFor() filtered by user_id at all — dropping
+        // `where('user_id', $userId)` from either was a surviving mutation.
+        // With these rows present, an unfiltered latestBalanceFor() returns
+        // 4242.0 and an unfiltered recalculate() rewrites this man's chain.
+        $this->foreignUser = $this->foreignUser();
+        $this->foreignDebtLedger($this->foreignUser);
+    }
+
+    /**
+     * The foreign ledger is untouched by anything the tests below do — asserted
+     * directly rather than only implied, so the day a query loses its user_id
+     * filter this fails by name.
+     */
+    private function assertForeignLedgerIntact(): void
+    {
+        $this->assertSame(
+            self::FOREIGN_DEBT_AMOUNT,
+            CancellationDebtBalance::latestBalanceFor($this->foreignUser->id),
+            'the other user\'s running balance must not move'
+        );
+
+        $rows = CancellationDebtBalance::where('user_id', $this->foreignUser->id)
+            ->orderBy('id')->pluck('balance_after')->map(fn ($v) => (float) $v)->all();
+
+        $this->assertSame([1000.0, self::FOREIGN_DEBT_AMOUNT], $rows);
     }
 
     // -------------------------------------------------------
     // CancellationDebtBalance model unit tests
     // -------------------------------------------------------
 
+    /**
+     * "No entries" now means "no entries OF HIS" — the table is not empty, it
+     * holds another user's 4242. This is the cheapest possible statement of the
+     * `where('user_id', $userId)` in latestBalanceFor().
+     */
     public function test_latest_balance_returns_zero_when_no_entries(): void
     {
         $this->assertSame(0.0, CancellationDebtBalance::latestBalanceFor($this->agent->id));
+        $this->assertSame(0.0, CancellationDebtBalance::totalDebtFor($this->agent->id));
+        $this->assertForeignLedgerIntact();
     }
 
     public function test_latest_balance_returns_last_balance_after(): void
@@ -84,6 +126,32 @@ class CancellationDebtTest extends TestCase
         $this->assertSame(200.0, (float) $e1->fresh()->balance_after);
         $this->assertSame(150.0, (float) $e2->fresh()->balance_after);
         $this->assertSame(150.0, CancellationDebtBalance::latestBalanceFor($this->agent->id));
+
+        // recalculateBalancesFor is a WRITE. Unscoped it would fold the other
+        // user's 4242 into this chain and rewrite his rows on the way past.
+        $this->assertForeignLedgerIntact();
+    }
+
+    /**
+     * The direct statement of the same rule: a recalculation ordered for one
+     * user must not read, and must not write, another user's ledger.
+     */
+    public function test_recalculate_is_scoped_to_the_user_it_was_asked_about(): void
+    {
+        CancellationDebtBalance::create([
+            'user_id' => $this->agent->id,
+            'entry_type' => 'debt_created',
+            'amount' => 200.0,
+            'balance_after' => 1.0, // wrong on purpose
+            'description' => 'Entry of the agent under test',
+        ]);
+
+        CancellationDebtBalance::recalculateBalancesFor($this->agent->id);
+
+        // Only his own row was corrected...
+        $this->assertSame(200.0, CancellationDebtBalance::latestBalanceFor($this->agent->id));
+        // ...and the other user's chain is byte-for-byte what it was.
+        $this->assertForeignLedgerIntact();
     }
 
     public function test_recalculate_balances_no_op_when_already_correct(): void
@@ -114,10 +182,9 @@ class CancellationDebtTest extends TestCase
 
     public function test_consultant_cannot_access_summary(): void
     {
-        // RoleMiddleware redirects unauthorized roles rather than returning 403
         $this->actingAs($this->agent)
             ->getJson(route('cancellation-debt.summary', $this->agent))
-            ->assertRedirect();
+            ->assertForbidden();
     }
 
     public function test_ceo_can_access_summary(): void
@@ -166,10 +233,9 @@ class CancellationDebtTest extends TestCase
 
     public function test_consultant_cannot_recover(): void
     {
-        // RoleMiddleware redirects unauthorized roles rather than returning 403
         $this->actingAs($this->agent)
             ->postJson(route('cancellation-debt.recover', $this->agent), ['amount' => 10])
-            ->assertRedirect();
+            ->assertForbidden();
     }
 
     public function test_recover_requires_amount(): void

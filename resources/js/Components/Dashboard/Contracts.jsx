@@ -1,7 +1,6 @@
 import React from "react";
 import { router } from "@inertiajs/react";
 import MonthSelect from "@/Components/Dashboard/MonthSelect";
-import CardObjective from "@/Components/Dashboard/CardObjective";
 import CardSingle from "./CardSingle";
 
 export default function ContractsDashboard({ resultados }) {
@@ -80,31 +79,10 @@ export default function ContractsDashboard({ resultados }) {
                     </div>
                 </div>
 
-                {/* Navegar por Objetivo */}
-                {/* TODO: Commented out for now - will be re-enabled in the future */}
-                {/* <div className="w-full xl:w-1/2 min-w-0 flex flex-col">
-                    <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0 mb-4">
-                        <span className="font-black text-lg sm:text-xl text-primary">Navegar por objetivo</span>
-                    </div>
-                    <div className="bg-primary-light rounded-3xl p-3 sm:p-5 flex-1 flex flex-col min-h-[7rem] sm:min-h-[8rem]">
-                        <div className="grid grid-cols-2 sm:hidden gap-2">
-                            <CardObjective title="Propostas" route={route("processes")} />
-                            <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} />
-                            <CardObjective title="Pagamento em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamento em Atraso")}`} />
-                            <CardObjective title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} />
-                        </div>
-
-                        <div className="hidden sm:flex items-stretch h-full">
-                            <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4 cursor-pointer hover:text-accent self-center">{`<< Mais`}</span>
-                            <div className="flex space-x-2 overflow-x-auto flex-1 items-stretch">
-                                <CardObjective title="Propostas" route={route("processes")} fullHeight={true} />
-                                <CardObjective title="Apoio ao Cliente" route={`${route("coming-soon")}?feature=${encodeURIComponent("Apoio ao Cliente")}`} fullHeight={true} />
-                                <CardObjective title="Pagamento em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamento em Atraso")}`} fullHeight={true} />
-                                <CardObjective title="Pagamentos em Atraso" route={`${route("coming-soon")}?feature=${encodeURIComponent("Pagamentos em Atraso")}`} fullHeight={true} />
-                            </div>
-                        </div>
-                    </div>
-                </div> */}
+                {/* "Navegar por objetivo" was a commented-out copy here (its
+                    cards pointed at /em-breve). The section is now the shared
+                    <NavigatePerObjective fixed={...} defaults={...} /> — one
+                    line to bring back if this dashboard ever wants it. */}
             </div>
         </div>
     );

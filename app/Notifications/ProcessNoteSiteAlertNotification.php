@@ -28,11 +28,12 @@ class ProcessNoteSiteAlertNotification extends Notification
 
     public function toArray($notifiable): array
     {
-        $number = $this->data['proposal_number'] ?? $this->data['proposal_id'] ?? null;
+        $ref = $this->data['proposal_number']
+            ?? (isset($this->data['proposal_id']) ? '#' . $this->data['proposal_id'] : null);
         return [
             'type' => 'process_note_added',
-            'title' => $number
-                ? "Nova nota no processo de financiamento #{$number}"
+            'title' => $ref
+                ? "Nova nota no processo de financiamento {$ref}"
                 : 'Nova nota num processo de financiamento',
             'data' => $this->data,
             'related_model_type' => $this->relatedModel ? get_class($this->relatedModel) : null,

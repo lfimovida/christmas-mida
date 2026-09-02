@@ -44,7 +44,7 @@ return [
     'email' => 'O campo ":attribute" deve ser um endereço de e-mail válido.',
     'ends_with' => 'O campo ":attribute" deve terminar com um de: :values',
     'exists' => 'O campo ":attribute" selecionado é inválido.',
-    'file' => 'O campo ":attribute" deve ser um arquivo.',
+    'file' => 'O campo ":attribute" deve ser um ficheiro.',
     'filled' => 'O campo ":attribute" deve ter um valor.',
     'gt' => [
         'numeric' => 'O campo ":attribute" deve ser maior que ":value".',
@@ -84,8 +84,8 @@ return [
         'string' => 'O campo ":attribute" não pode ser superior a :max caracteres.',
         'array' => 'O campo ":attribute" não pode ter mais do que :max itens.',
     ],
-    'mimes' => 'O campo ":attribute" deve ser um arquivo do tipo: :values.',
-    'mimetypes' => 'O campo ":attribute" deve ser um arquivo do tipo: :values.',
+    'mimes' => 'O campo ":attribute" deve ser um ficheiro do tipo: :values.',
+    'mimetypes' => 'O campo ":attribute" deve ser um ficheiro do tipo: :values.',
     'min' => [
         'numeric' => 'O campo ":attribute" deve ser pelo menos :min.',
         'file' => 'O campo ":attribute" deve ter pelo menos :min kilobytes.',

@@ -15,7 +15,9 @@ import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowu
 import ReviewProposalsCard from "../ResponsibilityCards/ReviewProposals";
 import StaffRegistrationsCard from "../ResponsibilityCards/StaffRegistrations";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
+import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import { hasStaffManagementAccess } from "@/Utils/permissions";
+import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 export default function JuniorDistrictDirectorResponsibilities({ user }) {
     // The personal follow-up card is only useful for the 30 days right after
@@ -36,9 +38,13 @@ export default function JuniorDistrictDirectorResponsibilities({ user }) {
             <PerformanceEvaluationCard invertColors />
             <CreditCard invertColors />
             <ClientAnniversariesCard invertColors />
+            {/* Beside Aniversários: the two /lembretes lists, both scoped to the
+                viewer's own book plus the team's. */}
+            <PoliciesAtRiskCard invertColors />
             {hasStaffManagementAccess(user) && <StaffRegistrationsCard invertColors />}
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
             <PostTrainingFollowupCard invertColors />
+            <CreditSimulatorCard invertColors />
         </ResponsibilityContainer>
     );
 }

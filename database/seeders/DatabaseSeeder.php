@@ -41,6 +41,8 @@ class DatabaseSeeder extends Seeder
             EmailNotificationTypesSeeder::class,
             FundingRequiredDocumentsSeeder::class,
             NewsCategoriesSeeder::class,
+            ManualArticlesSeeder::class,
+            ManualArticlesContentSeeder::class,
         ]);
     }
 }

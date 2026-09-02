@@ -1,7 +1,6 @@
 import TopWorker from "./TopWorker";
 import UserAvatar from "../UserAvatar";
-import { FaInfoCircle } from "react-icons/fa";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
+import InfoTip from "@/Components/InfoTip";
 
 /**
  * The Pessoal tab's podium: the viewer against their peers at the same level,
@@ -82,23 +81,9 @@ export default function TopWorkers({ type, resultados }) {
                     <span className="inline-flex items-center gap-1.5">
                         Top 3 {type}
                         {hint && (
-                            <TooltipProvider>
-                                <Tooltip>
-                                    <TooltipTrigger asChild>
-                                        <button
-                                            type="button"
-                                            aria-label="Como é feito este top"
-                                            className="text-gray-400 hover:text-accent transition-colors"
-                                            onClick={(e) => e.preventDefault()}
-                                        >
-                                            <FaInfoCircle size={12} />
-                                        </button>
-                                    </TooltipTrigger>
-                                    <TooltipContent className="max-w-xs text-xs leading-relaxed">
-                                        {hint}
-                                    </TooltipContent>
-                                </Tooltip>
-                            </TooltipProvider>
+                            <InfoTip label="Como é feito este top">
+                                {hint}
+                            </InfoTip>
                         )}
                     </span>
                     <span className="block text-[11px] font-medium text-gray-400">

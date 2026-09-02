@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Models\GeneralSetting;
 use App\Services\Reminders\BirthdayReminderService;
+use App\Services\Reminders\AtRiskPolicyService;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 
@@ -52,6 +53,9 @@ class HomepageController extends Controller
             // Pop-ups de prioridade alta — clientes do utilizador que fazem anos
             // HOJE (para o pop-up de aniversário na homepage).
             'birthdaysToday' => $this->birthdaysToday(),
+            // Pop-ups de prioridade alta — apólices do utilizador em risco de
+            // cancelamento por atraso de pagamento (com o nível de gravidade).
+            'atRiskPolicies' => $this->atRiskPolicies(),
         ]);
     }
 
@@ -90,5 +94,58 @@ class HomepageController extends Controller
             return [];
         }
 
+    }
+
+    /**
+     * Perfis que veem os pop-ups de apólice em risco — apenas os que têm carteira
+     * própria (o consultor que trata do cliente). Gestão consulta nas listas.
+     */
+    private const AT_RISK_POPUP_ROLES = ['Consultant', 'TeamDirector', 'JuniorDistrictDirector'];
+
+    /**
+     * Apólices do utilizador autenticado em risco de cancelamento, com o nível de
+     * gravidade (1..5) que decide o pop-up mostrado:
+     *   1 = atraso inicial (< 11 dias)
+     *   2 = atraso ≥ 11 dias
+     *   3 = atraso ≥ 21 dias
+     *   4 = em processo de anulação (2º mês)
+     *   5 = apólice cancelada
+     */
+    private function atRiskPolicies(): array
+    {
+        $role = Auth::user()?->roles->first()?->name;
+        if (!in_array($role, self::AT_RISK_POPUP_ROLES, true)) {
+            return [];
+        }
+
+        try {
+            $svc = app(AtRiskPolicyService::class);
+            $uid = (int) Auth::id();
+            $byPolicy = [];
+
+            // Percorre do pior estado para o menos grave — a primeira ocorrência
+            // de cada apólice fixa o seu nível (não é rebaixada por um recibo menos grave).
+            foreach (['cancelled' => 5, 'pending_cancellation' => 4, 'overdue' => null] as $report => $fixedLevel) {
+                foreach ($svc->list([$uid], $report) as $row) {
+                    $num = $row['policy_number'] ?? null;
+                    if ($num === null || isset($byPolicy[$num])) {
+                        continue;
+                    }
+                    $days = (int) ($row['days_overdue'] ?? 0);
+                    $level = $fixedLevel ?? ($days >= 21 ? 3 : ($days >= 11 ? 2 : 1));
+                    $byPolicy[$num] = [
+                        'number' => $num,
+                        'name'   => $row['holder_name'] ?? 'Cliente',
+                        'days'   => $days,
+                        'amount' => $row['amount'] ?? null,
+                        'level'  => $level,
+                    ];
+                }
+            }
+
+            return array_values($byPolicy);
+        } catch (\Throwable $e) {
+            return [];
+        }
     }
 }

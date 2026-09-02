@@ -12,7 +12,9 @@ import EmitProposalsCard from "../ResponsibilityCards/EmitProposals";
 import EmitFundingCard from "../ResponsibilityCards/EmitFunding";
 import CreditCard from "../ResponsibilityCards/Credit";
 import EquipaCard from "../ResponsibilityCards/Equipa";
+import BancosMutuantesCard from "../ResponsibilityCards/BancosMutuantes";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
+import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 // Gestor(a) de Crédito (team-scoped). Always credit-focused; the insurance cards
 // (Simular / Ver Simulações / Rever / Emitir) self-hide when the Gestora is flagged
@@ -32,6 +34,7 @@ export default function CreditTeamManagerResponsibilities() {
         <ResponsibilityContainer isOpen>
             {<DashboardCard invertColors />}
             <ProcessManagementCard invertColors />
+            <BancosMutuantesCard invertColors />
             <SimulateCard invertColors />
             <SimulationsCard invertColors />
             <ReviewProposalsCard invertColors />
@@ -43,6 +46,7 @@ export default function CreditTeamManagerResponsibilities() {
             <NationalRankingCard invertColors />
             <DocumentsCard invertColors />
             {<CalendarCard invertColors />}
+            <CreditSimulatorCard invertColors />
         </ResponsibilityContainer>
     );
 }

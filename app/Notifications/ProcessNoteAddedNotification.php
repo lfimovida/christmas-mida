@@ -6,9 +6,10 @@ class ProcessNoteAddedNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        $number = $this->data['proposal_number'] ?? $this->data['proposal_id'] ?? null;
-        return $number
-            ? "Nova nota no processo de financiamento #{$number}"
+        $ref = $this->data['proposal_number']
+            ?? (isset($this->data['proposal_id']) ? '#' . $this->data['proposal_id'] : null);
+        return $ref
+            ? "Nova nota no processo de financiamento {$ref}"
             : "Nova nota num processo de financiamento";
     }
 

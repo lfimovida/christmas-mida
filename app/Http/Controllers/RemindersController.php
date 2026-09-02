@@ -9,13 +9,10 @@ use Inertia\Inertia;
 
 class RemindersController extends Controller
 {
-    /** Roles that see the whole company book. */
-    private const SEE_ALL_ROLES = ['CEO', 'FinancialDirector'];
-
     public function anniversaries(BirthdayReminderService $service)
     {
         $user = Auth::user();
-        [$scope, $canSeeAll, $showOwner] = $this->resolveScope($user);
+        [$scope, $canSeeAll, $showOwner] = AtRiskPolicyService::scopeFor($user);
 
         $clients = $service->upcoming();
         if (is_array($scope)) {
@@ -37,8 +34,12 @@ class RemindersController extends Controller
     public function atRisk(AtRiskPolicyService $service)
     {
         $user = Auth::user();
-        [$scope, $canSeeAll, $showOwner] = $this->resolveScope($user);
+        [$scope, $canSeeAll, $showOwner] = AtRiskPolicyService::scopeFor($user);
         $ownerIds = is_array($scope) ? $scope : null;
+
+        // Every viewer gets the five reports (decision of 11/8, reverting the
+        // three-card cut for commercial roles): the screen mirrors the Real Vida
+        // dashboard for everyone, scoped to the book the viewer may see.
 
         // One report at a time: the "Recibos cobrados" table alone reaches ~900
         // policies, so shipping all five would be far too much payload. The
@@ -56,6 +57,14 @@ class RemindersController extends Controller
         // do not exist in the platform, or empty for everyone.
         $owner = trim((string) request('owner', ''));
 
+        // Priority filter (from the Cobranças dashboard cards). Only meaningful
+        // on the "overdue" report; anywhere else it is silently dropped so a
+        // stale URL cannot filter a card whose days_overdue are all zero.
+        $priority = (string) request('priority', '');
+        if ($card !== 'overdue' || ! in_array($priority, AtRiskPolicyService::PRIORITY_LEVELS, true)) {
+            $priority = '';
+        }
+
         // Memoised and lazy: the cards are not part of partial visits (paging,
         // searching, filtering), and without the closure they were computed —
         // scanning the whole table — only for Inertia to discard them.
@@ -67,8 +76,8 @@ class RemindersController extends Controller
         return Inertia::render('Reminders/AtRisk', [
             'policies'   => fn () => $this->paginate(
                 $search !== ''
-                    ? $service->search($ownerIds, $search, $owner)
-                    : $service->list($ownerIds, $card, $owner)
+                    ? $service->search($ownerIds, $search, $owner, null, $showOwner)
+                    : $service->list($ownerIds, $card, $owner, $priority ?: null)
             ),
             'cards'       => fn () => $counts()['cards'],
             'lastSync'    => fn () => $counts()['last_sync'],
@@ -76,9 +85,14 @@ class RemindersController extends Controller
             'activeCard'  => $card,
             'search'      => $search,
             'owner'       => $owner,
+            'priority'    => $priority,
             'consultants' => fn () => $service->consultants($ownerIds, $card),
             'canSeeAll'   => $canSeeAll,
             'showOwner'   => $showOwner,
+            // Shortcut to the RVS sync page for whoever finds the data stale.
+            // Gated by the same roles as the rvs.sync route (CEO/FD) — showing
+            // it to anyone else would link straight into a 403.
+            'canSync'     => $user->hasAnyRole(AtRiskPolicyService::SEE_ALL_ROLES),
         ]);
     }
 
@@ -113,27 +127,4 @@ class RemindersController extends Controller
         ];
     }
 
-    /**
-     * Visible-owner scope for the current user:
-     *   - CEO / FinancialDirector -> whole company ('all')
-     *   - DE / DDJ (has a team)    -> own book + team (subtree user ids)
-     *   - Consultant (no team)     -> own book only
-     *
-     * showOwner is true when the user sees more than just their own book, so the
-     * page shows the "Consultor" column to tell whose client/policy it is.
-     *
-     * @return array{0: string|int[], 1: bool, 2: bool}  [scope, canSeeAll, showOwner]
-     */
-    private function resolveScope($user): array
-    {
-        if ($user->hasAnyRole(self::SEE_ALL_ROLES)) {
-            return ['all', true, true];
-        }
-
-        $ids = $user->getTeamMembers()->pluck('id')->toArray();
-        $ids[] = $user->id;
-        $ids = array_values(array_unique($ids));
-
-        return [$ids, false, count($ids) > 1];
-    }
 }

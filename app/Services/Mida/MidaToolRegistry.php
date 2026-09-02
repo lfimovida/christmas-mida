@@ -9,6 +9,7 @@ use App\Models\ProcessNote;
 use App\Models\Proposal;
 use App\Models\User;
 use App\Services\Mida\MidaKnowledgeService;
+use App\Services\Mida\MidaManualService;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpKernel\Exception\HttpExceptionInterface;
@@ -115,6 +116,7 @@ class MidaToolRegistry
                 'get_policy' => $this->getPolicy($args, $user),
                 'list_notifications' => $this->listNotifications($args, $user),
                 'search_product_docs' => $this->searchProductDocs($args),
+                'search_user_manual' => $this->searchUserManual($args, $user),
                 'add_process_note' => $this->addProcessNote($args, $user),
                 'update_process_priority' => $this->updateProcessPriority($args, $user),
                 'update_process_stage' => $this->updateProcessStage($args, $user),
@@ -168,7 +170,10 @@ class MidaToolRegistry
             'number' => $p->number,
             'stage' => $p->stage,
             'priority' => $p->priority,
-            'pending_side' => $p->pending_side,
+            // Derived (not the raw column) so Mida and the lateral card always
+            // report the same side even after a raw-SQL stage advance. See
+            // Proposal::effectivePendingSide().
+            'pending_side' => $p->effectivePendingSide(),
             'creator' => $userNames[$p->creator_id] ?? null,
             'assigned_to' => $userNames[$p->assigned_id] ?? null,
             'updated_at' => optional($p->updated_at)->toDateString(),
@@ -199,7 +204,10 @@ class MidaToolRegistry
             'number' => $proposal->number,
             'stage' => $proposal->stage,
             'priority' => $proposal->priority,
-            'pending_side' => $proposal->pending_side,
+            // Derived (not the raw column) so Mida and the lateral card always
+            // report the same side even after a raw-SQL stage advance. See
+            // Proposal::effectivePendingSide().
+            'pending_side' => $proposal->effectivePendingSide(),
             'creator' => $names[$proposal->creator_id] ?? null,
             'assigned_to' => $names[$proposal->assigned_id] ?? null,
             'created_at' => optional($proposal->created_at)->toDateTimeString(),
@@ -304,6 +312,42 @@ class MidaToolRegistry
             'returned' => count($passages),
             'passages' => $passages,
             'note' => 'Responda apenas com base nestes excertos e cite a fonte (produto + documento). Se não bastarem, diga-o.',
+        ]);
+    }
+
+    /**
+     * Semantic search over the user manual (how to use the application).
+     * Role-filtered: only articles the user may see are considered.
+     */
+    private function searchUserManual(array $args, User $user): array
+    {
+        $query = trim((string) ($args['query'] ?? ''));
+        if ($query === '') {
+            return $this->fail('A pergunta (query) é obrigatória.');
+        }
+
+        $results = app(MidaManualService::class)->search($query, $user->getRoleNames()->all());
+
+        if ($results === []) {
+            return $this->ok([
+                'returned' => 0,
+                'passages' => [],
+                'note' => 'Nada encontrado no manual do utilizador para esta pergunta. Não invente — diga que não encontrou e sugira contactar o suporte.',
+            ]);
+        }
+
+        $passages = array_map(fn ($r) => [
+            'source' => $r['citation'],
+            'title' => $r['title'],
+            'slug' => $r['slug'],
+            'relevance' => round($r['score'], 3),
+            'text' => $r['content'],
+        ], $results);
+
+        return $this->ok([
+            'returned' => count($passages),
+            'passages' => $passages,
+            'note' => 'Responda apenas com base nestes excertos e cite o artigo do manual (título). Se não bastarem, diga-o.',
         ]);
     }
 
@@ -670,6 +714,20 @@ class MidaToolRegistry
                         'properties' => [
                             'query' => ['type' => 'string', 'description' => 'A pergunta ou termos a procurar, em linguagem natural (ex.: "o seguro de saúde cobre fisioterapia?", "período de carência", "exclusões da morte por acidente").'],
                             'limit' => ['type' => 'integer', 'description' => 'Máx. de excertos a devolver (1-8, por omissão 5).'],
+                        ],
+                    ],
+                ],
+            ],
+            'search_user_manual' => [
+                'roles' => '*',
+                'def' => [
+                    'name' => 'search_user_manual',
+                    'description' => 'Pesquisa no manual do utilizador da plataforma LF Seguros para responder a perguntas sobre COMO USAR A APLICAÇÃO — "como faço X", "onde encontro Y", "como funciona a funcionalidade Z", passos de um ecrã ou fluxo. NÃO usar para condições, coberturas ou exclusões dos produtos de seguro (para isso use search_product_docs). Responda apenas com base nos excertos devolvidos, citando o artigo do manual (título).',
+                    'parameters' => [
+                        'type' => 'object',
+                        'required' => ['query'],
+                        'properties' => [
+                            'query' => ['type' => 'string', 'description' => 'A pergunta em linguagem natural (ex.: "como crio uma proposta?", "onde vejo as minhas comissões?", "como funciona a gestão de crédito?").'],
                         ],
                     ],
                 ],

@@ -71,6 +71,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             'funding_documents_request': 'Pedido de Documentos',
             'funding_documents_reminder': 'Lembrete de Documentos',
             'funding_documents_submitted': 'Documentos em validação',
+            'funding_bank_selected': 'Banco selecionado',
             'funding_documents_approved': 'Documentos Aprovados',
             'funding_documents_rejected': 'Documentos Devolvidos',
             'funding_documents_rejected_consultant': 'Documentação Devolvida ao Cliente',
@@ -100,8 +101,8 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Nova proposta de financiamento${data.client_name ? ` para ${data.client_name}` : ''}`;
             case 'new_insurance_proposal':
                 const parts = [];
-                if (data.proposal_id) {
-                    parts.push(`#${data.proposal_id}`);
+                if (data.proposal_number || data.proposal_id) {
+                    parts.push(data.proposal_number || `#${data.proposal_id}`);
                 }
                 if (data.insurance_type && data.insurance_type !== 'N/A') {
                     parts.push(data.insurance_type);
@@ -112,9 +113,9 @@ export default function NotificationsIndex({ auth, notifications }) {
                 const details = parts.length > 0 ? ` - ${parts.join(' - ')}` : '';
                 return `Nova proposta de seguro${details}`;
             case 'proposal_status_changed':
-                return `Proposta #${data.proposal_id || 'N/A'} mudou de "${data.old_status || 'N/A'}" para "${data.new_status || 'N/A'}"`;
+                return `Proposta ${data.proposal_number || `#${data.proposal_id || 'N/A'}`} mudou de "${data.old_status || 'N/A'}" para "${data.new_status || 'N/A'}"`;
             case 'funding_stage_changed':
-                return `Financiamento #${data.proposal_id || 'N/A'} mudou para "${data.new_stage || 'N/A'}"`;
+                return `Financiamento ${data.proposal_number || `#${data.proposal_id || 'N/A'}`} mudou para "${data.new_stage || 'N/A'}"`;
             case 'process_note_added': {
                 const processRef = data.proposal_number || `#${data.proposal_id || 'N/A'}`;
                 const author = data.author_name ? ` por ${data.author_name}` : '';
@@ -134,7 +135,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'trainee_reproved':
                 return `O/A formando(a) ${data.trainee_name || ''} foi reprovado(a) no teste "${data.quiz_name || ''}" com ${data.score || 0}/${data.max_score || 0} pontos`;
             case 'rgpd_consent_expired': {
-                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
                 const who = data.client_name ? ` — cliente ${data.client_name}` : '';
                 if (data.reason === 'client_explicit') {
                     return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}. Proposta marcada como recusada.`;
@@ -147,12 +148,18 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Cliente aceitou o consentimento RGPD na proposta ${ref}${who}`;
             }
             case 'rgpd_consent_rejected': {
-                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
                 const who = data.client_name ? ` — ${data.client_name}` : '';
                 return `Cliente recusou o consentimento RGPD na proposta ${ref}${who}`;
             }
+            case 'funding_bank_selected': {
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
+                const who = data.client_name ? ` ${data.client_name}` : '';
+                const bank = data.bank_name ? ` — escolheu o banco ${data.bank_name}` : ' escolheu o banco';
+                return `Cliente${who}${bank} no processo ${ref}`;
+            }
             case 'funding_documents_submitted': {
-                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
                 const who = data.client_name ? ` de ${data.client_name}` : '';
                 const count = data.documents_count
                     ? (data.documents_total
@@ -163,12 +170,12 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Cliente${who} ${verb} da proposta ${ref}${count}`;
             }
             case 'funding_documents_approved': {
-                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
                 const who = data.client_name ? ` de ${data.client_name}` : '';
                 return `Documentos aprovados na proposta ${ref}${who}`;
             }
             case 'funding_documents_rejected': {
-                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
                 const who = data.client_name ? ` de ${data.client_name}` : '';
                 return `Documentos devolvidos ao cliente na proposta ${ref}${who}`;
             }
@@ -214,7 +221,7 @@ export default function NotificationsIndex({ auth, notifications }) {
                 return `Processo ${ref} cancelado automaticamente por não receção dos documentos no prazo${who}`;
             }
             case 'funding_documents_rejected_consultant': {
-                const ref = data.proposal_id ? `#${data.proposal_id}` : '';
+                const ref = data.proposal_number || (data.proposal_id ? `#${data.proposal_id}` : '');
                 const who = data.client_name ? ` de ${data.client_name}` : '';
                 return `Documentação devolvida ao cliente na proposta ${ref}${who}`;
             }
@@ -370,6 +377,7 @@ export default function NotificationsIndex({ auth, notifications }) {
             case 'rgpd_consent_confirmed':
             case 'rgpd_consent_rejected':
             case 'funding_documents_submitted':
+            case 'funding_bank_selected':
             case 'funding_documents_approved':
             case 'funding_documents_rejected':
             case 'funding_documents_rejected_consultant':

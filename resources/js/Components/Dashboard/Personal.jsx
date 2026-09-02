@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { router } from "@inertiajs/react";
 import DateRangePicker from "@/Components/Dashboard/DateRangePicker";
 import ProductionChart from "@/Components/Dashboard/ProductionChart";
@@ -10,73 +9,22 @@ import NavigatePerObjective from "@/Components/Dashboard/NavigatePerObjective";
 import PoliciesStatusCounter from "@/Components/Dashboard/PoliciesStatusCounter";
 import PolicyStatusCounter from "./PolicyStatusCounter";
 import SegmentedToggle, { PERIOD_OPTIONS } from "@/Components/Dashboard/SegmentedToggle";
+import {
+    SECTOR_INSURANCES,
+    SECTOR_OPTIONS,
+    TwoColumns,
+    useSector,
+} from "@/Components/Dashboard/sectorLayout";
 import { IoIosCheckmarkCircle } from "react-icons/io";
 import { MdCancel } from "react-icons/md";
 import { TbClockHour9Filled } from "react-icons/tb";
-import { FaShieldAlt, FaEuroSign } from "react-icons/fa";
-import CardObjective from "./CardObjective";
 import { format, startOfMonth, endOfMonth } from "date-fns";
 import FilterBadge from "@/Components/Dashboard/FilterBadge";
 
-/**
- * Which business the tab is showing. The two used to sit side by side in a
- * two-column grid; the revised design shows one at a time so each gets the
- * full width. Same switch component as the period, so the two read as the
- * same kind of control.
- *
- * The values are the BusinessSector slugs the backend already uses, so the URL
- * does not invent a third name for the same two things.
- */
-const SECTOR_PARAM = "sector";
-const SECTOR_INSURANCES = "insurances";
-const SECTOR_FUNDINGS = "fundings";
-
-const SECTOR_OPTIONS = [
-    { value: SECTOR_INSURANCES, label: "Seguros", Icon: FaShieldAlt, title: "Apólices, propostas e produção de seguros" },
-    { value: SECTOR_FUNDINGS, label: "Financiamentos", Icon: FaEuroSign, title: "Escrituras, intermediação e produção de financiamentos" },
-];
-
 export default function PersonalDashboard({ resultados }) {
     const urlParams = new URLSearchParams(window.location.search);
-    // Read from the URL so a reload, a bookmark, or Back from one of the
-    // "Mais >>" lists returns to the sector you were on. Anything unrecognised
-    // falls back to seguros rather than rendering an empty tab.
-    const [sector, setSector] = useState(() =>
-        urlParams.get(SECTOR_PARAM) === SECTOR_FUNDINGS ? SECTOR_FUNDINGS : SECTOR_INSURANCES
-    );
+    const [sector, changeSector] = useSector();
 
-    // Written straight into the address bar instead of through a visit: both
-    // sectors already travel inside `resultados`, so a round trip would buy
-    // nothing and cost a flicker on every click. replaceState and not
-    // pushState because Back should leave the dashboard, not walk backwards
-    // through toggle clicks. Absent means seguros, mirroring how `period` is
-    // only in the URL when it is not the default.
-    //
-    // `router.page.url` has to move with it. Inertia re-writes the address bar
-    // from its own copy of the URL on every scroll — handleScrollEvent →
-    // saveScrollPositions → replaceState(page) — so touching only
-    // window.history left the parameter to be wiped a second later, and Back
-    // restored the sector-less URL. Undocumented property, but it is the same
-    // bookkeeping Inertia does to itself; guarded so a future rename degrades
-    // to "the toggle stops surviving reloads" rather than to a crash.
-    const changeSector = (value) => {
-        setSector(value);
-
-        const params = new URLSearchParams(window.location.search);
-        if (value === SECTOR_FUNDINGS) {
-            params.set(SECTOR_PARAM, value);
-        } else {
-            params.delete(SECTOR_PARAM);
-        }
-
-        const query = params.toString();
-        const url = query ? `${window.location.pathname}?${query}` : window.location.pathname;
-
-        if (router.page) {
-            router.page.url = url;
-        }
-        window.history.replaceState({ ...window.history.state, url }, '', url);
-    };
     const handleDateRangeChange = (type, range) => {
         const params = new URLSearchParams(window.location.search);
         
@@ -233,23 +181,17 @@ export default function PersonalDashboard({ resultados }) {
     const currentValueFunding = Number(resultados?.funding?.current ?? 0);
     const maxValueFunding = Number(resultados?.funding?.max ?? 375000);
     const percentageFunding = Math.min(maxValueFunding > 0 ? (currentValueFunding / maxValueFunding) * 100 : 0, 100);
+    // Compared on the raw values, not on the percentage: that one is capped at
+    // 100 by Math.min, so it can only ever say "full", never "past it".
+    const fundingReached = maxValueFunding > 0 && currentValueFunding >= maxValueFunding;
 
-    // One list feeding both the mobile grid and the desktop rail — they were
-    // two hand-kept copies of the same cards. Order and contents follow the
-    // revised design; "Apoio ao Cliente" and "Submeter" came out of it (both
-    // pointed at the placeholder page, so nothing was lost). "Propostas" is
-    // the insurance review list and "Processos de Crédito" the credit one —
-    // they used to share /processos, which made one of them redundant.
-    const comingSoon = (feature) => `${route("coming-soon")}?feature=${encodeURIComponent(feature)}`;
-    const objectiveCards = [
-        { title: "Simular", route: route("simulate") },
-        { title: "Propostas", route: route("proposal.review") },
-        { title: "Processos de Crédito", route: route("processes") },
-        { title: "Leads", route: route("dashboard.leads") },
-        { title: "Cancelados", route: comingSoon("Cancelados") },
-        { title: "Pagamentos em Atraso", route: comingSoon("Pagamentos em Atraso") },
-        { title: "Calendário", route: route("calendar") },
-    ];
+    // "Navegar por objetivo" is the shared NavigatePerObjective now — client
+    // request of 11 Aug: the cards should follow what the user actually uses.
+    // The first three (this tab's core actions) are pinned; the other three
+    // are earned by use, and these defaults keep day one identical to the
+    // hand-written list this replaced.
+    const objectiveFixed = ["simulate", "proposal-review", "processes"];
+    const objectiveDefaults = ["leads", "at-risk", "calendar"];
 
     return (
         <div className="py-6 sm:py-8 md:py-12 px-4 sm:px-6 md:px-12 lg:px-20 bg-white rounded-3xl rounded-tr-none flex flex-col">
@@ -267,8 +209,18 @@ export default function PersonalDashboard({ resultados }) {
                     The "Quanto te falta para…" wording (the shape used on the
                     fundings bar below) can only come back once the sum is
                     scoped to that same 12-month window. */}
+                {/* Once unlocked the threshold moves OFF the bar and into this
+                    sentence. On a full bar it was printed at the right-hand end
+                    as a second figure — "42.924,82 API … 20.000 API" — which
+                    reads as a target still to be met, and a smaller one than the
+                    number beside it. As a fact about the past it is unambiguous,
+                    and the bar is left with one number on it.
+                    While it is still a target it stays on the bar, because
+                    that is the only place it is shown. */}
                 {walletUnlocked ? (
-                    <span className="text-center text-xs text-green-600 font-bold">✓ Carteira pessoal desbloqueada</span>
+                    <span className="text-center text-xs text-green-600 font-bold">
+                        ✓ Carteira pessoal desbloqueada aos {maxValueAPI.toLocaleString("de-DE")} API
+                    </span>
                 ) : (
                     <span className="text-center text-xs">
                         Carteira pessoal por desbloquear
@@ -303,12 +255,16 @@ export default function PersonalDashboard({ resultados }) {
                         </div>
                     )}
 
-                    {/* Text inside the progress bar */}
-                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
-                        <span className="text-primary truncate">
-                            {maxValueAPI.toLocaleString("de-DE")} API
-                        </span>
-                    </div>
+                    {/* The threshold, at the right-hand end — only while it is
+                        still a threshold. Once unlocked the sentence above says
+                        it instead. */}
+                    {!walletUnlocked && (
+                        <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
+                            <span className="text-primary truncate">
+                                {maxValueAPI.toLocaleString("de-DE")} API
+                            </span>
+                        </div>
+                    )}
                 </div>
             </div>
 
@@ -322,7 +278,18 @@ export default function PersonalDashboard({ resultados }) {
                     2027 the bar starts adding last year's production to a
                     one-year target. Say "anual" only after the sum is scoped to
                     the year. */}
-                <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos</span>
+                {/* Same rule as the wallet bar: once the target is met it stops
+                    being a target, so it moves off the bar and into the
+                    sentence. Left where it was, the question "quanto te falta?"
+                    would sit on top of a full bar and never be answered — the
+                    exact fault the wallet caption had. */}
+                {fundingReached ? (
+                    <span className="text-center text-xs text-green-600 font-bold">
+                        ✓ Meta da L&amp;F de financiamentos atingida — {maxValueFunding.toLocaleString("de-DE")} €
+                    </span>
+                ) : (
+                    <span className="text-center text-xs">Quanto te falta para atingir a meta da L&amp;F de financiamentos</span>
+                )}
                 <div className="mt-5 relative w-full h-8 sm:h-10 rounded-full bg-secondary">
                     <div
                         className="absolute top-0 left-0 h-full"
@@ -350,12 +317,15 @@ export default function PersonalDashboard({ resultados }) {
                         </div>
                     )}
 
-                    {/* Text inside the progress bar */}
-                    <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
-                        <span className="text-primary truncate">
-                            {maxValueFunding.toLocaleString("de-DE")} €
-                        </span>
-                    </div>
+                    {/* The target, at the right-hand end — only while it is still
+                        a target. See the wallet bar above. */}
+                    {!fundingReached && (
+                        <div className="text-center absolute inset-0 flex justify-end items-center px-2 sm:px-4 text-white font-bold text-sm sm:text-lg md:text-xl">
+                            <span className="text-primary truncate">
+                                {maxValueFunding.toLocaleString("de-DE")} €
+                            </span>
+                        </div>
+                    )}
                 </div>
             </div>
             {/* Sector switch on the left, page-level period scope on the right.
@@ -384,10 +354,10 @@ export default function PersonalDashboard({ resultados }) {
                 chart + podium on the next. The old version needed a subgrid to
                 keep the two sectors' rows aligned; with a single sector on
                 screen there is nothing left to align. */}
-            <div className="mt-4 sm:mt-5 flex flex-col gap-6 sm:gap-8">
+            <div className="mt-5 sm:mt-6 flex flex-col gap-8 sm:gap-12">
                 {sector === SECTOR_INSURANCES ? (
                 <>
-                <div className="flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:gap-x-5 lg:gap-y-0 lg:items-start">
+                <TwoColumns>
                     <div className="min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
                         <span className="flex items-center gap-2 flex-wrap">
@@ -457,12 +427,16 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                     </div>
                     </div>
-                </div>
+                </TwoColumns>
 
                 {/* Chart on the left, podium on the right — the sector is
                     already named by the switch above, but the title stays
-                    because the two charts differ in unit (API vs €). */}
-                <div className="flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:gap-x-5 lg:items-start">
+                    because the two charts differ in unit (API vs €). No rule
+                    down the middle here — the chart is already a card, so its
+                    own edge marks the boundary that the counters above had
+                    nothing to mark theirs with. The gutter is still the same
+                    width, so the two rows line up down the page. */}
+                <TwoColumns rule={false}>
                     <div className="min-w-0">
                         <ProductionChart
                             title="Produção · Seguros"
@@ -472,7 +446,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                     </div>
                     <div className="min-w-0"><TopWorkers type="Seguros" resultados={resultados} /></div>
-                </div>
+                </TwoColumns>
 
                 {/* "Produção Pessoal Mensal" (insurances) — hidden: the design
                     only has one chart per sector. The backend still sends
@@ -489,7 +463,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                 </>
                 ) : (
                 <>
-                <div className="flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:gap-x-5 lg:gap-y-0 lg:items-start">
+                <TwoColumns>
                     <div className="min-w-0">
                     <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-2 sm:gap-0">
                         <span className="flex items-center gap-2 flex-wrap">
@@ -516,7 +490,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         Ordered by how far along the deed is, which puts the two
                         "already happened" figures side by side and leaves the
                         one that has not happened yet at the end. */}
-                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-4">
+                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
                         <PolicyStatusCounter
                             status="Efetuadas"
                             hint="Escrituras já realizadas E registadas pela Direção Financeira — são estas que contam para a produção. Período pela data da escritura."
@@ -563,7 +537,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                     </div>
                     {/* Five counters in half the width now, so the third column
                         only comes in at xl — at lg they were shaving digits. */}
-                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-4">
+                    <div className="mt-5 grid grid-cols-2 xl:grid-cols-3 gap-3 sm:gap-x-5 gap-y-6">
                         {/* Credit counters link to the process list, not to the
                             insurance policies page. "Descontinuados" and
                             "Pendentes" span several stages, so they open the
@@ -590,8 +564,15 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                             plusHyperLinkRoute={creditLink("process.completed", { status: "cancelados" })}
                             Icon={<MdCancel size="20" color="#FF0000" />}
                         />
+                        {/* "RGPD" leads deliberately. The label truncates in a
+                            narrow track, and as "Recusados RGPD" the word that
+                            fell off was the only one identifying it —
+                            "Recusados …" sits one letter from "Recusadas", the
+                            insurance-proposal counter on the other sector.
+                            Leading with RGPD makes the identifying word the
+                            last to go. */}
                         <PolicyStatusCounter
-                            status="Recusados RGPD"
+                            status="RGPD recusado"
                             hint="Processos recusados no consentimento RGPD. Período pela data de submissão da proposta."
                             numberOfPolicies={resultados?.proposals_funding?.recusados_rgpd ?? 0}
                             plusHyperLinkRoute={creditLink("process.completed", { status: "recusados-rgpd" })}
@@ -606,9 +587,10 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                     </div>
                     </div>
-                </div>
+                </TwoColumns>
 
-                <div className="flex flex-col gap-6 sm:gap-8 lg:grid lg:grid-cols-2 lg:gap-x-5 lg:items-start">
+                {/* Same as the seguros chart row — no rule, matching gutter. */}
+                <TwoColumns rule={false}>
                     <div className="min-w-0">
                         <ProductionChart
                             title="Produção · Financiamentos"
@@ -620,7 +602,7 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                         />
                     </div>
                     <div className="min-w-0"><TopWorkers type="Financiamentos" resultados={resultados} /></div>
-                </div>
+                </TwoColumns>
 
                 {/* "Produção Pessoal Mensal" (fundings) — hidden, see the note
                     in the insurances branch.
@@ -636,31 +618,8 @@ plusHyperLinkRoute={proposalsLink(resultados?.proposals_insurance?.refused_statu
                 </>
                 )}
             </div>
-            <div className="w-full pt-6 sm:pt-8 md:pt-12 h-full flex flex-col items-center">
-                <span className="text-primary pb-3 sm:pb-4 font-black text-lg sm:text-xl">
-                    Navegar por objetivo
-                </span>
-                <div className="bg-primary-light rounded-3xl w-full p-3 sm:p-5">
-                    {/* Mobile: Grid layout (columns) */}
-                    <div className="grid grid-cols-2 sm:hidden gap-2">
-                        {objectiveCards.map((card) => (
-                            <CardObjective key={card.title} title={card.title} route={card.route} />
-                        ))}
-                    </div>
-
-                    {/* Desktop: Horizontal scroll layout */}
-                    <div className="hidden sm:flex items-center h-28">
-                        {/* Mais Button */}
-                        <span className="text-xs sm:text-sm text-primary whitespace-nowrap flex-shrink-0 mr-4">{`<< Mais`}</span>
-
-                        {/* Cards Container */}
-                        <div className="flex space-x-2 overflow-x-auto flex-1">
-                            {objectiveCards.map((card) => (
-                                <CardObjective key={card.title} title={card.title} route={card.route} />
-                            ))}
-                        </div>
-                    </div>
-                </div>
+            <div className="w-full pt-6 sm:pt-8 md:pt-12">
+                <NavigatePerObjective fixed={objectiveFixed} defaults={objectiveDefaults} centerTitle />
             </div>
         </div>
     );

@@ -41,8 +41,17 @@ class CheckExpiredRgpdConsents extends Command
             // which the client explicitly does not want.
             ->whereHas('proposal', fn ($q) => $q->whereIn('stage', Proposal::RGPD_PENDING_STAGES))
             ->when($proposalId, fn ($q) => $q->where('proposal_id', $proposalId))
-            ->with('proposal')
-            ->get();
+            ->with(['proposal', 'accountHolder'])
+            ->get()
+            // A titular added to a process already under way (LF-100084) is
+            // exempt: this deadline exists so a brand-new process doesn't sit
+            // unsigned forever, and firing it here would close a process
+            // already deep in the funnel — possibly with the 1st titular's
+            // documentation approved — because the titular who was just added
+            // took a week to click. His consent stays pending and the
+            // gestor(a) chases him, or removes him.
+            ->reject(fn (ProposalRgpdConsent $consent) => $consent->isLateAddition())
+            ->values();
 
         if ($expired->isEmpty()) {
             $this->info('No expired RGPD consents.');
@@ -83,6 +92,7 @@ class CheckExpiredRgpdConsents extends Command
                     [
                         'client_name' => $consent->client_name,
                         'proposal_id' => $consent->proposal_id,
+                        'proposal_number' => $consent->proposal?->number,
                     ],
                     $consent->proposal,
                     $consent->client_email
@@ -95,6 +105,7 @@ class CheckExpiredRgpdConsents extends Command
                         'client_name' => $consent->client_name,
                         'client_email' => $consent->client_email,
                         'proposal_id' => $consent->proposal_id,
+                        'proposal_number' => $consent->proposal?->number,
                         'sent_at' => optional($consent->sent_at)->format('Y-m-d H:i'),
                         'rejected_at' => optional($consent->rejected_at)->format('Y-m-d H:i'),
                     ],

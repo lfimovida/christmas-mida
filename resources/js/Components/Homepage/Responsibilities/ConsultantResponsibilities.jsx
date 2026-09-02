@@ -12,7 +12,9 @@ import CreditCard from "../ResponsibilityCards/Credit";
 import ProcessManagementCard from "../ResponsibilityCards/ProcessManagement";
 import MyPostTrainingFollowupCard from "../ResponsibilityCards/MyPostTrainingFollowup";
 import ClientAnniversariesCard from "../ResponsibilityCards/ClientAnniversaries";
+import PoliciesAtRiskCard from "../ResponsibilityCards/PoliciesAtRisk";
 import NationalRankingCard from "../ResponsibilityCards/NationalRanking";
+import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 export default function ConsultantResponsibilities() {
     // The follow-up card is only useful for the 30 days right after the
@@ -34,7 +36,11 @@ export default function ConsultantResponsibilities() {
             <CreditCard invertColors />
             <NationalRankingCard invertColors />
             <ClientAnniversariesCard invertColors />
+            {/* Beside Aniversários: the two /lembretes lists, both scoped to the
+                viewer's own book by AtRiskPolicyService::scopeFor(). */}
+            <PoliciesAtRiskCard invertColors />
             {showPostTrainingFollowup && <MyPostTrainingFollowupCard invertColors />}
+            <CreditSimulatorCard invertColors />
         </ResponsibilityContainer>
     );
 }

@@ -189,7 +189,50 @@ class AcademyTraineesController extends Controller
             'trainee' => $trainee,
             'canComplete' => $canComplete,
             'nextAgentCode' => $nextAgentCode,
+            'videoProgress' => $this->buildVideoProgress($trainee),
         ]);
+    }
+
+    /**
+     * Progresso de vídeos do formando por módulo (para o formador/admin ver se
+     * completou). Usa os módulos do tipo correspondente ao perfil do formando.
+     */
+    private function buildVideoProgress(AcademyTrainee $trainee): array
+    {
+        $tipo = \App\Models\AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido);
+
+        $query = \App\Models\AcademyModule::where('is_active', true)->with('videos');
+        if ($tipo) {
+            $query->where('tipo', $tipo);
+        }
+        $modules = $query->orderBy('ordem')->get();
+
+        $progress = \App\Models\AcademyVideoProgress::where('user_id', $trainee->user_id)
+            ->get()
+            ->keyBy('video_id');
+
+        return $modules->map(function ($module) use ($progress) {
+            $videos = $module->videos->map(function ($v) use ($progress) {
+                $p = $progress->get($v->id);
+                return [
+                    'id' => $v->id,
+                    'titulo' => $v->titulo ?: $v->original_name,
+                    'completed' => $p?->completed_at !== null,
+                    'completed_at' => $p?->completed_at?->toISOString(),
+                ];
+            });
+            $total = $videos->count();
+            $done = $videos->where('completed', true)->count();
+
+            return [
+                'id' => $module->id,
+                'nome' => $module->nome,
+                'total_videos' => $total,
+                'completed_videos' => $done,
+                'is_completed' => $total > 0 && $done === $total,
+                'videos' => $videos->values(),
+            ];
+        })->values()->all();
     }
 
     public function myProgress()

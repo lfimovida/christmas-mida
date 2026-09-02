@@ -248,6 +248,154 @@ class CCDocumentController extends Controller
     }
 
     /**
+     * LF-249 — "Documento Importante" na emissão (session-based, single slot).
+     *
+     * Secção exclusiva na emissão de todos os produtos: um campo dedicado para
+     * anexar UM documento importante ao processo. É um único slot — carregar de
+     * novo substitui o anterior. Fica em sessão durante o wizard e é persistido
+     * como Document (document_type='important') na submissão da proposta.
+     */
+    public function uploadImportantDuringCreation(Request $request)
+    {
+        $validated = $request->validate([
+            'file' => ['required', 'file', 'mimes:pdf,jpg,jpeg,png', 'max:16384'],
+        ], [
+            'file.required' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.file' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.mimes' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+            'file.max' => 'O ficheiro não foi carregado corretamente. Verifique que o tamanho não excede 16MB e tente novamente.',
+        ]);
+
+        try {
+            $proposal = session()->get('proposal');
+            if (!$proposal) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['file' => 'Sessão de proposta não encontrada. Por favor, recarregue a página.']);
+                }
+                return response()->json(['success' => false, 'message' => 'No proposal session found'], 400);
+            }
+
+            $file = $request->file('file');
+            $user = Auth::user();
+            $isTrainee = $user->getRoleNames()->first() == 'Trainee' && MockModeService::isMockModeEnabled();
+
+            // Single slot: replacing drops the previous temp file first.
+            if (!empty($proposal['important_document']['temp_path'])) {
+                Storage::disk('local')->delete($proposal['important_document']['temp_path']);
+            }
+
+            $tempPath = $isTrainee ? null : $file->store('temp/important-documents', 'local');
+
+            $proposal['important_document'] = [
+                'temp_path' => $tempPath,
+                'original_name' => $file->getClientOriginalName(),
+                'size' => $file->getSize(),
+                'mime_type' => $file->getMimeType(),
+                'is_mock' => $isTrainee,
+            ];
+            session()->put('proposal', $proposal);
+
+            if ($request->header('X-Inertia')) {
+                return redirect()->back();
+            }
+            return response()->json([
+                'success' => true,
+                'message' => 'Documento importante carregado com sucesso',
+                'file' => ['name' => $file->getClientOriginalName(), 'size' => $file->getSize()],
+            ]);
+        } catch (\Exception $e) {
+            Log::error('Important document upload error: ' . $e->getMessage());
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['file' => 'Erro ao carregar documento: ' . $e->getMessage()]);
+            }
+            return response()->json(['success' => false, 'message' => 'Failed to upload important document: ' . $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * LF-249 — remover o "Documento Importante" da sessão (idempotente).
+     */
+    public function deleteImportantDuringCreation(Request $request)
+    {
+        try {
+            $proposal = session()->get('proposal');
+            if (!$proposal) {
+                if ($request->header('X-Inertia')) {
+                    return redirect()->back()->withErrors(['file' => 'Sessão de proposta não encontrada.']);
+                }
+                return response()->json(['success' => false, 'message' => 'No proposal session found'], 400);
+            }
+
+            if (!empty($proposal['important_document']['temp_path'])) {
+                Storage::disk('local')->delete($proposal['important_document']['temp_path']);
+            }
+            unset($proposal['important_document']);
+            session()->put('proposal', $proposal);
+
+            if ($request->header('X-Inertia')) {
+                return redirect()->back();
+            }
+            return response()->json(['success' => true, 'message' => 'Documento importante removido']);
+        } catch (\Exception $e) {
+            Log::error('Important document deletion error: ' . $e->getMessage());
+            if ($request->header('X-Inertia')) {
+                return redirect()->back()->withErrors(['file' => 'Erro ao eliminar documento: ' . $e->getMessage()]);
+            }
+            return response()->json(['success' => false, 'message' => 'Failed to delete important document: ' . $e->getMessage()], 500);
+        }
+    }
+
+    /**
+     * LF-249 — persistir o "Documento Importante" da sessão como Document do
+     * processo (document_type='important'). Chamado na submissão de qualquer
+     * produto (funding/insurance). Best-effort: nunca faz falhar a emissão.
+     */
+    public static function persistImportantDocumentFromSession(Proposal $proposal, array $proposalSession): void
+    {
+        if (MockModeService::isMockModeEnabled()) {
+            return;
+        }
+        $data = $proposalSession['important_document'] ?? null;
+        if (!$data || empty($data['temp_path'])) {
+            return;
+        }
+        if (!Storage::disk('local')->exists($data['temp_path'])) {
+            return;
+        }
+
+        try {
+            // Guardado CIFRADO no disco PRIVADO (como os restantes documentos do
+            // processo) — nunca no disco público, para não ficar acessível por URL
+            // sem autenticação. É servido via documents.view/documents.download
+            // (ramo do disco privado, que desencripta), com controlo de acesso.
+            $tempFullPath = Storage::disk('local')->path($data['temp_path']);
+            $contents = file_get_contents($tempFullPath);
+            $ext = strtolower(pathinfo($data['original_name'] ?? 'documento', PATHINFO_EXTENSION)) ?: 'dat';
+            $path = "proposals/{$proposal->id}/important/" . now()->format('YmdHis') . '_' . \Illuminate\Support\Str::random(8) . '.' . $ext;
+
+            Storage::disk('private')->put($path, \Illuminate\Support\Facades\Crypt::encrypt($contents));
+            @chmod(Storage::disk('private')->path($path), 0600);
+
+            Document::create([
+                'name' => $data['original_name'] ?? 'Documento Importante',
+                'path' => $path,
+                'size' => $data['size'] ?? strlen($contents),
+                'url' => null, // documento privado — sem URL pública
+                'proposal_id' => $proposal->id,
+                'created_by' => Auth::id(),
+                // Marca-o como o documento importante do processo — secção
+                // exclusiva pedida na emissão (LF-249).
+                'document_type' => 'important',
+                'encrypted' => true,
+            ]);
+
+            Storage::disk('local')->delete($data['temp_path']);
+        } catch (\Throwable $e) {
+            Log::error('Failed to persist important document: ' . $e->getMessage());
+        }
+    }
+
+    /**
      * Upload identity document for existing proposal
      */
     public function uploadForExistingProposal(Request $request, $proposalId)
@@ -365,16 +513,21 @@ class CCDocumentController extends Controller
                 ]
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Deixa passar 403/404 genuínos (ex.: checkCreditDocumentsAccess) em
+            // vez de os mascarar como 500 (e evita ruído no GlitchTip). Mesmo
+            // padrão do DocumentsController::view.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document upload error: ' . $e->getMessage());
-            
+
             // Return Inertia-compatible response
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors([
                     'file' => 'Erro ao carregar documento: ' . $e->getMessage()
                 ]);
             }
-            
+
             return response()->json([
                 'success' => false,
                 'message' => 'Falha ao carregar documento de identidade: ' . $e->getMessage()
@@ -422,9 +575,14 @@ class CCDocumentController extends Controller
                 'message' => 'Documento de identidade eliminado com sucesso'
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Um 403/404 dos guards de acesso é uma decisão, não uma avaria:
+            // mascará-lo como 500 escondia a recusa de quem a devia ver (e do
+            // GlitchTip). Mesmo padrão de uploadForExistingProposal().
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document deletion error: ' . $e->getMessage());
-            
+
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors([
                     'file' => 'Erro ao eliminar documento: ' . $e->getMessage()
@@ -580,6 +738,10 @@ class CCDocumentController extends Controller
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Um 403/404 dos guards de acesso é uma decisão, não uma avaria:
+            // mascará-lo escondia a recusa. Mesmo padrão do upload/delete.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document view error: ' . $e->getMessage());
             abort(404, 'Document not found');
@@ -641,6 +803,10 @@ class CCDocumentController extends Controller
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Um 403/404 dos guards de acesso é uma decisão, não uma avaria:
+            // mascará-lo escondia a recusa. Mesmo padrão do upload/delete.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document download error: ' . $e->getMessage());
             abort(404, 'Document not found');
@@ -712,22 +878,58 @@ class CCDocumentController extends Controller
     }
 
     /**
-     * Check if user has access to the proposal
+     * Check if user has access to the proposal.
+     *
+     * ESTA função é uma allow-list, não uma lista de exceções. Antes terminava
+     * sem qualquer abort(): três `if`, e um cargo que não caísse em nenhum deles
+     * saía por baixo — autorizado. Como checkCreditDocumentsAccess() abaixo é um
+     * no-op para business_sector_id != 2, isto era, nos processos de SEGUROS, a
+     * decisão de acesso completa: qualquer utilizador autenticado com um cargo
+     * fora das três listas (FinancialDirector, OperationsDirector,
+     * MarketingDirector, RealEstateAgent, Trainee, ...) podia carregar — e
+     * APAGAR — o Cartão de Cidadão de qualquer proposta, por id, através de
+     * proposals.cc-documents.upload / .delete (rotas só com `web` +
+     * Authenticate, e o alvo é lido sem scope com findOrFail).
+     *
+     * Passa a fechar por omissão com abort(404), como
+     * ProcessManagementController::checkAccess(): a um cargo sem nada que fazer
+     * aqui não se confirma sequer que o recurso existe.
      */
     private function checkProposalAccess(Proposal $proposal): void
     {
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
 
-        // CEO and managers can access all proposals
-        if (in_array($userRole, ['CEO', 'CreditManager', 'AdministrativeCoordinator'])) {
+        // CEO and managers can access all proposals. SuperAdmin sees everything
+        // everywhere else in the app; the first default-deny version of this
+        // list silently locked it out.
+        if (in_array($userRole, ['SuperAdmin', 'CEO', 'CreditManager', 'AdministrativeCoordinator'])) {
             return;
+        }
+
+        // Gestor(a) de Crédito (LF-148): gere os documentos de identidade dos
+        // seus processos DE CRÉDITO. O scope fino — atribuídos a si, ou o
+        // recurso genérico interno/externo — está em checkCreditDocumentsAccess(),
+        // que corre logo a seguir em todos os chamadores; aqui reconhece-se o
+        // cargo apenas no setor onde ele existe. Fora do crédito esse segundo
+        // guard é um no-op, e um return incondicional aqui dava-lhe o CC de
+        // QUALQUER proposta de seguros — cai antes no default-deny.
+        if ($userRole === 'CreditTeamManager') {
+            if ((int) $proposal->business_sector_id === 2) {
+                return;
+            }
+
+            abort(404);
         }
 
         // Consultant can only access their own proposals (created or assigned)
         // Use loose comparison (!=) instead of strict (!==) to handle type differences (string vs integer)
-        if ($userRole === 'Consultant' && $proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {
-            abort(403, 'You can only access your own proposals');
+        if ($userRole === 'Consultant') {
+            if ($proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {
+                abort(403, 'You can only access your own proposals');
+            }
+
+            return;
         }
 
         // Team roles can access their team's proposals
@@ -738,7 +940,13 @@ class CCDocumentController extends Controller
             if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
                 abort(403, 'You can only access proposals from your team');
             }
+
+            return;
         }
+
+        // Default-deny: nenhum cargo não listado acima tem que ver, carregar ou
+        // apagar documentos de identidade de clientes.
+        abort(404);
     }
 
     /**

@@ -209,7 +209,7 @@ const CardResultRVS = ({ name, mandatory, optional, optional2, monthlyPremium, p
     );
 };
 
-export default function SimulatorHealthResultRVS({ data, simulationId, isPublic = false, onNewSimulation }) {
+export default function SimulatorHealthResultRVS({ data, simulationToken, isPublic = false, onNewSimulation }) {
     // Format currency
     const formatCurrency = (value) => {
         if (!value) return "0,00";
@@ -521,7 +521,7 @@ export default function SimulatorHealthResultRVS({ data, simulationId, isPublic 
                     </Button>
                 </div>
             </section>
-            {isPublic && <ContactPreferenceModal simulationId={simulationId} />}
+            {isPublic && <ContactPreferenceModal simulationToken={simulationToken} />}
         </>
     );
 }

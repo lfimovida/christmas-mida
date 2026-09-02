@@ -40,8 +40,7 @@
             <table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border: 1px solid #E6E6E6; border-radius: 12px;">
                 <tr>
                     <td style="padding: 16px 20px; color: #000000; font-size: 13px; line-height: 1.7;">
-                        @if(isset($data['proposal_id']))<strong>ID do Processo:</strong> #{{ $data['proposal_id'] }}<br>@endif
-                        @if(isset($data['proposal_number']))<strong>Número do Processo:</strong> {{ $data['proposal_number'] }}<br>@endif
+                        @if(!empty($data['proposal_number']) || isset($data['proposal_id']))<strong>Número do Processo:</strong> {{ !empty($data['proposal_number']) ? $data['proposal_number'] : '#'.$data['proposal_id'] }}<br>@endif
                         @if(!empty($data['client_name']))<strong>Cliente:</strong> {{ $data['client_name'] }}<br>@endif
                         @include('emails.partials.consultant-info')
                         @if(isset($data['old_stage']))<strong>Estado Anterior:</strong> {{ $data['old_stage'] }}<br>@endif

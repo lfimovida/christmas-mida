@@ -260,38 +260,21 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
   const bonusReceivable = sumInsuranceField('bonus_receivable');
   const bonusRefund = sumInsuranceField('bonus_refund');
 
-  // Helper function to get splitting factor from payment_splitting name
-  const getSplittingFactor = (paymentSplitting) => {
-    if (!paymentSplitting) {
-      return 12; // Default to 12 if null/undefined
-    }
-    const factors = {
-      'Mensal': 12,
-      'Trimestral': 4,
-      'Semestral': 2,
-      'Anual': 1,
-    };
-    return factors[paymentSplitting] || 12; // Default to 12 if not found
-  };
-
-  // Helper function to calculate charged value (base + complementary) / fractioning
-  const getChargedValue = (commission) => {
-    if (commission.charged_base_ammount && commission.charged_complementary_ammount) {
-      return commission.charged_base_ammount + commission.charged_complementary_ammount;
-    }
-    // Fallback: calculate from annual values
-    const splittingFactor = getSplittingFactor(commission.payment_splitting);
-    const baseCharged = (commission.base_api || 0) / splittingFactor;
-    const complementaryCharged = (commission.complementary_api || 0) / splittingFactor;
-    return baseCharged + complementaryCharged;
-  };
-
-  // Helper function to calculate annualized total (valor cobrado × splitting factor)
-  const getAnnualizedTotal = (commission) => {
-    const chargedValue = getChargedValue(commission);
-    const splittingFactor = getSplittingFactor(commission.payment_splitting);
-    return chargedValue * splittingFactor;
-  };
+  // Valor cobrado (base + complementar), tal como o servidor o calculou e
+  // gravou na linha de comissão.
+  //
+  // LF-100149: este ficheiro tinha a sua própria cópia da tabela de fatores de
+  // fracionamento, divergente da do servidor (config/commissions.php) — foi
+  // essa duplicação que deixou o erro do servidor passar despercebido. A cópia
+  // foi removida: o fator de fracionamento vive só no servidor e o PDF passa a
+  // mostrar exatamente os valores gravados, isto é, o que foi efetivamente pago.
+  //
+  // (A condição anterior era `charged_base && charged_complementary`, pelo que
+  // qualquer apólice sem componente complementar — 0, logo falsy — caía no
+  // recálculo local e o PDF mostrava um valor diferente do pago.)
+  const getChargedValue = (commission) =>
+    (commission.charged_base_ammount ?? 0) +
+    (commission.charged_complementary_ammount ?? 0);
 
   // Filter out soft-deleted (excluded) policies before any further processing
   const visibleCommissions = (commissions || []).filter(c => !c.excluded_at);
@@ -818,13 +801,17 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
           {/* FINANCIAMENTOS PESSOAIS */}
           {personalFundings.length > 0 && (
             <View style={{ marginTop: 30 }}>
-              <Text style={styles.carteiraTitulo}>{teamFundings.length > 0 ? 'PLANO DE ROYALS PESSOAIS' : 'PLANO DE ROYALS'}</Text>
+              <Text style={styles.carteiraTitulo}>
+                {isCreditManager
+                  ? 'FINANCIAMENTOS PESSOAIS'
+                  : (teamFundings.length > 0 ? 'PLANO DE ROYALS PESSOAIS' : 'PLANO DE ROYALS')}
+              </Text>
               <View style={styles.tableHeader}>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Nº Processo</Text>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Mês</Text>
                 <Text style={[styles.tableHeaderText, { width: '20%' }]}>Produção</Text>
                 <Text style={[styles.tableHeaderText, { width: '15%' }]}>Percentagem</Text>
-                <Text style={[styles.tableHeaderText, { width: '25%' }]}>Total de Royals</Text>
+                <Text style={[styles.tableHeaderText, { width: '25%' }]}>{isCreditManager ? 'Comissão' : 'Total de Royals'}</Text>
               </View>
               {personalFundings.map((f, index) => (
                 <View key={index} style={styles.tableRow}>
@@ -843,7 +830,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
                 </View>
               )}
               <View style={styles.summaryRow}>
-                <Text style={[styles.tableRowText, { width: '60%' }]}>Total dos Royals</Text>
+                <Text style={[styles.tableRowText, { width: '60%' }]}>{isCreditManager ? 'Total dos Financiamentos' : 'Total dos Royals'}</Text>
                 <Text style={[styles.tableRowText, { width: '15%' }]}></Text>
                 <Text style={[styles.tableRowText, { width: '25%' }]}>{formatarCurrency(personalFundingCommission + personalRoyal)}</Text>
               </View>
@@ -992,7 +979,7 @@ const InvoiceDocument = ({ groupData, commissions, insuranceTotals = null, logoU
             {/* Subtotal Plano de Royals */}
             {totalFundingCommission > 0 && (
               <View style={{ flexDirection: 'row', paddingVertical: 3, paddingHorizontal: 8 }}>
-                <Text style={[styles.tableRowText, { width: '40%' }]}>Plano de Royals</Text>
+                <Text style={[styles.tableRowText, { width: '40%' }]}>{isCreditManager ? 'Financiamentos Pessoais' : 'Plano de Royals'}</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>—</Text>
                 <Text style={[styles.tableRowText, { width: '20%', textAlign: 'right' }]}>{formatarCurrency(totalFundingCommission)}</Text>

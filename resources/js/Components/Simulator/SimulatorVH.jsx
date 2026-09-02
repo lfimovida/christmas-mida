@@ -12,9 +12,9 @@ import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
 import { handleToast } from "@/Components/toast";
 import ContactPreferenceModal from "./ContactPreferenceModal";
-import { Tooltip, TooltipTrigger, TooltipContent, TooltipProvider } from "@/Components/ui/tooltip";
-import { FaInfoCircle } from "react-icons/fa";
+import InfoTip from "@/Components/InfoTip";
 import { fetchWithCsrfRetry } from "@/lib/fetchWithCsrfRetry";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 
 
 export default function SimulatorVH({ paymentSplittings, coverages, isPublic = false, defaultEuribor = "2.217" }) {
@@ -43,6 +43,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
         risks: [],
         email: "",
         phone: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
     });
 
     const handleInputChange = (e) => {
@@ -200,6 +202,10 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     />
                                 </div>
                             </div>
+                            <MarketingConsentCheckbox
+                                checked={formData.marketing_consent}
+                                onChange={(value) => setFormData(prev => ({ ...prev, marketing_consent: value }))}
+                            />
                         </section>
                     )}
                     {!isPublic && (
@@ -432,22 +438,13 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 <div className="pt-2 md:pt-4 pb-2 md:pb-4 flex items-center gap-2">
                                     Prazo{" "}
                                     <span className="text-red-500">*</span>
-                                    <TooltipProvider>
-                                        <Tooltip>
-                                            <TooltipTrigger asChild>
-                                                <button
-                                                    type="button"
-                                                    className="text-primary hover:text-primary-dark transition-colors"
-                                                    onClick={(e) => e.preventDefault()}
-                                                >
-                                                    <FaInfoCircle size={14} />
-                                                </button>
-                                            </TooltipTrigger>
-                                            <TooltipContent className="max-w-xs">
-                                                <p>Insira o periodo até termo do contrato de crédito habitação</p>
-                                            </TooltipContent>
-                                        </Tooltip>
-                                    </TooltipProvider>
+                                    <InfoTip
+                                        size={14}
+                                        className="text-primary hover:text-primary-dark transition-colors"
+                                        contentClassName="text-sm"
+                                    >
+                                        <p>Insira o periodo até termo do contrato de crédito habitação</p>
+                                    </InfoTip>
                                 </div>
                                 <div className="w-full md:w-3/4 relative">
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-primary font-semibold">
@@ -465,22 +462,13 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                 <div className="pt-2 md:pt-4 pb-2 md:pb-4 flex items-center gap-2">
                                     Projeção{" "}
                                     <span className="text-red-500">*</span>
-                                    <TooltipProvider>
-                                        <Tooltip>
-                                            <TooltipTrigger asChild>
-                                                <button
-                                                    type="button"
-                                                    className="text-primary hover:text-primary-dark transition-colors"
-                                                    onClick={(e) => e.preventDefault()}
-                                                >
-                                                    <FaInfoCircle size={14} />
-                                                </button>
-                                            </TooltipTrigger>
-                                            <TooltipContent className="max-w-xs">
-                                                <p>Número de anos do Seguro</p>
-                                            </TooltipContent>
-                                        </Tooltip>
-                                    </TooltipProvider>
+                                    <InfoTip
+                                        size={14}
+                                        className="text-primary hover:text-primary-dark transition-colors"
+                                        contentClassName="text-sm"
+                                    >
+                                        <p>Número de anos do Seguro</p>
+                                    </InfoTip>
                                 </div>
                                 <div className="w-full md:w-3/4 relative">
                                     <span className="absolute right-3 top-2/4 transform -translate-y-2/4 text-primary font-semibold">
@@ -687,10 +675,12 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                         return;
                                     }
 
-                                    // Store result data with simulation_id
+                                    // Store result data with simulation_id + public token (LF-100143: the
+                                    // contact-preference call authenticates with the token, not the id).
                                     const resultDataWithId = {
                                         ...result.data,
-                                        simulation_id: result.simulation_id || null
+                                        simulation_id: result.simulation_id || null,
+                                        simulation_token: result.simulation_token || null
                                     };
                                     
                                     // Validate and adjust fracionamento if needed
@@ -1076,8 +1066,8 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                     </div>
                 )}
             </GuestLayout>
-            {isResult && resultData && resultData.simulation_id && isPublic && (
-                <ContactPreferenceModal simulationId={resultData.simulation_id} />
+            {isResult && resultData && resultData.simulation_token && isPublic && (
+                <ContactPreferenceModal simulationToken={resultData.simulation_token} />
             )}
         </>
     );

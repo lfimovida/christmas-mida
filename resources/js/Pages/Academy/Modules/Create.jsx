@@ -7,7 +7,7 @@ import TextInput from '@/Components/TextInput';
 import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 
-export default function Create({ auth }) {
+export default function Create({ auth, maxUploadMb = 2048, uploadTooLarge = false }) {
     const { data, setData, processing, errors, progress } = useForm({
         nome: '',
         tipo: 'consultor',
@@ -16,6 +16,11 @@ export default function Create({ auth }) {
         is_active: true,
         videos: [],
     });
+
+    // Effective per-video limit (config bounded by PHP) shared by the
+    // controller — reject oversized files locally instead of uploading them
+    // just to be refused by the server (LF-100061).
+    const maxUploadBytes = maxUploadMb * 1024 * 1024;
 
     const addVideo = () => setData('videos', [...data.videos, { titulo: '', file: null }]);
 
@@ -26,12 +31,41 @@ export default function Create({ auth }) {
         setData('videos', videos);
     };
 
+    const handleFileChange = (index, e) => {
+        const file = e.target.files[0] || null;
+
+        if (file && file.size > maxUploadBytes) {
+            e.target.value = '';
+            const videos = data.videos.map((video, i) =>
+                i === index
+                    ? {
+                          ...video,
+                          file: null,
+                          fileError: `O ficheiro "${file.name}" tem ${(file.size / 1024 / 1024).toFixed(0)} MB e excede o limite de ${maxUploadMb} MB.`,
+                      }
+                    : video
+            );
+            setData('videos', videos);
+            return;
+        }
+
+        const videos = data.videos.map((video, i) =>
+            i === index ? { ...video, file, fileError: null } : video
+        );
+        setData('videos', videos);
+    };
+
     const removeVideo = (index) => {
         setData('videos', data.videos.filter((_, i) => i !== index));
     };
 
     const handleSubmit = (e) => {
         e.preventDefault();
+
+        // Defensive: never ship a file we already know is over the limit.
+        if (data.videos.some((video) => video.file && video.file.size > maxUploadBytes)) {
+            return;
+        }
 
         const formData = new FormData();
         formData.append('nome', data.nome || '');
@@ -65,6 +99,13 @@ export default function Create({ auth }) {
                             <SecondaryButton>Voltar</SecondaryButton>
                         </Link>
                     </div>
+
+                    {uploadTooLarge && (
+                        <div className="mb-4 rounded-md border border-red-200 bg-red-50 p-4 text-sm text-red-700">
+                            O ficheiro é demasiado grande para este ambiente (limite atual: {maxUploadMb} MB).
+                            Reduza o tamanho do vídeo e tente novamente.
+                        </div>
+                    )}
 
                     <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-6">
                         <form onSubmit={handleSubmit} className="space-y-6">
@@ -182,15 +223,18 @@ export default function Create({ auth }) {
                                                             id={`video_file_${index}`}
                                                             type="file"
                                                             accept="video/*"
-                                                            onChange={(e) => updateVideo(index, 'file', e.target.files[0] || null)}
+                                                            onChange={(e) => handleFileChange(index, e)}
                                                             className="mt-1 block w-full text-sm text-gray-600 file:mr-4 file:py-2 file:px-4 file:rounded-md file:border-0 file:text-sm file:font-medium file:bg-gray-100 file:text-gray-700 hover:file:bg-gray-200"
                                                         />
+                                                        <p className="mt-1 text-xs text-gray-500">
+                                                            Tamanho máximo por vídeo: {maxUploadMb} MB
+                                                        </p>
                                                         {video.file && (
                                                             <p className="mt-1 text-xs text-gray-500">
                                                                 {video.file.name} — {(video.file.size / 1024 / 1024).toFixed(1)} MB
                                                             </p>
                                                         )}
-                                                        <InputError message={errors[`videos.${index}.file`]} className="mt-2" />
+                                                        <InputError message={video.fileError || errors[`videos.${index}.file`]} className="mt-2" />
                                                     </div>
                                                 </div>
                                             </div>

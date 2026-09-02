@@ -6,10 +6,11 @@ class FundingCancelledNotification extends BaseNotification
 {
     protected function getSubject(): string
     {
-        $proposalId = $this->data['proposal_id'] ?? null;
+        $ref = $this->data['proposal_number']
+            ?? (isset($this->data['proposal_id']) ? '#' . $this->data['proposal_id'] : null);
         $label = ($this->data['new_stage'] ?? '') === 'Descontinuado' ? 'descontinuado' : 'cancelado';
-        return $proposalId
-            ? "Processo de financiamento {$label} — #{$proposalId}"
+        return $ref
+            ? "Processo de financiamento {$label} — {$ref}"
             : "Processo de financiamento {$label}";
     }
 

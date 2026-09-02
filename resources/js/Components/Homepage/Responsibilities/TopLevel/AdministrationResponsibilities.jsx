@@ -3,9 +3,10 @@ import DashboardCard from "../../ResponsibilityCards/Dashboard";
 import CustomerSupportCard from "../../ResponsibilityCards/CustomerSupport";
 import ReviewProposalsCard from "../../ResponsibilityCards/ReviewProposals";
 import ContractsCard from "../../ResponsibilityCards/Contracts";
-import DelayedPaymentsCard from "../../ResponsibilityCards/DelayedPayments";
 import EmailSettingsCard from "../../ResponsibilityCards/EmailSettings";
+import MarketingConsentsCard from "../../ResponsibilityCards/MarketingConsents";
 import GeneralSettingsCard from "../../ResponsibilityCards/GeneralSettings";
+import CreditSimulatorSettingsCard from "../../ResponsibilityCards/CreditSimulatorSettings";
 import HomepageContentCard from "../../ResponsibilityCards/HomepageContent";
 import PostTrainingFollowupCard from "../../ResponsibilityCards/PostTrainingFollowup";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
@@ -38,11 +39,16 @@ export default function AdministrationResponsibilities({ isOpen, user, userRole 
             {<CustomerSupportCard />}
             <ReviewProposalsCard />
             {<ContractsCard />}
-            {<DelayedPaymentsCard />}
+            {/* "Pagamentos em Atraso" was here, pointing at /em-breve. The client
+                told us it names the same thing as "Apólices em Risco", which this
+                same homepage already offers — working — under Gestão Financeira.
+                Two cards for one subject, one of them dead: the old name goes. */}
             <NationalRankingCard />
             {isCEO && <EmailSettingsCard />}
+            {canManageHomepageContent && <MarketingConsentsCard />}
             {canManageHomepageContent && <HomepageContentCard />}
             {isCEO && <GeneralSettingsCard />}
+            {isCEO && <CreditSimulatorSettingsCard />}
             {isCEO && <PostTrainingFollowupCard />}
         </ResponsibilityContainer>
     );

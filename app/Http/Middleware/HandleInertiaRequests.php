@@ -48,6 +48,15 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
+                // LF-264 (H-A) — "guardado, MAS": a operação correu bem e ao
+                // mesmo tempo houve uma consequência que quem gravou tem de
+                // ver (ex.: alterar a tabela de IMT remove a confirmação da
+                // L&F). Nem 'success' nem 'error' dizem isso.
+                'warning' => $request->session()->get('warning'),
+                // Which banks a partial send reached and which it did not, so
+                // the box can untick the ones that already have the documents
+                // instead of letting a retry send to them twice.
+                'bankSendPartial' => $request->session()->get('bankSendPartial'),
             ],
             // True only for users who can have an active personal post-training
             // form (Consultant / TeamDirector / JuniorDistrictDirector) AND are
@@ -56,6 +65,26 @@ class HandleInertiaRequests extends Middleware
             'postTrainingFollowupVisible' => $user
                 && $user->hasAnyRole(['Consultant', 'TeamDirector', 'JuniorDistrictDirector'])
                 && $user->withinPostTrainingWindow(),
+            // The user's most-used features (90 days, frozen per day), for the
+            // dynamic "Navegar por objetivo" cards. Only computed on dashboard
+            // routes — the only pages that render them — so the rest of the
+            // platform pays nothing. Cached until midnight per user.
+            'objectiveShortcuts' => $user && $request->routeIs('dashboard*')
+                ? app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($user)
+                : null,
+            // LF-100167: the credit-intermediation legal disclosure, from
+            // config/credit_intermediary.php — the same source the email footer
+            // reads. GuestFooter and CreditIntermediationDisclosure render it
+            // and hold no copy of their own.
+            //
+            // Shared unconditionally, deliberately unlike objectiveShortcuts
+            // above. GuestFooter appears on 15 public pages plus the 404, and
+            // several of them are rendered by controllers that pass no props at
+            // all; a routeIs() gate that missed one would silently delete a
+            // regulated disclosure from that page, which is the exact failure
+            // this card exists to prevent. It is a static array with no query
+            // behind it, so there is nothing to defer.
+            'creditIntermediary' => \App\Support\CreditIntermediary::all(),
         ];
     }
 }

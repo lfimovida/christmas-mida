@@ -757,6 +757,9 @@ class InsuranceProposalEmissionController extends Controller
             // Process CC documents from session
             $this->processCCDocumentsFromSession($proposalDB, $proposal);
 
+            // LF-249 — anexar o "Documento Importante" da emissão ao processo.
+            CCDocumentController::persistImportantDocumentFromSession($proposalDB, $proposal);
+
             // Commit the transaction
             DB::commit();
 
@@ -782,6 +785,7 @@ class InsuranceProposalEmissionController extends Controller
                     'new_insurance_proposal',
                     [
                         'proposal_id' => $freshProposal->id,
+                        'proposal_number' => $freshProposal->number,
                         'insurance_type' => $insuranceTypeName,
                     ],
                     $freshProposal,
@@ -917,10 +921,16 @@ class InsuranceProposalEmissionController extends Controller
         }
         unset($titular);
 
+        // LF-249 — o "Documento Importante" já carregado nesta sessão (single slot).
+        $importantDocument = isset($proposal['important_document'])
+            ? ['name' => $proposal['important_document']['original_name'] ?? 'Documento', 'size' => $proposal['important_document']['size'] ?? null]
+            : null;
+
         return Inertia::render('Proposal/Insurances/CCUpload', [
             'previousRoute' => $proposal['previous_route'],
             'titulars' => $titulars,
             'ccUploadMandatory' => \App\Models\GeneralSetting::isCCUploadMandatory(),
+            'importantDocument' => $importantDocument,
         ]);
     }
 
