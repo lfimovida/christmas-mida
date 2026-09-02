@@ -26,6 +26,17 @@ class CreditSimulatorTest extends TestCase
     {
         parent::setUp();
         $this->withoutVite();
+
+        // Opção A (01/09) — o simulador público sai DESLIGADO de origem. Estes
+        // testes exercem a mecânica das rotas públicas, não o valor de fábrica
+        // do interruptor (esse tem teste próprio em CreditSimulatorSettingsTest),
+        // por isso liga-se aqui pela mesma via que o backoffice usa: a linha na
+        // tabela de settings, que CreditSimulatorSettings::apply() puxa para a
+        // config em cada pedido.
+        \App\Models\CreditSimulatorSetting::updateOrCreate(
+            ['key' => 'simulador_publico_ativo'],
+            ['value' => true]
+        );
     }
 
     private function validPublicPayload(array $overrides = []): array

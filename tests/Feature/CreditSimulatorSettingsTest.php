@@ -63,7 +63,10 @@ class CreditSimulatorSettingsTest extends TestCase
             'taeg_charges' => $defaults['taeg_charges'],
             'taeg_exemplo_representativo' => '',
             'show_total_cost_public' => true,
-            'simulador_publico_ativo' => true,
+            // Opção A (01/09) — tal como a TAEG, o interruptor público sai
+            // DESLIGADO de origem; o payload base espelha os valores em vigor,
+            // senão uma gravação "sem mudanças" deixava de o ser.
+            'simulador_publico_ativo' => $defaults['simulador_publico_ativo'],
             // H-B — o formulário devolve a versão que carregou. Nos testes
             // parte-se sempre da versão em vigor; o bloqueio otimista tem
             // testes próprios.
@@ -96,9 +99,32 @@ class CreditSimulatorSettingsTest extends TestCase
         });
     }
 
+    /**
+     * Opção A (01/09) — o simulador público sai DESLIGADO de origem, por isso
+     * os testes que exercem as rotas públicas ligam-no primeiro, pela mesma
+     * linha de settings que o backoffice escreve (e que
+     * CreditSimulatorSettings::apply() puxa para a config em cada pedido).
+     */
+    private function enablePublicSimulator(): void
+    {
+        CreditSimulatorSetting::updateOrCreate(
+            ['key' => 'simulador_publico_ativo'],
+            ['value' => true]
+        );
+
+        // E também na config do processo de teste. Em produção cada pedido é
+        // um processo novo e o construtor do controlador chama apply(); no
+        // processo de teste o Route memoriza a instância do controlador, por
+        // isso um SEGUNDO pedido à mesma rota não volta a passar pelo
+        // construtor e leria a config que a última gravação (put() → apply())
+        // lá deixou.
+        config()->set('credit_simulator.simulador_publico_ativo', true);
+    }
+
     /** Corre o fluxo público até aos resultados e devolve a resposta. */
     private function publicResults(array $overrides = [])
     {
+        $this->enablePublicSimulator();
         $this->mockInsurer();
         $this->post(route('credit-simulator.public.store'), $this->publicPayload($overrides));
 
@@ -1197,6 +1223,10 @@ class CreditSimulatorSettingsTest extends TestCase
 
     private function pausePublicSimulator(): void
     {
+        // Com o valor de fábrica já desligado (Opção A), liga-se primeiro para
+        // que a pausa continue a ser uma transição real ligado→desligado.
+        $this->enablePublicSimulator();
+
         $this->actingAs($this->admin())
             ->put(route('admin.credit-simulator-settings.update'), $this->settingsPayload([
                 'simulador_publico_ativo' => false,
@@ -1206,13 +1236,41 @@ class CreditSimulatorSettingsTest extends TestCase
         $this->app['auth']->logout();
     }
 
-    public function test_the_public_simulator_is_on_by_default(): void
+    /**
+     * Opção A (decisão do André, 01/09) — o simulador público sai DESLIGADO de
+     * origem: com tudo nos valores de fábrica, as rotas públicas respondem com
+     * a página "temporariamente indisponível" (nunca um 404), nenhum lead é
+     * capturado, e o simulador INTERNO continua a funcionar. Ligar é um ato
+     * deliberado no backoffice, depois de a L&F confirmar os valores.
+     */
+    public function test_the_public_simulator_ships_disabled_by_default(): void
     {
-        $this->assertTrue(CreditSimulatorSettings::all()['simulador_publico_ativo']);
+        $this->assertFalse(CreditSimulatorSettings::all()['simulador_publico_ativo']);
 
         $this->get(route('credit-simulator.public'))
             ->assertOk()
-            ->assertInertia(fn (AssertableInertia $page) => $page->component('Public/SimularCredito'));
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Public/SimuladorIndisponivel'));
+
+        $this->get(route('credit-simulator.public.results'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page->component('Public/SimuladorIndisponivel'));
+
+        $this->post(route('credit-simulator.public.store'), $this->publicPayload())
+            ->assertRedirect(route('credit-simulator.public'));
+        $this->assertSame(0, CreditSimulationLead::count());
+        $this->assertNull(session('credit_simulator_public'));
+
+        // O simulador interno não é afetado pelo valor de fábrica.
+        $this->mockInsurer();
+        $this->actingAs($this->admin('Consultant'))
+            ->postJson(route('credit-simulator.internal.simulate'), [
+                'loan_amount' => 180000,
+                'acquisition_value' => 200000,
+                'term_years' => 30,
+                'birth_date_1' => '1990-05-10',
+            ])
+            ->assertOk()
+            ->assertJsonCount(4, 'scenarios');
     }
 
     /** Desligado: pagina amigavel em portugues, nunca um 404. */
@@ -1296,6 +1354,8 @@ class CreditSimulatorSettingsTest extends TestCase
      */
     public function test_amounts_below_the_housing_credit_floor_are_refused(): void
     {
+        $this->enablePublicSimulator();
+
         $this->post(route('credit-simulator.public.store'), $this->publicPayload([
             'loan_amount' => 1500,
             'acquisition_value' => 1500,
@@ -1308,6 +1368,8 @@ class CreditSimulatorSettingsTest extends TestCase
     /** A mensagem explica a razao, nao so o numero. */
     public function test_the_floor_message_explains_why(): void
     {
+        $this->enablePublicSimulator();
+
         $this->post(route('credit-simulator.public.store'), $this->publicPayload(['loan_amount' => 1500]))
             ->assertSessionHasErrors('loan_amount');
 
@@ -1333,6 +1395,8 @@ class CreditSimulatorSettingsTest extends TestCase
     /** E os pisos chegam ao formulario, para o browser os poder aplicar. */
     public function test_the_floors_reach_the_form(): void
     {
+        $this->enablePublicSimulator();
+
         $this->get(route('credit-simulator.public'))
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('limits.minLoanAmount', fn ($v) => (float) $v === 25000.0)
