@@ -76,9 +76,20 @@ const styles = StyleSheet.create({
     color: INK,
     fontFamily: 'Helvetica',
   },
+  // Pages carrying the caveat reserve more: the note is pinned above the black
+  // footer band (see `caveatBand`), out of the flow, and the body must not run
+  // into it. It used to sit in the flow right under the table, and the "Até ao
+  // fim do empréstimo" view — the tallest, and the only one with a caveat —
+  // fills the page: the note's two lines did not fit and broke onto a page of
+  // their own. Since the document header is not `fixed`, that page came out
+  // with the black band and nothing else — the "blank page" that showed up
+  // "sometimes", i.e. whenever the table reached the bottom (rate rows filled).
+  pageWithCaveat: {
+    paddingBottom: 104,
+  },
   body: {
     paddingHorizontal: 34,
-    paddingTop: 16,
+    paddingTop: 10,
   },
   headerRow: {
     flexDirection: 'row',
@@ -148,22 +159,15 @@ const styles = StyleSheet.create({
     textAlign: 'right',
   },
   pillValue: { fontFamily: 'Helvetica' },
-  // Logo sits in-flow at the top of the right column, so it renders on the
-  // first page only (never a `fixed` overlay drawn over continuation data).
+  // Logo sits in-flow at the top of the right column. The header block around
+  // it is `fixed`, so it repeats on continuation pages the way the rest of the
+  // header does — in flow, never as an overlay drawn over continuation data.
   logo: {
     width: 64,
     marginBottom: 8,
   },
   // Table ----------------------------------------------------------------
   sectionTitle: {
-    fontSize: 13,
-    fontFamily: 'Helvetica-Bold',
-    color: INK,
-    marginTop: 8,
-    marginBottom: 5,
-  },
-  // Tighter view title for the denser Transferência (two-table) layout.
-  sectionTitleTight: {
     fontSize: 13,
     fontFamily: 'Helvetica-Bold',
     color: INK,
@@ -185,10 +189,19 @@ const styles = StyleSheet.create({
     marginTop: 2,
     marginBottom: 3,
   },
+  // Caveat strip: pinned to the light band between the end of the body and the
+  // top of the black footer. Absolute on purpose — a footnote that takes height
+  // in the flow can push out a page of its own, and did.
+  caveatBand: {
+    position: 'absolute',
+    left: 34,
+    right: 34,
+    bottom: 76,
+  },
   tableCaveat: {
     fontSize: 7,
     color: '#555555',
-    marginTop: 5,
+    lineHeight: 1.25,
   },
   tableHeader: {
     flexDirection: 'row',
@@ -269,7 +282,7 @@ const styles = StyleSheet.create({
     color: INK,
     textAlign: 'center',
   },
-  rateSpacer: { height: 6 },
+  rateSpacer: { height: 4 },
   // Footer band ----------------------------------------------------------
   footer: {
     position: 'absolute',
@@ -321,6 +334,10 @@ const Pill = ({ label, value }) => (
 // A single table (header + expense rows + totals + rates) for a subset of the
 // bank columns. `repeatHeader` marks the title+column-header block `fixed` so it
 // repeats at the top of every continuation page when the table paginates.
+//
+// Every row is `wrap={false}`: a row that straddled the page boundary was split
+// through its own text, so a continuation page could open on "ação" — the tail
+// of "Custo total da operação" left behind on the page before.
 const TableBlock = ({
   view,
   title,
@@ -351,7 +368,7 @@ const TableBlock = ({
       </View>
 
       {view.expenseRows.map((row, rIdx) => (
-        <View key={rIdx} style={styles.row}>
+        <View key={rIdx} style={styles.row} wrap={false}>
           <Text style={[styles.rowLabel, colLabel]}>{row.label}</Text>
           {bankIdxs.map((bi, k) => (
             <Text key={k} style={[styles.rowText, colBank]}>
@@ -367,6 +384,7 @@ const TableBlock = ({
           <View
             key={`total-${tIdx}`}
             style={[styles.totalRow, hl ? styles.totalRowHighlight : null]}
+            wrap={false}
           >
             <Text style={[hl ? styles.totalLabelHighlight : styles.totalLabel, colLabel]}>
               {trow.label}
@@ -385,7 +403,7 @@ const TableBlock = ({
       ) : null}
 
       {(view.rateRows || []).map((row, rIdx) => (
-        <View key={`rate-${rIdx}`} style={styles.row}>
+        <View key={`rate-${rIdx}`} style={styles.row} wrap={false}>
           <Text style={[styles.rowLabel, colLabel]}>{row.label}</Text>
           {bankIdxs.map((bi, k) => (
             <Text key={k} style={[styles.rowText, colBank]}>
@@ -429,10 +447,19 @@ const ViewPage = ({
   const heading = financingType || 'Simulação';
 
   return (
-    <Page size="A4" style={styles.page} orientation="landscape">
+    <Page
+      size="A4"
+      style={[styles.page, view.caveat ? styles.pageWithCaveat : null]}
+      orientation="landscape"
+    >
       <View style={styles.body}>
-        {/* Header */}
-        <View style={styles.headerRow}>
+        {/* Header. `fixed` so it repeats when a view's table paginates: the
+            continuation page used to open on bare table rows, with no process
+            number, no client and no view title above them — a page that read
+            as a stray fragment rather than as page 2 of the same view. It sits
+            in the flow, so it pushes the continuation rows down instead of
+            being drawn over them. */}
+        <View style={styles.headerRow} fixed>
           {/* Left: title block */}
           <View>
             <Text style={styles.eyebrow}>
@@ -474,7 +501,13 @@ const ViewPage = ({
         {/* Table(s) */}
         {isTransfer ? (
           <>
-          <Text style={styles.sectionTitleTight}>{view.title}</Text>
+          {/* `fixed` like the sub-tables' column headers: in this layout the
+              view title lives outside TableBlock, so without it a continuation
+              page repeated "Banco Atual"/"Multiopções" but not the view they
+              belong to. */}
+          <Text style={styles.sectionTitle} fixed>
+            {view.title}
+          </Text>
           <View style={styles.twoTableRow}>
             <View style={styles.atualTable}>
               <TableBlock
@@ -484,7 +517,7 @@ const ViewPage = ({
                 bankIdxs={[0]}
                 labelPct={58}
                 totalRows={totalRows}
-                repeatHeader={false}
+                repeatHeader
                 showRateSpacer={false}
               />
             </View>
@@ -496,7 +529,7 @@ const ViewPage = ({
                 bankIdxs={optionIdxs}
                 labelPct={24}
                 totalRows={totalRows}
-                repeatHeader={false}
+                repeatHeader
                 showRateSpacer={false}
               />
             </View>
@@ -512,14 +545,18 @@ const ViewPage = ({
             repeatHeader
           />
         )}
-
-        {/* Ressalva da vista "Até fim do empréstimo" (#190 review H-2): o
-            total assume a mensalidade do período inicial mantida até ao fim
-            do prazo. O PDF vai para o cliente, por isso o pressuposto viaja
-            com o número. Renderizada uma vez por vista (também no layout de
-            duas tabelas da Transferência). */}
-        {view.caveat ? <Text style={styles.tableCaveat}>{view.caveat}</Text> : null}
       </View>
+
+      {/* Caveat for the "Até fim do empréstimo" view (#190 review H-2): the
+          total assumes the initial-period instalment holds for the whole term.
+          The PDF goes to the client, so the assumption travels with the number.
+          Anchored above the footer and `fixed`, so it follows the table when
+          that paginates and can never be the thing that creates a page. */}
+      {view.caveat ? (
+        <View style={styles.caveatBand} fixed>
+          <Text style={styles.tableCaveat}>{view.caveat}</Text>
+        </View>
+      ) : null}
 
       {/* Footer band + page number */}
       <View style={styles.footer} fixed>
