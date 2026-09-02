@@ -6807,12 +6807,20 @@ class ProcessManagementController extends Controller
         $scenarios = \App\Services\SimulationMapService::scenariosFor($proposal);
         if (! empty($scenarios)) {
             $chosen = collect($scenarios)->firstWhere('index', $scenarioIndex) ?? $scenarios[0];
-            // scenarioHasAnyValue, não scenarioIsFilled: aqui bloqueia-se o
-            // envio, e um mapa antigo preenchido só na coluna legada continua a
-            // ser uma comparação a sério.
-            if (! \App\Services\SimulationMapService::scenarioHasAnyValue($chosen)) {
+            // scenarioIsPublishable — o MESMO portão que a página do cliente
+            // aplica (SimulationMapService::clientScenarios). Se aqui deixasse
+            // sair um cenário que lá não é publicável, o email apontava para
+            // uma página a dizer que ainda não há simulações.
+            //
+            // Além de "tem algum valor", exige que pelo menos uma coluna de
+            // banco seja COMPARÁVEL — prestação + seguro de vida + multirriscos
+            // preenchidos. Um separador com só a prestação escrita chegava ao
+            // cliente com todos os totais em destaque a 0,00€.
+            if (! \App\Services\SimulationMapService::scenarioIsPublishable($chosen)) {
                 return redirect()->back()->withErrors([
-                    'body' => 'O cenário selecionado do mapa de simulações está vazio — preenche-o (ou muda para outro cenário) antes de enviar o relatório ao cliente.',
+                    'body' => 'O cenário selecionado do mapa de simulações ainda não permite comparar bancos: é preciso '
+                        . 'pelo menos uma coluna com prestação, seguro de vida e multirriscos preenchidos (escreve 0 numa '
+                        . 'parcela que não se aplique). Completa-o — ou muda para outro cenário — antes de enviar o relatório ao cliente.',
                 ]);
             }
         }
@@ -6829,6 +6837,13 @@ class ProcessManagementController extends Controller
         }
         $proposal->bank_choice_sent_at = now();
         $proposal->bank_choice_scenario_index = $scenarioIndex;
+        // M2: o índice é uma POSIÇÃO num array e o mapa é apagado-e-recriado a
+        // cada gravação automática, por isso apagar um separador renumera todos
+        // os de baixo. Guarda-se também QUE cenário foi enviado, para a página
+        // do cliente poder recusar-se a mostrar outro no mesmo índice.
+        $proposal->bank_choice_scenario_fingerprint = isset($chosen)
+            ? \App\Services\SimulationMapService::scenarioFingerprint($chosen)
+            : null;
         $proposal->save();
         $choiceUrl = route('public.bank-choice.show', ['token' => $proposal->bank_choice_token]);
 

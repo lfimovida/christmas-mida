@@ -30,10 +30,14 @@ import {
     simParseNum,
     simFmtMoney,
     simFmtPct,
-    simCellValue,
-    simRecurringTotal,
-    simOnetimeTotal,
-    simTotalValue,
+    simCellValueOrNull,
+    simRecurringTotalOrNull,
+    simOnetimeTotalOrNull,
+    simTotalValueOrNull,
+    simMissingLabels,
+    simTotalKeysForView,
+    SIM_RECURRING_FINAL_KEYS,
+    SIM_ESCRITURA_TOTAL_KEYS,
     simBuildView,
     simScenarioFromBackend,
     simBlankScenario,
@@ -2233,7 +2237,14 @@ function buildSimMapPayload(scenarios) {
                     outrasObrigacoes: s.expenses.outrasObrigacoes[origIndex] || "",
                     custosOperacao: s.expenses.custosOperacao[origIndex] || "",
                     impostosEscritura: s.expenses.impostosEscritura?.[origIndex] || "",
-                    despesasTotais: simFmtMoney(simTotalValue(s, origIndex, "mensal")),
+                    // Total mensal recorrente — VAZIO enquanto faltar uma das
+                    // parcelas (prestação / seguro de vida / multirriscos). Um
+                    // "0,00€" gravado aqui viajava para o relatório FINE (que lê
+                    // despesas_totais) como se fosse o custo mensal do banco.
+                    despesasTotais: (() => {
+                        const total = simTotalValueOrNull(s, origIndex, "mensal");
+                        return total === null ? "" : simFmtMoney(total);
+                    })(),
                 },
                 rates: {
                     spread: s.rates.spread[origIndex] || "",
@@ -2451,6 +2462,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             // partir de uma FINE), para não voltar aos bancos por defeito e
             // desalinhar as colunas entre cenários do mesmo processo.
             const source = prev[activeIdx] || prev[0];
+            // LF-303: o cenário Multiopções ("o cliente quer pedir mais dinheiro")
+            // nasce IDÊNTICO em ESTRUTURA — mesmas colunas de banco e os valores
+            // herdados do processo (valor de aquisição / do empréstimo) — mas com
+            // as células de oferta VAZIAS, para manter a uniformidade do documento
+            // sem publicar números copiados do cenário de cima que não
+            // correspondem ao novo valor pedido. A GC preenche a oferta do novo
+            // montante. É blankScenarioLike, o mesmo do #190.
             const next = [...prev, source
                 ? blankScenarioLike(source, type)
                 : simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition, type, exclusiveBankColumn)];
@@ -3240,6 +3258,23 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         maxWidth: `${(banks.length + 1) * 220}px`,
     };
 
+    // Um total só se mostra quando TODAS as parcelas de que depende estão
+    // preenchidas. Faltando alguma, sai "—" com o que falta ao lado: a GC é
+    // quem tem de reparar que a coluna ainda não é comparável, antes de o mapa
+    // seguir para o cliente (a página pública recusa-se a somar em branco, e o
+    // portão de publicação recusa-se a enviar um cenário sem uma única coluna
+    // comparável). Uma célula EM BRANCO não é zero; um 0 escrito à mão é.
+    const renderTotal = (bankIndex, keys, value) => {
+        if (value !== null) return simFmtMoney(value);
+        const missing = simMissingLabels(activeScenario, bankIndex, keys);
+        return (
+            <span className="flex flex-col items-center leading-tight" title={`Falta: ${missing.join(', ')}`}>
+                <span>—</span>
+                <span className="text-[9px] font-normal opacity-80">falta {missing.join(', ')}</span>
+            </span>
+        );
+    };
+
     return (
         <div className="p-4 sm:p-6">
             {/* Title */}
@@ -3306,10 +3341,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 {canEdit && isTransfer && (
                     <button
                         onClick={() => handleAddScenario(null)}
-                        title="Cenário livre de multiopções (só Transferência de Crédito)"
+                        title="Multiopções — o cliente quer pedir mais dinheiro (só Transferência de Crédito). Cria um cenário com a mesma estrutura para preencheres a oferta do novo montante."
                         className="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
                     >
-                        + Cenário
+                        + Multiopções
                     </button>
                 )}
             </div>
@@ -3476,8 +3511,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
                                     >
                                         {expense.kind === 'duration'
-                                            ? (activeScenario.expenses.duracao[bankIndex] || '')
-                                            : simFmtMoney(simCellValue(activeScenario, expense.key, expense.kind, bankIndex, view))}
+                                            ? (activeScenario.expenses.duracao[bankIndex] || '—')
+                                            : (() => {
+                                                // Célula em branco → "—", nunca "0,00€".
+                                                const v = simCellValueOrNull(activeScenario, expense.key, expense.kind, bankIndex, view);
+                                                return v === null ? '—' : simFmtMoney(v);
+                                            })()}
                                     </div>
                                 )
                             ))}
@@ -3494,17 +3533,21 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 </div>
                                 {banks.map((bank, bankIndex) => (
                                     <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
-                                        {simFmtMoney(simRecurringTotal(activeScenario, bankIndex, "final"))}
+                                        {renderTotal(bankIndex, SIM_RECURRING_FINAL_KEYS, simRecurringTotalOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
                             </div>
                             <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-2" style={gridStyle}>
                                 <div className="text-[10px] sm:text-xs md:text-sm font-semibold text-gray-600 flex items-center">
-                                    Custos de escritura (uma vez)
+                                    {/* "impostos incluídos" é literal: inclui IMT + Selo,
+                                        ao contrário do "Valor aproximado a pagar de
+                                        Escritura" do relatório por email, que só soma
+                                        Custos Contratuais + DPA. */}
+                                    Custos de escritura, impostos incluídos (uma vez)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
                                     <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
-                                        {simFmtMoney(simOnetimeTotal(activeScenario, bankIndex))}
+                                        {renderTotal(bankIndex, SIM_ESCRITURA_TOTAL_KEYS, simOnetimeTotalOrNull(activeScenario, bankIndex))}
                                     </div>
                                 ))}
                             </div>
@@ -3514,7 +3557,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                 </div>
                                 {banks.map((bank, bankIndex) => (
                                     <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black">
-                                        {simFmtMoney(simTotalValue(activeScenario, bankIndex, "final"))}
+                                        {renderTotal(bankIndex, simTotalKeysForView("final"), simTotalValueOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
                             </div>
@@ -3529,7 +3572,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     key={bankIndex}
                                     className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black"
                                 >
-                                    {simFmtMoney(simTotalValue(activeScenario, bankIndex, view))}
+                                    {renderTotal(bankIndex, simTotalKeysForView(view), simTotalValueOrNull(activeScenario, bankIndex, view))}
                                 </div>
                             ))}
                         </div>

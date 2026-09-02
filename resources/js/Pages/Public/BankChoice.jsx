@@ -36,26 +36,73 @@ export default function BankChoice({
     processNumber,
     clientName = null,
     financingType = null,
-    analysisDate = null,
+    // M1 — a página lê o mapa AO VIVO e o mapa muda a cada gravação da GC.
+    // `sentAt` é a data em que o relatório foi ENVIADO; `figuresAsOf` a data a
+    // que os números desta página dizem respeito. Eram a mesma etiqueta ("Data
+    // de Análise", com a data de envio), o que afirmava que estes números eram
+    // os do PDF que o cliente tem no email — e podiam já não ser.
+    sentAt = null,
+    figuresAsOf = null,
+    figuresChangedSinceSent = false,
+    // LF-100112: todos os cenários preenchidos chegam ao cliente. `scenarios` é
+    // a lista; `defaultScenarioIndex` a aba mostrada primeiro (a que a GC
+    // enviou). Os props antigos `scenario`/`scenarioLabel`/`finesByBank`
+    // mantêm-se como recuo, para a página continuar a funcionar caso o backend
+    // ainda não envie a lista (composição com outros PRs).
+    scenarios = null,
+    defaultScenarioIndex = 0,
     scenario = null,
     scenarioLabel = null,
     finesByBank = {},
     selectedBankName = null,
     selectedAt = null,
     isClosed = false,
+    // A simulação que este link identifica já não existe (o separador foi
+    // apagado, ou aquele índice passou a ser outro cenário). Nunca se mostra
+    // outra no lugar dela — ver BankChoiceController::show (M2).
+    scenarioUnavailable = false,
     pseudoBank = "ATUAL",
+    // Vista aberta de início (a mesma ideia do defaultScenarioIndex: qual dos
+    // separadores abre primeiro). Por omissão a dos custos de escritura, como
+    // sempre; explícita para que a página possa ser renderizada e verificada em
+    // qualquer das vistas.
+    defaultView = "primeiroMes",
 }) {
     const { errors } = usePage().props;
-    const [view, setView] = useState("primeiroMes");
+    const [view, setView] = useState(defaultView);
     const [picked, setPicked] = useState(null); // bank_name da coluna selecionada
     const [confirmOpen, setConfirmOpen] = useState(false);
     const [busy, setBusy] = useState(false);
 
+    // A lista de cenários a mostrar. Recuo para os props antigos (um só cenário)
+    // quando `scenarios` não vem, para nunca ficar em branco.
+    const scenarioList = useMemo(() => {
+        if (Array.isArray(scenarios) && scenarios.length > 0) return scenarios;
+        if (scenario) return [{ ...scenario, finesByBank, label: scenarioLabel }];
+        return [];
+    }, [scenarios, scenario, finesByBank, scenarioLabel]);
+
+    // O cliente pode alternar entre os cenários preenchidos. A escolha em curso
+    // (`picked`) é reposta ao mudar de cenário — um banco escolhido num cenário
+    // não deve seguir para outro.
+    const [activeScenarioIdx, setActiveScenarioIdx] = useState(() =>
+        Math.min(Math.max(defaultScenarioIndex || 0, 0), Math.max(scenarioList.length - 1, 0))
+    );
+    const selectScenario = (idx) => {
+        setActiveScenarioIdx(idx);
+        setPicked(null);
+    };
+
+    const activeScenario = scenarioList[activeScenarioIdx] || scenarioList[0] || null;
+    const activeFines = activeScenario?.finesByBank || {};
+    // LF-1090: só há "cenário" a nomear quando existe mais do que um preenchido.
+    const activeLabel = scenarioList.length > 1 ? (activeScenario?.label ?? null) : null;
+
     // Estado do editor a partir do payload do backend (mesma conversão do mapa
     // interno) e tabela totalmente calculada para a vista ativa.
     const scenarioState = useMemo(
-        () => (scenario ? simScenarioFromBackend(scenario, scenario.loan_amount || "") : null),
-        [scenario]
+        () => (activeScenario ? simScenarioFromBackend(activeScenario, activeScenario.loan_amount || "") : null),
+        [activeScenario]
     );
     const table = useMemo(
         () => (scenarioState ? simBuildView(scenarioState, view) : null),
@@ -67,22 +114,46 @@ export default function BankChoice({
     // A coluna realçada: a escolha registada, ou a seleção em curso.
     const highlighted = selectedBankName || picked;
 
+    // Uma coluna de banco só é uma OPÇÃO quando tem valores próprios de
+    // comparação. As colunas herdadas do processo (valor de aquisição / do
+    // empréstimo), a proveniência do seguro e o próprio nome não contam — uma
+    // coluna sem números não é uma proposta a escolher. Espelha
+    // SimulationMapService::bankColumnHasValue() (o servidor recusa a escolha na
+    // mesma base; aqui é só para não a deixar clicável).
+    const INHERITED_BANK_KEYS = ["bank_name", "seguro_vida_fonte", "valor_aquisicao", "loan_amount"];
+    const bankHasValue = (bankName) => {
+        const col = (activeScenario?.banks || []).find(b => b.bank_name === bankName);
+        if (!col) return false;
+        return Object.entries(col).some(([key, value]) =>
+            !INHERITED_BANK_KEYS.includes(key) && value != null && String(value).trim() !== "");
+    };
+
     // "ATUAL" é a coluna da situação atual do cliente, nunca uma opção a
     // escolher. A comparação é insensível a maiúsculas: o backend recusa a
     // escolha por comparação em maiúsculas, por isso uma coluna gravada como
     // "Atual" ficaria clicável aqui e rejeitada do outro lado.
     const isPseudoBank = (bank) =>
         String(bank || "").trim().toUpperCase() === String(pseudoBank || "").trim().toUpperCase();
-    const selectable = (bank) => !locked && !isPseudoBank(bank);
+    const selectable = (bank) => !locked && !isPseudoBank(bank) && bankHasValue(bank);
 
     const confirmChoice = () => {
         setConfirmOpen(false);
         setBusy(true);
-        router.post(route("public.bank-choice.choose", { token }), { bank_name: picked }, {
+        router.post(route("public.bank-choice.choose", { token }), {
+            bank_name: picked,
+            // A aba em que o cliente estava — o servidor guarda qual foi.
+            scenario_index: activeScenario?.index ?? null,
+        }, {
             preserveScroll: true,
             onFinish: () => setBusy(false),
         });
     };
+
+    // As linhas em falta na coluna que o cliente está a escolher, na vista atual.
+    // A escolha não fica bloqueada — o cliente pode querer esse banco de qualquer
+    // forma — mas nunca se confirma uma escolha sem dizer que a comparação que a
+    // sustenta está incompleta.
+    const pickedMissing = (table?.incomplete || []).find(e => e.bank === picked)?.missing || [];
 
     const colCls = (bank) =>
         highlighted === bank
@@ -122,9 +193,14 @@ export default function BankChoice({
                                     Nome Completo: <strong>{clientName}</strong>
                                 </span>
                             )}
-                            {analysisDate && (
+                            {sentAt && (
                                 <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
-                                    Data de Análise: <strong>{analysisDate}</strong>
+                                    Relatório enviado a: <strong>{sentAt}</strong>
+                                </span>
+                            )}
+                            {figuresAsOf && (
+                                <span className="bg-[#E2A90C] text-black text-sm font-bold rounded-full px-4 py-2">
+                                    Valores atualizados a: <strong>{figuresAsOf}</strong>
                                 </span>
                             )}
                         </div>
@@ -146,13 +222,35 @@ export default function BankChoice({
                             <p className="text-sm text-gray-600">Este processo já foi concluído — a escolha já não está disponível.</p>
                         </div>
                     )}
+                    {/* M1 — o mapa foi editado depois do email. Esta página
+                        mostra sempre os valores atuais (é contra eles que a
+                        escolha é validada), e é isso que se diz, em vez de os
+                        apresentar debaixo da data de envio como se fossem os
+                        do PDF anexo. */}
+                    {figuresChangedSinceSent && (
+                        <div className="mt-6 bg-amber-50 border border-amber-300 rounded-xl px-4 py-3">
+                            <p className="text-sm text-amber-900">
+                                As simulações foram atualizadas pela tua Gestora de Crédito depois de te enviarmos o
+                                relatório{sentAt ? <> de <strong>{sentAt}</strong></> : null}. Esta página mostra sempre
+                                os valores mais recentes{figuresAsOf ? <> (a <strong>{figuresAsOf}</strong>)</> : null},
+                                por isso podem ser diferentes dos do PDF que recebeste por email — são estes que valem.
+                            </p>
+                        </div>
+                    )}
                     {errors?.bank_name && (
                         <div className="mt-6 bg-red-50 border border-red-200 rounded-xl px-4 py-3">
                             <p className="text-sm text-red-700">{errors.bank_name}</p>
                         </div>
                     )}
 
-                    {!scenario || banks.length === 0 ? (
+                    {scenarioUnavailable ? (
+                        <div className="mt-8 bg-amber-50 border border-amber-300 rounded-xl px-4 py-6 text-center">
+                            <p className="text-sm text-amber-900">
+                                Esta simulação já não está disponível — contacta-nos, por favor. A tua Gestora de
+                                Crédito volta a enviar-te a comparação atualizada.
+                            </p>
+                        </div>
+                    ) : !activeScenario || banks.length === 0 ? (
                         <div className="mt-8 bg-gray-100 rounded-xl px-4 py-6 text-center">
                             <p className="text-sm text-gray-600">
                                 As simulações ainda não estão disponíveis. A tua Gestora de Crédito entrará em contacto em breve.
@@ -160,8 +258,31 @@ export default function BankChoice({
                         </div>
                     ) : (
                         <>
+                            {/* Seletor de cenário — só quando há mais do que um cenário
+                                preenchido (LF-1090 / LF-100112). Num processo de cenário
+                                único não aparece: o cliente vê a comparação diretamente. */}
+                            {scenarioList.length > 1 && (
+                                <div className="mt-8">
+                                    <p className="text-xs font-bold uppercase tracking-wide text-gray-400 mb-2">Cenários</p>
+                                    <div className="flex flex-wrap gap-2">
+                                        {scenarioList.map((sc, idx) => (
+                                            <button
+                                                key={idx}
+                                                type="button"
+                                                onClick={() => selectScenario(idx)}
+                                                className={`px-4 py-2 rounded-full text-sm font-bold transition-colors ${
+                                                    idx === activeScenarioIdx ? "bg-[#E2A90C] text-black" : "bg-gray-100 text-gray-600 hover:bg-gray-200"
+                                                }`}
+                                            >
+                                                {sc.label || `Cenário ${idx + 1}`}
+                                            </button>
+                                        ))}
+                                    </div>
+                                </div>
+                            )}
+
                             {/* Vistas */}
-                            <div className="flex flex-wrap gap-2 mt-8">
+                            <div className={`flex flex-wrap gap-2 ${scenarioList.length > 1 ? "mt-4" : "mt-8"}`}>
                                 {SIM_VIEWS.map((v) => (
                                     <button
                                         key={v.key}
@@ -176,7 +297,7 @@ export default function BankChoice({
                                 ))}
                             </div>
 
-                            {(table?.title || scenarioLabel) && (
+                            {(table?.title || activeLabel) && (
                                 <div className="mt-4 flex flex-wrap items-center gap-2">
                                     {table?.title && (
                                         <p className="text-sm font-bold text-gray-700">{table.title}</p>
@@ -184,9 +305,9 @@ export default function BankChoice({
                                     {/* O cenário só é nomeado quando existe mais do que um
                                         preenchido — num processo de cenário único não há
                                         "cenários" a mostrar (LF-1090). */}
-                                    {scenarioLabel && (
+                                    {activeLabel && (
                                         <span className="text-xs font-bold text-[#7A5B00] bg-[#E2A90C]/20 rounded-full px-3 py-1">
-                                            {scenarioLabel}
+                                            {activeLabel}
                                         </span>
                                     )}
                                 </div>
@@ -246,7 +367,19 @@ export default function BankChoice({
                                                                 : `text-gray-800 bg-gray-100 ${colCls(banks[j])}`
                                                         }`}
                                                     >
-                                                        {val}
+                                                        {/* Um total só aparece quando TODAS as parcelas de que
+                                                            depende estão preenchidas. Sem isso mostra-se "—" e
+                                                            diz-se o que falta: um "0,00€" aqui fazia um banco
+                                                            parecer mais barato do que outro por causa de uma
+                                                            célula por preencher. */}
+                                                        {val || (
+                                                            <span className="inline-flex flex-col items-center leading-tight">
+                                                                <span>—</span>
+                                                                <span className="text-[10px] font-normal">
+                                                                    total incompleto
+                                                                </span>
+                                                            </span>
+                                                        )}
                                                     </td>
                                                 ))}
                                             </tr>
@@ -269,9 +402,9 @@ export default function BankChoice({
                                             <td className="text-sm text-gray-700 px-2 py-1.5">FINE do banco</td>
                                             {banks.map((bank, bi) => (
                                                 <td key={bi} className={`text-center rounded-lg px-2 py-1.5 bg-gray-100 ${colCls(bank)}`}>
-                                                    {finesByBank?.[bank] ? (
+                                                    {activeFines?.[bank] ? (
                                                         <a
-                                                            href={route("public.bank-choice.fine", { token, fineId: finesByBank[bank] })}
+                                                            href={route("public.bank-choice.fine", { token, fineId: activeFines[bank] })}
                                                             target="_blank"
                                                             rel="noopener noreferrer"
                                                             className="text-sm font-bold text-[#7A5B00] underline"
@@ -315,6 +448,18 @@ export default function BankChoice({
                             {/* Ressalva da vista "Até fim do empréstimo": o total é
                                 calculado mantendo a mensalidade do período inicial
                                 até ao fim do prazo (#190 review H-2). */}
+                            {/* Colunas cujo total foi suprimido por lhe faltar uma
+                                parcela — dito por extenso, com o nome da linha em
+                                falta. Sem este aviso o cliente comparava um total
+                                completo com um total a que faltava, por exemplo, o
+                                Seguro de Vida (que fica em branco de propósito
+                                quando a cotação automática falha). */}
+                            {table.incompleteNote && (
+                                <p className="text-[11px] text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mt-3">
+                                    {table.incompleteNote}
+                                </p>
+                            )}
+
                             {table.caveat && (
                                 <p className="text-[11px] text-gray-600 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mt-3">
                                     {table.caveat}
@@ -354,9 +499,18 @@ export default function BankChoice({
                     <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-md shadow-xl">
                         <h3 className="text-lg font-black text-black mb-3">Confirmar a escolha?</h3>
                         <p className="text-sm text-gray-600 mb-4">
-                            Vais avançar com o teu empréstimo no banco <strong>{displayBank(picked)}</strong>. A escolha fica
+                            Vais avançar com o teu empréstimo no banco <strong>{displayBank(picked)}</strong>
+                            {activeLabel ? <> no cenário <strong>{activeLabel}</strong></> : null}. A escolha fica
                             registada e a nossa equipa é avisada — para a alterares depois, terás de contactar a tua Gestora de Crédito.
                         </p>
+                        {pickedMissing.length > 0 && (
+                            <p className="text-sm text-amber-900 bg-amber-50 border border-amber-300 rounded-lg px-3 py-2 mb-4">
+                                Atenção: a comparação desta coluna está incompleta — falta{" "}
+                                <strong>{pickedMissing.join(", ")}</strong>. O custo total ainda não pode ser
+                                comparado com o dos outros bancos. Se preferires, fala primeiro com a tua
+                                Gestora de Crédito.
+                            </p>
+                        )}
                         <div className="flex justify-end gap-2">
                             <button
                                 type="button"

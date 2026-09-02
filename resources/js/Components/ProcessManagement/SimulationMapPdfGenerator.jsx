@@ -545,6 +545,13 @@ const ViewPage = ({
             repeatHeader
           />
         )}
+
+        {/* Um total suprimido sai "-" na tabela; o motivo (que linha falta, em
+            que coluna) viaja com ele. Sem isto o PDF que segue para o cliente
+            apresentava um total incompleto sem o dizer. */}
+        {view.incompleteNote ? (
+          <Text style={styles.tableCaveat}>{view.incompleteNote}</Text>
+        ) : null}
       </View>
 
       {/* Caveat for the "Até fim do empréstimo" view (#190 review H-2): the
