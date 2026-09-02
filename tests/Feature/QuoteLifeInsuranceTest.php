@@ -1,0 +1,187 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Models\AccountHolder;
+use App\Models\BusinessSector;
+use App\Models\FundingProposal;
+use App\Models\Proposal;
+use App\Models\ProposalStatus;
+use App\Models\User;
+use App\Services\Insurance\RealVidaHabitacaoSimulator;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Spatie\Permission\Models\Role;
+use Tests\TestCase;
+
+/**
+ * LF-1099 — o endpoint quoteLifeInsurance que a aplicação de uma FINE passa a
+ * disparar automaticamente. O SOAP da Real Vida é sempre mockado (bind do
+ * simulador no contentor): estes testes cobrem o CONTRATO que o frontend
+ * automático precisa — sucesso devolve o prémio formatado + a proveniência
+ * simulador_lf; qualquer falha é um 422 com mensagem legível (toast), NUNCA um
+ * 500 — porque no fluxo automático não há GC a olhar para um stack trace.
+ */
+class QuoteLifeInsuranceTest extends TestCase
+{
+    use RefreshDatabase;
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        foreach (['CEO', 'CreditManager', 'CreditTeamManager', 'Consultant'] as $roleName) {
+            Role::findOrCreate($roleName, 'web');
+        }
+
+        BusinessSector::firstOrCreate(['id' => 2], ['name' => 'Financiamentos', 'slug' => 'financiamentos']);
+    }
+
+    private function makeUser(string $role): User
+    {
+        $user = User::factory()->create();
+        $user->assignRole($role);
+
+        return $user;
+    }
+
+    private function makeProposal(bool $withBirthDate = true): Proposal
+    {
+        $status = ProposalStatus::where('slug', 'funding-pending-validation')->first();
+        if (! $status) {
+            $status = new ProposalStatus();
+            $status->forceFill([
+                'slug'               => 'funding-pending-validation',
+                'name'               => 'Pendente de Validação',
+                'business_sector_id' => 2,
+            ])->save();
+        }
+
+        $proposal = Proposal::create([
+            'business_sector_id' => 2,
+            'proposal_status_id' => $status->id,
+            'stage'              => 'Documentos Aprovados',
+            'priority'           => 'media',
+        ]);
+
+        $details = FundingProposal::create([
+            'proposal_id'       => $proposal->id,
+            'requested_capital' => 150000,
+            'financing_type'    => 'Nova Aquisição',
+        ]);
+
+        (new AccountHolder())->forceFill([
+            'funding_proposal_id' => $details->id,
+            'name'                => 'João Silva',
+            'email'               => 'joao@teste.pt',
+            'phone_number'        => '912345678',
+            'first_holder'        => true,
+            'birth_date'          => $withBirthDate ? '1985-04-12' : null,
+        ])->save();
+
+        return $proposal;
+    }
+
+    private function quote(Proposal $proposal, array $overrides = [])
+    {
+        return $this->actingAs($this->makeUser('CreditManager'))->postJson(
+            route('process.simulate-life-insurance', $proposal->id),
+            $overrides + [
+                'loan_amount' => '150.000,00€',
+                'duracao'     => '30',
+                'spread'      => '0,75%',
+                'euribor'     => '3,346%',
+            ]
+        );
+    }
+
+    public function test_a_successful_quote_returns_the_formatted_premium_and_our_provenance(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')
+                ->once()
+                ->withArgs(function (array $input) {
+                    // O que a coluna do mapa tem de chegar ao segurador: a data
+                    // de nascimento do titular, o capital e o prazo em ANOS.
+                    return $input['birth_date_1'] === '1985-04-12'
+                        && (int) $input['term_years'] === 30
+                        && abs($input['capital'] - 150000.0) < 0.01;
+                })
+                ->andReturn(['monthly' => 85.86, 'annual' => 1030.32, 'raw' => []]);
+        });
+
+        $this->quote($this->makeProposal())
+            ->assertStatus(200)
+            ->assertJson([
+                'success' => true,
+                'value'   => '85,86€',
+                'source'  => RealVidaHabitacaoSimulator::SOURCE,
+            ]);
+    }
+
+    public function test_a_map_duration_in_months_reaches_the_insurer_in_years(): void
+    {
+        // Mapa antigo preenchido à mão: 360 MESES têm de virar 30 anos
+        // (validação #190: 480 meses seguiam como 480 anos e tudo era recusado).
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')
+                ->once()
+                ->withArgs(fn (array $input) => (int) $input['term_years'] === 30)
+                ->andReturn(['monthly' => 42.10, 'annual' => null, 'raw' => []]);
+        });
+
+        $this->quote($this->makeProposal(), ['duracao' => '360'])
+            ->assertStatus(200)
+            ->assertJson(['success' => true, 'value' => '42,10€']);
+    }
+
+    public function test_a_business_refusal_is_a_422_with_the_insurers_reason(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')
+                ->andThrow(new \RuntimeException('Prazo (anos) máximo do empréstimo : 57'));
+        });
+
+        $this->quote($this->makeProposal())
+            ->assertStatus(422)
+            ->assertJson([
+                'success' => false,
+                'message' => 'Prazo (anos) máximo do empréstimo : 57',
+            ]);
+    }
+
+    public function test_a_transport_failure_is_a_422_with_a_fixed_message(): void
+    {
+        // Falha de transporte: o corpo da resposta do segurador (SOAP faults,
+        // hostnames internos) fica no log — ao browser vai um texto fixo.
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')
+                ->andThrow(new \Exception('cURL error 7: connect() to internal-host:8443 failed'));
+        });
+
+        $response = $this->quote($this->makeProposal());
+
+        $response->assertStatus(422)->assertJson(['success' => false]);
+        $this->assertStringNotContainsString('internal-host', $response->json('message'));
+    }
+
+    public function test_a_missing_birth_date_is_a_422_before_any_soap_call(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')->never();
+        });
+
+        $this->quote($this->makeProposal(withBirthDate: false))
+            ->assertStatus(422)
+            ->assertJson(['success' => false]);
+    }
+
+    public function test_a_consultant_cannot_quote(): void
+    {
+        $proposal = $this->makeProposal();
+
+        $this->actingAs($this->makeUser('Consultant'))->postJson(
+            route('process.simulate-life-insurance', $proposal->id),
+            ['loan_amount' => '150.000,00€', 'duracao' => '30']
+        )->assertStatus(403);
+    }
+}

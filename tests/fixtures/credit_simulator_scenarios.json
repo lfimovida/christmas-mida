@@ -1,0 +1,130 @@
+[
+    {
+        "type": "variavel_6m",
+        "name": "",
+        "tan": 3.65,
+        "prestacao": 686.19,
+        "taeg": 4.1,
+        "taeg_includes": [
+            "capital e juros",
+            "seguro de vida",
+            "custos contratuais",
+            "Imposto do Selo do crédito"
+        ],
+        "taeg_note": null,
+        "banks": [
+            {
+                "bank_name": "Estimativa L&F",
+                "valor_aquisicao": "200.000,00",
+                "loan_amount": "150.000,00",
+                "prestacao": "686,19",
+                "duracao": "30",
+                "seguro_vida": "25,50",
+                "seguro_vida_fonte": "simulador_lf",
+                "multirriscos": "",
+                "outras_obrigacoes": "1.000,00",
+                "custos_operacao": "700,00",
+                "impostos_escritura": "6.042,04",
+                "spread": "0,90%",
+                "euribor": "3,65%",
+                "estrutura_taxa": "Euribor 6M (2,75%) + spread 0,90% — a prestação é revista a cada 6 meses conforme a Euribor em vigor."
+            }
+        ]
+    },
+    {
+        "type": "variavel_12m",
+        "name": "",
+        "tan": 3.85,
+        "prestacao": 703.21,
+        "taeg": 4.3,
+        "taeg_includes": [
+            "capital e juros",
+            "seguro de vida",
+            "custos contratuais",
+            "Imposto do Selo do crédito"
+        ],
+        "taeg_note": null,
+        "banks": [
+            {
+                "bank_name": "Estimativa L&F",
+                "valor_aquisicao": "200.000,00",
+                "loan_amount": "150.000,00",
+                "prestacao": "703,21",
+                "duracao": "30",
+                "seguro_vida": "25,50",
+                "seguro_vida_fonte": "simulador_lf",
+                "multirriscos": "",
+                "outras_obrigacoes": "1.000,00",
+                "custos_operacao": "700,00",
+                "impostos_escritura": "6.042,04",
+                "spread": "0,90%",
+                "euribor": "3,85%",
+                "estrutura_taxa": "Euribor 12M (2,95%) + spread 0,90% — a prestação é revista a cada 12 meses conforme a Euribor em vigor."
+            }
+        ]
+    },
+    {
+        "type": "mista",
+        "name": "",
+        "tan": 3.1,
+        "prestacao": 640.52,
+        "taeg": 4,
+        "taeg_includes": [
+            "capital e juros",
+            "seguro de vida",
+            "custos contratuais",
+            "Imposto do Selo do crédito"
+        ],
+        "taeg_note": null,
+        "banks": [
+            {
+                "bank_name": "Estimativa L&F",
+                "valor_aquisicao": "200.000,00",
+                "loan_amount": "150.000,00",
+                "prestacao": "640,52",
+                "duracao": "30",
+                "seguro_vida": "25,50",
+                "seguro_vida_fonte": "simulador_lf",
+                "multirriscos": "",
+                "outras_obrigacoes": "1.000,00",
+                "custos_operacao": "700,00",
+                "impostos_escritura": "6.042,04",
+                "spread": "0,90%",
+                "euribor": "3,10%",
+                "estrutura_taxa": "Fixa 3,10% nos primeiros 2 anos; depois Euribor 6M + spread 0,90%, conforme a Euribor em vigor nessa data."
+            }
+        ]
+    },
+    {
+        "type": "fixa",
+        "name": "",
+        "tan": 3.3,
+        "prestacao": 656.93,
+        "taeg": 3.8,
+        "taeg_includes": [
+            "capital e juros",
+            "seguro de vida",
+            "custos contratuais",
+            "Imposto do Selo do crédito"
+        ],
+        "taeg_note": null,
+        "banks": [
+            {
+                "bank_name": "Estimativa L&F",
+                "valor_aquisicao": "200.000,00",
+                "loan_amount": "150.000,00",
+                "prestacao": "656,93",
+                "duracao": "30",
+                "seguro_vida": "25,50",
+                "seguro_vida_fonte": "simulador_lf",
+                "multirriscos": "",
+                "outras_obrigacoes": "1.000,00",
+                "custos_operacao": "700,00",
+                "impostos_escritura": "6.042,04",
+                "spread": "",
+                "euribor": "3,30%",
+                "estrutura_taxa": "Taxa fixa 3,30% durante todo o prazo — a prestação não varia."
+            }
+        ]
+    }
+]

@@ -119,6 +119,24 @@ class WhatsAppService
                 return null;
             }
 
+            // Meta rejects a template whose body parameters are not all filled:
+            // an empty string is not "the variable is optional", it is a missing
+            // required parameter, and the whole send comes back 400 (132000)
+            // with a message that says nothing about WHICH slot was empty. It is
+            // reachable in ordinary data — a proposal with no creator_id (there
+            // are real ones) sends the consultant name as "" — and the failure
+            // then lands on the ledger as an opaque Meta error the gestor cannot
+            // act on. Refuse here instead, where we still know what was missing.
+            $emptySlot = self::firstEmptyParam($templateParams);
+            if ($emptySlot !== null) {
+                Log::warning("WhatsApp '{$typeKey}' not sent — template variable {{{$emptySlot}}} is empty", [
+                    'proposal_id' => $proposal?->id,
+                    'template'    => $templateName,
+                ]);
+
+                return null;
+            }
+
             $phone = PhoneNumber::toE164($rawPhone);
 
             // Record the attempt up-front so a mid-send failure still leaves a trail.
@@ -365,6 +383,27 @@ class WhatsAppService
 
             return null;
         }
+    }
+
+    /**
+     * The 1-based position of the first body variable that would reach Meta
+     * empty, or null when every slot is filled.
+     *
+     * Positional, because that is how Meta reads them and how the log line has
+     * to name them: the parameters are sent in order and the template refers to
+     * them as {{1}}, {{2}}, {{3}}.
+     *
+     * @param  array<int|string, mixed>  $params
+     */
+    protected static function firstEmptyParam(array $params): ?int
+    {
+        foreach (array_values($params) as $i => $value) {
+            if (trim((string) $value) === '') {
+                return $i + 1;
+            }
+        }
+
+        return null;
     }
 
     /**

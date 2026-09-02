@@ -158,6 +158,17 @@ class WhatsAppWebhookController extends Controller
             return;
         }
 
+        // A failure is terminal, and has to be enforced rather than assumed.
+        // 'failed' has no entry in STATUS_RANK, so the lookup below falls back
+        // to 0 and ANY later sent/delivered/read callback outranks it — and Meta
+        // both redelivers callbacks and delivers them out of order. The row then
+        // read "Enviado" on the panel while `error` still held the reason it
+        // never arrived, which is the one combination a gestor cannot make sense
+        // of. (The local $rank this replaces became STATUS_RANK in phase 2.)
+        if ($message->status === 'failed') {
+            return;
+        }
+
         if ($newStatus === 'failed') {
             $message->status = 'failed';
             $message->error = $status['errors'][0]['title'] ?? ($message->error ?? 'failed');

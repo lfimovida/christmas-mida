@@ -12,11 +12,31 @@ class ProposalRgpdConsent extends Model
 
     protected $guarded = [];
 
+    /**
+     * Atributos ocultos na serialização (toArray/toJson, payloads Inertia, respostas API).
+     *
+     * O IP e o user-agent com que o titular assinou ou recusou o consentimento são prova
+     * de auditoria: ficam na base de dados, mas não têm de sair para browser nenhum. Hoje
+     * todos os leitores (RgpdConsentController, ProcessManagementController) mapeiam campo
+     * a campo e apenas testam `rejected_ip !== null`, pelo que isto é defesa em profundidade
+     * contra uma futura regressão que passe o modelo inteiro para uma prop.
+     */
+    protected $hidden = [
+        'signed_ip',
+        'signed_user_agent',
+        'rejected_ip',
+        'rejected_user_agent',
+    ];
+
     protected $casts = [
         'sent_at' => 'datetime',
         'signed_at' => 'datetime',
         'rejected_at' => 'datetime',
         'superseded_at' => 'datetime',
+        // Nullable on purpose: null = "not collected" (consent predates the
+        // granular-marketing feature). Laravel's boolean cast preserves null.
+        'marketing_consent' => 'boolean',
+        'marketing_consent_at' => 'datetime',
     ];
 
     protected static function boot(): void
@@ -199,6 +219,25 @@ class ProposalRgpdConsent extends Model
             ]);
         }
 
+        // WhatsApp goes out HERE, and not in dispatchForProposal's loop where it
+        // used to sit (LF-152). That loop runs for every holder regardless of
+        // what this method decided, so the send survived the early return above
+        // — the one that exists precisely so a holder who has already SIGNED, or
+        // REFUSED, is not asked again. A person who had refused the RGPD was
+        // still receiving "precisa do seu consentimento RGPD, assine aqui" with
+        // a live signing link. Past that guard, this consent is genuinely
+        // pending and has just been (re)sent, which is exactly when the client
+        // should hear about it.
+        //
+        // Being here also fixes the reverse: resendRgpdForHolder ("Enviar novo
+        // pedido"), the resend on stage change and SecondHolderService all call
+        // this method directly, so before this move they sent email only.
+        //
+        // Deliberately BEFORE the email-validity check below: the two channels
+        // are independent, and a holder whose email is unusable is precisely the
+        // one for whom WhatsApp is worth having.
+        self::sendRgpdWhatsApp($proposal, $holder, $consent);
+
         if (!filter_var($holder->email, FILTER_VALIDATE_EMAIL)) {
             $consent->update(['sent_at' => null]);
             \Illuminate\Support\Facades\Log::warning('RGPD consent NOT sent — invalid email for holder', [
@@ -219,6 +258,13 @@ class ProposalRgpdConsent extends Model
                 'signing_url'        => $signingUrl,
                 'rgpd_withdraw_url'  => $signingUrl,
                 'proposal_id'        => $proposal->id,
+                // Âmbito do consentimento (LF-225), o mesmo bloco que a página de
+                // assinatura mostra. O NIF e o telefone ainda não existem neste
+                // ponto — é o cliente que os preenche — e saem como «—».
+                'client_email'       => $consent->client_email,
+                'client_nif'         => $consent->client_nif,
+                'client_phone'       => $consent->client_phone,
+                'scope_documents'    => \App\Support\ConsentDocumentScope::forProposal($proposal),
             ],
             $proposal,
             $consent->client_email
@@ -237,6 +283,58 @@ class ProposalRgpdConsent extends Model
     }
 
     /**
+     * Send the RGPD consent request over WhatsApp for one holder (LF-152).
+     *
+     * Best-effort and fully gated inside WhatsAppService — the feature flag, the
+     * admin's channel choice, the holder's opt-in and the Meta credentials are
+     * all checked there, so this is a no-op in every environment that has not
+     * deliberately turned the channel on. It must never affect the email flow,
+     * hence the catch: a WhatsApp problem cannot be allowed to abort a consent
+     * dispatch.
+     *
+     * The signing URL is rebuilt from the consent token because dispatchForHolder
+     * owns the per-holder URL.
+     */
+    private static function sendRgpdWhatsApp(
+        \App\Models\Proposal $proposal,
+        AccountHolder $holder,
+        self $consent
+    ): void {
+        try {
+            $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
+            $consultant = $proposal->creator?->name;
+
+            \App\Services\WhatsAppService::sendTemplateForType(
+                'rgpd_consent_request',
+                (bool) $holder->whatsapp_opt_in,
+                $holder->phone_number,
+                [
+                    $consent->client_name,
+                    $consultant,
+                    $signingUrl,
+                ],
+                // Snapshot of the Meta template body, using all THREE variables
+                // in order ({{1}} name, {{2}} consultant, {{3}} link) — the
+                // approved template has to use them all. Short on purpose.
+                //
+                // A proposal with no creator sends {{2}} empty; WhatsAppService
+                // refuses that send rather than letting Meta answer 132000, so
+                // the snapshot below is never written for those.
+                "Olá {$consent->client_name}, {$consultant} (Grupo L&F) precisa do seu consentimento RGPD. Assine aqui: {$signingUrl}",
+                $proposal,
+                $holder->id,
+                $proposal->creator_id,
+            );
+        } catch (\Throwable $e) {
+            \Illuminate\Support\Facades\Log::warning('Failed to send RGPD consent WhatsApp for holder', [
+                'proposal_id' => $proposal->id,
+                'holder_id'   => $holder->id,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
      * Generate one consent record per account holder of the given proposal
      * and dispatch the RGPD consent request email to each. If at least one
      * email leaves the system, the proposal stage is promoted to
@@ -245,18 +343,26 @@ class ProposalRgpdConsent extends Model
      * Centralised here (instead of being duplicated across the public and
      * staff creation flows) so the two entry points stay in lockstep.
      *
-     * Returns true if at least one consent email was dispatched.
+     * Returns true if at least one consent email was dispatched. A false
+     * return is logged HERE, with the reason — this is the only place that
+     * knows which of the three no-send paths applied (no details, no holders,
+     * or every holder email failing). `$context` labels the entry point in
+     * the log line; callers must still not discard the return silently.
      */
-    public static function dispatchForProposal(\App\Models\Proposal $proposal): bool
+    public static function dispatchForProposal(\App\Models\Proposal $proposal, ?string $context = null): bool
     {
         $proposal->loadProposalDetails();
         $details = $proposal->proposalDetails;
         if (!$details) {
+            self::logDispatchNoop($proposal, $context, 'proposal has no proposalDetails');
+
             return false;
         }
 
         $holders = $details->accountHolders()->get();
         if ($holders->isEmpty()) {
+            self::logDispatchNoop($proposal, $context, 'proposal has no account holders');
+
             return false;
         }
 
@@ -272,35 +378,6 @@ class ProposalRgpdConsent extends Model
 
             if ($consent->sent_at !== null) {
                 $anyEmailSent = true;
-            }
-
-            // Also send via WhatsApp when the channel is enabled + the holder
-            // opted in (LF-152). Best-effort and fully gated inside the service —
-            // never affects the email flow above. The signing URL is rebuilt from
-            // the consent token because dispatchForHolder (main's refactor) owns
-            // the per-holder URL now.
-            try {
-                $signingUrl = route('public.rgpd.show', ['token' => $consent->token]);
-                \App\Services\WhatsAppService::sendTemplateForType(
-                    'rgpd_consent_request',
-                    (bool) $holder->whatsapp_opt_in,
-                    $holder->phone_number,
-                    [
-                        $consent->client_name,
-                        $proposal->creator?->name,
-                        $signingUrl,
-                    ],
-                    "Olá {$consent->client_name}, o Grupo L&F precisa do seu consentimento RGPD para avançar com o seu processo de crédito. Aceda aqui: {$signingUrl}",
-                    $proposal,
-                    $holder->id,
-                    $proposal->creator_id,
-                );
-            } catch (\Throwable $e) {
-                \Illuminate\Support\Facades\Log::warning('Failed to send RGPD consent WhatsApp for holder', [
-                    'proposal_id' => $proposal->id,
-                    'holder_id'   => $holder->id,
-                    'error'       => $e->getMessage(),
-                ]);
             }
         }
 
@@ -327,6 +404,26 @@ class ProposalRgpdConsent extends Model
             }
         }
 
+        if (!$anyEmailSent) {
+            // Consent rows exist (dispatchForHolder created them) but not one
+            // email left — different failure from the two above, and the rows
+            // keep the RGPD gate closed, so the fix is a resend, not a create.
+            self::logDispatchNoop($proposal, $context, 'consents created but no email was sent to any holder');
+        }
+
         return $anyEmailSent;
+    }
+
+    /**
+     * A no-op dispatch leaves a funding process without a single consent (or
+     * without a single email out) — a state the RGPD gates now block, so it
+     * must never pass silently (LF-100141).
+     */
+    private static function logDispatchNoop(\App\Models\Proposal $proposal, ?string $context, string $reason): void
+    {
+        \Illuminate\Support\Facades\Log::error('RGPD consent dispatch sent NOTHING — ' . $reason, [
+            'proposal_id' => $proposal->id,
+            'context'     => $context,
+        ]);
     }
 }

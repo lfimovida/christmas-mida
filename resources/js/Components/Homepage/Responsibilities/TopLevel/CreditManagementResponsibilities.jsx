@@ -3,6 +3,7 @@ import ResponsibilityContainer from "../../ResponsibilityContainer";
 import DashboardCard from "../../ResponsibilityCards/Dashboard";
 import ProcessManagementCard from "../../ResponsibilityCards/ProcessManagement";
 import NationalRankingCard from "../../ResponsibilityCards/NationalRanking";
+import CreditSimulatorCard from "../../ResponsibilityCards/CreditSimulator";
 
 export default function CreditManagementResponsibilities({ isOpen }) {
     return (
@@ -11,6 +12,7 @@ export default function CreditManagementResponsibilities({ isOpen }) {
             <ProcessManagementCard />
             <NationalRankingCard />
             {/* <ClientsCard /> */}
+            <CreditSimulatorCard />
         </ResponsibilityContainer>
     );
 }

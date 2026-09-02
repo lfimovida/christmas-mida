@@ -12,7 +12,9 @@ class AccountHolder extends Model
     protected $casts = [
         // RGPD opt-in for the WhatsApp channel (LF-152). Off by default; the
         // WhatsAppService refuses to message a holder unless this is true.
+        // The _at/_by pair is the evidence for it — see the migration.
         'whatsapp_opt_in' => 'boolean',
+        'whatsapp_opt_in_at' => 'datetime',
         'added_at' => 'datetime',
     ];
 

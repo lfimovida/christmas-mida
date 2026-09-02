@@ -150,8 +150,15 @@ class RealVidaHabitacaoSimulator
             'fraccionamento' => (isset($formData['parcel']) && (int) $formData['parcel'] === 77) ? 'Anual' : 'Mensal',
         ]);
 
-        $username = env('RV_USERNAME_VH', env('RV_USERNAME'));
-        $password = env('RV_PASSWORD_VH', env('RV_PASSWORD'));
+        // config(), NUNCA env(): com `config:cache` o Laravel salta o
+        // LoadEnvironmentVariables e um env() fora de config/ devolve vazio.
+        // Hoje funciona só porque ninguém corre `config:cache` — e o Dockerfile
+        // já faz `composer dump-autoload --optimize`, a um passo disso. No dia
+        // em que alguém acrescentar o cache, as credenciais ficariam vazias, a
+        // cotação falharia em TODOS os processos e a célula do Seguro de Vida
+        // ficaria em branco em todos eles ao mesmo tempo.
+        $username = config('services.real_vida.vh.username');
+        $password = config('services.real_vida.vh.password');
 
         $soapBody = $this->buildSoapRequest($formData, $username, $password);
 

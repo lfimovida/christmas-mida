@@ -60,6 +60,11 @@ class BankChoiceTest extends TestCase
             'recipient_emails'   => [],
             'user_related_field' => null,
         ]);
+
+        // LF-100094: o envio do relatório ao cliente passou a estar sujeito ao
+        // portão das Definições de Email (tipo "client_report_sent"). Esse tipo já
+        // é semeado pela migração 2026_08_14_130000 (ligado por defeito), por isso
+        // o teste de envio continua a exercer o caminho feliz sem seed extra.
     }
 
     /** A funding process with a two-bank scenario and a choice token. */
@@ -106,6 +111,10 @@ class BankChoiceTest extends TestCase
                 'bank_name'      => $bank,
                 'prestacao'      => '350,00€',
                 'duracao'        => '30',
+                // As três parcelas do total mensal têm de estar preenchidas
+                // para a coluna ser COMPARÁVEL e o cenário publicável (H1).
+                'seguro_vida'    => '40,00€',
+                'multirriscos'   => '20,00€',
             ]);
         }
 

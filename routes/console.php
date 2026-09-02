@@ -68,6 +68,20 @@ Schedule::command('banks:send-daily-reminders')
     ->onOneServer()
     ->withoutOverlapping();
 
+// Envio automático do teste de avaliação da academia (LF-258). Corre com
+// frequência para apanhar as aulas cuja hora de fim já passou; marca-as como
+// concluídas e atribui os testes do módulo aos formandos. Idempotente (só
+// processa aulas ainda não concluídas e não re-atribui testes já atribuídos).
+// NOTE (prod): on prod, schedule:run does not fire (proc_open disabled) — this
+// entry must be mirrored as a direct artisan cron entry on the host, exactly
+// like banks:send-*. See the PR deploy-checklist. The 10-min overlap expiry
+// stops a hard-killed run from leaving a 24h lock that silently pauses sends.
+Schedule::command('academy:auto-send-tests')
+    ->everyFiveMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
 // O índice único em proposals.number é o que faz o token [LF-n] de um email a um
 // banco resolver para UM processo. A migração não o cria quando já há duplicados
 // — e não pode rebentar, porque a produção migra à mão e o contentor migra em
