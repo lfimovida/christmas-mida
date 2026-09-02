@@ -6,6 +6,7 @@ use App\Models\Document;
 use App\Models\FundingRequiredDocument;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
+use App\Support\FinancingType;
 use Illuminate\Http\UploadedFile;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -87,19 +88,33 @@ class FundingDocumentRequestService
         // service — never affects the email flow or the stage transition.
         try {
             $uploadUrl = route('public.docs.show', ['token' => $proposal->docs_request_token]);
+
+            // The financing type goes through the label rule, like every other
+            // surface that shows it to a client — the email's Blade and both
+            // public pages already do. Sending the stored value raw dropped the
+            // "(Novo Banco)" that the rest of the app adds to Crédito ao Consumo.
+            $financingLabel = FinancingType::labelOrGeneric($details->financing_type);
+
             WhatsAppService::sendTemplateForType(
                 'funding_documents_request',
                 (bool) $firstHolder->whatsapp_opt_in,
                 $firstHolder->phone_number,
                 [
                     $firstHolder->name,
-                    $details->financing_type ?? 'financiamento',
+                    $financingLabel,
                     $uploadUrl,
                 ],
-                // Snapshot espelha o corpo do template Meta e usa as TRÊS variáveis
-                // ({{1}} nome, {{2}} tipo de financiamento, {{3}} link) — o template
-                // aprovado tem de as usar todas, por ordem. Curto de propósito.
-                "Olá {$firstHolder->name}, falta a documentação do seu " . ($details->financing_type ?? 'financiamento') . " no Grupo L&F. Envie aqui: {$uploadUrl}",
+                // Snapshot of the Meta template body, using all THREE variables
+                // in order ({{1}} name, {{2}} financing type, {{3}} link).
+                //
+                // "no seu processo de {X}" and NOT "do seu {X}": the type is the
+                // only value in this codebase that gets written inside a
+                // Portuguese sentence rather than as a standalone label, and the
+                // possessive did not agree with most of the list — "do seu Nova
+                // Aquisição", "do seu Transferência". Naming the process instead
+                // of the product agrees with every value, the legacy free-text
+                // ones included ("processo de Transferência BBVA").
+                "Olá {$firstHolder->name}, faltam documentos no seu processo de {$financingLabel} no Grupo L&F. Envie aqui: {$uploadUrl}",
                 $proposal,
                 $firstHolder->id,
                 $proposal->creator_id,

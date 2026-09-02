@@ -426,35 +426,42 @@ export default function EmailSettings({ auth, notificationTypes, roles, userRela
 
                                                         {setting.is_enabled && (
                                                             <div className="mt-4 space-y-4 border-t pt-4">
-                                                                {/* Channel (Email / WhatsApp / Ambos) — LF-152.
-                                                                    WhatsApp only leaves the system when the feature
-                                                                    flag is on, credentials are set and the client
-                                                                    opted in; otherwise it silently stays email-only. */}
-                                                                <div>
-                                                                    <label className="block text-sm font-medium text-gray-700 mb-2">
-                                                                        Canal de Envio
-                                                                    </label>
-                                                                    <select
-                                                                        value={setting.channel || "email"}
-                                                                        onChange={(e) => {
-                                                                            updateSetting(
-                                                                                type.id,
-                                                                                "channel",
-                                                                                e.target.value
-                                                                            );
-                                                                        }}
-                                                                        className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
-                                                                    >
-                                                                        <option value="email">Email</option>
-                                                                        <option value="whatsapp">WhatsApp</option>
-                                                                        <option value="both">Email + WhatsApp</option>
-                                                                    </select>
-                                                                    {(setting.channel === "whatsapp" || setting.channel === "both") && (
-                                                                        <p className="mt-1 text-xs text-gray-500">
-                                                                            O WhatsApp só é enviado a clientes com consentimento e quando a integração está ativa e configurada.
-                                                                        </p>
-                                                                    )}
-                                                                </div>
+                                                                {/* Canal de Envio — LF-152. Só nos tipos que TÊM um
+                                                                    template WhatsApp aprovado: nos outros o envio
+                                                                    nunca é sequer tentado, e oferecer a opção
+                                                                    prometia um canal que não existe.
+
+                                                                    Duas opções, não três. O EmailNotificationService
+                                                                    não lê esta coluna, por isso o email sai sempre —
+                                                                    um "WhatsApp" sozinho comportava-se exatamente
+                                                                    como "Email + WhatsApp" e mentia a quem o
+                                                                    escolhesse para deixar de enviar emails. */}
+                                                                {type.has_whatsapp_template && (
+                                                                    <div>
+                                                                        <label className="block text-sm font-medium text-gray-700 mb-2">
+                                                                            Canal de Envio
+                                                                        </label>
+                                                                        <select
+                                                                            value={setting.channel === "email" ? "email" : "both"}
+                                                                            onChange={(e) => {
+                                                                                updateSetting(
+                                                                                    type.id,
+                                                                                    "channel",
+                                                                                    e.target.value
+                                                                                );
+                                                                            }}
+                                                                            className="w-full px-4 py-2 border border-gray-300 rounded-lg focus:ring-2 focus:ring-primary focus:border-transparent"
+                                                                        >
+                                                                            <option value="email">Email</option>
+                                                                            <option value="both">Email + WhatsApp</option>
+                                                                        </select>
+                                                                        {setting.channel !== "email" && (
+                                                                            <p className="mt-1 text-xs text-gray-500">
+                                                                                O WhatsApp é enviado além do email, e só a clientes com consentimento, quando a integração está ativa e configurada.
+                                                                            </p>
+                                                                        )}
+                                                                    </div>
+                                                                )}
 
                                                                 {/* Recipient Type */}
                                                                 <div>

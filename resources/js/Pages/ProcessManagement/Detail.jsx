@@ -1471,7 +1471,7 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 // shown only after the client has submitted (gated by the caller).
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, whatsappOptIn = false, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, whatsappOptIn = false, whatsappOptInAt = null, whatsappOptInBy = null, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
     const [isEditing, setIsEditing] = useState(false);
     // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
     // separado (LF-1086).
@@ -1508,13 +1508,21 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
         });
     };
 
-    // Update name, email, phone, birth date when props change
+    // Update name, email, phone, birth date and the WhatsApp opt-in when props
+    // change.
+    //
+    // The opt-in was missing from this list, and it is the one field here that
+    // records a CONSENT: the card kept showing the local value while the server
+    // had another, so after a rejected save (or an edit by someone else) the box
+    // read "authorised" on a holder whose consent had been withdrawn — with the
+    // name two lines above already refreshed from the same props.
     useEffect(() => {
         setNameValue(holderName);
         setEmailValue(email);
         setPhoneValue(phone);
+        setWhatsappOptInValue(!!whatsappOptIn);
         setBirthDateValue(birthDate || '');
-    }, [holderName, email, phone, birthDate]);
+    }, [holderName, email, phone, whatsappOptIn, birthDate]);
 
     const handleSave = async () => {
         if (!holderId || !proposalId) return;
@@ -1709,7 +1717,9 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                 </div>
 
                 {/* WhatsApp opt-in (RGPD) — LF-152. Nothing is sent via WhatsApp
-                    unless this is checked (and the integration is active). */}
+                    unless this is checked (and the integration is active).
+                    A prova de quando e por quem fica por baixo: é um
+                    consentimento, e o Art. 7.º pede que se possa demonstrar. */}
                 <div>
                     <label className={`flex items-center gap-2 text-sm ${isEditing ? 'text-gray-700 cursor-pointer' : 'text-gray-500'}`}>
                         <input
@@ -1721,6 +1731,13 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         />
                         <span>O cliente autorizou o contacto via WhatsApp (RGPD)</span>
                     </label>
+                    {whatsappOptIn && (
+                        <p className="mt-1 ml-6 text-xs text-gray-500">
+                            {whatsappOptInAt
+                                ? `Registado a ${whatsappOptInAt}${whatsappOptInBy ? ` por ${whatsappOptInBy}` : ''}`
+                                : 'Registado antes de passarmos a guardar a data — sem registo de quando nem por quem'}
+                        </p>
+                    )}
                 </div>
             </div>
 
@@ -6865,6 +6882,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                             holderId={holder1Data.id}
                                             proposalId={proposal?.id}
                                             whatsappOptIn={holder1Data.whatsapp_opt_in}
+                                            whatsappOptInAt={holder1Data.whatsapp_opt_in_at}
+                                            whatsappOptInBy={holder1Data.whatsapp_opt_in_by}
                                             requiredDocuments={holder1RequiredDocuments}
                                             docsSubmitted={docsSubmitted}
                                             docsHasToken={docsRequest.has_token}
@@ -6892,6 +6911,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 holderId={holder2Data.id}
                                                 proposalId={proposal?.id}
                                                 whatsappOptIn={holder2Data.whatsapp_opt_in}
+                                            whatsappOptInAt={holder2Data.whatsapp_opt_in_at}
+                                            whatsappOptInBy={holder2Data.whatsapp_opt_in_by}
                                                 requiredDocuments={holder2Data.required_documents || []}
                                                 docsSubmitted={docsSubmitted}
                                                 docsHasToken={docsRequest.has_token}

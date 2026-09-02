@@ -47,6 +47,12 @@ class EmailSettingsController extends Controller
                     'description' => $type->description,
                     'category' => $type->category,
                     'is_active' => $type->is_active,
+                    // Whether a WhatsApp template is actually mapped for this
+                    // type (LF-152). Without it the page offered "Canal de
+                    // Envio" on all 61 enabled types while only two can ever
+                    // send: the other 59 saved, flashed success, and produced
+                    // nothing — the send path is never even reached for them.
+                    'has_whatsapp_template' => \App\Services\WhatsAppService::templateName($type->key) !== null,
                     'setting' => $setting ? [
                         'id' => $setting->id,
                         'is_enabled' => $setting->is_enabled,

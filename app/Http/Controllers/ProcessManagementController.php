@@ -3202,6 +3202,14 @@ class ProcessManagementController extends Controller
                         'phone' => $isCoordinator ? 'N/A' : $holder->phone_number,
                         'phone_number' => $isCoordinator ? 'N/A' : $holder->phone_number,
                         'whatsapp_opt_in' => (bool) $holder->whatsapp_opt_in,
+                        // Evidence for that consent, so the card can say when it
+                        // was recorded and by whom instead of only that it is on.
+                        'whatsapp_opt_in_at' => $holder->whatsapp_opt_in_at
+                            ? \Carbon\Carbon::parse($holder->whatsapp_opt_in_at)->format('d-m-Y H:i')
+                            : null,
+                        'whatsapp_opt_in_by' => $holder->whatsapp_opt_in_by
+                            ? \App\Models\User::find($holder->whatsapp_opt_in_by)?->name
+                            : null,
                         'nif' => $isCoordinator ? 'N/A' : $holder->nif,
                         'birth_date' => $holder->birth_date,
                         'first_holder' => $holder->first_holder,
@@ -3634,7 +3642,7 @@ class ProcessManagementController extends Controller
             // Registry of every WhatsApp message sent for this process (LF-152),
             // with the per-message delivery/read status reconciled from Meta's
             // status webhooks. Rendered as the "WhatsApp enviados" panel.
-            'whatsappLogs' => (function () use ($proposal) {
+            'whatsappLogs' => (function () use ($proposal, $isCoordinator) {
                 $messages = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
                     ->where('direction', 'outbound')
                     ->orderByDesc('created_at')
@@ -3646,7 +3654,12 @@ class ProcessManagementController extends Controller
                     'id'                => $m->id,
                     'type_key'          => $m->type_key,
                     'type_name'         => $typeNames[$m->type_key] ?? $m->type_key,
-                    'phone'             => $m->phone,
+                    // Same anonymisation the holder cards get a few hundred lines
+                    // above: the coordination roles see "N/A" instead of the
+                    // client's phone, email and NIF. This panel is the only place
+                    // on the page that would hand them the real number back, on a
+                    // page that has already decided they may not have it.
+                    'phone'             => $isCoordinator ? 'N/A' : $m->phone,
                     'status'            => $m->status,
                     'sent_at_formatted' => $m->created_at?->format('d-m-Y H:i'),
                 ])->values()->all();
@@ -4458,7 +4471,13 @@ class ProcessManagementController extends Controller
             'phone' => 'required|string|max:50',
             // RGPD opt-in for the WhatsApp channel (LF-152). Optional — omitted
             // requests leave the stored value untouched.
-            'whatsapp_opt_in' => 'nullable|boolean',
+            //
+            // 'boolean' and NOT 'nullable|boolean': under nullable, a request
+            // carrying an explicit null passed validation, satisfied the
+            // array_key_exists check below and was cast to false, silently
+            // WITHDRAWING a consent. Absent still means "leave alone"; present
+            // now has to say true or false.
+            'whatsapp_opt_in' => 'sometimes|boolean',
             // Nullable, NOT required, and deliberately so: the column was made
             // nullable by 2025_12_03_221256 and holders created before the field
             // was collected still have it empty. Requiring it here would block
@@ -4537,7 +4556,22 @@ class ProcessManagementController extends Controller
         $holder->email = $validated['email'];
         $holder->phone_number = $validated['phone'];
         if (array_key_exists('whatsapp_opt_in', $validated)) {
-            $holder->whatsapp_opt_in = (bool) $validated['whatsapp_opt_in'];
+            $optIn = (bool) $validated['whatsapp_opt_in'];
+
+            // Stamp WHEN the consent was recorded and WHO recorded it, but only
+            // on the transition into it — re-saving an unrelated field must not
+            // move the date, which is the Art. 7 record of when the client
+            // agreed. Turning it off clears the evidence with it: keeping a date
+            // on a withdrawn consent would read as a permission that stands.
+            if ($optIn && !$holder->whatsapp_opt_in) {
+                $holder->whatsapp_opt_in_at = now();
+                $holder->whatsapp_opt_in_by = Auth::id();
+            } elseif (!$optIn) {
+                $holder->whatsapp_opt_in_at = null;
+                $holder->whatsapp_opt_in_by = null;
+            }
+
+            $holder->whatsapp_opt_in = $optIn;
         }
         $holder->birth_date = $birthDate;
         $holder->save();
@@ -8925,6 +8959,15 @@ class ProcessManagementController extends Controller
 
             // Delete proposal status history
             ProposalStatusHistory::where('proposal_id', $proposal->id)->delete();
+
+            // Delete the WhatsApp ledger (LF-152). The foreign key is
+            // nullOnDelete, so without this the rows SURVIVE the process with
+            // proposal_id nulled — orphaned, unreachable through any screen
+            // (every reader keys on proposal_id) and never pruned, while still
+            // holding the client's phone number and a body snapshot carrying
+            // their name and a live tokenised signing/upload URL. This method
+            // exists to erase the process's data; the table was simply missed.
+            \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)->delete();
 
             // Delete the proposal
             $proposal->delete();
