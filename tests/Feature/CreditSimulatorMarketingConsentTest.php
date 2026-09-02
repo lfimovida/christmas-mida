@@ -60,6 +60,14 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         $this->createRegisterTable();
         $this->restoreTestTransaction();
 
+        // Opção A (01/09) — o público sai desligado de origem; estes testes
+        // exercem as rotas públicas, por isso liga-se o interruptor via a linha
+        // de settings (dentro da transação do teste, logo revertida no fim).
+        \App\Models\CreditSimulatorSetting::updateOrCreate(
+            ['key' => 'simulador_publico_ativo'],
+            ['value' => true]
+        );
+
         // Quando o #195/#209 aterrarem, a classe verdadeira existe e é ELA que
         // corre — o alias é ignorado e estes testes passam a ser um teste de
         // integração real, sem uma linha de alteração.

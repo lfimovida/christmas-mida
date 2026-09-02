@@ -144,6 +144,15 @@ class CreditSimulatorConsentFallbackTest extends TestCase
         });
 
         $this->restoreTestTransaction();
+
+        // Opção A (01/09) — o simulador público sai desligado de origem; estes
+        // testes exercem as rotas públicas, por isso liga-se o interruptor via
+        // a linha de settings. Tem de ser AQUI e não no setUp(): o rollback no
+        // topo deste método reverteria uma escrita feita antes dele.
+        \App\Models\CreditSimulatorSetting::updateOrCreate(
+            ['key' => 'simulador_publico_ativo'],
+            ['value' => true]
+        );
     }
 
     private function payload(array $overrides = []): array
