@@ -100,6 +100,12 @@ Schedule::command('bancos:indice-numero-processo --quiet-when-ok')
 // dentro do produto. Sem esta limpeza cresceria para sempre, em silêncio. A
 // janela está em services.whatsapp.unmatched_retention_days (90 dias).
 // Ver PurgeWhatsAppUnmatchedMessages e a LF-1132 (vista de administração).
+// NOTE (prod): on prod, schedule:run does not fire (proc_open disabled) — this
+// entry must be mirrored as a direct artisan cron entry on the host, exactly
+// like banks:send-* and academy:auto-send-tests. See the PR deploy-checklist.
+// It matters more here than anywhere else: this is the only table in the app
+// holding the words of people who never consented to anything, and the sweep
+// is the only thing that ever removes them.
 Schedule::command('whatsapp:purge-unmatched')
     ->dailyAt('06:30')
     ->timezone('Europe/Lisbon')

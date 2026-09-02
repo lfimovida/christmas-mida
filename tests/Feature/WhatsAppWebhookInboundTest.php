@@ -266,11 +266,20 @@ class WhatsAppWebhookInboundTest extends TestCase
         $this->assertSame(1, WhatsAppUnmatchedMessage::count());
     }
 
-    public function test_unsupported_message_types_are_held_not_dropped(): void
+    /**
+     * "Held, never dropped" still holds — for a sender we cannot attach to
+     * anyone. The original version of this test used a KNOWN titular and so
+     * pinned the defect instead of the intent: a client photographing his
+     * Cartão de Cidadão got no error and his message never reached his process,
+     * because the type check ran before the matching. The known-titular case
+     * now lands in the conversation and is covered by
+     * WhatsAppPhase2ReviewFixesTest.
+     */
+    public function test_unsupported_message_types_from_an_unknown_number_are_held_not_dropped(): void
     {
         $this->makeProcessWithHolder('912345678');
 
-        $this->postSigned($this->inboundPayload('351912345678', 'wamid.IMG', '', 'image'))
+        $this->postSigned($this->inboundPayload('351960000000', 'wamid.IMG', '', 'image'))
             ->assertOk();
 
         $this->assertSame(0, WhatsAppMessage::count());

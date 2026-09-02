@@ -217,27 +217,31 @@ class WhatsAppWebhookController extends Controller
         $phone = PhoneNumber::fromInternationalDigits((string) $from);
         $body = $type === 'text' ? (string) ($message['text']['body'] ?? '') : null;
 
-        // Only text messages join the conversation for now; media intake is a
-        // later iteration. Unsupported types are held, never dropped.
-        //
-        // A sender we cannot normalise is held too, but under its own reason:
-        // "unsupported_type" on a perfectly ordinary text message would send
-        // whoever eventually reads this table (LF-1132) looking for a media
-        // bug that is not there. The two causes are different problems.
-        if ($type !== 'text' || $phone === null) {
-            $reason = $type !== 'text' ? 'unsupported_type' : 'unreadable_phone';
+        // A sender we cannot normalise cannot be matched to anyone, so it is
+        // held under its own reason. "unsupported_type" on a perfectly ordinary
+        // text message would send whoever eventually reads this table (LF-1132)
+        // looking for a media bug that is not there.
+        if ($phone === null) {
             WhatsAppUnmatchedMessage::create([
                 'wa_message_id' => $waId,
-                'phone'         => $phone ?? $from,
+                'phone'         => $from,
                 'message_type'  => $type,
                 'body'          => $body,
-                'reason'        => $reason,
+                'reason'        => 'unreadable_phone',
             ]);
-            Log::info('WhatsApp inbound held', ['wamid' => $waId, 'type' => $type, 'reason' => $reason]);
+            Log::info('WhatsApp inbound held', ['wamid' => $waId, 'type' => $type, 'reason' => 'unreadable_phone']);
 
             return;
         }
 
+        // Match FIRST, then decide what to do with the content.
+        //
+        // The type check used to come first, which meant a media message from a
+        // titular we know perfectly well never reached his process: a client
+        // photographing his Cartão de Cidadão — the single most likely thing a
+        // person does on WhatsApp in a documents flow — got no error, and the
+        // held row has no reader in the product. He believed he had sent it and
+        // nobody at L&F ever learned it arrived.
         $holder = $this->matchHolderByPhone($phone);
 
         if (! $holder) {
@@ -246,7 +250,7 @@ class WhatsAppWebhookController extends Controller
                 'phone'         => $phone,
                 'message_type'  => $type,
                 'body'          => $body,
-                'reason'        => 'unmatched_phone',
+                'reason'        => $type === 'text' ? 'unmatched_phone' : 'unsupported_type',
             ]);
             // The number itself is personal data and is already stored on the
             // held row — repeating it in the application log would spread it to
@@ -256,17 +260,73 @@ class WhatsAppWebhookController extends Controller
             return;
         }
 
+        $proposalId = $holder->fundingProposal?->proposal?->id;
+
+        // A titular with no process behind him has nowhere to put the message:
+        // the panel queries by proposal_id, so the row would exist and be
+        // reachable from nothing. Hold it instead, where the retention sweep
+        // can at least see it.
+        //
+        // Unreachable today and deliberately kept: account_holders
+        // .funding_proposal_id and funding_proposals.proposal_id are both NOT
+        // NULL, so the schema already guarantees the chain. This branch is what
+        // stops a future relaxation of either column from quietly reintroducing
+        // rows that no screen can reach — it has no test because the state
+        // cannot be constructed.
+        if (! $proposalId) {
+            WhatsAppUnmatchedMessage::create([
+                'wa_message_id' => $waId,
+                'phone'         => $phone,
+                'message_type'  => $type,
+                'body'          => $body,
+                'reason'        => 'holder_without_process',
+            ]);
+            Log::info('WhatsApp inbound held (titular has no process)', ['wamid' => $waId]);
+
+            return;
+        }
+
+        // Media is not downloaded yet — that is a later iteration — but the
+        // conversation has to SAY it happened, so the gestor can ask for it by
+        // the channel that works. Meta keeps the file for about 30 days, so a
+        // visible note is also what makes it recoverable at all.
+        $conversationBody = $type === 'text'
+            ? $body
+            : self::mediaPlaceholder($type);
+
         WhatsAppMessage::create([
             'direction'         => 'inbound',
             'wa_message_id'     => $waId,
             'phone'             => $phone,
             'type_key'          => null,
             'template_name'     => null,
-            'body'              => $body,
+            'body'              => $conversationBody,
             'status'            => 'received',
-            'proposal_id'       => $holder->fundingProposal?->proposal?->id,
+            'proposal_id'       => $proposalId,
             'account_holder_id' => $holder->id,
         ]);
+    }
+
+    /**
+     * What the conversation shows for an inbound message we can see but not yet
+     * store — written for the gestor who is reading the thread, in the words
+     * she would use to answer it.
+     */
+    private static function mediaPlaceholder(?string $type): string
+    {
+        $what = match ($type) {
+            'image'    => 'uma imagem',
+            'document' => 'um documento',
+            'audio', 'voice' => 'uma mensagem de voz',
+            'video'    => 'um vídeo',
+            'sticker'  => 'um autocolante',
+            'location' => 'uma localização',
+            'contacts' => 'um contacto',
+            default    => 'um anexo',
+        };
+
+        return "[O cliente enviou {$what} por WhatsApp. O ficheiro ainda não é guardado na plataforma — "
+            . 'pede-lhe o envio pela página de documentos do processo.]';
     }
 
     /**
@@ -276,6 +336,10 @@ class WhatsAppWebhookController extends Controller
      * scanning newest holders first — when the same client has more than one
      * process, the conversation attaches to the most recent one. Inbound
      * messages are rare events, so the chunked scan is acceptable.
+     *
+     * The scan runs to completion instead of stopping at the first hit: same
+     * order of cost, and it is what lets an ambiguous number be RECORDED rather
+     * than silently resolved.
      *
      * The eager load is NOT an optimisation, it is the correctness of this
      * whole endpoint. AppServiceProvider calls Model::preventLazyLoading()
@@ -290,23 +354,38 @@ class WhatsAppWebhookController extends Controller
      */
     private function matchHolderByPhone(string $phone): ?AccountHolder
     {
-        $match = null;
+        $matches = [];
 
         AccountHolder::with('fundingProposal.proposal')
             ->whereNotNull('phone_number')
             ->where('phone_number', '!=', '')
             ->orderByDesc('id')
-            ->chunk(500, function ($holders) use (&$match, $phone) {
+            ->chunk(500, function ($holders) use (&$matches, $phone) {
                 foreach ($holders as $holder) {
                     if (PhoneNumber::toE164($holder->phone_number) === $phone) {
-                        $match = $holder;
-
-                        return false; // stop chunking
+                        $matches[] = $holder;
                     }
                 }
             });
 
-        return $match;
+        if ($matches === []) {
+            return null;
+        }
+
+        // More than one titular on the same handset is ordinary — a couple
+        // sharing a number, or the same client returning for a second credit.
+        // The newest still wins, but it is recorded: silently attaching a
+        // client's message to one of two live processes, with no trace that
+        // there was a choice, is how a gestor ends up answering about the wrong
+        // one. The wamid identifies the message without logging the number,
+        // which is personal data and already stored on the row.
+        if (count($matches) > 1) {
+            Log::info('WhatsApp inbound matched more than one titular — attached to the most recent', [
+                'holder_ids' => array_map(fn ($h) => $h->id, $matches),
+            ]);
+        }
+
+        return $matches[0];
     }
 
     /** Verify Meta's X-Hub-Signature-256 HMAC over the raw request body. */

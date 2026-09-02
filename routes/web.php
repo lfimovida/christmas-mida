@@ -465,7 +465,13 @@ Route::middleware('auth')->group(function () {
         // Staff free-text reply in the process's WhatsApp conversation (LF-152
         // Phase 2) — only within Meta's 24h window after the client's last
         // inbound message; every Phase-1 gate re-applies inside the service.
+        //
+        // Throttled: this is the one action on the page that puts a message on
+        // a client's personal handset, and it is free text, so nothing else
+        // bounds it — the 60s dedupe only catches the SAME text twice. 20/min
+        // is far above anyone typing and far below anything automated.
         Route::post('/{proposalId}/whatsapp/resposta', [\App\Http\Controllers\ProcessManagementController::class, 'sendWhatsAppReply'])
+            ->middleware('throttle:20,1')
             ->name('process.whatsapp.reply');
 
         // Resend the docs-request email (used when the auto-dispatch failed)

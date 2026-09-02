@@ -3663,7 +3663,22 @@ class ProcessManagementController extends Controller
                     // on the page that would hand them the real number back, on a
                     // page that has already decided they may not have it.
                     'phone'             => $isCoordinator ? 'N/A' : $m->phone,
-                    'body'              => $m->body,
+                    // Outbound bodies are OUR snapshot of a template, and the
+                    // two templates both end in a tokenised URL — the RGPD
+                    // signing link and the documents upload link. Rendering the
+                    // body verbatim put those tokens on screen for every role
+                    // that can open a process, and the RGPD one is enough to
+                    // sign the consent in the client's name (the public form
+                    // does not verify the name, email, NIF or phone it is given
+                    // — it writes them onto the holder). Staff never need the
+                    // link: the page already has "Reenviar pedido".
+                    //
+                    // Inbound bodies are left exactly as they arrived. That is
+                    // what the client wrote, and editing it would falsify the
+                    // record of the conversation.
+                    'body'              => $m->direction === 'outbound'
+                        ? self::withoutLinks($m->body)
+                        : $m->body,
                     'status'            => $m->status,
                     'sent_at_formatted' => $m->created_at?->format('d-m-Y H:i'),
                 ])->values()->all();
@@ -4617,6 +4632,26 @@ class ProcessManagementController extends Controller
     private const WHATSAPP_REPLY_DEDUPE_SECONDS = 60;
 
     /**
+     * Strip URLs out of a WhatsApp body before it is rendered in the backoffice.
+     *
+     * Used only on OUTBOUND rows, whose body is our own snapshot of a Meta
+     * template. Both templates end in a capability URL — the RGPD signing token
+     * and the documents upload token — and neither is something a member of
+     * staff needs in order to read the conversation.
+     *
+     * Replaced rather than truncated so the line still reads as the sentence
+     * that was sent, which is the whole point of showing the body at all.
+     */
+    private static function withoutLinks(?string $body): ?string
+    {
+        if ($body === null || $body === '') {
+            return $body;
+        }
+
+        return preg_replace('~https?://\S+~i', '[ligação]', $body);
+    }
+
+    /**
      * Staff free-text reply in the process's WhatsApp conversation (LF-152
      * Phase 2). Same audience gate as the other client-communication actions
      * on the detail page (RGPD resend / holder edits); the send itself re-runs
@@ -4633,7 +4668,11 @@ class ProcessManagementController extends Controller
     {
         $this->checkAccess();
 
-        $proposal = Proposal::findOrFail($proposalId);
+        // Scoped to the credit sector, like addAccountHolder and the other
+        // process actions in this class. An unscoped findOrFail leans entirely
+        // on canEditProposal to be sector-aware, which is not what that method
+        // is for.
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($proposalId);
         if (!$this->canEditProposal($proposal, 'edit_holder')) {
             abort(403, 'Não tens permissão para esta acção nesta proposta.');
         }
@@ -4677,8 +4716,14 @@ class ProcessManagementController extends Controller
         // phone and two rows in the ledger — the send is a real-world side
         // effect, so the guard belongs on the server, not on the button's
         // disabled state.
+        //
+        // Scoped to manual replies. Without the type_key filter the window also
+        // covered the automatic templates, whose `body` is a snapshot of what
+        // the client was sent — so a reply that happened to repeat that text
+        // was swallowed, and the page still said "Mensagem WhatsApp enviada".
         $duplicate = \App\Models\WhatsAppMessage::where('proposal_id', $proposal->id)
             ->where('direction', 'outbound')
+            ->where('type_key', \App\Services\WhatsAppService::MANUAL_REPLY_TYPE)
             ->where('body', $validated['message'])
             ->where('created_at', '>=', now()->subSeconds(self::WHATSAPP_REPLY_DEDUPE_SECONDS))
             ->exists();
