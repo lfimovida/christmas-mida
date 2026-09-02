@@ -1,14 +1,37 @@
 import { useState } from "react";
-import { useForm } from "@inertiajs/react";
+import { useForm, usePage } from "@inertiajs/react";
 import SeoHead from "@/Components/SeoHead";
 
-export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, isLateAddition }) {
+// Os quatro campos que o titular confirma antes de consentir, na ordem do XD.
+// Fora do componente: uma const dentro do corpo remontava a tabela a cada
+// tecla e os inputs perdiam o foco.
+const DATA_FIELDS = [
+    { key: "name", label: "Nome", type: "text", placeholder: "Preenche o teu nome" },
+    { key: "nif", label: "NIF", type: "text", inputMode: "numeric", maxLength: 9, digitsOnly: true, placeholder: "Preenche o teu NIF" },
+    { key: "email", label: "Email", type: "text", placeholder: "Preenche o teu email" },
+    { key: "phone", label: "Contacto telefónico", type: "tel", placeholder: "Preenche o teu contacto" },
+];
+
+export default function RgpdConsent({ state, token, clientName, clientData, signedAt, rejectedAt, rejectedExplicit, isLateAddition, scopeDocuments = [], marketingConsent = null }) {
     const { data, setData, post, processing, errors, setError, clearErrors } = useForm({
         name: clientData?.name || "",
         email: clientData?.email || "",
         nif: clientData?.nif || "",
         phone: clientData?.phone || "",
+        // Aceitação OBRIGATÓRIA das CGU + Política de Privacidade e da partilha
+        // com os bancos parceiros (XD «Fluxo 1 — RGPD SEGUIMENTO»). A §4 da prova
+        // de consentimento já declarava que o titular «leu e aceitou
+        // expressamente» ambos os documentos; até aqui nada o registava.
+        terms_accepted: false,
+        // Consentimento de marketing OPCIONAL — separado e nunca obrigatório
+        // para o consentimento de intermediação. Começa desmarcado (opt-in).
+        marketing_consent: false,
     });
+
+    // Entidade responsável pelo tratamento, da fonte única (LF-100167). Estava
+    // escrita à mão aqui numa terceira variante do nome, diferente da do rodapé
+    // do site e da da prova de consentimento.
+    const ci = usePage().props.creditIntermediary;
 
     // Modal-only form for the post-acceptance withdrawal flow. NIF acts as a
     // confirmation factor to mitigate token-via-email leak vectors.
@@ -72,9 +95,6 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
         }
     };
 
-    const pillClass =
-        "w-full rounded-full bg-[#E6E6E6] px-6 py-3 text-center text-sm text-black placeholder-neutral-500 focus:outline-none focus:ring-2 focus:ring-[#E2A90C]";
-
     return (
         <div className="relative flex min-h-screen w-full items-center justify-center overflow-hidden bg-[#E6E6E6] px-4 py-10 font-sans">
             <SeoHead title="Consentimento RGPD" />
@@ -88,142 +108,236 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
             />
 
             {/* Cartão branco */}
-            <div className="relative z-10 mx-auto w-full max-w-4xl rounded-[20px] bg-white px-6 py-12 text-center shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
+            <div className="relative z-10 mx-auto w-full max-w-5xl rounded-[20px] bg-white px-6 py-12 text-left shadow-[0_12px_40px_rgba(0,0,0,0.08)] sm:px-16 sm:py-16">
 
                     {state === "pending" && (
                         <>
-                            <h1 className="mb-8 text-2xl font-black text-black sm:text-4xl">
+                            <h1 className="text-2xl font-black text-black sm:text-4xl">
                                 A tua privacidade é importante para nós
                             </h1>
 
-                            <h2 className="mb-6 text-xl font-bold text-black sm:text-2xl">
+                            <h2 className="mt-5 text-xl font-bold text-black sm:text-2xl">
                                 Olá{clientName ? `, ${clientName}` : ""}!
                             </h2>
 
-                            <p className="mx-auto mb-6 max-w-lg leading-relaxed text-neutral-700">
-                                Para podermos analisar e dar seguimento ao teu pedido de
-                                análise de crédito, precisamos da tua autorização para
-                                tratar os teus dados pessoais e os documentos que venhas a
-                                fornecer para esta análise.
-                            </p>
-
-                            <p className="mb-4 text-neutral-700">
-                                Lista de dados que vais consentir que tratemos:
+                            {/* O responsável pelo tratamento é nomeado aqui, dentro da frase
+                                que o XD já tem: é quem está a pedir, e o cliente tem direito a
+                                saber quem é «nós» antes de consentir. Da fonte única
+                                (LF-100167) — sem a prop, a frase cai na forma impessoal do XD
+                                em vez de inventar uma quarta grafia do nome. */}
+                            <p className="mt-4 leading-relaxed text-neutral-700">
+                                Para podermos analisar e dar seguimento ao teu pedido de análise de crédito,{" "}
+                                {ci?.entity ? (
+                                    <>
+                                        a <span className="font-bold text-black">{ci.entity}</span> precisa
+                                    </>
+                                ) : (
+                                    "precisamos"
+                                )}{" "}
+                                da tua autorização para tratar os teus dados pessoais.
                             </p>
 
                             <form onSubmit={submit} noValidate>
-                                <div className="mx-auto grid max-w-lg grid-cols-1 gap-3 sm:grid-cols-2">
-                                    <div>
-                                        <input
-                                            id="name"
-                                            type="text"
-                                            aria-label="Nome"
-                                            placeholder="Nome"
-                                            value={data.name}
-                                            onChange={(e) => setData("name", e.target.value)}
-                                            className={pillClass}
-                                        />
-                                        {errors.name && <p className="mt-1 px-3 text-left text-xs text-red-600">{errors.name}</p>}
-                                    </div>
+                                {/* ——— Lista de dados ———
+                                    Tabela de duas colunas, como no XD: o rótulo à esquerda e o
+                                    valor à direita. Os valores vêm do que o consultor escreveu e
+                                    é o titular que os confirma ou corrige antes de consentir. */}
+                                <p className="mt-8 font-bold text-black">
+                                    Lista de dados que vais consentir que tratemos:
+                                </p>
+                                {/* Os valores vêm do que o consultor escreveu e há quase sempre
+                                    algum em falta — o NIF, tipicamente, que é o que o titular vem
+                                    cá dar. Dizê-lo aqui evita que o campo vazio seja descoberto só
+                                    ao carregar no botão. */}
+                                <p className="mt-1 text-sm text-neutral-500">
+                                    Confirma os teus dados e preenche o que estiver em falta.
+                                </p>
 
-                                    <div>
-                                        <input
-                                            id="email"
-                                            type="text"
-                                            aria-label="Email"
-                                            placeholder="Email"
-                                            value={data.email}
-                                            onChange={(e) => setData("email", e.target.value)}
-                                            className={pillClass}
-                                        />
-                                        {errors.email && <p className="mt-1 px-3 text-left text-xs text-red-600">{errors.email}</p>}
-                                    </div>
-
-                                    <div>
-                                        <input
-                                            id="nif"
-                                            type="text"
-                                            inputMode="numeric"
-                                            maxLength={9}
-                                            aria-label="NIF"
-                                            placeholder="NIF"
-                                            value={data.nif}
-                                            onChange={(e) => setData("nif", e.target.value.replace(/\D/g, ""))}
-                                            className={pillClass}
-                                        />
-                                        {errors.nif && <p className="mt-1 px-3 text-left text-xs text-red-600">{errors.nif}</p>}
-                                    </div>
-
-                                    <div>
-                                        <input
-                                            id="phone"
-                                            type="tel"
-                                            aria-label="Contacto Telefónico"
-                                            placeholder="Contacto Telefónico"
-                                            value={data.phone}
-                                            onChange={(e) => setData("phone", e.target.value)}
-                                            className={pillClass}
-                                        />
-                                        {errors.phone && <p className="mt-1 px-3 text-left text-xs text-red-600">{errors.phone}</p>}
-                                    </div>
+                                <div className="mt-3 overflow-hidden rounded-xl">
+                                    {DATA_FIELDS.map(({ key, label, ...field }) => {
+                                        // Vazio lê-se como campo (caixa branca, placeholder e a
+                                        // marca «Em falta»); preenchido lê-se como o valor do XD.
+                                        // A tabela passa a explicar-se sozinha, em vez de o cliente
+                                        // ter de descobrir o que falta ao carregar no botão.
+                                        const missing = !String(data[key] || "").trim();
+                                        return (
+                                        <div
+                                            key={key}
+                                            className="flex items-center justify-between gap-4 border-b border-white bg-[#E6E6E6] px-5 py-3 last:border-0"
+                                        >
+                                            <label htmlFor={key} className="flex items-center gap-2 text-sm font-bold text-black">
+                                                {label}
+                                                {missing && (
+                                                    <span className="rounded-full bg-[#E2A90C] px-2 py-0.5 text-[10px] font-bold uppercase tracking-wide text-white">
+                                                        Em falta
+                                                    </span>
+                                                )}
+                                            </label>
+                                            {/* Editável no próprio sítio, com o aspeto do valor no
+                                                XD. O XD desenha a tabela em leitura com um lápis
+                                                dourado a abrir a edição, mas nenhum consentimento
+                                                pendente chega aqui com os quatro campos preenchidos
+                                                — o NIF é precisamente o que o titular vem dar — e um
+                                                lápis que nunca aparece é pior do que nenhum. */}
+                                            <input
+                                                id={key}
+                                                aria-label={label}
+                                                value={data[key]}
+                                                onChange={(e) =>
+                                                    setData(
+                                                        key,
+                                                        field.digitsOnly
+                                                            ? e.target.value.replace(/\D/g, "")
+                                                            : e.target.value
+                                                    )
+                                                }
+                                                type={field.type}
+                                                inputMode={field.inputMode}
+                                                maxLength={field.maxLength}
+                                                placeholder={field.placeholder}
+                                                className={
+                                                    missing
+                                                        ? "w-3/5 rounded-md border border-[#E2A90C] bg-white px-3 py-1.5 text-right text-sm text-black placeholder-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#E2A90C]"
+                                                        : "w-3/5 border-0 border-b-2 border-transparent bg-transparent p-0 py-0.5 text-right text-sm text-neutral-600 focus:border-[#E2A90C] focus:text-black focus:outline-none focus:ring-0"
+                                                }
+                                            />
+                                        </div>
+                                        );
+                                    })}
                                 </div>
+                                {DATA_FIELDS.map(({ key, label }) =>
+                                    errors[key] ? (
+                                        <p key={`err-${key}`} className="mt-1 text-xs text-red-600">
+                                            {label}: {errors[key]}
+                                        </p>
+                                    ) : null
+                                )}
 
-                                {/* Documentos como item explícito da lista de consentimento —
-                                    pill no mesmo estilo dos campos para o cliente perceber que
-                                    também ficam abrangidos. */}
-                                <div className="mx-auto mt-3 max-w-lg">
-                                    <div className={pillClass}>Documentos para a análise do crédito</div>
-                                    <p className="mt-2 px-3 text-center text-xs text-neutral-500">
-                                        Ex.: cartão de cidadão, comprovativos de rendimento, extratos bancários e certidões.
+                                {/* ——— Documentos abrangidos ———
+                                    O XD agrupa em Pessoal / Financeira / Patrimonial, mas os
+                                    documentos exigidos não têm essa categoria; fica um separador
+                                    só, com os documentos do tipo de financiamento do processo. */}
+                                <p className="mt-8 font-bold text-black">
+                                    Lista de documentos que vais consentir que tratemos:
+                                </p>
+                                <div className="mt-3">
+                                    <span className="inline-block rounded-t-lg bg-[#E2A90C] px-4 py-1.5 text-xs font-bold text-white">
+                                        Documentos Abrangidos
+                                    </span>
+                                    {scopeDocuments.length > 0 ? (
+                                        <ul className="overflow-hidden rounded-b-xl rounded-tr-xl">
+                                            {scopeDocuments.map((doc, i) => (
+                                                <li
+                                                    key={i}
+                                                    className="border-b border-white bg-[#E6E6E6] px-5 py-3 text-sm font-bold text-black last:border-0"
+                                                >
+                                                    {doc.title}
+                                                </li>
+                                            ))}
+                                        </ul>
+                                    ) : (
+                                        <div className="rounded-b-xl rounded-tr-xl bg-[#E6E6E6] px-5 py-3 text-sm text-neutral-500">
+                                            Os documentos necessários serão indicados no pedido de documentação.
+                                        </div>
+                                    )}
+                                    {/* Diz QUANDO os pedimos. Sem isto, uma lista de documentos
+                                        num ecrã de autorização lê-se como uma lista de coisas em
+                                        falta — e o cliente não pode ter falhado nada: o pedido só
+                                        sai depois de todos os titulares assinarem. */}
+                                    <p className="mt-2 text-sm text-neutral-500">
+                                        Vamos pedir-te estes documentos depois de autorizares.
                                     </p>
                                 </div>
 
-                                <button
-                                    type="submit"
-                                    disabled={processing}
-                                    className="mt-7 rounded-full bg-[#E2A90C] px-10 py-3.5 text-base font-bold text-black transition-colors hover:bg-[#c8950a] disabled:cursor-not-allowed disabled:opacity-50"
-                                >
-                                    {processing ? "A registar…" : "Autorizar e avançar"}
-                                </button>
+                                {/* ——— As duas autorizações ———
+                                    A obrigatória é validada no servidor: desativar o botão não
+                                    regista nada. A opcional nunca impede o "Autorizar e avançar". */}
+                                <div className="mt-8 space-y-2.5">
+                                    <label htmlFor="terms_accepted" className="flex cursor-pointer items-start gap-3">
+                                        <input
+                                            id="terms_accepted"
+                                            type="checkbox"
+                                            checked={data.terms_accepted}
+                                            onChange={(e) => setData("terms_accepted", e.target.checked)}
+                                            className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]"
+                                        />
+                                        <span className="text-sm leading-relaxed text-neutral-600">
+                                            Li e aceito as{" "}
+                                            <a
+                                                href={route("terms-of-use")}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="font-bold text-[#E2A90C] underline"
+                                            >
+                                                Condições gerais de utilização
+                                            </a>{" "}
+                                            e a{" "}
+                                            <a
+                                                href={route("privacy-policy")}
+                                                target="_blank"
+                                                rel="noopener noreferrer"
+                                                className="font-bold text-[#E2A90C] underline"
+                                            >
+                                                Política de Privacidade
+                                            </a>{" "}
+                                            do Grupo L&amp;F, autorizando a partilha dos meus dados com os bancos
+                                            parceiros para a análise do meu crédito (Obrigatório).
+                                        </span>
+                                    </label>
+
+                                    <label htmlFor="marketing_consent" className="flex cursor-pointer items-start gap-3">
+                                        <input
+                                            id="marketing_consent"
+                                            type="checkbox"
+                                            checked={data.marketing_consent}
+                                            onChange={(e) => setData("marketing_consent", e.target.checked)}
+                                            className="mt-0.5 h-4 w-4 flex-shrink-0 rounded border-neutral-400 text-[#E2A90C] focus:ring-[#E2A90C]"
+                                        />
+                                        <span className="text-sm leading-relaxed text-neutral-600">
+                                            Autorizo o Grupo L&amp;F a utilizar as minhas informações de contacto
+                                            para me enviar novidades, oportunidades e campanhas de marketing
+                                            (Opcional).
+                                        </span>
+                                    </label>
+                                </div>
+
+                                {errors.terms_accepted && (
+                                    <p className="mt-2 text-xs font-bold text-red-600">{errors.terms_accepted}</p>
+                                )}
+
+                                {/* A retirada, dita uma vez e nos termos que existem de facto:
+                                    a ligação do email de confirmação e o consultor responsável.
+                                    Não há ligação de cancelamento em rodapé de email nenhum. */}
+                                <p className="mt-4 text-sm text-neutral-600">
+                                    Poderás{" "}
+                                    <span className="font-bold text-[#E2A90C]">retirar o teu consentimento</span>{" "}
+                                    através do email de confirmação ou contactando o consultor responsável pelo
+                                    teu processo.
+                                </p>
+
+                                <div className="mt-8 flex flex-wrap items-center gap-6">
+                                    <button
+                                        type="button"
+                                        onClick={handleReject}
+                                        disabled={processing}
+                                        className="text-base text-[#E2A90C] underline hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                        Não autorizo
+                                    </button>
+                                    <button
+                                        type="submit"
+                                        disabled={processing || !data.terms_accepted}
+                                        className="rounded-full bg-[#E2A90C] px-9 py-3 text-base font-bold text-black transition-colors hover:bg-[#c8950a] disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                        {processing ? "A registar…" : "Autorizar e avançar"}
+                                    </button>
+                                </div>
                             </form>
-
-                            <p className="mx-auto mt-7 max-w-xl text-xs leading-relaxed text-neutral-500">
-                                Ao clicar em "Autorizar e avançar", permites que a{" "}
-                                <strong className="font-bold text-black">Liberdade Financeira Lda.</strong> utilize
-                                as tuas informações e os documentos que nos venhas a entregar
-                                exclusivamente para os fins desta proposta de crédito
-                                — incluindo a partilha com os mutuantes parceiros indicados no rodapé —
-                                de acordo com a nossa{" "}
-                                <a
-                                    href={route("privacy-policy")}
-                                    target="_blank"
-                                    rel="noopener noreferrer"
-                                    className="font-bold text-[#E2A90C] underline"
-                                >
-                                    Política de Privacidade
-                                </a>.
-                            </p>
-
-                            <p className="mx-auto mt-3 max-w-xl text-xs leading-relaxed text-neutral-500">
-                                Depois de autorizares, podes{" "}
-                                <strong className="font-bold text-[#E2A90C]">retirar o teu consentimento</strong>{" "}
-                                quando quiseres. Em todos os emails que enviarmos vais ter um link para isso,
-                                ou podes contactar o consultor responsável.
-                            </p>
-
-                            <button
-                                type="button"
-                                onClick={handleReject}
-                                disabled={processing}
-                                className="mt-6 text-sm font-semibold text-[#E2A90C] underline hover:opacity-80 disabled:cursor-not-allowed disabled:opacity-50"
-                            >
-                                Não autorizo
-                            </button>
                         </>
                     )}
 
                     {state === "accepted" && (
-                        <>
+                        <div className="text-center">
                             <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">
                                 Consentimento registado
                             </h1>
@@ -252,13 +366,32 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     )}
                                 </dl>
 
+                                {/* A resposta que deste à caixa de marketing. Ficava
+                                    só no backoffice, para o gestor: quem consentiu
+                                    não tinha, em lado nenhum, como ver o que
+                                    respondeu. `null` é um consentimento anterior à
+                                    funcionalidade — nunca perguntado — e nesse caso
+                                    a linha não aparece de todo. */}
+                                {marketingConsent !== null && (
+                                    <p className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black">
+                                        <span className="font-bold">Comunicações de marketing: </span>
+                                        {marketingConsent ? "autorizadas" : "não autorizadas"}.
+                                    </p>
+                                )}
+
                                 {/* Documentos como item explícito da prova — fica claro
                                     que o consentimento abrange também os documentos. */}
-                                <p className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black">
-                                    <span className="font-bold">Documentos: </span>
-                                    os que enviares para a análise do crédito (ex.: cartão de cidadão,
-                                    comprovativos de rendimento, extratos bancários e certidões).
-                                </p>
+                                <div className="mt-3 border-t border-neutral-300 pt-3 text-sm text-black">
+                                    <span className="font-bold">Documentos abrangidos: </span>
+                                    {scopeDocuments.length > 0 ? (
+                                        <span>{scopeDocuments.map((d) => d.title).join(", ")}.</span>
+                                    ) : (
+                                        <span>
+                                            os que enviares para a análise do crédito (ex.: cartão de cidadão,
+                                            comprovativos de rendimento, extratos bancários e certidões).
+                                        </span>
+                                    )}
+                                </div>
                             </div>
 
                             {/* Retirada do consentimento (RGPD Art. 7.3) */}
@@ -282,11 +415,11 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     Registado em {formatDate(signedAt)}
                                 </p>
                             )}
-                        </>
+                        </div>
                     )}
 
                     {state === "expired" && (
-                        <>
+                        <div className="text-center">
                             <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">
                                 {rejectedExplicit ? "Consentimento recusado" : "Pedido expirado"}
                             </h1>
@@ -308,11 +441,11 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                     Recusada em {formatDate(rejectedAt)}
                                 </p>
                             )}
-                        </>
+                        </div>
                     )}
 
                     {state === "withdrawal_blocked" && (
-                        <>
+                        <div className="text-center">
                             <h1 className="mb-6 text-2xl font-black text-black sm:text-4xl">
                                 Retirada de consentimento indisponível
                             </h1>
@@ -326,7 +459,7 @@ export default function RgpdConsent({ state, token, clientName, clientData, sign
                                 Para outras questões relacionadas com os teus dados, contacta o
                                 consultor responsável pelo teu processo.
                             </p>
-                        </>
+                        </div>
                     )}
                 </div>
 

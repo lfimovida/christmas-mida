@@ -111,6 +111,10 @@ class DocsReminderTest extends TestCase
         foreach ($details->accountHolders()->get() as $holder) {
             (new ProposalRgpdConsent())->forceFill([
                 'proposal_id'  => $proposal->id,
+                // "Um consentimento assinado por titular" só é verdade com o
+                // titular preenchido: o portão conta titulares, não linhas
+                // (LF-100147).
+                'account_holder_id' => $holder->id,
                 'client_email' => $holder->email,
                 'client_name'  => $holder->name,
                 'token'        => 'rgpd' . uniqid(),

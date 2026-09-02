@@ -41,7 +41,12 @@ class BankNameMatcher
         // "caixa agricola" é como as FINEs (e as GCs) tratam o Crédito Agrícola
         // no dia a dia (LF-100132/LF-1108). Não é ambíguo: a CGD é "caixa
         // geral…" e o Montepio "caixa economica…" — nenhum outro banco começa assim.
-        'CA' => ['ca', 'credito agricola', 'caixa agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo'],
+        // A última forma é o nome legal registado, tal como consta da divulgação
+        // ao consumidor (config/credit_intermediary.php) — repete "Caixa
+        // Central" e por isso não batia com nenhum dos aliases do dia a dia nem
+        // com o prefixo "caixa central de credito agricola mutuo". Era o único
+        // dos sete mutuantes que o matcher não reconhecia pelo nome registado.
+        'CA' => ['ca', 'credito agricola', 'caixa agricola', 'ca credito agricola', 'caixa credito agricola', 'caixa de credito agricola', 'caixa central de credito agricola mutuo', 'caixa central caixa central de credito agricola mutuo'],
         'BANKINTER' => ['bankinter', 'banco bankinter', 'bankinter portugal'],
         'NOVOBANCO' => ['novobanco', 'novo banco', 'nb'],
         'MILLENNIUM' => ['millennium', 'millennium bcp', 'bcp', 'banco comercial portugues'],

@@ -12,6 +12,25 @@ use Inertia\Inertia;
 class RealEstateAgentController extends Controller
 {
     /**
+     * Colunas de `real_estate_leads` que podem ser enviadas para o frontend do agente.
+     *
+     * Deliberadamente exclui `ip_address` e `user_agent` (dados pessoais dos visitantes
+     * públicos que preencheram o formulário) e `agent_id`/`assigned_id`/timestamps, que
+     * a página não utiliza. `house_id` é necessário para o eager loading de `house`.
+     */
+    private const LEAD_PUBLIC_COLUMNS = [
+        'id',
+        'house_id',
+        'name',
+        'email',
+        'phone',
+        'inquiry_date',
+        'status',
+        'notes',
+        'follow_up_date',
+    ];
+
+    /**
      * Display statistics for the agent
      */
     public function statistics()
@@ -62,8 +81,13 @@ class RealEstateAgentController extends Controller
             abort(403, 'Apenas agentes imobiliários podem aceder a esta página.');
         }
 
-        $query = RealEstateLead::where('agent_id', $user->id)
-            ->with(['house'])
+        // Projeção explícita: o payload enviado para o browser do agente só deve conter
+        // as colunas que a página usa. Em particular, `ip_address` e `user_agent` são
+        // dados pessoais de visitantes públicos e NUNCA devem sair para o frontend.
+        $query = RealEstateLead::query()
+            ->select(self::LEAD_PUBLIC_COLUMNS)
+            ->where('agent_id', $user->id)
+            ->with(['house:id,title,location'])
             ->orderBy('inquiry_date', 'desc');
 
         // Filter by status if provided

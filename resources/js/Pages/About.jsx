@@ -7,6 +7,7 @@ import PrimaryButton from "@/Components/PrimaryButton";
 import InputError from "@/Components/InputError";
 import SeoHead from "@/Components/SeoHead";
 import RGPDConsentCheckbox from "@/Components/RGPDConsentCheckbox";
+import MarketingConsentCheckbox from "@/Components/MarketingConsentCheckbox";
 import { FaUser } from "react-icons/fa";
 
 const StatsContainer = ({ img, lefText, firstText, secondText, thirdText }) => {
@@ -86,6 +87,8 @@ export default function AboutUsPage() {
         phone: "",
         email: "",
         message: "",
+        // Never pre-checked — see MarketingConsentCheckbox.
+        marketing_consent: false,
     });
 
     const [rgpdConsent, setRgpdConsent] = useState(false);
@@ -369,6 +372,12 @@ export default function AboutUsPage() {
                                 onChange={setRgpdConsent}
                                 error={rgpdError}
                                 className="mt-6"
+                            />
+
+                            {/* Marketing Consent (optional) */}
+                            <MarketingConsentCheckbox
+                                checked={data.marketing_consent}
+                                onChange={(value) => setData('marketing_consent', value)}
                             />
 
                             {/* Submit Button */}

@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers;
 
+use App\Models\MarketingConsent;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -17,7 +18,15 @@ class ContactController extends Controller
             'phone' => 'required|string|max:255',
             'email' => 'required|string|email|max:255',
             'message' => 'required|string|max:5000',
+            // Optional by design: marketing consent must never be a condition
+            // of using the contact form.
+            'marketing_consent' => 'sometimes|boolean',
         ]);
+
+        // Kept out of $validated so it does not leak into the notification
+        // template's payload.
+        unset($validated['marketing_consent']);
+        $marketingConsent = $request->boolean('marketing_consent');
 
         $contactEmail = config('mail.contact.contact');
         $mailDriver = config('mail.default');
@@ -50,6 +59,16 @@ class ContactController extends Controller
                 'phone' => $validated['phone'],
                 'notes' => $validated['message'] ?? null,
             ]);
+
+            // The contact form persists nothing else, so the consent row is the
+            // only record that the question was asked and how it was answered.
+            MarketingConsent::record(
+                MarketingConsent::SOURCE_CONTACT,
+                $validated['email'],
+                $marketingConsent,
+                null,
+                $validated['name'],
+            );
 
             return redirect()->route('about')->with('success', 'A sua mensagem foi enviada com sucesso! Entraremos em contacto em breve.');
         } catch (\Exception $e) {
