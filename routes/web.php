@@ -82,6 +82,18 @@ Route::get('/financiamento', [FinanciamentoController::class, 'show'])->name('fi
 
 Route::post('/financiamento', [FinanciamentoController::class, 'store'])->middleware('throttle:public-forms')->name('financiamento.store');
 
+// LF-264 — simulador de crédito público: lead ANTES dos resultados (o POST
+// guarda o lead e só então a página de resultados calcula os cenários).
+Route::get('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicShow'])->name('credit-simulator.public');
+Route::post('/simular-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'publicStore'])
+    ->middleware('throttle:credit-simulator-store')
+    ->name('credit-simulator.public.store');
+// Throttle também no GET: as cotações ficam em sessão (sucesso E falha), mas o
+// teto é a segunda linha de defesa contra um refresh em cadeia (B-1).
+Route::get('/simular-credito/resultados', [\App\Http\Controllers\CreditSimulatorController::class, 'publicResults'])
+    ->middleware('throttle:credit-simulator-results')
+    ->name('credit-simulator.public.results');
+
 Route::get('/recrutamento', function () {
     return Inertia::render('Recrutamento');
 })->name('recrutamento');
@@ -774,6 +786,17 @@ Route::middleware('auth')->group(function () {
         Route::get('/manual/{slug}', [\App\Http\Controllers\ManualController::class, 'show'])->name('manual.show');
     });
 
+    // LF-264 — simulador de crédito interno: todos os perfis autenticados
+    // (como o manual), sem captura de lead.
+    Route::middleware('verified')->group(function () {
+        Route::get('/simulador-credito', [\App\Http\Controllers\CreditSimulatorController::class, 'internalShow'])->name('credit-simulator.internal');
+        // M-5 — cada simulação abre chamadas SOAP síncronas ao segurador; o
+        // balde é por utilizador autenticado.
+        Route::post('/simulador-credito/simular', [\App\Http\Controllers\CreditSimulatorController::class, 'internalSimulate'])
+            ->middleware('throttle:credit-simulator-internal')
+            ->name('credit-simulator.internal.simulate');
+    });
+
     // Manual management (content owners only)
     Route::group(['prefix' => 'admin/manual', 'middleware' => [\App\Http\Middleware\ManualManagementAccess::class]], function () {
         Route::get('/', [\App\Http\Controllers\Admin\ManualController::class, 'index'])->name('admin.manual.index');
@@ -812,6 +835,17 @@ Route::middleware('auth')->group(function () {
         Route::post('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'update'])->name('admin.commission-settings.update');
         Route::post('/excecao-gc', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'storeCreditGcException'])->name('admin.commission-settings.credit-gc-exception');
         Route::get('/historico', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'history'])->name('admin.commission-settings.history');
+    });
+
+    // LF-264 (A1/A2/A3) — valores regulatórios do simulador de crédito
+    // (escalões de IMT, Imposto do Selo, apresentação da TAEG). CEO/SuperAdmin.
+    Route::group(['prefix' => 'admin/definicoes-simulador-credito', 'middleware' => [\App\Http\Middleware\CreditSimulatorSettingsAccess::class]], function () {
+        Route::get('/', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'index'])->name('admin.credit-simulator-settings.index');
+        Route::match(['put', 'post'], '/', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'update'])->name('admin.credit-simulator-settings.update');
+        // M-B — IMT antes/depois com a tabela proposta, antes de guardar.
+        Route::post('/pre-visualizar', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'preview'])->name('admin.credit-simulator-settings.preview');
+        // H-B — histórico de alterações, só de leitura.
+        Route::get('/historico', [\App\Http\Controllers\Admin\CreditSimulatorSettingsController::class, 'history'])->name('admin.credit-simulator-settings.history');
     });
 
     // Homepage content routes (CEO and MarketingDirector)

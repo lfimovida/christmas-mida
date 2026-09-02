@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
+use App\Services\CreditSimulatorSettings;
 use App\Services\MockModeService;
 
 class SimulateController extends Controller
@@ -769,7 +770,18 @@ class SimulateController extends Controller
     // Public route methods
     public function index()
     {
-        return Inertia::render('Simulate/Index');
+        return Inertia::render('Simulate/Index', [
+            // LF-264 — a secção "Qual o crédito que queres simular?" desta
+            // página mandava para o formulário de Financiamento, ou seja
+            // perguntava o que se queria simular e não simulava nada. Com o
+            // simulador de crédito ligado, passa a mandar para ele.
+            //
+            // A bandeira é precisa porque a superfície PÚBLICA do simulador tem
+            // interruptor e sai desligada de origem: com ela desligada este
+            // cartão volta ao caminho antigo, em vez de convidar o visitante
+            // para uma página "temporariamente indisponível".
+            'creditSimulatorEnabled' => (bool) CreditSimulatorSettings::all()['simulador_publico_ativo'],
+        ]);
     }
 
     public function vp()

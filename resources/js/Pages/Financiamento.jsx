@@ -11,7 +11,7 @@ import { FINANCING_TYPES } from "@/lib/financingTypes";
 import { FaUser, FaSpinner } from "react-icons/fa";
 import { useEffect, useState } from "react";
 
-export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
+export default function FinanciamentoPage({ flash, creditDisclosure = {}, creditSimulatorEnabled = false }) {
     const [dataConsent, setDataConsent] = useState(false);
     const [privacyConsent, setPrivacyConsent] = useState(false);
     const [consentError, setConsentError] = useState("");
@@ -114,6 +114,23 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
                         <h2 className="text-3xl sm:text-4xl md:text-5xl font-black text-neutral-900 mb-8 sm:mb-10 md:mb-12 text-center">
                             Solicite o seu Financiamento
                         </h2>
+
+                        {/* LF-264 — atalho para o simulador de crédito. Só com a
+                            superfície pública ligada: ela sai desligada de origem,
+                            e este convite levaria à página de indisponível. */}
+                        {creditSimulatorEnabled && (
+                        <div className="mb-8 p-4 sm:p-5 bg-secondary rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3">
+                            <p className="text-sm sm:text-base text-neutral-700 text-center sm:text-left">
+                                Quer já uma estimativa de prestação, impostos e seguro de vida?
+                            </p>
+                            <Link
+                                href={route("credit-simulator.public")}
+                                className="inline-flex items-center whitespace-nowrap bg-accent hover:bg-accent-dark text-white px-5 py-2.5 rounded-full font-bold transition-colors text-sm"
+                            >
+                                Simular crédito
+                            </Link>
+                        </div>
+                        )}
 
                         {/* Success Message */}
                         {flash?.success && (

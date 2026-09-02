@@ -82,35 +82,38 @@ class AppServiceProvider extends ServiceProvider
         // trivialmente scriptáveis. A consulta aceita um telemóvel, e o espaço
         // dos 9 dígitos dos telemóveis PT é enumerável.
         //
-        // IMPORTANTE, sobre a chave dos baldes (LF-100138): request->ip() NÃO é
-        // o IP do visitante. Este boot() chama, mais abaixo,
-        // Request::setTrustedProxies(['*'], ...) — e o '*' do Symfony é lido
-        // como um IP/CIDR literal, não como wildcard:
-        //     IpUtils::checkIp('203.0.113.9', '*')         === false
-        //     IpUtils::checkIp('203.0.113.9', '0.0.0.0/0') === true
-        // Ou seja não se confia em proxy nenhum, o X-Forwarded-For é ignorado, e
-        // request->ip() devolve o REMOTE_ADDR — o IP do contentor do Traefik,
-        // IGUAL PARA TODOS OS VISITANTES DO MUNDO (não há middleware
-        // TrustProxies em lado nenhum que o volte a derivar).
+        // SOBRE A CHAVE DOS BALDES (LF-100138) — e isto MUDOU, leia-se antes de
+        // mexer nos números.
         //
-        // A consequência é contra-intuitiva e é a razão dos números abaixo: um
-        // balde "por IP" apertado NÃO é uma proteção por cliente, é um balde
-        // único global — com 60/min, o 11.º visitante legítimo do planeta dentro
-        // da janela levava 429. Por isso o balde por IP fica FOLGADO, na mesma
-        // ordem de grandeza que o simulador de crédito já usa (300/600), e só
-        // serve para apanhar um martelo. Não apertar até LF-1129 (#241) aterrar;
-        // aí request->ip() passa a ser o IP real do cliente e este balde torna-se
-        // pela primeira vez uma proteção por cliente, valendo a pena revê-lo.
+        // Estes valores foram escolhidos num mundo em que request->ip() devolvia
+        // o IP do contentor do Traefik, igual para todos os visitantes do
+        // planeta: o boot() chamava Request::setTrustedProxies(['*'], ...) e o
+        // '*' do Symfony é lido como um IP/CIDR literal, não como wildcard
+        // (IpUtils::checkIp('203.0.113.9', '*') === false), pelo que não se
+        // confiava em proxy nenhum. Um balde "por IP" apertado não era então uma
+        // proteção por cliente, era um balde único global — com 60/min, o 11.º
+        // visitante legítimo do mundo levava 429. Daí os 300/600, folgados de
+        // propósito.
+        //
+        // O LF-1129 (#241) ATERROU: a configuração dos proxies passou para
+        // bootstrap/app.php (trustProxies) e request->ip() é hoje o IP real do
+        // cliente. Ou seja, o balde por IP tornou-se pela primeira vez o que o
+        // nome diz. Os números abaixo continuam os do mundo antigo e estão, por
+        // isso, folgados de mais — apertá-los é trabalho do LF-100138, que
+        // estava à espera exatamente disto e ficou desbloqueado. Não é para
+        // fazer de passagem: mexer aqui muda quem leva 429 numa página pública.
         //
         // Os três baldes, então:
         //  - SESSÃO (10/min): é o que molda o utilizador real e o atacante que
-        //    guarda cookies. Contorna-se simplesmente não guardando cookies.
-        //  - IP (300/min): hoje coincide com o balde global (ver acima).
-        //    Deliberadamente folgado. Passa a ser por cliente após LF-1129.
+        //    guarda cookies. Contorna-se simplesmente não guardando cookies —
+        //    é essa a lacuna que o LF-100138 vai fechar, agora que pode.
+        //  - IP (300/min): já é mesmo por cliente. Herdado do mundo antigo,
+        //    onde coincidia com o balde global; a rever no LF-100138.
         //  - GLOBAL (600/min): chave constante, logo o único que um enumerador
         //    não consegue rodar. É o teto de verdade, posto ACIMA do balde por
-        //    IP para que, depois do LF-1129, seja o martelo por cliente a bater
-        //    primeiro e o global a apanhar só varreduras distribuídas.
+        //    IP para que — agora que o LF-1129 aterrou — seja o martelo por
+        //    cliente a bater primeiro e o global a apanhar só varreduras
+        //    distribuídas.
         //
         // Nota de proporção: depois da projeção explícita em
         // publicSimulations(), enumerar telemóveis já quase não paga — a
@@ -143,21 +146,58 @@ class AppServiceProvider extends ServiceProvider
         // tem sessão a sério — por isso o balde por sessão aqui é mesmo por
         // cliente, e não uma formalidade.
         //
-        // Mesma forma e mesmos números das duas anteriores, e pela mesma razão:
-        // enquanto o LF-1129 (#241) não aterrar, request->ip() é o IP do
-        // contentor do Traefik para toda a gente, portanto um balde "por IP"
-        // apertado é na prática um balde GLOBAL. Um `throttle:20,1` simples
-        // (que é por IP quando não há autenticação — ThrottleRequests::
-        // resolveRequestSignature) daria 20/min para o planeta inteiro: bastava
-        // alguém pedir um token CSRF e mandar 21 pedidos por minuto para calar a
-        // captação de leads do site todo, silenciosamente. Trocaríamos um CRM
-        // sujo (visível, recuperável) por leads perdidas (invisíveis). Daí o
-        // balde por sessão apertado + tetos por IP/global folgados.
+        // Mesma forma e mesmos números das duas anteriores, e herdados da mesma
+        // razão: foram escolhidos quando request->ip() era o IP do contentor do
+        // Traefik para toda a gente, e um balde "por IP" apertado era na prática
+        // um balde GLOBAL. Um `throttle:20,1` simples (que é por IP quando não há
+        // autenticação — ThrottleRequests::resolveRequestSignature) daria 20/min
+        // para o planeta inteiro: bastava alguém pedir um token CSRF e mandar 21
+        // pedidos por minuto para calar a captação de leads do site todo, em
+        // silêncio. Trocaríamos um CRM sujo (visível, recuperável) por leads
+        // perdidas (invisíveis).
+        //
+        // Com o LF-1129 (#241) aterrado, request->ip() já é o IP do cliente e
+        // esse risco deixou de existir nesta forma — os tetos podem ser
+        // revistos, no LF-100138 e não aqui.
         RateLimiter::for('public-real-estate-lead', fn (Request $request) => [
             Limit::perMinute(10)->by($sessionBucket($request, 'lead')),
             Limit::perMinute(300)->by('lead-ip:'.$request->ip()),
             Limit::perMinute(600)->by('lead-global'),
         ]);
+
+        // LF-264 — simulador de crédito. Cada submissão/refresh pode abrir
+        // chamadas SOAP síncronas ao segurador (5 s de connect + 12 s de
+        // timeout, num worker PHP-FPM), por isso as duas superfícies são
+        // limitadas.
+        //
+        // Chave: a SESSÃO, não o IP — escolha feita quando os trusted proxies
+        // ainda não estavam corrigidos e request->ip() devolvia o IP do
+        // contentor do Traefik para TODOS os visitantes, o que fazia de um balde
+        // por IP um balde global onde a 11.ª pessoa do mundo levava 429. O teto
+        // por IP ficou cá, deliberadamente folgado, só para apanhar um martelo.
+        //
+        // O LF-1129 (#241) já aterrou e request->ip() é agora o IP real do
+        // cliente, portanto estes números estão folgados de mais — a revisão é
+        // do LF-100138, junto com as três superfícies públicas acima, e não
+        // deve ser feita a solo neste bloco.
+        RateLimiter::for('credit-simulator-store', fn (Request $request) => [
+            Limit::perMinute(10)->by($sessionBucket($request, 'cs-store')),
+            Limit::perMinute(300)->by('cs-store-ip:'.$request->ip()),
+        ]);
+
+        RateLimiter::for('credit-simulator-results', fn (Request $request) => [
+            // B-1 (defesa em profundidade): as cotações — sucessos E falhas — já
+            // ficam em sessão, por isso um refresh não chega ao segurador; este
+            // teto é o que impede um dedo no F5 de consumir workers na mesma.
+            Limit::perMinute(30)->by($sessionBucket($request, 'cs-results')),
+            Limit::perMinute(600)->by('cs-results-ip:'.$request->ip()),
+        ]);
+
+        // M-5 — o simulador interno também cota o seguro (SOAP de 12 s por
+        // cenário). Aqui há utilizador autenticado, portanto o balde é mesmo
+        // por pessoa.
+        RateLimiter::for('credit-simulator-internal', fn (Request $request) => Limit::perMinute(20)
+            ->by('cs-internal:'.($request->user()?->id ?: $sessionBucket($request, 'guest'))));
 
         // Implicitly grant "Super Admin" role all permissions
         // This works in the app by using gate-related functions like auth()->user->can() and @can()
