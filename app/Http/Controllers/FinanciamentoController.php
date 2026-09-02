@@ -29,6 +29,11 @@ class FinanciamentoController extends Controller
                 'insuranceContractsNumber' => GeneralSetting::getValue('credit_intermediation_insurance_contracts_number', ''),
                 'insuranceContractsValidityPeriod' => GeneralSetting::getValue('credit_intermediation_insurance_contracts_validity_period', ''),
             ],
+            // LF-264 — o atalho para o simulador de crédito só aparece com a
+            // superfície pública LIGADA. Ela sai desligada de origem, e um
+            // convite em destaque que leva sempre a "temporariamente
+            // indisponível" é pior do que convite nenhum.
+            'creditSimulatorEnabled' => (bool) \App\Services\CreditSimulatorSettings::all()['simulador_publico_ativo'],
         ]);
     }
 

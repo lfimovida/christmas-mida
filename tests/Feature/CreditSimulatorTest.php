@@ -564,4 +564,59 @@ class CreditSimulatorTest extends TestCase
             ->assertInertia(fn (AssertableInertia $page) => $page->where('insuranceUnavailable', false));
         $this->assertGreaterThan(1, $calls, 'passada a janela, a cotação tinha de ser tentada de novo');
     }
+
+    /**
+     * Linha 1098 do relatório da L&F (ID 383) — "a simulação de créditos tem de
+     * estar disponível em todos os nossos simuladores genéricos". A página
+     * /simular tem uma secção "Qual o crédito que queres simular?" que mandava
+     * para o FORMULÁRIO de Financiamento: perguntava o que se queria simular e
+     * depois não simulava nada.
+     *
+     * A bandeira decide para onde o cartão aponta, e existe porque a superfície
+     * pública tem interruptor e sai desligada de origem — com ela desligada o
+     * cartão volta ao caminho antigo em vez de convidar para uma página
+     * "temporariamente indisponível".
+     */
+    public function test_the_simulators_page_knows_whether_the_public_simulator_is_on(): void
+    {
+        $this->get(route('simulate'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Simulate/Index')
+                ->where('creditSimulatorEnabled', true)
+            );
+
+        \App\Models\CreditSimulatorSetting::updateOrCreate(
+            ['key' => 'simulador_publico_ativo'],
+            ['value' => false]
+        );
+
+        $this->get(route('simulate'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('creditSimulatorEnabled', false)
+            );
+    }
+
+    /** E o mesmo para o atalho na página pública de Financiamento. */
+    public function test_the_financing_page_hides_the_shortcut_when_the_simulator_is_off(): void
+    {
+        $this->get(route('financiamento'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->component('Financiamento')
+                ->where('creditSimulatorEnabled', true)
+            );
+
+        \App\Models\CreditSimulatorSetting::updateOrCreate(
+            ['key' => 'simulador_publico_ativo'],
+            ['value' => false]
+        );
+
+        $this->get(route('financiamento'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('creditSimulatorEnabled', false)
+            );
+    }
 }

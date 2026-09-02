@@ -11,7 +11,7 @@ import { FINANCING_TYPES } from "@/lib/financingTypes";
 import { FaUser, FaSpinner } from "react-icons/fa";
 import { useEffect, useState } from "react";
 
-export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
+export default function FinanciamentoPage({ flash, creditDisclosure = {}, creditSimulatorEnabled = false }) {
     const [dataConsent, setDataConsent] = useState(false);
     const [privacyConsent, setPrivacyConsent] = useState(false);
     const [consentError, setConsentError] = useState("");
@@ -115,7 +115,10 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
                             Solicite o seu Financiamento
                         </h2>
 
-                        {/* LF-264 — atalho para o simulador de crédito */}
+                        {/* LF-264 — atalho para o simulador de crédito. Só com a
+                            superfície pública ligada: ela sai desligada de origem,
+                            e este convite levaria à página de indisponível. */}
+                        {creditSimulatorEnabled && (
                         <div className="mb-8 p-4 sm:p-5 bg-secondary rounded-2xl flex flex-col sm:flex-row items-center justify-between gap-3">
                             <p className="text-sm sm:text-base text-neutral-700 text-center sm:text-left">
                                 Quer já uma estimativa de prestação, impostos e seguro de vida?
@@ -127,6 +130,7 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {} }) {
                                 Simular crédito
                             </Link>
                         </div>
+                        )}
 
                         {/* Success Message */}
                         {flash?.success && (

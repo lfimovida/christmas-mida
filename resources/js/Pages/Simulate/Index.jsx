@@ -17,7 +17,7 @@ import { FaEuroSign } from "react-icons/fa";
 import { useEffect } from "react";
 import { googleAdsSendTo } from "@/lib/tracking";
 
-export default function Simulate({ title, type, ...props }) {
+export default function Simulate({ title, type, creditSimulatorEnabled = false, ...props }) {
     const { auth } = usePage().props;
     const isAuthenticated = !!auth?.user;
 
@@ -124,9 +124,12 @@ export default function Simulate({ title, type, ...props }) {
 
                                             {/* Credit Cards */}
                                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-                                                {/* Crédito Habitação */}
+                                                {/* Crédito Habitação — LF-264. Com o simulador
+                                                    público ligado leva mesmo a simular; desligado
+                                                    (o valor de fábrica) mantém o caminho antigo,
+                                                    o formulário de Financiamento. */}
                                                 <Link
-                                                    href={route("financiamento")}
+                                                    href={route(creditSimulatorEnabled ? "credit-simulator.public" : "financiamento")}
                                                     className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                                 >
                                                     <FaEuroSign className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
@@ -216,9 +219,11 @@ export default function Simulate({ title, type, ...props }) {
 
                             {/* Credit Cards */}
                             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-6">
-                                {/* Crédito Habitação */}
+                                {/* Crédito Habitação — LF-264. O simulador INTERNO não
+                                    tem interruptor: a equipa nunca perde a ferramenta
+                                    por a página pública estar em pausa. */}
                                 <Link
-                                    href={route("financiamento")}
+                                    href={route("credit-simulator.internal")}
                                     className="flex flex-col items-center p-6 sm:p-8 bg-secondary rounded-2xl hover:shadow-lg transition-all duration-300 transform hover:scale-105"
                                 >
                                     <FaEuroSign className="w-12 h-12 sm:w-16 sm:h-16 md:w-20 md:h-20 text-neutral-900 mb-4 sm:mb-6" />
