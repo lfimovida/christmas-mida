@@ -33,6 +33,17 @@ export const Head = () => null;
  * @returns {Promise<Function>} o componente da página
  */
 export async function loadPage(pagePath) {
+    return (await loadModule(join('Pages', pagePath))).default;
+}
+
+/**
+ * O mesmo empacotamento para um módulo qualquer de resources/js — serve para
+ * um componente partilhado que não é página (ex.: 'Components/ProcessManagement/MessageTextarea.jsx').
+ *
+ * @param {string} modulePath  caminho relativo a resources/js
+ * @returns {Promise<object>} o módulo inteiro (default + named exports)
+ */
+export async function loadModule(modulePath) {
     // O bundle fica DENTRO do projeto (node_modules/.cache): em /tmp o `import`
     // do node não conseguia resolver o `react` que deixámos externo.
     const cache = join(root, 'node_modules', '.cache', 'lf-js-tests');
@@ -43,7 +54,7 @@ export async function loadPage(pagePath) {
     const out = join(dir, 'page.mjs');
 
     await build({
-        entryPoints: [join(root, 'resources/js/Pages', pagePath)],
+        entryPoints: [join(root, 'resources/js', modulePath)],
         outfile: out,
         bundle: true,
         format: 'esm',
@@ -63,8 +74,7 @@ export async function loadPage(pagePath) {
         loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl' },
     });
 
-    const mod = await import(pathToFileURL(out).href);
-    return mod.default;
+    return import(pathToFileURL(out).href);
 }
 
 /** HTML estático da página com estes props. */

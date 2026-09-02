@@ -1,0 +1,80 @@
+// LF-100174 — as caixas de mensagem ao banco / ao cliente são maiores e
+// redimensionáveis, e o histórico mostra o texto inteiro de um email de
+// tamanho normal.
+//
+// Testa-se o componente partilhado (MessageTextarea + MessagePreview), que é
+// onde o tamanho vive: se estas asserções passam, todas as caixas que o usam
+// (SendToBanksModal, Comunicação com os Bancos, notas do processo, relatório
+// para o cliente) têm 8 linhas por omissão, um mínimo de altura e resize-y.
+//
+// Correr: `node tests/js/messageTextarea.test.mjs`.
+import assert from 'node:assert';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { loadModule, plain } from './renderPage.mjs';
+
+let passed = 0;
+function test(name, fn) {
+    fn();
+    passed++;
+    console.log('  ok -', name);
+}
+
+const mod = await loadModule('Components/ProcessManagement/MessageTextarea.jsx');
+const MessageTextarea = mod.default;
+const { MessagePreview, messageTextareaClass, previewNeedsToggle, MESSAGE_ROWS, PREVIEW_CLAMP_CHARS } = mod;
+
+const render = (el) => renderToStaticMarkup(el);
+
+test('a caixa tem 8 linhas por omissão, altura mínima e redimensiona-se na vertical', () => {
+    assert.strictEqual(MESSAGE_ROWS, 8);
+    const html = render(React.createElement(MessageTextarea, { value: '', onChange: () => {} }));
+    assert.match(html, /<textarea[^>]*rows="8"/);
+    assert.match(html, /min-h-\[12rem\]/);
+    assert.match(html, /\bresize-y\b/);
+    assert.doesNotMatch(html, /resize-none/);
+    assert.match(html, /\bw-full\b/);
+});
+
+test('rows e className passam por cima do padrão sem perder o mínimo', () => {
+    const html = render(React.createElement(MessageTextarea, { rows: 12, className: 'mb-4', readOnly: true, value: 'x' }));
+    assert.match(html, /rows="12"/);
+    assert.match(html, /\bmb-4\b/);
+    assert.match(html, /min-h-\[12rem\]/);
+    assert.match(html, /readonly=""/i);
+});
+
+test('as duas variantes seguem os dois estilos que a página já tinha', () => {
+    assert.match(messageTextareaClass('filled'), /bg-gray-100 rounded-xl/);
+    assert.match(messageTextareaClass('outlined'), /rounded-lg border border-gray-300/);
+    // Uma variante desconhecida cai no padrão em vez de rebentar.
+    assert.strictEqual(messageTextareaClass('nope'), messageTextareaClass('filled'));
+});
+
+test('um email de tamanho normal mostra-se inteiro, sem botão e sem clamp', () => {
+    const text = 'Boa tarde,\n\nJunto envio a documentação do processo para simulação.\n\nCumprimentos';
+    assert.ok(text.length <= PREVIEW_CLAMP_CHARS);
+    assert.strictEqual(previewNeedsToggle(text), false);
+    const html = render(React.createElement(MessagePreview, { text, className: 'text-xs' }));
+    assert.match(html, /whitespace-pre-wrap/);
+    assert.doesNotMatch(html, /line-clamp/);
+    assert.doesNotMatch(html, /Ver tudo/);
+    assert.ok(plain(html).includes('Junto envio a documentação'));
+});
+
+test('um email longo abre-se com "Ver tudo" e começa cortado a três linhas', () => {
+    const text = 'Exmos. Senhores, '.repeat(30);
+    assert.strictEqual(previewNeedsToggle(text), true);
+    const html = render(React.createElement(MessagePreview, { text }));
+    assert.match(html, /line-clamp-3/);
+    assert.match(html, /Ver tudo/);
+    assert.match(html, /<button[^>]*type="button"/);
+});
+
+test('sem texto não se desenha nada — os registos antigos não têm resumo', () => {
+    assert.strictEqual(render(React.createElement(MessagePreview, { text: null })), '');
+    assert.strictEqual(render(React.createElement(MessagePreview, { text: '' })), '');
+    assert.strictEqual(previewNeedsToggle(undefined), false);
+});
+
+console.log(`\n${passed} testes passaram.`);

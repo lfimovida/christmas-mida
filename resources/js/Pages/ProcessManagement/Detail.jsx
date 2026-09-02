@@ -15,6 +15,7 @@ import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal"
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
+import MessageTextarea from "@/Components/ProcessManagement/MessageTextarea";
 import AssignmentCard from "@/Components/AssignmentCard";
 import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
 import axios from "axios";
@@ -2070,7 +2071,9 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
             {!collapsed && (
                 <>
                     {/* Lista de notas */}
-                    <div className="space-y-4 max-h-[400px] overflow-y-auto">
+                    {/* Mais alto em desktop (LF-100174): as notas ao cliente são
+                        parágrafos, não uma linha, e 400px mostravam duas. */}
+                    <div className="space-y-4 max-h-[400px] lg:max-h-[640px] overflow-y-auto">
                         {notes.length === 0 ? (
                             <p className="text-gray-500 text-sm py-4">Ainda não há notas. Adiciona a primeira abaixo.</p>
                         ) : (
@@ -2081,7 +2084,10 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                                         <div className="bg-accent text-black text-xs font-black w-11 h-11 rounded-full flex items-center justify-center flex-shrink-0">
                                             {note.user.role_code || (note.user.name?.[0] || "?").toUpperCase()}
                                         </div>
-                                        <div className="flex-1 bg-gray-100 rounded-full px-4 py-2.5 text-sm text-gray-700 min-w-0">
+                                        {/* rounded-2xl e não rounded-full (LF-100174): numa
+                                            nota de vários parágrafos o raio da pílula crescia
+                                            com a altura e comia o texto nos cantos. */}
+                                        <div className="flex-1 bg-gray-100 rounded-2xl px-4 py-2.5 text-sm text-gray-700 min-w-0">
                                             <span className="whitespace-pre-wrap break-words">{note.note}</span>
                                         </div>
                                         <span className="text-xs text-gray-500 whitespace-nowrap">{formatDatePt(note.created_at)}</span>
@@ -2100,12 +2106,11 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
                     {/* Nova nota */}
                     {canAdd && (
                         <div className="border-t border-gray-100 pt-5 mt-5 space-y-4">
-                            <textarea
+                            {/* 8 linhas e redimensionável (LF-100174). */}
+                            <MessageTextarea
                                 value={newNote}
                                 onChange={(e) => setNewNote(e.target.value)}
-                                rows={4}
                                 placeholder="Insere aqui as tuas observações…"
-                                className="w-full px-4 py-3 bg-gray-100 rounded-xl text-sm text-gray-700 placeholder-gray-400 min-h-[110px] resize-none border-0 focus:outline-none focus:ring-2 focus:ring-accent"
                             />
 
                             {/* Atribuição */}
@@ -5039,14 +5044,19 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             {/* Editor do relatório (modal) */}
             {showReport && (
                 <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !busy && setShowReport(false)}>
-                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-2xl shadow-xl">
+                    {/* max-w-4xl + scroll próprio (LF-100174): o relatório é o
+                        texto mais longo que a GC escreve no processo, e com o
+                        rascunho da Mida por baixo o modal já não cabia num
+                        portátil sem scroll — que antes não tinha. */}
+                    <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-4xl max-h-[92vh] overflow-y-auto shadow-xl">
                         <h3 className="text-lg font-black text-primary mb-4">Relatório para o cliente</h3>
-                        <textarea
+                        <MessageTextarea
+                            variant="outlined"
+                            rows={12}
                             value={body}
                             onChange={(e) => setBody(e.target.value)}
-                            rows={8}
                             placeholder="Insere aqui as tuas observações…"
-                            className="w-full rounded-lg border border-gray-300 text-sm p-3 focus:outline-none focus:ring-2 focus:ring-accent mb-4"
+                            className="mb-4"
                         />
 
                         {/* LF-100091 — a Mida escreve um rascunho a partir do mapa APROVADO.
@@ -5069,8 +5079,9 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 {aiError && <p className="text-xs text-red-600 mb-2">{aiError}</p>}
                                 {aiDraft && (
                                     <>
-                                        <textarea readOnly value={aiDraft} rows={6}
-                                            className="w-full rounded-lg border border-gray-200 bg-white text-sm p-3 text-gray-700 mb-2" />
+                                        {/* Lado da leitura (LF-100174): o rascunho lê-se
+                                            sem scroll interno e puxa-se se for preciso. */}
+                                        <MessageTextarea readOnly variant="outlined" value={aiDraft} rows={10} className="mb-2" />
                                         <div className="flex justify-end">
                                             <button type="button" onClick={insertAiDraft}
                                                 className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-bold hover:bg-accent/90">
