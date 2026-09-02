@@ -575,9 +575,14 @@ class CCDocumentController extends Controller
                 'message' => 'Documento de identidade eliminado com sucesso'
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Um 403/404 dos guards de acesso é uma decisão, não uma avaria:
+            // mascará-lo como 500 escondia a recusa de quem a devia ver (e do
+            // GlitchTip). Mesmo padrão de uploadForExistingProposal().
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document deletion error: ' . $e->getMessage());
-            
+
             if ($request->header('X-Inertia')) {
                 return redirect()->back()->withErrors([
                     'file' => 'Erro ao eliminar documento: ' . $e->getMessage()
@@ -733,6 +738,10 @@ class CCDocumentController extends Controller
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Um 403/404 dos guards de acesso é uma decisão, não uma avaria:
+            // mascará-lo escondia a recusa. Mesmo padrão do upload/delete.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document view error: ' . $e->getMessage());
             abort(404, 'Document not found');
@@ -794,6 +803,10 @@ class CCDocumentController extends Controller
                 'Cache-Control' => 'private, no-cache, no-store, must-revalidate',
             ]);
 
+        } catch (\Symfony\Component\HttpKernel\Exception\HttpException $e) {
+            // Um 403/404 dos guards de acesso é uma decisão, não uma avaria:
+            // mascará-lo escondia a recusa. Mesmo padrão do upload/delete.
+            throw $e;
         } catch (\Exception $e) {
             Log::error('Identity document download error: ' . $e->getMessage());
             abort(404, 'Document not found');
@@ -865,22 +878,58 @@ class CCDocumentController extends Controller
     }
 
     /**
-     * Check if user has access to the proposal
+     * Check if user has access to the proposal.
+     *
+     * ESTA função é uma allow-list, não uma lista de exceções. Antes terminava
+     * sem qualquer abort(): três `if`, e um cargo que não caísse em nenhum deles
+     * saía por baixo — autorizado. Como checkCreditDocumentsAccess() abaixo é um
+     * no-op para business_sector_id != 2, isto era, nos processos de SEGUROS, a
+     * decisão de acesso completa: qualquer utilizador autenticado com um cargo
+     * fora das três listas (FinancialDirector, OperationsDirector,
+     * MarketingDirector, RealEstateAgent, Trainee, ...) podia carregar — e
+     * APAGAR — o Cartão de Cidadão de qualquer proposta, por id, através de
+     * proposals.cc-documents.upload / .delete (rotas só com `web` +
+     * Authenticate, e o alvo é lido sem scope com findOrFail).
+     *
+     * Passa a fechar por omissão com abort(404), como
+     * ProcessManagementController::checkAccess(): a um cargo sem nada que fazer
+     * aqui não se confirma sequer que o recurso existe.
      */
     private function checkProposalAccess(Proposal $proposal): void
     {
         $user = Auth::user();
         $userRole = $user->getRoleNames()->first();
 
-        // CEO and managers can access all proposals
-        if (in_array($userRole, ['CEO', 'CreditManager', 'AdministrativeCoordinator'])) {
+        // CEO and managers can access all proposals. SuperAdmin sees everything
+        // everywhere else in the app; the first default-deny version of this
+        // list silently locked it out.
+        if (in_array($userRole, ['SuperAdmin', 'CEO', 'CreditManager', 'AdministrativeCoordinator'])) {
             return;
+        }
+
+        // Gestor(a) de Crédito (LF-148): gere os documentos de identidade dos
+        // seus processos DE CRÉDITO. O scope fino — atribuídos a si, ou o
+        // recurso genérico interno/externo — está em checkCreditDocumentsAccess(),
+        // que corre logo a seguir em todos os chamadores; aqui reconhece-se o
+        // cargo apenas no setor onde ele existe. Fora do crédito esse segundo
+        // guard é um no-op, e um return incondicional aqui dava-lhe o CC de
+        // QUALQUER proposta de seguros — cai antes no default-deny.
+        if ($userRole === 'CreditTeamManager') {
+            if ((int) $proposal->business_sector_id === 2) {
+                return;
+            }
+
+            abort(404);
         }
 
         // Consultant can only access their own proposals (created or assigned)
         // Use loose comparison (!=) instead of strict (!==) to handle type differences (string vs integer)
-        if ($userRole === 'Consultant' && $proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {
-            abort(403, 'You can only access your own proposals');
+        if ($userRole === 'Consultant') {
+            if ($proposal->creator_id != $user->id && $proposal->assigned_id != $user->id) {
+                abort(403, 'You can only access your own proposals');
+            }
+
+            return;
         }
 
         // Team roles can access their team's proposals
@@ -891,7 +940,13 @@ class CCDocumentController extends Controller
             if (!in_array($proposal->creator_id, $teamMemberIds) && !in_array($proposal->assigned_id, $teamMemberIds)) {
                 abort(403, 'You can only access proposals from your team');
             }
+
+            return;
         }
+
+        // Default-deny: nenhum cargo não listado acima tem que ver, carregar ou
+        // apagar documentos de identidade de clientes.
+        abort(404);
     }
 
     /**

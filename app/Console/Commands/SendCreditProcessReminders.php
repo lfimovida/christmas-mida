@@ -114,6 +114,13 @@ class SendCreditProcessReminders extends Command
                         'deadline_date'     => $consent->sent_at->copy()->addDays(self::RGPD_WINDOW_DAYS)->format('d-m-Y'),
                         'consent_id'        => $consent->id,
                         '_dedupe_key'       => $dedupeKey,
+                        // Âmbito do consentimento (LF-225): o lembrete mostra o
+                        // mesmo que o pedido, senão a segunda vez que pedimos a
+                        // assinatura diz menos do que a primeira.
+                        'client_email'      => $consent->client_email,
+                        'client_nif'        => $consent->client_nif,
+                        'client_phone'      => $consent->client_phone,
+                        'scope_documents'   => \App\Support\ConsentDocumentScope::forProposal($proposal),
                     ],
                     $proposal,
                     $consent->client_email
