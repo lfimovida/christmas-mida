@@ -397,7 +397,7 @@ class CreditSimulatorController extends Controller
                 'acquisition_value' => $lead->acquisition_value,
                 'term_years' => $lead->term_years,
                 'marketing_consent' => (bool) $lead->marketing_consent,
-                'detail_url' => url("/admin/leads-simulador/{$lead->id}"),
+                'detail_url' => route('admin.credit-leads.show', $lead->id),
             ], $lead);
         } catch (\Exception $e) {
             Log::warning('Failed to send new credit simulation lead notification: ' . $e->getMessage());

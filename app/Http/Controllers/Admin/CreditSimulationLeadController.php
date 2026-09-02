@@ -7,11 +7,13 @@ use App\Http\Middleware\CreditLeadsManagementAccess;
 use App\Models\CreditSimulationLead;
 use App\Models\CreditSimulationLeadAssignment;
 use App\Models\CreditSimulationLeadDeletion;
+use App\Models\MarketingConsent;
 use App\Models\User;
 use App\Services\EmailNotificationService;
 use App\Support\CsvValue;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -37,6 +39,9 @@ class CreditSimulationLeadController extends Controller
 {
     private const PER_PAGE = 20;
 
+    /** Quantos apagamentos recentes a listagem mostra na secção de auditoria. */
+    private const DELETION_LOG_LIMIT = 20;
+
     /**
      * Papéis a quem uma lead de crédito pode ser atribuída.
      *
@@ -55,6 +60,23 @@ class CreditSimulationLeadController extends Controller
         'Consultant',
         'CreditTeamManager',
         'CreditManager',
+    ];
+
+    /**
+     * Como se escreve, em português e no CSV, cada estado de marketing do
+     * CreditSimulationLead::marketingState().
+     *
+     * Um "Sim" seco era o defeito: dizia o mesmo a quem confirmou o duplo
+     * opt-in e a quem nunca respondeu ao email de confirmação — e continuava a
+     * dizer "Sim" depois de a pessoa se descartar. Quem abre este ficheiro para
+     * preparar um envio tem de ver a diferença sem ter de a ir perguntar.
+     */
+    private const MARKETING_LABELS = [
+        'confirmed' => 'Sim (confirmado)',
+        'pending' => 'Pendente de confirmação',
+        'withdrawn' => 'Retirado',
+        'declined' => 'Não',
+        'unknown' => 'Sem registo',
     ];
 
     /**
@@ -87,6 +109,14 @@ class CreditSimulationLeadController extends Controller
             // O ecrã desenha o que o servidor permite, e não o contrário.
             'canManage' => $fullAccess,
             'assignableUsers' => $fullAccess ? $this->assignableUsers() : [],
+            // O registo de apagamentos, que existe para PROVAR que um pedido de
+            // esquecimento foi servido — e que até aqui não se conseguia ler em
+            // lado nenhum da aplicação. Uma auditoria que ninguém consulta é o
+            // mesmo defeito que deu origem a este card.
+            //
+            // Só para acesso total: quem entra por ter uma lead atribuída não
+            // tem nada que ver o histórico de apagamentos da casa.
+            'deletionLog' => $fullAccess ? $this->recentDeletions() : [],
         ]);
     }
 
@@ -193,7 +223,7 @@ class CreditSimulationLeadController extends Controller
                     'assigned_to_name' => $newUser->name,
                     'previous_assignee_name' => $oldUser?->name,
                     'assigned_by_name' => $actor?->name,
-                    'detail_url' => url("/admin/leads-simulador/{$lead->id}"),
+                    'detail_url' => route('admin.credit-leads.show', $lead->id),
                 ], $lead->fresh(), null, $actor?->id);
             } catch (\Throwable $e) {
                 Log::warning('Failed to send credit simulation lead assignment notification: ' . $e->getMessage());
@@ -263,6 +293,15 @@ class CreditSimulationLeadController extends Controller
             fputcsv($handle, CsvValue::row($columns), ';');
 
             CreditSimulationLead::query()
+                // Eager-load como no index(), e pela mesma razão: o
+                // toAdminPayload() lê assignedUser/assignedBy. Sem isto, e
+                // porque o AppServiceProvider liga preventLazyLoading fora de
+                // produção, a exportação REBENTAVA assim que houvesse mais do
+                // que uma lead — o Laravel arma a guarda em qualquer modelo
+                // hidratado por uma query com mais de uma linha. Em produção
+                // não rebentava, só fazia duas queries por lead. Os testes não
+                // davam por isso porque exportavam sempre uma linha só.
+                ->with(['assignedUser:id,name', 'assignedBy:id,name'])
                 ->search($search)
                 ->orderByDesc('created_at')
                 ->orderByDesc('id')
@@ -282,7 +321,8 @@ class CreditSimulationLeadController extends Controller
                             $row['birth_date_2'],
                             $row['data_consent'] ? 'Sim' : 'Não',
                             $row['privacy_consent'] ? 'Sim' : 'Não',
-                            $row['marketing_consent'] ? 'Sim' : 'Não',
+                            self::MARKETING_LABELS[$row['marketing_state']]
+                                ?? self::MARKETING_LABELS['unknown'],
                         ]), ';');
                     }
                 });
@@ -298,6 +338,26 @@ class CreditSimulationLeadController extends Controller
      *
      * Fica uma linha de auditoria (quem, o quê, quando) SEM os dados pessoais
      * da lead: ver CreditSimulationLeadDeletion.
+     *
+     * UMA SUBMISSÃO ESCREVE A PESSOA EM TRÊS SÍTIOS, NÃO NUM.
+     *
+     * Apagar só a linha de credit_simulation_leads era um apagamento a fingir,
+     * e a caixa de confirmação promete o contrário («sem guardar os dados
+     * pessoais»). O publicStore() escreve também:
+     *
+     *   - marketing_consents — nome, email, IP, user-agent e os tokens, com um
+     *     morph para esta lead. É visível ao Diretor de Marketing (pelo
+     *     EmailSettingsAccess), que esta área deliberadamente não deixa entrar;
+     *   - notifications — o BaseNotification::toArray() guarda o payload
+     *     INTEIRO no canal database, e o dos dois tipos desta funcionalidade
+     *     leva lead_name, lead_email e lead_phone. O nome continuava a aparecer
+     *     no ecrã /notificacoes de quem foi avisado.
+     *
+     * As duas limpezas seguem o que o RgpdConsentWithdrawalService já faz do
+     * lado das propostas (deleteMarketingConsents / deleteStaffNotifications).
+     *
+     * A auditoria de apagamento e a de atribuições SOBREVIVEM de propósito: não
+     * têm PII do titular, e são elas que provam que o apagamento aconteceu.
      */
     public function destroy(Request $request, CreditSimulationLead $lead)
     {
@@ -311,19 +371,27 @@ class CreditSimulationLeadController extends Controller
 
         $user = $request->user();
 
-        CreditSimulationLeadDeletion::create([
-            'lead_id' => $lead->id,
-            'lead_email_masked' => CreditSimulationLeadDeletion::maskEmail($lead->email),
-            'lead_created_at' => $lead->created_at,
-            'deleted_by' => $user?->id,
-            // Nome desnormalizado: o registo tem de continuar legível mesmo que
-            // a conta de quem apagou seja removida (a FK é nullOnDelete).
-            'deleted_by_name' => $user?->name,
-            'reason' => $validated['reason'] ?? null,
-            'created_at' => now(),
-        ]);
+        // Tudo ou nada: uma auditoria escrita com a lead ainda de pé, ou uma
+        // lead apagada com o email vivo noutra tabela, são os dois piores do
+        // que falhar e deixar o pedido por servir.
+        DB::transaction(function () use ($lead, $user, $validated) {
+            CreditSimulationLeadDeletion::create([
+                'lead_id' => $lead->id,
+                'lead_email_masked' => CreditSimulationLeadDeletion::maskEmail($lead->email),
+                'lead_created_at' => $lead->created_at,
+                'deleted_by' => $user?->id,
+                // Nome desnormalizado: o registo tem de continuar legível mesmo que
+                // a conta de quem apagou seja removida (a FK é nullOnDelete).
+                'deleted_by_name' => $user?->name,
+                'reason' => $validated['reason'] ?? null,
+                'created_at' => now(),
+            ]);
 
-        $lead->delete();
+            $this->purgeMarketingConsents($lead);
+            $this->purgeStaffNotifications($lead);
+
+            $lead->delete();
+        });
 
         Log::info('LF-1131: lead do simulador apagada', [
             'lead_id' => $lead->id,
@@ -333,6 +401,71 @@ class CreditSimulationLeadController extends Controller
         return redirect()
             ->route('admin.credit-leads.index')
             ->with('success', 'Lead apagada. O apagamento ficou registado.');
+    }
+
+    /**
+     * O registo canónico de marketing desta pessoa.
+     *
+     * Por email E pelo morph, agrupados: o email é o que serve um pedido de
+     * apagamento («apaguem tudo o que têm sobre mim»), e o morph apanha a linha
+     * mesmo que o endereço tenha entretanto mudado. Sem o agrupamento, o
+     * orWhere alargava-se para lá desta lead — o mesmo cuidado que o
+     * RgpdConsentWithdrawalService tem.
+     */
+    private function purgeMarketingConsents(CreditSimulationLead $lead): void
+    {
+        $email = mb_strtolower(trim((string) $lead->email));
+
+        MarketingConsent::query()
+            ->where(function ($q) use ($email, $lead) {
+                if ($email !== '') {
+                    $q->where('email', $email);
+                }
+
+                $q->orWhere(function ($inner) use ($lead) {
+                    $inner->where('consentable_type', $lead->getMorphClass())
+                        ->where('consentable_id', $lead->getKey());
+                });
+            })
+            ->delete();
+    }
+
+    /**
+     * As notificações internas que levam os contactos da pessoa no payload.
+     *
+     * Só as desta lead: o par related_model_type/related_model_id que o
+     * BaseNotification grava é o que as identifica.
+     */
+    private function purgeStaffNotifications(CreditSimulationLead $lead): void
+    {
+        DB::table('notifications')
+            ->where('data->related_model_type', $lead->getMorphClass())
+            ->where('data->related_model_id', $lead->getKey())
+            ->delete();
+    }
+
+    /**
+     * Os últimos apagamentos, para a secção de auditoria da listagem.
+     *
+     * Nunca traz PII do titular — a tabela nem a guarda: só o id da lead, o
+     * email MASCARADO, quem apagou e quando.
+     */
+    private function recentDeletions(): array
+    {
+        return CreditSimulationLeadDeletion::query()
+            ->orderByDesc('created_at')
+            ->orderByDesc('id')
+            ->limit(self::DELETION_LOG_LIMIT)
+            ->get()
+            ->map(fn (CreditSimulationLeadDeletion $row) => [
+                'id' => $row->id,
+                'lead_id' => $row->lead_id,
+                'lead_email_masked' => $row->lead_email_masked,
+                'deleted_by_name' => $row->deleted_by_name,
+                'reason' => $row->reason,
+                'created_at' => $row->created_at?->format('Y-m-d H:i:s'),
+            ])
+            ->all();
     }
 
     /**

@@ -133,6 +133,53 @@ class CreditSimulationLead extends Model
     }
 
     /**
+     * O estado de marketing desta pessoa, lido do registo canónico (#209).
+     *
+     * Quatro respostas, e a diferença entre elas tem peso legal:
+     *   'confirmed' — deu, confirmou pelo email e não retirou. É a ÚNICA que
+     *                 autoriza um envio (ver MarketingConsent::isActive);
+     *   'pending'   — carregou na caixa mas nunca confirmou o duplo opt-in;
+     *   'withdrawn' — retirou, pelo link de cancelamento ou pelo painel;
+     *   'declined'  — respondeu que não;
+     *   'unknown'   — nunca foi perguntado (leads anteriores ao #209, ou uma
+     *                 escrita no registo que falhou).
+     *
+     * Lê-se a linha mais recente do email — que é o critério do latestFor() do
+     * #195/#209 — em vez da flag da lead, porque a flag congela a submissão e
+     * não acompanha nem a confirmação nem a retirada.
+     */
+    public function marketingState(): string
+    {
+        $email = mb_strtolower(trim((string) $this->email));
+
+        if ($email === '') {
+            return $this->marketing_consent ? 'pending' : 'declined';
+        }
+
+        $consent = MarketingConsent::latestFor($email);
+
+        if (!$consent) {
+            // Sem linha no registo — uma lead anterior ao #209, ou uma escrita
+            // que falhou — a flag da própria lead é a única prova que existe.
+            // Uma recusa continua a ser uma recusa ("Não"): esconder isso atrás
+            // de "sem registo" apagava a resposta que a pessoa deu. Um "sim"
+            // sem linha nenhuma, esse, não pode valer mais do que "por
+            // confirmar" — não há confirmação nem forma de a pessoa cancelar.
+            return $this->marketing_consent ? 'pending' : 'declined';
+        }
+
+        if (!$consent->consented) {
+            return 'declined';
+        }
+
+        if ($consent->withdrawn_at !== null) {
+            return 'withdrawn';
+        }
+
+        return $consent->confirmed_at !== null ? 'confirmed' : 'pending';
+    }
+
+    /**
      * Colunas que podem sair da base de dados para um ecrã, um CSV ou um email.
      *
      * Lista EXPLÍCITA e não `$lead->toArray()`: a LF-1130 é exatamente o padrão
@@ -153,7 +200,19 @@ class CreditSimulationLead extends Model
             // assinatura nem IP guardados, e é isso que a página diz.
             'data_consent' => (bool) $this->data_consent,
             'privacy_consent' => (bool) $this->privacy_consent,
+            // A caixa que a pessoa carregou no formulário. Continua aqui porque
+            // é o que ficou registado NAQUELE momento — mas já NÃO é a resposta
+            // à pergunta "podemos mandar-lhe marketing?". Ver marketing_state.
             'marketing_consent' => (bool) $this->marketing_consent,
+            // O ESTADO CANÓNICO, do registo de marketing (#209).
+            //
+            // Desde o duplo opt-in, carregar na caixa é só metade: a permissão
+            // exige confirmed_at e ausência de withdrawn_at. Sem isto o ecrã e
+            // o CSV diziam "Sim" a quem nunca confirmou — e a quem já se tinha
+            // descartado pelo link de cancelamento, que nunca mexe na flag da
+            // lead. E o CSV é precisamente a lista de onde alguém enviaria uma
+            // campanha.
+            'marketing_state' => $this->marketingState(),
             'loan_amount' => $this->loan_amount !== null ? (float) $this->loan_amount : null,
             'acquisition_value' => $this->acquisition_value !== null ? (float) $this->acquisition_value : null,
             'term_years' => $this->term_years,

@@ -5,12 +5,15 @@ namespace Tests\Feature;
 use App\Models\CreditSimulationLead;
 use App\Models\CreditSimulationLeadAssignment;
 use App\Models\CreditSimulationLeadDeletion;
+use App\Models\CreditSimulatorSetting;
 use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
+use App\Models\MarketingConsent;
 use App\Models\User;
 use App\Notifications\CreditSimulationLeadAssignedNotification;
 use App\Notifications\NewCreditSimulationLeadNotification;
 use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Inertia\Testing\AssertableInertia;
 use Spatie\Permission\Models\Role;
@@ -33,6 +36,18 @@ class CreditSimulationLeadAdminTest extends TestCase
     {
         parent::setUp();
         $this->withoutVite();
+
+        // Opção A (01/09) — the public simulator now ships switched OFF, and
+        // publicStore() short-circuits to /simular-credito before writing
+        // anything. Every test here that goes through the public form needs the
+        // switch on, or it asserts against a submission that never happened:
+        // the end-to-end CSV formula-injection test was passing vacuously.
+        // Same line as CreditSimulatorMarketingConsentTest::setUp, and it lives
+        // inside the test transaction, so it is rolled back with everything else.
+        CreditSimulatorSetting::updateOrCreate(
+            ['key' => 'simulador_publico_ativo'],
+            ['value' => true]
+        );
     }
 
     private function userWithRole(string $roleName): User
@@ -247,6 +262,12 @@ class CreditSimulationLeadAdminTest extends TestCase
         $expected = [
             'id', 'name', 'email', 'phone',
             'data_consent', 'privacy_consent', 'marketing_consent',
+            // Não é uma coluna da tabela: é o estado do registo canónico de
+            // marketing (#209), acrescentado de propósito porque a flag acima
+            // congela a submissão e não acompanha nem a confirmação por email
+            // nem a retirada. Não é dado novo sobre a pessoa — é a leitura
+            // correta de um consentimento que ela já deu ou já retirou.
+            'marketing_state',
             'loan_amount', 'acquisition_value', 'term_years',
             'birth_date_1', 'birth_date_2',
             'assigned_user_id', 'assigned_user_name', 'assigned_by_name', 'assigned_at',
@@ -258,6 +279,60 @@ class CreditSimulationLeadAdminTest extends TestCase
         sort($actual);
 
         $this->assertSame($expected, $actual);
+    }
+
+    /**
+     * O estado de marketing vem do registo canónico, não da caixa carregada.
+     *
+     * Desde o duplo opt-in (#209) a permissão exige `confirmed_at` e ausência
+     * de `withdrawn_at`. Antes disto o ecrã e o CSV liam a flag da lead, que
+     * congela a submissão: diziam "Sim" a quem nunca respondeu ao email de
+     * confirmação e continuavam a dizer "Sim" depois de a pessoa se descartar
+     * pelo link de cancelamento, que nunca toca nessa flag. E a exportação é
+     * precisamente a lista de onde alguém prepararia um envio.
+     */
+    public function test_the_marketing_state_comes_from_the_canonical_register(): void
+    {
+        $lead = $this->makeLead(['email' => 'maria@example.com', 'marketing_consent' => true]);
+
+        $consent = MarketingConsent::create([
+            'email' => 'maria@example.com',
+            'source' => 'simulator',
+            'consented' => true,
+            'consented_at' => now(),
+            'consent_text' => MarketingConsent::CONSENT_TEXT,
+        ]);
+
+        // Carregou na caixa, mas o duplo opt-in ainda não fechou.
+        $this->assertSame('pending', $lead->fresh()->marketingState());
+
+        $consent->forceFill(['confirmed_at' => now()])->save();
+        $this->assertSame('confirmed', $lead->fresh()->marketingState());
+
+        $consent->forceFill(['withdrawn_at' => now()])->save();
+        $this->assertSame(
+            'withdrawn',
+            $lead->fresh()->marketingState(),
+            'uma retirada não mexe na flag da lead — é por isso que o estado não pode vir dela'
+        );
+    }
+
+    /**
+     * Sem linha no registo — uma lead anterior ao #209 — a flag da lead é a
+     * única prova, e uma recusa continua a ser uma recusa.
+     */
+    public function test_without_a_canonical_row_the_lead_flag_is_the_only_evidence(): void
+    {
+        $this->assertSame(
+            'declined',
+            $this->makeLead(['email' => 'a@example.com', 'marketing_consent' => false])->marketingState()
+        );
+
+        $this->assertSame(
+            'pending',
+            $this->makeLead(['email' => 'b@example.com', 'marketing_consent' => true])->marketingState(),
+            'sem registo não há confirmação nem forma de cancelar: nunca pode valer como permissão'
+        );
     }
 
     // ------------------------------------------------------------- exportação
@@ -383,6 +458,42 @@ class CreditSimulationLeadAdminTest extends TestCase
         $this->assertStringNotContainsString('Ana Silva', $csv);
     }
 
+    /**
+     * The export must survive MORE THAN ONE lead — which is the only shape that
+     * ever reaches a real user, and the one no test had.
+     *
+     * toAdminPayload() reads assignedUser/assignedBy, and AppServiceProvider
+     * turns on Model::preventLazyLoading outside production. Laravel arms that
+     * guard on models hydrated by a query returning more than one row, so with
+     * two leads the stream threw LazyLoadingViolationException and the download
+     * died — while every existing export test exported exactly one row and
+     * stayed green. In production it did not throw, it just ran two extra
+     * queries per lead.
+     */
+    public function test_the_export_survives_more_than_one_lead(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+
+        $assigned = $this->makeLead(['name' => 'Ana Silva', 'email' => 'ana@example.com']);
+        $assigned->forceFill([
+            'assigned_user_id' => $consultant->id,
+            'assigned_by' => $consultant->id,
+            'assigned_at' => now(),
+        ])->save();
+
+        $this->makeLead(['name' => 'Bruno Costa', 'email' => 'bruno@example.com']);
+
+        $response = $this->actingAs($this->userWithRole('CEO'))
+            ->get(route('admin.credit-leads.export'));
+
+        $response->assertOk();
+        $csv = $response->streamedContent();
+
+        // As duas leads saíram, e a relação atribuída foi resolvida sem estourar.
+        $this->assertStringContainsString('Ana Silva', $csv);
+        $this->assertStringContainsString('Bruno Costa', $csv);
+    }
+
     // ------------------------------------------------------------ apagamento
 
     public function test_deleting_a_lead_removes_the_row_and_writes_the_audit_line(): void
@@ -422,6 +533,157 @@ class CreditSimulationLeadAdminTest extends TestCase
         $this->assertStringNotContainsString('maria@example.com', $stored);
         $this->assertStringNotContainsString('Maria Exemplo', $stored);
         $this->assertStringNotContainsString('912345678', $stored);
+    }
+
+    /**
+     * Apagar a lead tem de apagar TODAS as cópias, não só a linha da tabela.
+     *
+     * Uma submissão pública escreve a pessoa em três sítios: a lead, o registo
+     * canónico de marketing (nome, email, IP, user-agent) e — por cada
+     * destinatário do aviso interno — uma linha em `notifications`, onde o
+     * BaseNotification guarda o payload inteiro, telefone incluído.
+     *
+     * Antes desta correção o destroy() apagava um dos três, e a caixa de
+     * confirmação prometia à pessoa que apaga «sem guardar os dados pessoais».
+     * O nome continuava no ecrã /notificacoes de quem tinha sido avisado, e o
+     * email no painel de Consentimentos de Marketing — que é visível ao Diretor
+     * de Marketing, a quem esta área não dá acesso nenhum.
+     */
+    public function test_deleting_a_lead_also_erases_the_marketing_consent_row(): void
+    {
+        $lead = $this->makeLead(['email' => 'maria@example.com', 'name' => 'Maria Exemplo']);
+
+        MarketingConsent::create([
+            'email' => 'maria@example.com',
+            'name' => 'Maria Exemplo',
+            'source' => 'simulator',
+            'consented' => true,
+            'consented_at' => now(),
+            'consent_text' => MarketingConsent::CONSENT_TEXT,
+            'consentable_type' => $lead->getMorphClass(),
+            'consentable_id' => $lead->id,
+        ]);
+
+        $this->actingAs($this->userWithRole('CEO'))
+            ->delete(route('admin.credit-leads.destroy', $lead->id));
+
+        $this->assertDatabaseMissing('marketing_consents', ['email' => 'maria@example.com']);
+    }
+
+    /** O morph apanha a linha mesmo que o endereço já não coincida. */
+    public function test_the_erasure_reaches_the_consent_row_even_when_the_email_changed(): void
+    {
+        $lead = $this->makeLead(['email' => 'novo@example.com']);
+
+        MarketingConsent::create([
+            'email' => 'antigo@example.com',
+            'source' => 'simulator',
+            'consented' => true,
+            'consent_text' => MarketingConsent::CONSENT_TEXT,
+            'consentable_type' => $lead->getMorphClass(),
+            'consentable_id' => $lead->id,
+        ]);
+
+        $this->actingAs($this->userWithRole('CEO'))
+            ->delete(route('admin.credit-leads.destroy', $lead->id));
+
+        $this->assertDatabaseMissing('marketing_consents', ['email' => 'antigo@example.com']);
+    }
+
+    /** E não pode levar à frente o consentimento de mais ninguém. */
+    public function test_the_erasure_does_not_touch_another_persons_consent(): void
+    {
+        $lead = $this->makeLead(['email' => 'maria@example.com']);
+
+        MarketingConsent::create([
+            'email' => 'outra.pessoa@example.com',
+            'source' => 'financiamento',
+            'consented' => true,
+            'consent_text' => MarketingConsent::CONSENT_TEXT,
+        ]);
+
+        $this->actingAs($this->userWithRole('CEO'))
+            ->delete(route('admin.credit-leads.destroy', $lead->id));
+
+        $this->assertDatabaseHas('marketing_consents', ['email' => 'outra.pessoa@example.com']);
+    }
+
+    public function test_deleting_a_lead_also_erases_the_staff_notifications(): void
+    {
+        $lead = $this->makeLead(['name' => 'Maria Exemplo', 'email' => 'maria@example.com']);
+        $ceo = $this->userWithRole('CEO');
+
+        // Uma notificação desta lead, no formato que o BaseNotification grava.
+        $keep = (string) \Illuminate\Support\Str::uuid();
+        DB::table('notifications')->insert([
+            [
+                'id' => (string) \Illuminate\Support\Str::uuid(),
+                'type' => NewCreditSimulationLeadNotification::class,
+                'notifiable_type' => User::class,
+                'notifiable_id' => $ceo->id,
+                'data' => json_encode([
+                    'type' => 'new_credit_simulation_lead',
+                    'title' => 'Nova Lead do Simulador de Crédito — Maria Exemplo',
+                    'data' => [
+                        'lead_id' => $lead->id,
+                        'lead_name' => 'Maria Exemplo',
+                        'lead_email' => 'maria@example.com',
+                        'lead_phone' => '912345678',
+                    ],
+                    'related_model_type' => $lead->getMorphClass(),
+                    'related_model_id' => $lead->id,
+                ]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+            // E uma de outra coisa qualquer, que tem de sobreviver.
+            [
+                'id' => $keep,
+                'type' => NewCreditSimulationLeadNotification::class,
+                'notifiable_type' => User::class,
+                'notifiable_id' => $ceo->id,
+                'data' => json_encode([
+                    'type' => 'new_credit_simulation_lead',
+                    'data' => ['lead_id' => $lead->id + 999],
+                    'related_model_type' => $lead->getMorphClass(),
+                    'related_model_id' => $lead->id + 999,
+                ]),
+                'created_at' => now(),
+                'updated_at' => now(),
+            ],
+        ]);
+
+        $this->actingAs($ceo)->delete(route('admin.credit-leads.destroy', $lead->id));
+
+        $survivors = DB::table('notifications')->pluck('data')->implode(' ');
+        $this->assertStringNotContainsString('maria@example.com', $survivors);
+        $this->assertStringNotContainsString('Maria Exemplo', $survivors);
+        $this->assertStringNotContainsString('912345678', $survivors);
+        $this->assertDatabaseHas('notifications', ['id' => $keep]);
+    }
+
+    /**
+     * O que NÃO se apaga: as duas auditorias. Não têm dados do titular, e são
+     * elas que provam que o apagamento aconteceu.
+     */
+    public function test_the_audit_trails_survive_the_erasure(): void
+    {
+        $lead = $this->makeLead();
+        $ceo = $this->userWithRole('CEO');
+
+        CreditSimulationLeadAssignment::create([
+            'lead_id' => $lead->id,
+            'to_user_id' => $ceo->id,
+            'to_user_name' => $ceo->name,
+            'assigned_by' => $ceo->id,
+            'assigned_by_name' => $ceo->name,
+            'created_at' => now(),
+        ]);
+
+        $this->actingAs($ceo)->delete(route('admin.credit-leads.destroy', $lead->id));
+
+        $this->assertDatabaseHas('credit_simulation_lead_deletions', ['lead_id' => $lead->id]);
+        $this->assertDatabaseHas('credit_simulation_lead_assignments', ['lead_id' => $lead->id]);
     }
 
     // ------------------------------------------------------------------ email

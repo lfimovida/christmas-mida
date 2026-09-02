@@ -1,6 +1,6 @@
 import { Head, Link, router } from "@inertiajs/react";
 import { useState } from "react";
-import { Users, Search, Download, Eye, Trash2, UserPlus } from "lucide-react";
+import { Users, Search, Download, Eye, Trash2, UserPlus, ChevronDown } from "lucide-react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import TextInput from "@/Components/TextInput";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
@@ -34,6 +34,38 @@ const formatMoney = (value) => {
     })} €`;
 };
 
+// A coluna Marketing lê o registo canónico (`marketing_state`), e não a caixa
+// que a pessoa carregou. Desde o duplo opt-in, um "Sim" seco dizia o mesmo a
+// quem confirmou, a quem nunca respondeu ao email de confirmação e a quem já se
+// tinha descartado — e esta listagem é o passo antes da exportação.
+const MARKETING_BADGES = {
+    confirmed: {
+        label: "Sim",
+        title: "Confirmado por email e não retirado — autoriza envios.",
+        className: "bg-green-100 text-green-800",
+    },
+    pending: {
+        label: "Por confirmar",
+        title: "Carregou na caixa mas não confirmou pelo email. Não autoriza envios.",
+        className: "bg-amber-100 text-amber-800",
+    },
+    withdrawn: {
+        label: "Retirado",
+        title: "Retirou o consentimento. Não autoriza envios.",
+        className: "bg-red-100 text-red-800",
+    },
+    declined: {
+        label: "Não",
+        title: "Respondeu que não.",
+        className: "bg-gray-100 text-gray-600",
+    },
+    unknown: {
+        label: "Sem registo",
+        title: "Não há linha no registo de marketing para este contacto.",
+        className: "bg-gray-100 text-gray-600",
+    },
+};
+
 // `canManage` vem do servidor (acesso total: CEO / SuperAdmin / Super Gestor(a)
 // de Crédito). Quem chega aqui pelo caminho restrito — porque tem leads
 // atribuídas — vê só as suas e não exporta, não apaga e não atribui.
@@ -43,11 +75,13 @@ export default function CreditLeadsIndex({
     filters = {},
     canManage = false,
     assignableUsers = [],
+    deletionLog = [],
 }) {
     const [search, setSearch] = useState(filters.search || "");
     const [leadToDelete, setLeadToDelete] = useState(null);
     const [leadToAssign, setLeadToAssign] = useState(null);
     const [deleting, setDeleting] = useState(false);
+    const [deletionLogOpen, setDeletionLogOpen] = useState(false);
 
     const submitSearch = (event) => {
         event.preventDefault();
@@ -185,15 +219,19 @@ export default function CreditLeadsIndex({
                                                     <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{formatMoney(lead.loan_amount)}</td>
                                                     <td className="px-4 py-3 text-sm text-gray-600 whitespace-nowrap">{lead.term_years} anos</td>
                                                     <td className="px-4 py-3 text-sm">
-                                                        <span
-                                                            className={`px-2 py-1 rounded-full text-xs font-semibold ${
-                                                                lead.marketing_consent
-                                                                    ? "bg-green-100 text-green-800"
-                                                                    : "bg-gray-100 text-gray-600"
-                                                            }`}
-                                                        >
-                                                            {lead.marketing_consent ? "Sim" : "Não"}
-                                                        </span>
+                                                        {(() => {
+                                                            const s =
+                                                                MARKETING_BADGES[lead.marketing_state] ||
+                                                                MARKETING_BADGES.unknown;
+                                                            return (
+                                                                <span
+                                                                    className={`px-2 py-1 rounded-full text-xs font-semibold whitespace-nowrap ${s.className}`}
+                                                                    title={s.title}
+                                                                >
+                                                                    {s.label}
+                                                                </span>
+                                                            );
+                                                        })()}
                                                     </td>
                                                     <td className="px-4 py-3 text-sm whitespace-nowrap">
                                                         {lead.assigned_user_name ? (
@@ -258,6 +296,68 @@ export default function CreditLeadsIndex({
                                 </div>
                             )}
                         </div>
+
+                        {/* O registo de apagamentos existe para PROVAR que um
+                            pedido de esquecimento foi servido — e até aqui não
+                            se conseguia ler em lado nenhum da aplicação. Não
+                            leva dados pessoais: a tabela nem os guarda. */}
+                        {canManage && (
+                            <div className="mt-8 bg-white rounded-xl shadow p-6">
+                                <button
+                                    type="button"
+                                    onClick={() => setDeletionLogOpen(!deletionLogOpen)}
+                                    aria-expanded={deletionLogOpen}
+                                    className="inline-flex items-center gap-2 text-sm font-semibold text-primary hover:underline"
+                                >
+                                    Registo de apagamentos ({deletionLog.length})
+                                    <ChevronDown
+                                        className={`w-4 h-4 transition-transform ${deletionLogOpen ? "rotate-180" : ""}`}
+                                    />
+                                </button>
+
+                                {deletionLogOpen && (
+                                    <>
+                                        <p className="mt-3 text-sm text-gray-600">
+                                            Prova de que os pedidos de esquecimento foram servidos. O
+                                            email aparece mascarado de propósito — guardá-lo em claro
+                                            aqui desfazia o apagamento.
+                                        </p>
+                                        {deletionLog.length === 0 ? (
+                                            <p className="mt-4 text-sm text-gray-500">
+                                                Ainda não foi apagada nenhuma lead.
+                                            </p>
+                                        ) : (
+                                            <ul className="mt-4 space-y-3 max-h-72 overflow-y-auto">
+                                                {deletionLog.map((entry) => (
+                                                    <li
+                                                        key={entry.id}
+                                                        className="border-l-2 border-gray-200 pl-3 text-sm"
+                                                    >
+                                                        <div className="text-gray-900">
+                                                            Lead #{entry.lead_id} —{" "}
+                                                            <span className="font-medium">
+                                                                {entry.lead_email_masked || "—"}
+                                                            </span>
+                                                        </div>
+                                                        <div className="text-xs text-gray-500">
+                                                            {formatDate(entry.created_at)}
+                                                            {entry.deleted_by_name
+                                                                ? ` · ${entry.deleted_by_name}`
+                                                                : ""}
+                                                        </div>
+                                                        {entry.reason ? (
+                                                            <div className="text-xs text-gray-500 italic">
+                                                                {entry.reason}
+                                                            </div>
+                                                        ) : null}
+                                                    </li>
+                                                ))}
+                                            </ul>
+                                        )}
+                                    </>
+                                )}
+                            </div>
+                        )}
                     </div>
                 </div>
             </AuthenticatedLayout>

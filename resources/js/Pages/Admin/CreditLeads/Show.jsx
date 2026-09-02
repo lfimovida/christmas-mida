@@ -1,6 +1,6 @@
 import { Head, Link, router } from "@inertiajs/react";
 import { useState } from "react";
-import { ArrowLeft, Trash2, ShieldCheck, ShieldOff, UserPlus, ChevronDown } from "lucide-react";
+import { ArrowLeft, Trash2, ShieldCheck, ShieldOff, ShieldAlert, UserPlus, ChevronDown } from "lucide-react";
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import AssignLeadDialog from "./AssignLeadDialog";
@@ -66,6 +66,67 @@ function ConsentRow({ label, granted }) {
             <span className={granted ? "text-green-700 font-semibold" : "text-gray-500"}>
                 {granted ? "Aceite" : "Não aceite"}
             </span>
+        </div>
+    );
+}
+
+// As comunicações comerciais não são uma caixa carregada: desde o duplo opt-in
+// a permissão só existe depois de a pessoa confirmar pelo email, e desaparece
+// quando ela se descarta. Um "Aceite" verde para um consentimento por confirmar
+// — ou já retirado — dizia a quem lê que podia enviar. `marketing_state` vem do
+// registo canónico (CreditSimulationLead::marketingState).
+const MARKETING_STATES = {
+    confirmed: {
+        label: "Sim — confirmado",
+        note: "A pessoa confirmou pelo email de duplo opt-in e não retirou.",
+        tone: "text-green-700 font-semibold",
+        Icon: ShieldCheck,
+        iconTone: "text-green-600",
+    },
+    pending: {
+        label: "Pendente de confirmação",
+        note: "Carregou na caixa, mas ainda não confirmou pelo email. Não autoriza envios.",
+        tone: "text-amber-700 font-semibold",
+        Icon: ShieldAlert,
+        iconTone: "text-amber-500",
+    },
+    withdrawn: {
+        label: "Retirado",
+        note: "Deu e depois retirou o consentimento. Não autoriza envios.",
+        tone: "text-red-700 font-semibold",
+        Icon: ShieldOff,
+        iconTone: "text-red-500",
+    },
+    declined: {
+        label: "Não",
+        note: null,
+        tone: "text-gray-500",
+        Icon: ShieldOff,
+        iconTone: "text-gray-400",
+    },
+    unknown: {
+        label: "Sem registo",
+        note: "Não há linha no registo de marketing para este contacto.",
+        tone: "text-gray-500",
+        Icon: ShieldOff,
+        iconTone: "text-gray-400",
+    },
+};
+
+function MarketingConsentRow({ state }) {
+    const s = MARKETING_STATES[state] || MARKETING_STATES.unknown;
+    const { Icon } = s;
+
+    return (
+        <div>
+            <div className="flex items-center gap-2 text-sm">
+                <Icon className={`w-4 h-4 ${s.iconTone}`} />
+                <span className="text-gray-900">Comunicações comerciais:</span>
+                <span className={s.tone}>{s.label}</span>
+            </div>
+            {s.note ? (
+                <p className="mt-1 ml-6 text-xs text-gray-500">{s.note}</p>
+            ) : null}
         </div>
     );
 }
@@ -224,18 +285,20 @@ export default function CreditLeadShow({
                             <div className="space-y-2">
                                 <ConsentRow label="Tratamento de dados:" granted={lead.data_consent} />
                                 <ConsentRow label="Política de privacidade:" granted={lead.privacy_consent} />
-                                <ConsentRow label="Comunicações comerciais:" granted={lead.marketing_consent} />
+                                <MarketingConsentRow state={lead.marketing_state} />
                             </div>
                             {/* Honestidade sobre a prova: o formulário público não recolhe
                                 assinatura, IP nem user agent, por isso a única evidência
                                 que existe é o momento da submissão. Dizê-lo é melhor do
                                 que deixar quem lê supor que há mais. */}
                             <p className="mt-4 text-sm text-gray-600">
-                                Evidência disponível: os consentimentos foram registados no momento
-                                da submissão do formulário, em{" "}
+                                Evidência disponível: o tratamento de dados e a política de
+                                privacidade foram aceites no momento da submissão do formulário, em{" "}
                                 <strong>{formatDateTime(lead.created_at)}</strong>. O formulário
-                                público não recolhe assinatura nem dados de dispositivo, pelo que não
-                                existe outra prova associada.
+                                público não recolhe assinatura nem dados de dispositivo, pelo que
+                                não existe outra prova associada a esses dois. As comunicações
+                                comerciais seguem o registo de marketing, que guarda a confirmação
+                                por email e uma eventual retirada — é esse o estado mostrado acima.
                             </p>
                         </div>
                     </div>
