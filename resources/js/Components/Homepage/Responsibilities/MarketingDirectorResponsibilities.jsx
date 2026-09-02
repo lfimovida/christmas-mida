@@ -11,6 +11,7 @@ import ProductivityCampaignsCard from "../ResponsibilityCards/ProductivityCampai
 import OrganizationalChartCard from "../ResponsibilityCards/OrganizationalChart";
 import NewsManagementCard from "../ResponsibilityCards/NewsManagement";
 import EmailSettingsCard from "../ResponsibilityCards/EmailSettings";
+import MarketingConsentsCard from "../ResponsibilityCards/MarketingConsents";
 import HomepageContentCard from "../ResponsibilityCards/HomepageContent";
 import HousesCard from "../ResponsibilityCards/Houses";
 import RealEstateSettingsCard from "../ResponsibilityCards/RealEstateSettings";
@@ -33,6 +34,7 @@ export default function MarketingDirectorResponsibilities({ user }) {
             {<ProductivityCampaignsCard invertColors onClick={`${route("coming-soon")}?feature=${encodeURIComponent("Campanhas de Produtividade")}`} />}
             {<OrganizationalChartCard invertColors />}
             <EmailSettingsCard invertColors />
+            <MarketingConsentsCard invertColors />
             <HomepageContentCard invertColors />
             <HousesCard invertColors />
             <RealEstateSettingsCard invertColors />

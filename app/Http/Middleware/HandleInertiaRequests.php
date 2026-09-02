@@ -80,6 +80,19 @@ class HandleInertiaRequests extends Middleware
             'creditLeadsVisible' => $user && $request->routeIs('homepage')
                 ? \App\Http\Middleware\CreditLeadsManagementAccess::canAccess($user)
                 : false,
+            // LF-100167: the credit-intermediation legal disclosure, from
+            // config/credit_intermediary.php — the same source the email footer
+            // reads. GuestFooter and CreditIntermediationDisclosure render it
+            // and hold no copy of their own.
+            //
+            // Shared unconditionally, deliberately unlike objectiveShortcuts
+            // above. GuestFooter appears on 15 public pages plus the 404, and
+            // several of them are rendered by controllers that pass no props at
+            // all; a routeIs() gate that missed one would silently delete a
+            // regulated disclosure from that page, which is the exact failure
+            // this card exists to prevent. It is a static array with no query
+            // behind it, so there is nothing to defer.
+            'creditIntermediary' => \App\Support\CreditIntermediary::all(),
         ];
     }
 }

@@ -186,5 +186,11 @@ return [
     // "temporariamente indisponível" em português (nunca um 404), não se captura
     // nenhum lead, e o simulador INTERNO continua a funcionar — a equipa não
     // perde a ferramenta por a página pública estar em pausa.
-    'simulador_publico_ativo' => true,
+    //
+    // Opção A (decisão do André, 01/09) — entregue DESLIGADO de origem: ligar
+    // o simulador público é um ato deliberado no backoffice, depois de a L&F
+    // confirmar os valores (tabela de IMT, TAEG de exemplo, custo total) na
+    // página Administração → Simulador de Crédito — a mesma filosofia da seed
+    // do `taeg_enabled`.
+    'simulador_publico_ativo' => false,
 ];

@@ -29,6 +29,11 @@ return new class extends Migration {
 
     public function down()
     {
-        Schema::dropIfExists('comissions');
+        // Typo fix: the table is `commissions`, not `comissions`. The misspelt
+        // name meant down() never dropped the real table, so a later
+        // migrate:rollback failed with 1451 when an older migration tried to
+        // drop commission_statuses while this table's FK still referenced it
+        // (LF-100114).
+        Schema::dropIfExists('commissions');
     }
 };

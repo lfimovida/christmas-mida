@@ -55,18 +55,42 @@ class CreditSimulatorConsentFallbackTest extends TestCase
 
     protected function tearDown(): void
     {
-        // Primeiro reverter os dados do teste, só depois largar a tabela: em
+        // Primeiro reverter os dados do teste, só depois mexer no esquema: em
         // MySQL/MariaDB o DDL faz COMMIT implícito e um DROP antes do rollback
-        // fixaria as linhas do teste. Ver CreditSimulatorMarketingConsentTest,
-        // que explica a mesma dança ao pormenor.
+        // fixaria as linhas do teste.
         $pdo = DB::getPdo();
         if ($pdo && $pdo->inTransaction()) {
             $pdo->rollBack();
         }
-        Schema::dropIfExists('marketing_consents');
+
+        // E REPOR a tabela canónica. Esta classe monta versões próprias de
+        // `marketing_consents` para encenar a janela "tabela sem modelo", mas
+        // desde que o #195 aterrou em `main` a tabela vem da migração e o resto
+        // da suite conta com ela: deixá-la largada apagava-a para todos os
+        // testes que corressem a seguir no mesmo processo, e derrubava seis
+        // testes de três classes alheias ao simulador (IdentityDocumentVisibility,
+        // DocsFlowPackageB, EmailSendResult). Repõe-se pelas PRÓPRIAS migrações,
+        // para não haver uma terceira cópia do esquema a divergir.
+        $this->restoreCanonicalRegisterTable();
         $this->restoreTestTransaction();
 
         parent::tearDown();
+    }
+
+    /**
+     * A tabela na forma que as migrações do #195 + #209 lhe dão — a mesma que o
+     * RefreshDatabase deixaria se esta classe não lhe tivesse tocado.
+     */
+    private function restoreCanonicalRegisterTable(): void
+    {
+        Schema::dropIfExists('marketing_consents');
+
+        foreach ([
+            '2026_08_23_090000_create_marketing_consents_table.php',
+            '2026_08_23_100000_add_double_optin_to_marketing_consents.php',
+        ] as $migration) {
+            (require database_path('migrations/'.$migration))->up();
+        }
     }
 
     private function restoreTestTransaction(): void
@@ -144,6 +168,15 @@ class CreditSimulatorConsentFallbackTest extends TestCase
         });
 
         $this->restoreTestTransaction();
+
+        // Opção A (01/09) — o simulador público sai desligado de origem; estes
+        // testes exercem as rotas públicas, por isso liga-se o interruptor via
+        // a linha de settings. Tem de ser AQUI e não no setUp(): o rollback no
+        // topo deste método reverteria uma escrita feita antes dele.
+        \App\Models\CreditSimulatorSetting::updateOrCreate(
+            ['key' => 'simulador_publico_ativo'],
+            ['value' => true]
+        );
     }
 
     private function payload(array $overrides = []): array

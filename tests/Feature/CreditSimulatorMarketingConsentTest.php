@@ -4,13 +4,15 @@ namespace Tests\Feature;
 
 use App\Http\Controllers\CreditSimulatorController;
 use App\Models\CreditSimulationLead;
+use App\Models\MarketingConsent;
+use App\Notifications\MarketingConsentConfirmationNotification;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
+use Database\Seeders\EmailNotificationTypesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Notification;
 use Inertia\Testing\AssertableInertia;
-use Tests\Fixtures\MarketingConsentDouble;
 use Tests\TestCase;
 
 /**
@@ -18,26 +20,25 @@ use Tests\TestCase;
  * registo canónico `marketing_consents`, o mesmo que o fluxo de retirada de
  * consentimento (#209) consulta.
  *
- * ORDEM DE MERGE: #195 (que cria a tabela) antes de #240.
+ * ORDEM DE MERGE: cumprida. O #195 (que cria a tabela) entrou em `main` a
+ * 01/09, e o #209 (que traz o modelo e os seus eventos de duplo opt-in) logo a
+ * seguir. Esta classe deixou por isso de montar a tabela e o modelo à mão:
+ * corre contra a migração e contra `App\Models\MarketingConsent` verdadeiros,
+ * que é exatamente o teste de integração que a versão anterior anunciava para
+ * quando os dois aterrassem.
  *
- * Esta classe cobre o estado "tabela presente". O estado "tabela ausente" —
- * que é o que se vê se a ordem falhar — está em CreditSimulatorTest, onde a
- * tabela naturalmente não existe.
+ * Antes desta mudança a classe largava `marketing_consents` no `tearDown` para
+ * a tabela não sobreviver à classe. Isso era correto enquanto a tabela só
+ * existia aqui; com a migração do #195 em `main` passou a apagar uma tabela de
+ * que o resto da suite precisa, e derrubava seis testes de três classes que
+ * nada têm que ver com o simulador (IdentityDocumentVisibilityTest,
+ * DocsFlowPackageBTest, EmailSendResultTest).
  *
- * A tabela é criada aqui em vez de vir de uma migração porque a migração
- * pertence ao #195; as colunas espelham a UNIÃO das duas migrações desses
- * ramos — 2026_08_23_090000_create_marketing_consents_table (#195) e
- * 2026_08_23_100000_add_double_optin_to_marketing_consents (#209) — que é a
- * forma que a tabela terá depois de os dois mergarem, pela ordem que os
- * próprios PRs fixam.
- *
- * H-D — e o MODELO é o do #209 (Tests\Fixtures\MarketingConsentDouble,
- * aliasado para App\Models\MarketingConsent enquanto o verdadeiro não
- * existir). É esse duplo que torna o defeito visível: escrevendo pelo query
- * builder, como se fazia, os eventos do #209 não disparavam e a linha nascia
- * sem token de confirmação, sem token de cancelamento de subscrição e com
- * `confirmed_at` a NULL para sempre — permanentemente inativa, exatamente o
- * contrário do que o A4 quer.
+ * H-D — o que estes testes provam continua a ser o mesmo: a escrita passa pelo
+ * MODELO e não pelo query builder. Com `DB::table()->insert()` os eventos do
+ * #209 não disparavam e a linha nascia sem token de confirmação, sem token de
+ * cancelamento de subscrição e com `confirmed_at` a NULL para sempre —
+ * permanentemente inativa, exatamente o contrário do que o A4 quer.
  */
 class CreditSimulatorMarketingConsentTest extends TestCase
 {
@@ -48,80 +49,20 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         parent::setUp();
         $this->withoutVite();
 
-        // Ordem deliberada. Em MySQL/MariaDB o DDL faz COMMIT implícito, o que
-        // fecha a transação que o RefreshDatabase acabou de abrir — e o Laravel,
-        // ao dar por ela no fim do teste, marca a base como "por migrar" e
-        // corre um `migrate:fresh` completo antes do teste seguinte (ver
-        // RefreshDatabase::beginDatabaseTransaction). Fazendo o DDL AQUI, antes
-        // de existir qualquer dado, e reabrindo a transação a seguir, o teste
-        // continua a ser revertido normalmente e a suite não paga migrações
-        // extra.
-        Schema::dropIfExists('marketing_consents');
-        $this->createRegisterTable();
-        $this->restoreTestTransaction();
+        // Opção A (01/09) — o público sai desligado de origem; estes testes
+        // exercem as rotas públicas, por isso liga-se o interruptor via a linha
+        // de settings (dentro da transação do teste, logo revertida no fim).
+        \App\Models\CreditSimulatorSetting::updateOrCreate(
+            ['key' => 'simulador_publico_ativo'],
+            ['value' => true]
+        );
 
-        // Quando o #195/#209 aterrarem, a classe verdadeira existe e é ELA que
-        // corre — o alias é ignorado e estes testes passam a ser um teste de
-        // integração real, sem uma linha de alteração.
-        if (! class_exists(\App\Models\MarketingConsent::class)) {
-            class_alias(MarketingConsentDouble::class, \App\Models\MarketingConsent::class);
-        }
-
-        MarketingConsentDouble::$confirmationsSent = [];
-    }
-
-    protected function tearDown(): void
-    {
-        // Pela mesma razão, ao contrário: primeiro revertemos os dados do
-        // teste, só depois largamos a tabela (senão o COMMIT implícito do DROP
-        // fixava-os), e reabrimos uma transação vazia para o RefreshDatabase
-        // encontrar o que espera. A tabela não pode sobreviver à classe: os
-        // testes do caminho "sem registo" contam com a ausência dela.
-        $pdo = DB::getPdo();
-        if ($pdo && $pdo->inTransaction()) {
-            $pdo->rollBack();
-        }
-        Schema::dropIfExists('marketing_consents');
-        $this->restoreTestTransaction();
-
-        parent::tearDown();
-    }
-
-    private function restoreTestTransaction(): void
-    {
-        $pdo = DB::getPdo();
-        if (! $pdo->inTransaction()) {
-            // PDO diretamente (e não DB::beginTransaction()) porque o contador
-            // de transações do Laravel continua a marcar 1: um beginTransaction
-            // do Laravel criaria um SAVEPOINT em vez de uma transação real, e o
-            // rollback do RefreshDatabase não teria nada para reverter.
-            $pdo->beginTransaction();
-        }
-    }
-
-    private function createRegisterTable(): void
-    {
-        Schema::create('marketing_consents', function ($table) {
-            $table->id();
-            $table->string('email')->index();
-            $table->string('name')->nullable();
-            $table->string('source', 50)->index();
-            $table->boolean('consented')->default(false);
-            $table->timestamp('consented_at')->nullable();
-            $table->text('consent_text');
-            $table->string('ip_address', 45)->nullable();
-            $table->string('user_agent', 512)->nullable();
-            $table->nullableMorphs('consentable');
-            // #209 — duplo opt-in.
-            $table->string('token', 64)->nullable()->unique();
-            $table->string('unsubscribe_token', 64)->nullable()->unique();
-            $table->timestamp('confirmed_at')->nullable();
-            $table->string('confirmed_ip', 45)->nullable();
-            $table->string('confirmed_user_agent', 512)->nullable();
-            $table->timestamp('confirmation_sent_at')->nullable();
-            $table->timestamp('withdrawn_at')->nullable();
-            $table->timestamps();
-        });
+        // O evento `created` do modelo pede o email de confirmação através das
+        // Definições de Email, e o tipo `marketing_consent_confirmation` vive no
+        // seeder, não numa migração. Sem ele o envio não encontra definição
+        // nenhuma e sai um aviso — que é ruído, não o defeito que estes testes
+        // procuram.
+        $this->seed(EmailNotificationTypesSeeder::class);
     }
 
     private function payload(array $overrides = []): array
@@ -278,7 +219,7 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         $this->assertSame(64, strlen($row->token));
         $this->assertNull($row->confirmed_at, 'o duplo opt-in confirma-se pelo email, não à nascença');
 
-        $consent = MarketingConsentDouble::firstOrFail();
+        $consent = MarketingConsent::firstOrFail();
         $this->assertTrue($consent->isPending());
         $this->assertFalse($consent->isActive());
     }
@@ -294,6 +235,7 @@ class CreditSimulatorMarketingConsentTest extends TestCase
     {
         $this->mockInsurer();
 
+        Notification::fake();
         Log::spy();
 
         $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
@@ -312,9 +254,18 @@ class CreditSimulatorMarketingConsentTest extends TestCase
     {
         $this->mockInsurer();
 
+        Notification::fake();
+
         $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
 
-        $this->assertSame(1, MarketingConsentDouble::$confirmationsSent['maria@example.com'] ?? 0);
+        Notification::assertSentOnDemand(
+            MarketingConsentConfirmationNotification::class,
+            fn ($notification, $channels, $notifiable) => in_array(
+                'maria@example.com',
+                (array) ($notifiable->routes['mail'] ?? [])
+            )
+        );
+
         $this->assertNotNull(DB::table('marketing_consents')->value('confirmation_sent_at'));
     }
 
@@ -323,13 +274,15 @@ class CreditSimulatorMarketingConsentTest extends TestCase
     {
         $this->mockInsurer();
 
+        Notification::fake();
+
         $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => false]));
 
         $row = DB::table('marketing_consents')->first();
 
         $this->assertNull($row->token);
         $this->assertNull($row->unsubscribe_token);
-        $this->assertSame([], MarketingConsentDouble::$confirmationsSent);
+        Notification::assertNothingSent();
     }
 
     /**
@@ -346,7 +299,7 @@ class CreditSimulatorMarketingConsentTest extends TestCase
 
         $this->assertSame('simulator', DB::table('marketing_consents')->value('source'));
         $this->assertSame(
-            MarketingConsentDouble::SOURCE_SIMULATOR,
+            MarketingConsent::SOURCE_SIMULATOR,
             DB::table('marketing_consents')->value('source')
         );
     }
@@ -366,6 +319,46 @@ class CreditSimulatorMarketingConsentTest extends TestCase
         $stored = DB::table('marketing_consents')->value('consent_text');
 
         $this->assertSame(CreditSimulatorController::MARKETING_CONSENT_TEXT, $stored);
-        $this->assertNotSame(MarketingConsentDouble::CONSENT_TEXT, $stored);
+        $this->assertNotSame(MarketingConsent::CONSENT_TEXT, $stored);
+    }
+
+    /**
+     * A dedupe do M-7 protegia o lead e deixava o registo de consentimentos de
+     * fora: três submissões iguais davam UM lead e TRÊS linhas aqui, todas a
+     * dizer o mesmo, todas a aparecer no ecrã de Consentimentos de Marketing.
+     */
+    public function test_repeat_submissions_do_not_duplicate_the_consent_row(): void
+    {
+        $this->mockInsurer();
+        Notification::fake();
+
+        for ($i = 0; $i < 3; $i++) {
+            $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+        }
+
+        $this->assertSame(1, CreditSimulationLead::count(), 'a dedupe do lead não pode ter mudado');
+        $this->assertSame(1, MarketingConsent::count(), 'a mesma resposta não é um novo consentimento');
+    }
+
+    /**
+     * Mas uma resposta DIFERENTE é um novo ato, e leva linha nova de propósito:
+     * só a criação dispara o `creating` do #209, e sem ela um opt-in ficava sem
+     * token de confirmação — inconfirmável, que é exatamente o que o A4 evita.
+     */
+    public function test_changing_the_answer_writes_a_new_row_so_the_tokens_are_minted(): void
+    {
+        $this->mockInsurer();
+        Notification::fake();
+
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => false]));
+        $this->post(route('credit-simulator.public.store'), $this->payload(['marketing_consent' => true]));
+
+        $this->assertSame(1, CreditSimulationLead::count());
+        $this->assertSame(2, MarketingConsent::count());
+
+        $latest = MarketingConsent::latest('id')->firstOrFail();
+        $this->assertTrue((bool) $latest->consented);
+        $this->assertNotNull($latest->token, 'o opt-in tem de nascer confirmável');
+        $this->assertNotNull($latest->unsubscribe_token);
     }
 }

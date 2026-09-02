@@ -465,10 +465,15 @@ class FundingProposalEmissionController extends Controller
             // RGPD consent request — one per account holder. Each data subject
             // must give their own consent (Art. 6/7 RGPD). Centralised in the
             // model so the public + staff creation flows stay in lockstep.
+            // Um dispatch que não envia nada deixava o processo a viver sem um
+            // único consentimento registado; o próprio dispatchForProposal
+            // regista agora esse no-op com o motivo.
             try {
-                ProposalRgpdConsent::dispatchForProposal($proposalDB);
+                ProposalRgpdConsent::dispatchForProposal($proposalDB, 'funding emission');
             } catch (\Throwable $e) {
-                Log::warning('Failed to dispatch RGPD consent requests: ' . $e->getMessage());
+                Log::error('Failed to dispatch RGPD consent requests: ' . $e->getMessage(), [
+                    'proposal_id' => $proposalDB->id,
+                ]);
             }
 
             // Clear session after successful submission
