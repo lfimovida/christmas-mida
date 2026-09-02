@@ -1294,6 +1294,9 @@ class CreditSimulatorSettingsTest extends TestCase
 
         $this->post(route('credit-simulator.public.store'), $this->publicPayload())
             ->assertRedirect(route('credit-simulator.public'));
+        // LF-100171 — e o passo de contacto, que e o que grava a lead, tambem.
+        $this->post(route('credit-simulator.public.contact'), $this->publicPayload(['request_call' => true]))
+            ->assertRedirect(route('credit-simulator.public'));
 
         $this->assertSame(0, CreditSimulationLead::count());
         $this->assertNull(session('credit_simulator_public'));

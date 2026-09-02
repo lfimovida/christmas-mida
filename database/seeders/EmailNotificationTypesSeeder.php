@@ -92,6 +92,23 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100171 — a pessoa pediu, no passo opcional de contacto do
+                // simulador público, para receber a sua simulação por email.
+                // Vai para o endereço do formulário (form_email).
+                'key' => 'credit_simulation_sent',
+                'name' => 'Simulação de Crédito Enviada ao Cliente',
+                'description' => 'Quando alguém pede, no simulador de crédito público, para receber a sua simulação por email.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 // LF-1131 — a Super Gestor(a) de Crédito atribuiu a lead a
                 // alguém. O destinatário muda a cada atribuição, por isso é
                 // user_related sobre assigned_user_id e não uma lista de papéis.

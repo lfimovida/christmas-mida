@@ -158,7 +158,7 @@ export default function CreditLeadShow({
 
     return (
         <>
-            <Head title={`Lead — ${lead.name}`} />
+            <Head title={`Lead — ${lead.name || lead.email || lead.phone || lead.id}`} />
             <AuthenticatedLayout
                 user={auth.user}
                 news={false}
@@ -203,16 +203,34 @@ export default function CreditLeadShow({
                         <div className="bg-white rounded-xl shadow p-6 mb-6">
                             <h3 className="text-lg font-bold text-primary mb-4">Contactos</h3>
                             <dl className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-                                <Field label="Nome">{lead.name}</Field>
+                                <Field label="Nome">{lead.name || "—"}</Field>
                                 <Field label="Email">
-                                    <a href={`mailto:${lead.email}`} className="text-primary hover:underline">
-                                        {lead.email}
-                                    </a>
+                                    {lead.email ? (
+                                        <a href={`mailto:${lead.email}`} className="text-primary hover:underline">
+                                            {lead.email}
+                                        </a>
+                                    ) : (
+                                        "—"
+                                    )}
                                 </Field>
                                 <Field label="Telefone">
-                                    <a href={`tel:${lead.phone}`} className="text-primary hover:underline">
-                                        {lead.phone}
-                                    </a>
+                                    {lead.phone ? (
+                                        <a href={`tel:${lead.phone}`} className="text-primary hover:underline">
+                                            {lead.phone}
+                                        </a>
+                                    ) : (
+                                        "—"
+                                    )}
+                                </Field>
+                                {/* LF-100171 — o que a pessoa pediu no passo de contacto:
+                                    é a razão de a lead existir. */}
+                                <Field label="Pediu">
+                                    {[
+                                        lead.request_call ? "Contacto de um gestor de crédito" : null,
+                                        lead.request_email ? "Receber a simulação por email" : null,
+                                    ]
+                                        .filter(Boolean)
+                                        .join(" · ") || "—"}
                                 </Field>
                                 <Field label="Entrada">{formatDateTime(lead.created_at)}</Field>
                                 <Field label="Última atualização">{formatDateTime(lead.updated_at)}</Field>
@@ -318,10 +336,10 @@ export default function CreditLeadShow({
                 onConfirm={confirmDelete}
                 loading={deleting}
                 title="Apagar lead"
-                itemName={lead.name}
+                itemName={lead.name || lead.email || lead.phone}
                 itemType="lead"
                 confirmText="Apagar Definitivamente"
-                description={`Vai apagar definitivamente a lead de "${lead.name}" (${lead.email}), incluindo os dados da simulação. Fica registado quem apagou e quando, sem guardar os dados pessoais. Esta ação não pode ser desfeita.`}
+                description={`Vai apagar definitivamente a lead de "${lead.name || lead.email || lead.phone}"${lead.email ? ` (${lead.email})` : ""}, incluindo os dados da simulação. Fica registado quem apagou e quando, sem guardar os dados pessoais. Esta ação não pode ser desfeita.`}
             />
         </>
     );

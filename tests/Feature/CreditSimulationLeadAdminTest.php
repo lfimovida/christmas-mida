@@ -105,6 +105,20 @@ class CreditSimulationLeadAdminTest extends TestCase
         ], $overrides);
     }
 
+    /**
+     * LF-100171 — o fluxo público em dois passos: a simulação (só inputs, sem
+     * lead) e o passo opcional de contacto, que é o que grava a lead. O payload
+     * leva as duas metades; cada rota valida a sua e ignora a outra. Devolve a
+     * resposta do passo de contacto, que é onde a lead (e o consentimento)
+     * nascem.
+     */
+    private function submitPublic(array $payload)
+    {
+        $this->post(route('credit-simulator.public.store'), $payload);
+
+        return $this->post(route('credit-simulator.public.contact'), $payload + ['request_call' => true]);
+    }
+
     // ------------------------------------------------------------- permissões
 
     /**
@@ -268,6 +282,10 @@ class CreditSimulationLeadAdminTest extends TestCase
             // nem a retirada. Não é dado novo sobre a pessoa — é a leitura
             // correta de um consentimento que ela já deu ou já retirou.
             'marketing_state',
+            // LF-100171 — o que a pessoa pediu no passo de contacto (receber a
+            // simulação por email / contacto de um gestor). É a razão de a
+            // lead existir, não é dado técnico.
+            'request_email', 'request_call',
             'loan_amount', 'acquisition_value', 'term_years',
             'birth_date_1', 'birth_date_2',
             'assigned_user_id', 'assigned_user_name', 'assigned_by_name', 'assigned_at',
@@ -394,7 +412,7 @@ class CreditSimulationLeadAdminTest extends TestCase
     {
         $payload = "=cmd|' /C calc'!A1";
 
-        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload([
+        $this->submitPublic($this->validPublicPayload([
             'client_name' => $payload,
             // O telefone com indicativo é o caso legítimo que o escape não
             // pode estragar (também ele começa por um caracter "perigoso").
@@ -696,7 +714,7 @@ class CreditSimulationLeadAdminTest extends TestCase
         $gc = $this->userWithRole('CreditManager');
         $consultant = $this->userWithRole('Consultant');
 
-        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload())
+        $this->submitPublic($this->validPublicPayload())
             ->assertRedirect(route('credit-simulator.public.results'));
 
         Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class);
@@ -718,7 +736,7 @@ class CreditSimulationLeadAdminTest extends TestCase
         EmailNotificationSetting::where('email_notification_type_id', $type->id)
             ->update(['is_enabled' => false]);
 
-        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload())
+        $this->submitPublic($this->validPublicPayload())
             ->assertRedirect(route('credit-simulator.public.results'));
 
         Notification::assertNothingSent();
@@ -736,8 +754,8 @@ class CreditSimulationLeadAdminTest extends TestCase
         $ceo = $this->userWithRole('CEO');
         $this->userWithRole('CreditManager');
 
-        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload());
-        $this->post(route('credit-simulator.public.store'), $this->validPublicPayload(['term_years' => 30]));
+        $this->submitPublic($this->validPublicPayload());
+        $this->submitPublic($this->validPublicPayload(['term_years' => 30]));
 
         $this->assertSame(1, CreditSimulationLead::count());
         Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 1);

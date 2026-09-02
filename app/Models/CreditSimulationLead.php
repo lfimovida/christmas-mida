@@ -5,8 +5,14 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
-// LF-264 — lead capturado no simulador de crédito público antes de mostrar
-// resultados. Auto-contido: sem FK para proposals (ver migration).
+// LF-264 — lead capturado no simulador de crédito público. Auto-contido: sem
+// FK para proposals (ver migration).
+//
+// LF-100171 — a lead já NÃO nasce antes dos resultados: nasce no passo
+// opcional de contacto, depois de a pessoa ver a simulação, e só com pelo
+// menos um contacto (email ou telefone) e os consentimentos RGPD. `name`,
+// `email` e `phone` são por isso nullable — nunca os três ao mesmo tempo.
+// `request_email` / `request_call` dizem o que a pessoa pediu nesse passo.
 class CreditSimulationLead extends Model
 {
     protected $fillable = [
@@ -16,6 +22,8 @@ class CreditSimulationLead extends Model
         'data_consent',
         'privacy_consent',
         'marketing_consent',
+        'request_email',
+        'request_call',
         'loan_amount',
         'acquisition_value',
         'term_years',
@@ -27,6 +35,8 @@ class CreditSimulationLead extends Model
         'data_consent' => 'boolean',
         'privacy_consent' => 'boolean',
         'marketing_consent' => 'boolean',
+        'request_email' => 'boolean',
+        'request_call' => 'boolean',
         'loan_amount' => 'decimal:2',
         'acquisition_value' => 'decimal:2',
         'term_years' => 'integer',
@@ -213,6 +223,12 @@ class CreditSimulationLead extends Model
             // lead. E o CSV é precisamente a lista de onde alguém enviaria uma
             // campanha.
             'marketing_state' => $this->marketingState(),
+            // LF-100171 — o que a pessoa pediu no passo de contacto: receber a
+            // simulação por email e/ou ser contactada por um gestor. É a razão
+            // de a lead existir, e é o que a GC precisa de saber para o
+            // follow-up.
+            'request_email' => (bool) $this->request_email,
+            'request_call' => (bool) $this->request_call,
             'loan_amount' => $this->loan_amount !== null ? (float) $this->loan_amount : null,
             'acquisition_value' => $this->acquisition_value !== null ? (float) $this->acquisition_value : null,
             'term_years' => $this->term_years,

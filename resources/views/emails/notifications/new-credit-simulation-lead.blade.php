@@ -26,7 +26,8 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            Uma pessoa fez uma simulação de crédito no site e deixou os contactos.
+                            Uma pessoa fez uma simulação de crédito no site e pediu para ser contactada
+                            e/ou para receber a simulação por email.
                             Os dados completos estão na listagem de leads, no sistema.
                         </p>
                     </td>
@@ -48,6 +49,13 @@
                         @if(!empty($data['acquisition_value']))<strong>Valor de Aquisição:</strong> {{ number_format((float) $data['acquisition_value'], 2, ',', '.') }} €<br>@endif
                         @if(!empty($data['term_years']))<strong>Prazo:</strong> {{ $data['term_years'] }} anos<br>@endif
                         <strong>Comunicações comerciais:</strong> {{ !empty($data['marketing_consent']) ? 'Autorizadas' : 'Não autorizadas' }}
+                        @if(!empty($data['request_call']) || !empty($data['request_email']))
+                            <br><strong>Pediu:</strong>
+                            {{ implode(' e ', array_filter([
+                                !empty($data['request_call']) ? 'contacto de um gestor de crédito' : null,
+                                !empty($data['request_email']) ? 'receber a simulação por email' : null,
+                            ])) }}
+                        @endif
                     </td>
                 </tr>
             </table>
