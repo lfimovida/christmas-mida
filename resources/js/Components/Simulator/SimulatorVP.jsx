@@ -312,7 +312,6 @@ export default function SimulatorVP({
             };
             setResultData(resultDataWithId);
             setIsResult(true);
-            console.log("Form submitted successfully", result);
 
             // Update URL for Google Analytics tracking (public simulator only)
             if (isPublic) {

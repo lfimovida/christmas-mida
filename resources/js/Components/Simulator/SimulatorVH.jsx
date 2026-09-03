@@ -708,7 +708,6 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     
                                     setResultData(resultDataWithId);
                                     setIsResult(true);
-                                    console.log("Form submitted successfully", result);
 
                                     // Update URL for Google Analytics tracking (public simulator only)
                                     if (isPublic) {

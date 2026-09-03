@@ -106,7 +106,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                 if (!item.age) {
                     entryErrors.age = "Introduza a idade";
                     isValid = false;
-                } else if (parseInt(item.age) < 16 && item.relationship === 2) {
+                } else if (parseInt(item.age) < 16 && parseInt(item.relationship, 10) === 2) {
                     entryErrors.age =
                         "Idade do cônjuge deve ser igual ou superior a 16 anos";
                     isValid = false;
@@ -343,7 +343,6 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                     setIsResult(false);
                                 } else {
                                     setLoading(true);
-                                    console.log(formData);
 
                                     try {
                                         const routeName = isPublic ? "simulate-health-public" : "simulate-health";
@@ -412,10 +411,6 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                         
                                         setResultData(resultData);
                                         setIsResult(true);
-                                        console.log(
-                                            "Form submitted successfully",
-                                            result
-                                        );
 
                                         // Update URL for Google Analytics tracking (public simulator only)
                                         if (isPublic) {

@@ -148,14 +148,12 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     };
 
     const handleProfessionChange = async (profession) => {
-        console.log("Profession selected:", profession);
         setSelectedProfession(profession);
         setQuestions([]);
         setQuestionAnswers({});
 
         if (profession) {
             const professionCode = profession.code || profession.Code;
-            console.log("Extracted profession code:", professionCode);
             if (professionCode) {
                 await fetchQuestions(professionCode);
             } else {
@@ -173,7 +171,6 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
         setLoadingQuestions(true);
         try {
             const url = route("simulate-personal-accidents-questions", { professionId: professionCode });
-            console.log("Fetching questions for profession:", professionCode, "URL:", url);
 
             const response = await window.axios.get(url);
 
@@ -354,7 +351,6 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             };
             setResultData(resultDataWithId);
             setIsResult(true);
-            console.log("Form submitted successfully", result);
 
             // Update URL for Google Analytics tracking (public simulator only)
             if (isPublic) {

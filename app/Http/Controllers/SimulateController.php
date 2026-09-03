@@ -15,12 +15,21 @@ use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Str;
 use App\Services\CreditSimulatorSettings;
+use App\Services\Insurance\HealthPlanPremium;
 use App\Services\MockModeService;
+use Illuminate\Support\Facades\Validator;
+use Illuminate\Validation\Rule;
 
 class SimulateController extends Controller
 {
     /** Holds the detected error type from the last API call (used to enrich error responses) */
     private ?string $lastApiErrorType = null;
+
+    /** family_relationships.rv_code for «Cônjuge» (the API's grauParentesco). */
+    private const RV_RELATIONSHIP_SPOUSE = 2;
+
+    /** Health simulator: youngest spouse the form accepts (mirrors SimulatorHealth.jsx). */
+    private const HEALTH_SPOUSE_MIN_AGE = 16;
 
     /**
      * Simulator fields that may be written to the log by value.
@@ -297,21 +306,111 @@ class SimulateController extends Controller
     }
 
     /**
+     * Server-side rules for the health simulator (LF-100177).
+     *
+     * These mirror the rules `SimulatorHealth.jsx` / `SimulatorHealthRVS.jsx`
+     * already enforce in the browser — the Real Vida API itself validates
+     * nothing (it quoted a 70-year-old policyholder and two spouses during the
+     * LF-100173 review), so without this any direct POST got a quote the
+     * commercial table does not allow.
+     *
+     * Rules deliberately NOT added here because the form does not have them
+     * either: «all members ≤ 66» and «only one spouse» (the Real Vida site
+     * simulator enforces both). TODO(LF-100173, question 7 to Real Vida):
+     * confirm they are commercial rules, then add them here and in the form.
+     *
+     * @return \Illuminate\Http\JsonResponse|null  422 response, or null when valid
+     */
+    private function validateHealthRequest(Request $request)
+    {
+        $data = $request->all();
+
+        // The form posts one blank household row while the household toggle
+        // is off; only rows the visitor actually filled in are validated.
+        $filled = fn ($value) => $value !== null && $value !== '';
+        $houseHolders = is_array($data['houseHolders'] ?? null) ? $data['houseHolders'] : [];
+        $data['houseHolders'] = array_values(array_filter($houseHolders, function ($row) use ($filled) {
+            return is_array($row) && ($filled($row['age'] ?? null) || $filled($row['relationship'] ?? null));
+        }));
+
+        // Same options the household dropdown offers (HouseholdInput.jsx hides
+        // Tomador and Nenhum); the codes are the API's grauParentesco.
+        $allowedRelationships = FamilyRelationship::query()
+            ->whereNotIn('name', ['Tomador', 'Nenhum'])
+            ->pluck('rv_code')
+            ->map(fn ($code) => (int) $code)
+            ->all();
+
+        $validator = Validator::make($data, [
+            'policyHolderAge' => ['nullable', 'integer', 'min:18', 'max:66'],
+            'amount' => ['nullable', 'numeric', 'min:0'],
+            'houseHolders' => ['array'],
+            'houseHolders.*.age' => ['required', 'integer', 'min:0'],
+            'houseHolders.*.relationship' => ['required', 'integer', Rule::in($allowedRelationships)],
+        ], [
+            'policyHolderAge.integer' => 'Limite de idade entre os 18 e os 66 anos',
+            'policyHolderAge.min' => 'Limite de idade entre os 18 e os 66 anos',
+            'policyHolderAge.max' => 'Limite de idade entre os 18 e os 66 anos',
+            'amount.numeric' => 'O valor pretendido tem de ser um número',
+            'amount.min' => 'O valor pretendido tem de ser um número',
+            'houseHolders.*.age.required' => 'Introduza a idade',
+            'houseHolders.*.age.integer' => 'Introduza a idade',
+            'houseHolders.*.age.min' => 'Introduza a idade',
+            'houseHolders.*.relationship.required' => 'Selecione o grau de parentesco',
+            'houseHolders.*.relationship.integer' => 'Selecione o grau de parentesco',
+            'houseHolders.*.relationship.in' => 'Selecione o grau de parentesco',
+        ]);
+
+        $validator->after(function ($validator) use ($data, $filled) {
+            if (! $filled($data['policyHolderAge'] ?? null) && $data['houseHolders'] === []) {
+                $validator->errors()->add('policyHolderAge', 'Indique a idade do tomador ou o agregado familiar');
+                return;
+            }
+
+            foreach ($data['houseHolders'] as $index => $row) {
+                $relationship = $row['relationship'] ?? null;
+                $age = $row['age'] ?? null;
+
+                if (is_numeric($relationship) && (int) $relationship === self::RV_RELATIONSHIP_SPOUSE
+                    && is_numeric($age) && (int) $age < self::HEALTH_SPOUSE_MIN_AGE) {
+                    $validator->errors()->add(
+                        "houseHolders.$index.age",
+                        'Idade do cônjuge deve ser igual ou superior a 16 anos'
+                    );
+                }
+            }
+        });
+
+        if ($validator->fails()) {
+            return response()->json([
+                'success' => false,
+                'error' => $validator->errors()->first(),
+                'errors' => $validator->errors()->toArray(),
+            ], 422);
+        }
+
+        return null;
+    }
+
+    /**
      * Get authentication token for VP/Saúde/Acidentes Pessoais APIs
      */
     private function getRVToken($apiType = 'vp')
     {
         $url = 'https://sims.realvidaseguros.pt/authentication/authenticate';
 
-        // Use different credentials based on API type
+        // Use different credentials based on API type. The values come from
+        // config/services.php (real_vida.vh / real_vida.vp), which is where the
+        // RV_USERNAME*/RV_PASSWORD* env vars are read — env() here would return
+        // null under `config:cache` (LF-100177).
         if ($apiType === 'vh') {
             // VH uses different credentials
-            $username = env("RV_USERNAME_VH", env("RV_USERNAME"));
-            $password = env("RV_PASSWORD_VH", env("RV_PASSWORD"));
+            $username = config('services.real_vida.vh.username');
+            $password = config('services.real_vida.vh.password');
         } else {
             // VP, Saúde, Acidentes Pessoais use the same credentials
-            $username = env("RV_USERNAME_VP", env("RV_USERNAME"));
-            $password = env("RV_PASSWORD_VP", env("RV_PASSWORD"));
+            $username = config('services.real_vida.vp.username');
+            $password = config('services.real_vida.vp.password');
         }
 
         $credentials = [
@@ -892,6 +991,10 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        if ($validationError = $this->validateHealthRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -1167,6 +1270,16 @@ class SimulateController extends Controller
             if (is_array($apiResponse)) {
                 $premiumTotal = $apiResponse['premioTotalAnual'] ?? $apiResponse['premiumTotal'] ?? null;
                 $premiumFractioned = $apiResponse['premioTotalFracionado'] ?? $apiResponse['premiumTotalFracionado'] ?? $apiResponse['premiumFractioned'] ?? null;
+
+                // The health API answers with three plans (opcoesPlano) and no
+                // top-level premium, so the generic keys above never match and
+                // premium_total stayed NULL for every health simulation
+                // (LF-100177). Summarise it the way the result screens do.
+                if ($simulationType === 'health') {
+                    $healthPremium = HealthPlanPremium::summary($apiResponse);
+                    $premiumTotal = $healthPremium['annual'];
+                    $premiumFractioned = $healthPremium['monthly'];
+                }
             }
 
             // Check if mock mode is enabled
@@ -1453,6 +1566,10 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        if ($validationError = $this->validateHealthRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -1500,6 +1617,10 @@ class SimulateController extends Controller
             ], 400);
         }
 
+        if ($validationError = $this->validateHealthRequest($request)) {
+            return $validationError;
+        }
+
         try {
             $token = $this->getRVToken('health');
             $result = $this->getSimulationResultForHealth($request->all(), $token);
@@ -1535,6 +1656,10 @@ class SimulateController extends Controller
                 'success' => false,
                 'error' => $nifError,
             ], 400);
+        }
+
+        if ($validationError = $this->validateHealthRequest($request)) {
+            return $validationError;
         }
 
         try {
