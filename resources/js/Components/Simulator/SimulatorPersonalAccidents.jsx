@@ -1,6 +1,8 @@
 import { useRef, useState, useEffect } from "react";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
+import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import NumberInput from "../NumberInput";
 import TextInput from "../TextInput";
 import DateInput from "../DateInput";
@@ -22,6 +24,18 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [loading, setLoading] = useState(false);
     const [loadingProfessions, setLoadingProfessions] = useState(false);
     const [loadingQuestions, setLoadingQuestions] = useState(false);
+
+    // LF-100176 — results slot (same rule as the health simulator, LF-100172).
+    // While the API runs the slot holds a skeleton of the result's size and the
+    // page scrolls ONCE to its top; the result then swaps into the same place,
+    // so the footer never jumps and nothing scrolls past the results.
+    const resultsRef = useRef(null);
+    const resultsSlot = resultsSlotState({ loading, isResult, resultData });
+    useEffect(() => {
+        if (resultsSlot === "loading" && resultsRef.current) {
+            resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    }, [resultsSlot]);
 
     const [professions, setProfessions] = useState([]);
     const [selectedProfession, setSelectedProfession] = useState(null);
@@ -365,11 +379,6 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             if (isPublic && typeof window.gtag_report_conversion === 'function') {
                 window.gtag_report_conversion();
             }
-
-            // Scroll to results
-            setTimeout(() => {
-                window.scrollTo({ top: document.body.scrollHeight, behavior: "smooth" });
-            }, 100);
         } catch (error) {
             setLoading(false);
             console.error("Simulation error:", error);
@@ -602,7 +611,9 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                         </div>
                     </form>
                 </div>
-                {isResult && resultData && (
+                <div ref={resultsRef}>
+                {resultsSlot === "loading" && <SimulatorResultSkeleton cards={4} />}
+                {resultsSlot === "results" && (
                     <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
                         <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">
                             <h2 className="text-xl md:text-2xl font-bold text-primary mb-6">
@@ -758,6 +769,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                         </div>
                     </div>
                 )}
+                </div>
             </GuestLayout>
             {isResult && resultData && resultData.simulation_token && isPublic && (
                 <ContactPreferenceModal simulationToken={resultData.simulation_token} />

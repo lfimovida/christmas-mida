@@ -3,6 +3,8 @@ import ButtonStyle1 from "@/Components/Simulator/ButtonStyle1";
 import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
+import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import DateInput from "../DateInput";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import InsuredPeople from "./InsuredPeople";
@@ -50,6 +52,18 @@ export default function SimulatorVP({
     });
     const [loading, setLoading] = useState(false);
     const [simulationError, setSimulationError] = useState(null); // { message, type }
+
+    // LF-100176 — results slot (same rule as the health simulator, LF-100172).
+    // While the API runs the slot holds a skeleton of the result's size and the
+    // page scrolls ONCE to its top; the result then swaps into the same place,
+    // so the footer never jumps and nothing scrolls past the results.
+    const resultsRef = useRef(null);
+    const resultsSlot = resultsSlotState({ loading, isResult, resultData });
+    useEffect(() => {
+        if (resultsSlot === "loading" && resultsRef.current) {
+            resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
+        }
+    }, [resultsSlot]);
 
     const printRef = useRef(null);
 
@@ -323,12 +337,7 @@ export default function SimulatorVP({
             if (isPublic && typeof window.gtag_report_conversion === 'function') {
                 window.gtag_report_conversion();
             }
-            
-            // Scroll to results
-            setTimeout(() => {
-                window.scrollTo({ top: document.body.scrollHeight, behavior: 'smooth' });
-            }, 100);
-        } catch (error) {
+                    } catch (error) {
             setLoading(false);
             console.error("Simulation error:", error);
             setSimulationError({ message: 'Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.', type: null });
@@ -983,7 +992,9 @@ export default function SimulatorVP({
                         </div>
                     </form>
                 </div>
-                {isResult && resultData && (
+                <div ref={resultsRef}>
+                {resultsSlot === "loading" && <SimulatorResultSkeleton />}
+                {resultsSlot === "results" && (
                     <div className="mt-8 pb-12">
                         <PrintableVPResult 
                             formData={formData} 
@@ -1002,6 +1013,7 @@ export default function SimulatorVP({
                         />
                     </div>
                 )}
+                </div>
             </GuestLayout>
             {isResult && resultData && resultData.simulation_token && isPublic && (
                 <ContactPreferenceModal simulationToken={resultData.simulation_token} />
