@@ -3926,11 +3926,15 @@ class ProcessManagementController extends Controller
             })(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
                 ->orderBy('created_at')
-                ->get(['id', 'bank_contact_id', 'bank_name', 'original_name', 'path', 'created_at'])
+                ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'original_name', 'path', 'created_at'])
                 ->map(fn ($f) => [
                     'id' => $f->id,
                     'bank_contact_id' => $f->bank_contact_id,
                     'bank_name' => $f->bank_name,
+                    // LF-100181: uma FINE por banco POR CENÁRIO; a lista tem de
+                    // dizer qual, senão duas FINEs do mesmo banco são iguais.
+                    'scenario_type' => $f->scenario_type,
+                    'scenario_label' => \App\Support\SimulationScenarioType::label($f->scenario_type),
                     'original_name' => $f->original_name,
                     // Authenticated stream, not a public /storage URL (LF-100074).
                     'url' => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $f->id]),
@@ -6529,10 +6533,14 @@ class ProcessManagementController extends Controller
             // Coluna do Mapa de Simulações ("CGD", "BPI"…) quando a FINE é
             // submetida a partir do mapa e não da lista de bancos.
             'bank_name' => ['nullable', 'string', 'max:255'],
+            // Um dos cinco cenários de taxa (LF-343). Cada PDF de FINE traz um
+            // só cenário (LF-100181); NULL = cenário não identificado.
+            'scenario_type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
             'file' => ['required', 'file', 'mimes:pdf', 'max:20480'],
         ], [
             'file.mimes' => 'A FINE tem de ser um ficheiro PDF.',
             'file.max' => 'A FINE não pode exceder 20MB.',
+            'scenario_type.in' => 'Cenário inválido.',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -6558,6 +6566,10 @@ class ProcessManagementController extends Controller
             'proposal_id' => $proposal->id,
             'bank_contact_id' => $bank?->id,
             'bank_name' => $bank?->bank_name ?: ($data['bank_name'] ?? null),
+            // O caminho manual nunca de-duplicou (e continua a não de-duplicar);
+            // guardar o cenário é o que torna as duas FINEs do mesmo banco
+            // distinguíveis no mapa e na página do cliente (LF-100181).
+            'scenario_type' => $data['scenario_type'] ?? null,
             'path' => $path,
             'original_name' => $file->getClientOriginalName(),
             'size' => $file->getSize(),
@@ -6568,9 +6580,10 @@ class ProcessManagementController extends Controller
     }
 
     /**
-     * Associar (ou corrigir) o banco de uma FINE já submetida — LF-1092. Uma
-     * FINE sem banco não aparece na página de escolha do cliente; em vez de
-     * obrigar a remover e voltar a carregar, a GC associa-a aqui.
+     * Associar (ou corrigir) o banco — e o cenário — de uma FINE já submetida.
+     * LF-1092 (banco) + LF-100181 (cenário). Uma FINE sem banco não aparece na
+     * página de escolha do cliente, e uma com o cenário errado aparece na coluna
+     * errada; em vez de obrigar a remover e voltar a carregar, a GC corrige aqui.
      */
     public function assignFineBank(Request $request, $id, $fineId)
     {
@@ -6578,6 +6591,9 @@ class ProcessManagementController extends Controller
 
         $data = $request->validate([
             'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
+            'scenario_type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
+        ], [
+            'scenario_type.in' => 'Cenário inválido.',
         ]);
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
@@ -6594,12 +6610,34 @@ class ProcessManagementController extends Controller
         // coluna do mapa sem BankContact); apagá-lo por causa de um PATCH sem
         // bank_contact_id devolvia a FINE ao balde "não aparece ao cliente".
         // Limpar a associação é uma intenção diferente e precisa de rota própria.
+        // Mesma regra do banco (MED-5 do #190), aplicada ao cenário: só se
+        // escreve quando o campo VEM no pedido. Um PATCH que só corrige o banco
+        // não pode apagar o cenário, e vice-versa — são intenções diferentes.
+        // Aqui, ao contrário do banco, um `scenario_type` presente e vazio É uma
+        // intenção legítima ("não identificado"), por isso basta `has()`.
+        $scenarioChanged = false;
+        if ($request->has('scenario_type')) {
+            $fine->scenario_type = $data['scenario_type'] ?? null;
+            $scenarioChanged = true;
+        }
+
         if ($bank) {
             $fine->bank_contact_id = $bank->id;
             $fine->bank_name = $bank->bank_name;
-            $fine->save();
+        }
 
-            return redirect()->back()->with('success', "FINE associada ao banco {$bank->bank_name}.");
+        if ($bank || $scenarioChanged) {
+            $fine->save();
+        }
+
+        $scenarioLabel = \App\Support\SimulationScenarioType::label($fine->scenario_type) ?? 'sem cenário';
+
+        if ($bank) {
+            return redirect()->back()->with('success', "FINE associada ao banco {$bank->bank_name} ({$scenarioLabel}).");
+        }
+
+        if ($scenarioChanged) {
+            return redirect()->back()->with('success', "Cenário da FINE atualizado: {$scenarioLabel}.");
         }
 
         return redirect()->back()->with(
@@ -7742,6 +7780,10 @@ class ProcessManagementController extends Controller
                 'extraction_id' => $extraction->id,
                 'mapped' => $result['mapped'],
                 'scenarios' => $result['scenarios'] ?? [],
+                // O cenário que a extração identificou: valor pré-selecionado do
+                // seletor de cenário do diálogo (LF-100181). NULL = não
+                // identificado, e aí a GC escolhe.
+                'detected_scenario_type' => self::detectedScenarioType($extraction->fresh()),
                 'confidence' => $result['confidence'],
                 'extracted' => $result['extracted'],
                 'low_confidence_threshold' => (float) config('services.fine.low_confidence_threshold', 0.7),
@@ -7963,8 +8005,13 @@ class ProcessManagementController extends Controller
      *
      * Reached only when the GC confirms the review dialog, so publishing to the
      * client is always an explicit act. Idempotent and de-duplicated so a
-     * double-click, or re-analysing then submitting again for the same bank, never
-     * produces two client download links / two email attachments (HIGH-2).
+     * double-click, or re-analysing then submitting again for the same bank AND
+     * scenario, never produces two client download links / two email attachments
+     * (HIGH-2).
+     *
+     * The de-dup key includes the SCENARIO (LF-100181). A bank offering three
+     * rate scenarios sends three FINEs, one per scenario; keyed on the bank alone
+     * the second submission deleted the first one's row and its file.
      */
     public function submitAnalysedFine(Request $request, $id)
     {
@@ -7983,6 +8030,11 @@ class ProcessManagementController extends Controller
             'extraction_id'   => ['required', 'integer'],
             'bank_contact_id' => ['nullable', 'integer', 'exists:bank_contacts,id'],
             'bank_name'       => ['nullable', 'string', 'max:255'],
+            // Um dos cinco cenários de taxa (LF-343), ou ausente/NULL quando a
+            // extração não identificou nenhum. A GC confirma-o no diálogo.
+            'scenario_type'   => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
+        ], [
+            'scenario_type.in' => 'Cenário inválido.',
         ]);
 
         // Scope the extraction to THIS proposal, and require a completed analysis:
@@ -8008,6 +8060,13 @@ class ProcessManagementController extends Controller
             : null;
         $bankName = $bank?->bank_name ?? ($validated['bank_name'] ?? $extraction->bank_name);
 
+        // The scenario the GC confirmed in the dialog; when the request carries
+        // none, fall back to what the extraction detected, so submitting without
+        // touching the selector still files the FINE under the right scenario.
+        $scenarioType = array_key_exists('scenario_type', $validated)
+            ? $validated['scenario_type']
+            : self::detectedScenarioType($extraction);
+
         // Idempotent: this exact analysed file is already a submitted FINE (e.g. a
         // double-click). Return it rather than deleting-then-recreating, which would
         // delete the file out from under the new row.
@@ -8018,15 +8077,13 @@ class ProcessManagementController extends Controller
             return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $already)]);
         }
 
-        // De-dup by bank column (HIGH-2): one submitted FINE per bank. Replacing a
-        // previous FINE for the same bank drops its file (private + any legacy
-        // public copy) so no orphan and no stale client link survive.
+        // De-dup by bank AND scenario (HIGH-2, narrowed by LF-100181): one
+        // submitted FINE per bank per scenario. Re-submitting the same offer still
+        // replaces it — and dropping its file (private + any legacy public copy)
+        // leaves no orphan and no stale client link — but the SAME bank's other
+        // scenarios are a different offer and are left alone.
         \App\Models\BankFine::where('proposal_id', $proposal->id)
-            ->when(
-                $bank,
-                fn ($q) => $q->where('bank_contact_id', $bank->id),
-                fn ($q) => $q->whereNull('bank_contact_id')->where('bank_name', $bankName)
-            )
+            ->forBankAndScenario($bank, $bankName, $scenarioType)
             ->get()
             ->each(function ($old) {
                 foreach ([self::FINE_DISK, 'public'] as $disk) {
@@ -8046,6 +8103,7 @@ class ProcessManagementController extends Controller
             'proposal_id'     => $proposal->id,
             'bank_contact_id' => $bank?->id,
             'bank_name'       => $bankName,
+            'scenario_type'   => $scenarioType,
             'path'            => $storedPath,
             'original_name'   => $extraction->original_filename,
             'size'            => Storage::disk(self::FINE_DISK)->size($storedPath),
@@ -8055,6 +8113,28 @@ class ProcessManagementController extends Controller
         return response()->json(['success' => true, 'bank_fine' => $this->finePayload($proposal, $bankFine)]);
     }
 
+    /**
+     * The scenario an extraction actually identified — the pre-selected value of
+     * the dialog's scenario selector and the fallback when a submission carries
+     * none. A real FINE describes ONE scenario (LF-100181), so the first typed
+     * block is the answer; NULL means the extraction typed none.
+     */
+    public static function detectedScenarioType(FineExtraction $extraction): ?string
+    {
+        foreach ($extraction->scenarios ?? [] as $scenario) {
+            $type = is_array($scenario) ? ($scenario['type'] ?? null) : null;
+            if (\App\Support\SimulationScenarioType::isValid($type)) {
+                return $type;
+            }
+        }
+
+        // Pre-LF-343 extractions have no `scenarios`; the flat mapped block is
+        // where the type lived.
+        $flat = $extraction->mapped['tipo_cenario'] ?? null;
+
+        return \App\Support\SimulationScenarioType::isValid($flat) ? $flat : null;
+    }
+
     /** The submitted-FINE shape the frontend adds to "FINEs submetidas". */
     private function finePayload(Proposal $proposal, \App\Models\BankFine $fine): array
     {
@@ -8062,6 +8142,8 @@ class ProcessManagementController extends Controller
             'id'              => $fine->id,
             'bank_contact_id' => $fine->bank_contact_id,
             'bank_name'       => $fine->bank_name,
+            'scenario_type'   => $fine->scenario_type,
+            'scenario_label'  => \App\Support\SimulationScenarioType::label($fine->scenario_type),
             'original_name'   => $fine->original_name,
             'url'             => route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id]),
         ];

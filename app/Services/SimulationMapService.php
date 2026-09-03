@@ -231,6 +231,20 @@ class SimulationMapService
      * says "CGD" — so the match goes through BankNameMatcher instead of the
      * exact upper-case compare that silently dropped FINEs (LF-1092).
      *
+     * Scenario-aware since LF-100181. A bank sends one FINE per rate scenario,
+     * so each scenario of the map must offer the FINE of ITS scenario:
+     *
+     *  1. the bank's FINE whose `scenario_type` equals this scenario's type;
+     *  2. failing that, the bank's FINE with NO scenario ("não identificado") —
+     *     which is every FINE submitted before LF-100181, so existing processes
+     *     and the free "multiopções" scenarios of LF-303 (type NULL) keep
+     *     resolving exactly as they did;
+     *  3. never another scenario's FINE. Handing the client the fixed-rate FINE
+     *     under the variable-rate tab is worse than handing them none.
+     *
+     * "Most recent wins" (MED-1 of the #190 review) still applies, but WITHIN a
+     * bucket: a bank reissuing its mixed-rate FINE replaces that offer only.
+     *
      * @return array<string, int> map bank column name => bank_fine id
      */
     public static function finesForScenario(Proposal $proposal, ?array $scenario): array
@@ -246,13 +260,23 @@ class SimulationMapService
         $fines = BankFine::where('proposal_id', $proposal->id)
             ->whereNotNull('bank_name')
             ->orderByDesc('id')
-            ->get(['id', 'bank_name']);
+            ->get(['id', 'bank_name', 'scenario_type']);
 
-        $byCanonical = [];
+        // Two indexes, both "first seen wins" over an id-descending list, i.e.
+        // most recent wins: the FINEs of THIS scenario, and the ones whose
+        // scenario was never identified (the fallback).
+        $scenarioType = $scenario['type'] ?? null;
+        $exact = [];
+        $untyped = [];
         foreach ($fines as $fine) {
             $key = BankNameMatcher::canonical($fine->bank_name);
-            if ($key !== '' && ! isset($byCanonical[$key])) {
-                $byCanonical[$key] = $fine->id;
+            if ($key === '') {
+                continue;
+            }
+            if ($fine->scenario_type === null) {
+                $untyped[$key] ??= $fine->id;
+            } elseif ($scenarioType !== null && $fine->scenario_type === $scenarioType) {
+                $exact[$key] ??= $fine->id;
             }
         }
 
@@ -263,8 +287,9 @@ class SimulationMapService
             if ($key === '' || $key === BankNameMatcher::PSEUDO_BANK) {
                 continue;
             }
-            if (isset($byCanonical[$key])) {
-                $out[$column] = $byCanonical[$key];
+            $id = $exact[$key] ?? $untyped[$key] ?? null;
+            if ($id !== null) {
+                $out[$column] = $id;
             }
         }
 

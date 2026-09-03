@@ -66,6 +66,24 @@ export function simScenarioTypeLabel(type) {
     return SIM_SCENARIO_TYPES.find(t => t.key === type)?.label || null;
 }
 
+// Rótulo do cenário de uma FINE submetida (LF-100181). Cada PDF de FINE traz um
+// só cenário; sem tipo significa "não identificado" — nunca "serve todos", que
+// era a leitura errada. Usado na lista "FINES submetidas" e nos seletores.
+export const SIM_FINE_SCENARIO_NONE_LABEL = "Sem cenário (não identificado)";
+
+export function simFineScenarioLabel(type) {
+    return simScenarioTypeLabel(type) || SIM_FINE_SCENARIO_NONE_LABEL;
+}
+
+// Opções do seletor de cenário de uma FINE: os cinco tipos + "não identificado"
+// (valor ""), que é o que o backend guarda como NULL.
+export function simFineScenarioOptions() {
+    return [
+        ...SIM_SCENARIO_TYPES.map(t => ({ value: t.key, label: t.label })),
+        { value: "", label: SIM_FINE_SCENARIO_NONE_LABEL },
+    ];
+}
+
 // Nome a mostrar num separador de cenário: o tipo, o nome livre, ou a ordem.
 export function simScenarioLabel(scenario, index = 0) {
     return simScenarioTypeLabel(scenario?.type) || scenario?.name || `Cenário ${index + 1}`;
