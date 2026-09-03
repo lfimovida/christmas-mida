@@ -51,6 +51,10 @@ class GeneralSettingsController extends Controller
             'cc_upload_mandatory' => 'required|boolean',
             'cc_upload_mandatory_funding' => 'required|boolean',
             'vh_default_euribor' => 'nullable|numeric|min:0|max:5',
+            // LF-1145 — covers of the map's life-insurance quote.
+            'life_quote_itp60' => 'required|boolean',
+            'life_quote_doencas_graves' => 'required|boolean',
+            'life_quote_update_capital' => 'required|boolean',
             'homepage_simulate_url_normal' => 'nullable|string|max:500',
             'homepage_simulate_url_god' => 'nullable|string|max:500',
             'credit_intermediation_civil_liability_policy_number' => 'nullable|string|max:255',
@@ -64,6 +68,10 @@ class GeneralSettingsController extends Controller
 
         if (isset($validated['vh_default_euribor'])) {
             GeneralSetting::setValue('vh_default_euribor', (string)$validated['vh_default_euribor']);
+        }
+
+        foreach (['life_quote_itp60', 'life_quote_doencas_graves', 'life_quote_update_capital'] as $lifeKey) {
+            GeneralSetting::setValue($lifeKey, (bool) $validated[$lifeKey]);
         }
 
         if (isset($validated['homepage_simulate_url_normal'])) {
