@@ -27,17 +27,24 @@ const VARIANTS = {
 // é o chão do redimensionamento, não o tamanho — `rows` é que dá o tamanho
 // inicial. `resize-y` e não `resize`: a largura é a do modal, esticar só para
 // baixo não parte a coluna em ecrãs estreitos.
-export function messageTextareaClass(variant = 'filled', className = '') {
-    return ['w-full text-sm leading-relaxed min-h-[12rem] resize-y', VARIANTS[variant] || VARIANTS.filled, className]
+//
+// O chão é um parâmetro (`minHeightClass`) e não parte do `className` porque
+// duas classes `min-h-[…]` no mesmo elemento deixam o Tailwind a decidir qual
+// ganha pela ordem da folha de estilos — uma caixa de uma frase (motivo de
+// cancelamento, LF-100178) passa o seu próprio chão e o de 12rem não entra.
+export const MESSAGE_MIN_HEIGHT_CLASS = 'min-h-[12rem]';
+
+export function messageTextareaClass(variant = 'filled', className = '', minHeightClass = MESSAGE_MIN_HEIGHT_CLASS) {
+    return ['w-full text-sm leading-relaxed', minHeightClass, 'resize-y', VARIANTS[variant] || VARIANTS.filled, className]
         .filter(Boolean)
         .join(' ');
 }
 
 const MessageTextarea = forwardRef(function MessageTextarea(
-    { variant = 'filled', rows = MESSAGE_ROWS, className = '', ...props },
+    { variant = 'filled', rows = MESSAGE_ROWS, className = '', minHeightClass = MESSAGE_MIN_HEIGHT_CLASS, ...props },
     ref,
 ) {
-    return <textarea ref={ref} rows={rows} className={messageTextareaClass(variant, className)} {...props} />;
+    return <textarea ref={ref} rows={rows} className={messageTextareaClass(variant, className, minHeightClass)} {...props} />;
 });
 
 export default MessageTextarea;
