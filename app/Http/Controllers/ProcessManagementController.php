@@ -3796,8 +3796,9 @@ class ProcessManagementController extends Controller
             // "Comunicação com os Bancos" box (horário/canal preferencial) and the
             // "Bancos Mutuantes" card (id/logo).
             //
-            // Narrowed for a product sold through a single lender (LF-267): a
-            // Crédito ao Consumo process offers only Novo Banco. Filtered HERE
+            // Narrowed for a product sold through a single lender (LF-267,
+            // produto corrigido pelo LF-1142): a Crédito Pessoal process offers
+            // only Novo Banco. Filtered HERE
             // rather than inside SendToBanksModal so the rule lives in one place
             // and the components stay unaware of it — the server refuses a
             // disallowed recipient anyway (assertRecipientsAllowedForFinancingType),
