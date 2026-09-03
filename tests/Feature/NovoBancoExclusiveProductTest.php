@@ -261,6 +261,14 @@ class NovoBancoExclusiveProductTest extends TestCase
 
         // The map columns are free text: this is a map filled in before the rule
         // existed, offering a bank this product may not use.
+        //
+        // Colunas COMPARÁVEIS de propósito (prestação + seguro de vida +
+        // multirriscos + duração). Desde o #207 um cenário só é publicável se
+        // pelo menos uma coluna produzir um total comparável, e um cenário não
+        // publicável não «resolve» — a página do cliente devolve «Esta simulação
+        // já não está disponível» antes sequer de chegar à regra do banco, o que
+        // fazia este teste passar pela razão errada na primeira metade e falhar
+        // na segunda (falha já presente em main).
         foreach (['NOVOBANCO', 'CGD'] as $bank) {
             FundingSimulationMap::create([
                 'proposal_id'    => $proposal->id,
@@ -269,6 +277,8 @@ class NovoBancoExclusiveProductTest extends TestCase
                 'bank_name'      => $bank,
                 'prestacao'      => '250,00€',
                 'duracao'        => '5',
+                'seguro_vida'    => '40,00€',
+                'multirriscos'   => '20,00€',
             ]);
         }
 
