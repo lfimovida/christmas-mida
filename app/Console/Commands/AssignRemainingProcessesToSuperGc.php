@@ -5,6 +5,7 @@ namespace App\Console\Commands;
 use App\Models\Proposal;
 use App\Services\ProcessAssignmentService;
 use Illuminate\Console\Command;
+use Illuminate\Support\Facades\DB;
 
 /**
  * LF-148 rollout helper — second and last backfill step.
@@ -84,7 +85,16 @@ class AssignRemainingProcessesToSuperGc extends Command
             return self::SUCCESS;
         }
 
-        $updated = $query->update(['credit_manager_id' => $super->id]);
+        // Bulk update on purpose: it skips Proposal::saving(), which would
+        // re-sync pending_side off the stage and mint LFS numbers — not this
+        // backfill's business. But the Eloquent builder still stamps updated_at,
+        // so it is pinned to itself: the GC sorts and scans her list by that
+        // column, and a backfill must not make every reassigned process read as
+        // freshly modified. Same reasoning as Proposal::backfillMissingNumbers().
+        $updated = $query->update([
+            'credit_manager_id' => $super->id,
+            'updated_at'        => DB::raw('updated_at'),
+        ]);
 
         $this->info("Assigned {$updated} process(es) to {$super->name}.");
         $this->info('Total now assigned to her: ' . ($alreadyHers + $updated));

@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\CommissionSetting;
+use App\Models\Lead;
 use App\Models\Policy;
 use App\Models\Proposal;
 use App\Models\CommissionPolicy;
@@ -648,11 +649,13 @@ class DashboardController extends Controller
         return Inertia::render('Dashboard/Index', $props);
     }
     /**
-     * Which creators' proposals the viewer may see on the Leads tab.
+     * Which users' leads the viewer may see on the dashboard Leads tab.
      *
-     * A consultant only ever sees what they produced themselves; a DE/DDJ sees
-     * their own plus their whole structure; top-level roles keep the
-     * company-wide view. Returning null means "no scoping".
+     * Mirrors LeadController::scopeIds() EXACTLY so this tab and the Leads CRM
+     * (board at /leads + report at /leads/relatorio) can never disagree about
+     * who sees what: a consultant / trainee / real-estate agent sees only their
+     * own leads (owned or assigned), a manager sees their whole structure plus
+     * themselves, and the company-wide roles see everything. Null = no scoping.
      */
     private function leadsScopeIds(User $user, string $role): ?array
     {
@@ -664,13 +667,14 @@ class DashboardController extends Controller
             'OperationsDirector',
             'FinancialDirector',
             'MarketingDirector',
+            'CreditManager',
         ];
 
         if (in_array($role, $companyWideRoles, true)) {
             return null;
         }
 
-        if ($role === 'Consultant') {
+        if (in_array($role, ['Consultant', 'Trainee', 'RealEstateAgent'], true)) {
             return [$user->id];
         }
 
@@ -680,6 +684,56 @@ class DashboardController extends Controller
             ->unique()
             ->values()
             ->all();
+    }
+
+    /** Portuguese label for a lead interest (mirrors LeadController). */
+    private function leadInterestLabel(string $interest): string
+    {
+        return match ($interest) {
+            'seguro' => 'Seguro',
+            'financiamento' => 'Financiamento',
+            'imobiliario' => 'Imobiliário',
+            default => ucfirst($interest),
+        };
+    }
+
+    /**
+     * The legacy proposal funnel — counts of Proposal rows by lifecycle status
+     * per business sector. This used to BE the "Leads" tab, but it is a SALES /
+     * recruiting funnel over the `proposals` table and has nothing to do with
+     * the Leads CRM. It is preserved here under its own "Funil de Propostas"
+     * section so the sales view is not lost. See LEAD_FUNNEL for the standing
+     * caveats on these stage definitions.
+     *
+     * Scoped by proposal creator (as it always was) and by the same month/year
+     * period as the leads funnel above it.
+     */
+    private function proposalFunnel(?array $scopeIds, Carbon $from, Carbon $to): array
+    {
+        $sector = request()->get('proposal_sector', 'insurances');
+        if (! array_key_exists($sector, self::LEAD_FUNNEL)) {
+            $sector = 'insurances';
+        }
+        $sectorId = BusinessSector::where('slug', $sector)->value('id');
+
+        $proposals = fn () => Proposal::query()
+            ->when($scopeIds !== null, fn ($q) => $q->whereIn('creator_id', $scopeIds))
+            ->where('business_sector_id', $sectorId)
+            ->whereBetween('created_at', [$from, $to]);
+
+        $funnel = array_map(function ($stage) use ($proposals) {
+            $query = $proposals();
+
+            if (is_string($stage['statuses'])) {
+                $query->whereHas('status', fn ($q) => $q->where('slug', 'like', $stage['statuses']));
+            } elseif (is_array($stage['statuses'])) {
+                $query->whereHas('status', fn ($q) => $q->whereIn('slug', $stage['statuses']));
+            }
+
+            return ['title' => $stage['title'], 'value' => (string) $query->count()];
+        }, self::LEAD_FUNNEL[$sector]);
+
+        return ['sector' => $sector, 'funnel' => $funnel];
     }
 
     /**
@@ -727,19 +781,19 @@ class DashboardController extends Controller
         $user_role = str_replace(' ', '', $user_role);
 
         // Leads are scoped to what the viewer is responsible for — see
-        // leadsScopeIds(). Every count below goes through $leads() so the scope
-        // can never be forgotten on one of them.
+        // leadsScopeIds() (same visibility as the Leads CRM board/report). Every
+        // count below goes through $leads() so the scope, interest filter and
+        // period can never be forgotten on one of them.
         $scopeIds = $this->leadsScopeIds($user, $user_role);
 
-        // Product/service filter — one funnel at a time instead of a column per
-        // sector. Business sectors are the only product granularity in the DB.
-        $sector = request()->get('sector', 'insurances');
-        if (!array_key_exists($sector, self::LEAD_FUNNEL)) {
-            $sector = 'insurances';
+        // Interest filter maps to the lead's `interest`
+        // (seguro / financiamento / imobiliário). Empty = all interests.
+        $interest = request()->get('interest');
+        if (! in_array($interest, Lead::INTERESTS, true)) {
+            $interest = null;
         }
-        $sectorId = BusinessSector::where('slug', $sector)->value('id');
 
-        // Period filter. An empty month means the whole year.
+        // Period filter, applied to the lead's created_at. Empty month = whole year.
         $currentYear = now()->year;
         $year = (int) request()->get('year', $currentYear);
         if ($year > $currentYear || $year < $currentYear - 4) {
@@ -758,37 +812,85 @@ class DashboardController extends Controller
             ? $from->copy()->endOfMonth()->endOfDay()
             : Carbon::create($year, 12, 31)->endOfDay();
 
-        // Proposals carry no business date of their own, so the funnel is built
-        // on submission date.
-        $leads = fn () => Proposal::query()
-            ->when($scopeIds !== null, fn ($q) => $q->whereIn('creator_id', $scopeIds))
-            ->where('business_sector_id', $sectorId)
+        // Factory so every count shares the same scope + interest + period. The
+        // scope is owner OR assigned consultant — exactly LeadController::applyScope().
+        $leads = fn () => Lead::query()
+            ->when($scopeIds !== null, fn ($q) => $q->where(function ($w) use ($scopeIds) {
+                $w->whereIn('owner_id', $scopeIds)
+                    ->orWhereIn('assigned_consultant_id', $scopeIds);
+            }))
+            ->when($interest !== null, fn ($q) => $q->where('interest', $interest))
             ->whereBetween('created_at', [$from, $to]);
 
-        $funnel = array_map(function ($stage) use ($leads) {
-            $query = $leads();
+        // Pipeline funnel — always all six stages in order, counted by status.
+        $rawStage = $leads()->selectRaw('status, count(*) as c')->groupBy('status')->pluck('c', 'status');
+        $funnel = array_map(fn ($status) => [
+            'status' => $status,
+            'title' => Lead::statusLabel($status),
+            'value' => (string) ($rawStage[$status] ?? 0),
+        ], Lead::STATUSES);
 
-            if (is_string($stage['statuses'])) {
-                $query->whereHas('status', fn ($q) => $q->where('slug', 'like', $stage['statuses']));
-            } elseif (is_array($stage['statuses'])) {
-                $query->whereHas('status', fn ($q) => $q->whereIn('slug', $stage['statuses']));
-            }
+        // KPIs — the XD "KPIs Principais" row (Consultor - Dashboard Nova – 2,
+        // LEADS tab): four cards, mirrored by /leads/relatorio
+        // (LeadController::report) and additionally narrowed to the interest +
+        // period filters of this tab. The buckets are DISJOINT and complete:
+        //
+        //   Novas       = status `novo` with no first contact yet
+        //                 (first_attempt_at IS NULL AND attempt_count = 0)
+        //   Tratamento  = in-flight: status contactado / qualificado / proposta,
+        //                 PLUS status `novo` that already has a first attempt
+        //                 (first_attempt_at set OR attempt_count > 0) — the
+        //                 complement of Novas inside `novo`, so the two buckets
+        //                 never double-count
+        //   Convertidas = status `ganho`
+        //   Perdidas    = status `perdido` (funnel card + explainer, not a KPI card)
+        //
+        // Invariant: Novas + Tratamento + Convertidas + Perdidas = Total.
+        $total = (int) $leads()->count();
+        $novas = (int) $leads()->where('status', 'novo')
+            ->whereNull('first_attempt_at')
+            ->where('attempt_count', 0)
+            ->count();
+        $tratamento = (int) $leads()->where(function ($q) {
+            $q->whereIn('status', ['contactado', 'qualificado', 'proposta'])
+                ->orWhere(fn ($w) => $w->where('status', 'novo')
+                    ->where(fn ($x) => $x->whereNotNull('first_attempt_at')->orWhere('attempt_count', '>', 0)));
+        })->count();
+        $ganho = (int) $leads()->where('status', 'ganho')->count();
+        $perdido = (int) $leads()->where('status', 'perdido')->count();
+        $kpis = [
+            'total' => $total,
+            'novas' => $novas,
+            'tratamento' => $tratamento,
+            'convertidas' => $ganho,
+            'perdido' => $perdido,
+            'conversion_rate' => $total > 0 ? round($ganho / $total * 100, 1) : 0.0,
+        ];
 
-            return ['title' => $stage['title'], 'value' => (string) $query->count()];
-        }, self::LEAD_FUNNEL[$sector]);
+        // Legacy proposal funnel, kept under its own "Funil de Propostas"
+        // section (see proposalFunnel()). Scoped by proposal creator + the same
+        // period, with its own Seguros/Crédito sector toggle.
+        $proposalFunnel = $this->proposalFunnel($scopeIds, $from, $to);
 
         $scopeLabel = match (true) {
-            $scopeIds === null       => 'Toda a L&F',
-            count($scopeIds) === 1   => 'Apenas os teus processos',
+            $scopeIds === null       => 'Todas as leads da L&F',
+            count($scopeIds) === 1   => 'Apenas as tuas leads',
             default                  => 'Tu e a tua equipa (' . count($scopeIds) . ' pessoas)',
         };
 
         $resultados = [
             'funnel' => $funnel,
+            'kpis' => $kpis,
+            'interests' => array_map(fn ($i) => [
+                'value' => $i,
+                'label' => $this->leadInterestLabel($i),
+            ], Lead::INTERESTS),
+            'proposal_funnel' => $proposalFunnel['funnel'],
             'filters' => [
-                'sector' => $sector,
+                'interest' => $interest,
                 'month'  => $month,
                 'year'   => $year,
+                'proposal_sector' => $proposalFunnel['sector'],
             ],
             'years' => array_values(range($currentYear, $currentYear - 4)),
             'scope_label' => $scopeLabel,

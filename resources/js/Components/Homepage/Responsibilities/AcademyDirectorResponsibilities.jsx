@@ -10,6 +10,7 @@ import {
 import ResponsibilityCard from "../ResponsibilityCard";
 import PostTrainingFollowupCard from "../ResponsibilityCards/PostTrainingFollowup";
 import AcademyCandidatesCard from "../ResponsibilityCards/AcademyCandidates";
+import CreditSimulatorCard from "../ResponsibilityCards/CreditSimulator";
 
 export default function AcademyDirectorResponsibilities() {
     return (
@@ -51,6 +52,7 @@ export default function AcademyDirectorResponsibilities() {
                 onClick={route("academy.modules.index")}
             />
             <PostTrainingFollowupCard />
+            <CreditSimulatorCard />
         </div>
     );
 }

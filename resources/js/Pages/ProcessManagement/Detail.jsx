@@ -1,5 +1,5 @@
 import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
-import { Head, router } from "@inertiajs/react";
+import { Head, router, usePage } from "@inertiajs/react";
 import { PersonIcon } from "@/Components/Icons";
 import { useCallback, useState, useEffect, useRef, useMemo } from "react";
 import { createPortal } from "react-dom";
@@ -10,11 +10,13 @@ import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/Sim
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { maybeCompressImage } from "@/lib/compressImage";
+import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
 import SendToBanksModal from "@/Components/ProcessManagement/SendToBanksModal";
 import BanksCommunicationCard from "@/Components/ProcessManagement/BanksCommunicationCard";
 import AssignmentCard from "@/Components/AssignmentCard";
+import { FINANCING_TYPES, financingTypeLabel } from "@/lib/financingTypes";
 import axios from "axios";
 import {
     SIM_DEFAULT_BANKS,
@@ -28,14 +30,29 @@ import {
     simParseNum,
     simFmtMoney,
     simFmtPct,
-    simCellValue,
-    simRecurringTotal,
-    simOnetimeTotal,
-    simTotalValue,
+    simCellValueOrNull,
+    simRecurringTotalOrNull,
+    simOnetimeTotalOrNull,
+    simTotalValueOrNull,
+    simMissingLabels,
+    simTotalKeysForView,
+    SIM_RECURRING_FINAL_KEYS,
+    SIM_ESCRITURA_TOTAL_KEYS,
     simBuildView,
     simScenarioFromBackend,
     simBlankScenario,
+    SIM_SCENARIO_TYPES,
+    simScenarioLabel,
+    simScenarioLabels,
+    simScenarioIsFilled,
+    simFilledScenarioCount,
+    simBankColumnIndex,
+    simAppendBankColumn,
+    simBankCanonical,
+    simBankMatches,
+    simBankIsCurrentLoan,
 } from '@/lib/simulationMap';
+import { buildInsurancePdfBlob, insurancePdfFilename } from "@/Components/ProcessManagement/InsurancePdfGenerator";
 
 // RGPD per-holder status pill shown next to each holder card.
 // Data-driven: the consent prop is null when no record exists yet (legacy case
@@ -45,7 +62,7 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
         return (
             <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-gray-100 text-gray-600 text-xs sm:text-sm">
                 <span>⚠️</span>
-                <span>Sem pedido de RGPD — processo antigo, anterior ao fluxo online (a tratar manualmente com o cliente).</span>
+                <span>Sem pedido de RGPD registado para este titular — ver o aviso no topo da página.</span>
             </div>
         );
     }
@@ -78,14 +95,35 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
     }
 
     if (consent.status === 'rejected') {
+        // The proof stays reachable after a withdrawal: the burden of proving
+        // what was consented to is still ours (RGPD Art. 7.1), and the gestor
+        // may need to see exactly what the client had agreed to before
+        // changing their mind. Only offered when a signature actually happened
+        // — an expired request never produced one.
+        const canOpenProof = !!(consent.proof && onShowProof);
+        const Wrapper = canOpenProof ? 'button' : 'div';
         return (
-            <div className="flex items-center gap-2 px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs sm:text-sm">
-                <span>🔴</span>
-                <span>
-                    RGPD {consent.rejected_explicit ? 'recusado' : 'expirado'} em
-                    {' '}<strong>{consent.rejected_at_formatted}</strong>
+            <Wrapper
+                {...(canOpenProof
+                    ? { type: 'button', onClick: onShowProof, title: 'Ver dados consentidos' }
+                    : {})}
+                className={`flex w-full items-center justify-between gap-2 px-3 py-2 rounded-lg bg-red-50 text-red-700 text-xs sm:text-sm text-left ${
+                    canOpenProof ? 'hover:bg-red-100 cursor-pointer' : ''
+                }`}
+            >
+                <span className="flex items-center gap-2">
+                    <span>🔴</span>
+                    <span>
+                        RGPD {consent.rejected_explicit ? 'recusado' : 'expirado'} em
+                        {' '}<strong>{consent.rejected_at_formatted}</strong>
+                    </span>
                 </span>
-            </div>
+                {canOpenProof && (
+                    <span className="text-red-700/70 font-semibold whitespace-nowrap">
+                        Ver prova →
+                    </span>
+                )}
+            </Wrapper>
         );
     }
 
@@ -99,7 +137,10 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
             <div className="flex items-center gap-2">
                 <span>{isEmailInvalid || isSuperseded ? '⚠️' : '🟡'}</span>
                 {isEmailInvalid ? (
-                    <span>Email inválido — corrige os dados acima e reenvia.</span>
+                    // O pedido pode não ter saído por o endereço ser inválido
+                    // ou por avaria de envio (LF-100145) — a cópia não culpa o
+                    // email, porque nem sempre é ele o responsável.
+                    <span>O pedido não foi enviado — confirma o email acima e reenvia.</span>
                 ) : isSuperseded ? (
                     <span>Email alterado — pedido anterior obsoleto.</span>
                 ) : (
@@ -121,181 +162,422 @@ function RgpdHolderStatusPill({ consent, onResend, resending, onShowProof }) {
 }
 
 // Proof-of-consent modal. Opens when the gestor clicks the green "RGPD aceite"
-// pill. Surfaces exactly the data the client confirmed when signing, plus the
-// technical evidence (timestamp + IP) so it can serve as record-keeping per
-// RGPD Art. 7.1 (burden of proof). "Imprimir" uses the browser's native print
-// dialog so the gestor can save a PDF locally without server-side generation.
+// pill. Restyled (LF-225) to the "DESIGN DE DOCUMENTOS" XD (RGPD páginas 1–2):
+// a branded, print-ready A4 document that stands in as the client's consent
+// proof (RGPD Art. 7.1 — burden of proof on us). "Imprimir" uses the browser's
+// native print dialog so the gestor can save a PDF locally without server-side
+// generation.
+//
+// Data notes: the "Histórico de Consentimento Granular" table renders two
+// finalidades. "Intermediação de Crédito e Seguros" is Autorizado once the
+// consent is signed (the mandatory act the client accepted). "Comunicações de
+// Marketing" reflects the client's REAL granular answer, read from
+// proof.marketing_consent: true → Autorizado, false → Não Autorizado, null →
+// Não recolhido (consents that predate the granular-marketing feature). The
+// document inventory is a flat list because required documents carry no category
+// metadata yet — the XD's Pessoal/Financeira/Patrimonial grouping needs that
+// field before it can render.
 function RgpdConsentProofModal({ consent, onClose }) {
+    // Declaração legal a partir da fonte única (LF-100167): a entidade e o número
+    // de registo no Banco de Portugal vinham escritos à mão aqui, e nomeavam a
+    // entidade do grupo — a que está registada na ASF como agente de seguros —
+    // em vez da que detém o registo de intermediário de crédito. Sem cópia de
+    // recurso, de propósito: se a prop não chegar, a declaração fica visivelmente
+    // ausente em vez de silenciosamente desatualizada.
+    const ci = usePage().props.creditIntermediary;
+
     if (!consent?.proof) return null;
-    const { proof, holder_name, is_first_holder } = consent;
-    const holderLabel = is_first_holder ? '1º titular' : '2º titular';
+    const { proof, holder_name, is_first_holder, rejected_at_formatted, rejected_explicit } = consent;
+    const holderTab = is_first_holder ? '1º Titular' : '2º Titular';
+    // A prova continua acessível depois de o titular retirar o consentimento — a
+    // prova do Art. 7.º continua a ser nossa. Mas então tem de DIZER que foi
+    // retirado: sem isto o documento afirmava, no presente, uma autorização que
+    // já não existe.
+    const withdrawn = !!rejected_at_formatted;
 
     const handlePrint = () => {
         window.print();
     };
 
+    // Locator stamped in the printed footer so a paper/PDF copy can be traced back
+    // to the live process page.
+    const processUrl = typeof window !== 'undefined' ? window.location.href.split('#')[0] : '';
+
+    const ConsentRow = ({ label, value }) => (
+        <div className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-gray-100 last:border-0">
+            <dt className="font-bold text-gray-900 text-sm">{label}</dt>
+            <dd className="text-right text-gray-500 text-sm break-all">{value || '—'}</dd>
+        </div>
+    );
+
+    // Full-bleed footer pinned to the bottom of every printed page (XD RGPD 1–2).
+    // Screen-hidden; the print stylesheet reveals and absolute-positions it.
+    // A secção, não «Página X de N»: o total estava escrito à mão como 2, mas o
+    // inventário de documentos da §5 cresce com o tipo de financiamento e pode
+    // empurrar para uma terceira folha — e aí a folha 3 dizia «Página 2 de 2».
+    // A etiqueta da secção continua verdadeira em qualquer paginação.
+    const ProofFooter = ({ section }) => (
+        <div className="rgpd-proof-footer hidden bg-primary text-white text-center px-8 py-3 rounded-b-xl">
+            <p className="text-xs">
+                Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD
+            </p>
+            <p className="mt-1 text-[10px] text-gray-300 break-all">
+                {processUrl ? `${processUrl} · ` : ''}Processo N° GC {proof.process_gc ?? '—'} · {section}
+            </p>
+        </div>
+    );
+
     // Rendered through a portal to <body> (sibling of Inertia's #app) so the
-    // print stylesheet can collapse the whole app to a single proof page.
+    // print stylesheet can collapse the whole app to the clean proof pages.
     return createPortal(
         <div
-            className="rgpd-print-overlay fixed inset-0 z-50 bg-black/50 flex items-center justify-center p-4"
+            className="rgpd-print-overlay fixed inset-0 z-50 bg-black/50 flex items-start justify-center overflow-y-auto p-4"
             onClick={onClose}
         >
-            {/* Print-only CSS: hide the entire app (the multi-page process
-                detail behind this modal) and neutralise the fixed overlay so
-                the output is a single clean proof page — not 5 repeats of it. */}
+            {/* Print-only CSS: hide the app behind the modal, neutralise the
+                overlay, force A4 and honour the section page-break. */}
             <style>{`
                 @media print {
+                    @page { size: A4; margin: 0; }
                     #app { display: none !important; }
+                    /* Browsers default "Background graphics" OFF when printing, which
+                       would drop the gold band, table headers and black footer and
+                       render the white text near-invisible. Force colour fidelity. */
+                    #rgpd-proof-printable,
+                    #rgpd-proof-printable * {
+                        -webkit-print-color-adjust: exact;
+                        print-color-adjust: exact;
+                    }
                     .rgpd-print-overlay {
                         position: static !important;
                         background: none !important;
                         padding: 0 !important;
                         display: block !important;
+                        overflow: visible !important;
                     }
                     #rgpd-proof-printable {
                         box-shadow: none !important;
                         border-radius: 0 !important;
                         max-width: none !important;
                         width: 100% !important;
+                        margin: 0 !important;
+                    }
+                    .rgpd-page-break { break-before: page; page-break-before: always; }
+                    /* Each page section fills a full A4 sheet so its footer can pin to
+                       the bottom of every printed page (XD full-bleed footer). */
+                    .rgpd-proof-page {
+                        position: relative;
+                        min-height: 297mm;
+                        padding-bottom: 26mm;
+                        box-sizing: border-box;
+                    }
+                    .rgpd-proof-footer {
+                        display: block !important;
+                        position: absolute;
+                        bottom: 0;
+                        left: 0;
+                        right: 0;
                     }
                 }
             `}</style>
             <div
-                className="bg-white rounded-xl max-w-lg w-full shadow-xl"
+                className="bg-white rounded-xl w-full max-w-3xl shadow-xl my-4"
                 onClick={(e) => e.stopPropagation()}
                 id="rgpd-proof-printable"
             >
-                <div className="p-6 sm:p-8">
-                    <div className="flex items-start justify-between gap-4 mb-4">
-                        <div>
-                            <h3 className="text-lg font-bold text-gray-900">
-                                Prova de consentimento RGPD
-                            </h3>
-                            <p className="text-sm text-gray-600 mt-1">
-                                {holderLabel}{holder_name ? ` — ${holder_name}` : ''}
-                            </p>
-                        </div>
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="text-gray-400 hover:text-gray-600 print:hidden"
-                            aria-label="Fechar"
-                        >
-                            <FaTimes className="w-4 h-4" />
-                        </button>
+                {/* Toolbar — screen only */}
+                <div className="flex justify-end gap-2 p-4 border-b border-gray-100 print:hidden">
+                    <button
+                        type="button"
+                        onClick={handlePrint}
+                        className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:opacity-90"
+                    >
+                        Imprimir / Guardar PDF
+                    </button>
+                    <button
+                        type="button"
+                        onClick={onClose}
+                        className="ml-1 text-gray-400 hover:text-gray-600"
+                        aria-label="Fechar"
+                    >
+                        <FaTimes className="w-4 h-4" />
+                    </button>
+                </div>
+
+                {/* ============ PÁGINA 1 ============ */}
+                <div className="rgpd-proof-page px-8 sm:px-12 pt-10 pb-8 text-gray-900">
+                    {/* Cabeçalho institucional + logótipo */}
+                    <div className="flex items-start justify-between gap-6">
+                        <p className="text-lg font-bold leading-snug max-w-[80%]">
+                            {ci ? (
+                                <>
+                                    {ci.entity}{' '}
+                                    <span className="font-normal">
+                                        (Intermediário de Crédito registado no Banco de Portugal sob o n.º{' '}
+                                        {ci.bdpRegistrationNumber})
+                                    </span>
+                                </>
+                            ) : null}
+                        </p>
+                        <img src="/img/logo-black.png" alt="Grupo L&F" className="w-20 h-auto flex-shrink-0" />
                     </div>
 
-                    <div className="rounded-lg bg-gray-50 p-4 mb-4">
-                        <p className="text-xs font-bold text-gray-700 mb-3 uppercase tracking-wide">
-                            Dados que o cliente autorizou a tratar
+                    {/* Faixa-título */}
+                    <div className="mt-6 inline-block rounded-full bg-accent px-6 py-2.5">
+                        <span className="text-white text-xl font-extrabold">
+                            Prova de consentimento –{' '}
+                        </span>
+                        <span className="text-white text-xl font-medium">
+                            Processo N° GC {proof.process_gc ?? '—'}
+                        </span>
+                    </div>
+
+                    <p className="mt-4 text-sm text-gray-500">
+                        Aceite em{' '}
+                        <span className="font-bold text-accent-hover">{proof.signed_at_formatted}</span>
+                        {proof.financing_type ? (
+                            <>
+                                {' · '}Tipo de financiamento:{' '}
+                                <span className="font-bold text-gray-700">{proof.financing_type}</span>
+                            </>
+                        ) : null}
+                    </p>
+
+                    {/* Carimbo da revogação. Sem isto o documento ficava a afirmar
+                        uma autorização em vigor para quem já a tinha retirado. */}
+                    {withdrawn && (
+                        <p className="mt-3 rounded-lg border border-red-200 bg-red-50 px-4 py-2.5 text-sm font-bold text-red-700">
+                            Consentimento {rejected_explicit ? 'retirado' : 'expirado'} em{' '}
+                            {rejected_at_formatted}. Este registo documenta a autorização que existiu e
+                            deixou de vigorar nessa data.
                         </p>
-                        <dl className="space-y-2 text-sm text-gray-900">
-                            {proof.client_name && (
-                                <div className="flex justify-between gap-3">
-                                    <dt className="font-semibold text-gray-700">Nome</dt>
-                                    <dd className="text-right break-all">{proof.client_name}</dd>
-                                </div>
-                            )}
-                            {proof.client_email && (
-                                <div className="flex justify-between gap-3">
-                                    <dt className="font-semibold text-gray-700">Email</dt>
-                                    <dd className="text-right break-all">{proof.client_email}</dd>
-                                </div>
-                            )}
-                            {proof.client_nif && (
-                                <div className="flex justify-between gap-3">
-                                    <dt className="font-semibold text-gray-700">NIF</dt>
-                                    <dd className="text-right">{proof.client_nif}</dd>
-                                </div>
-                            )}
-                            {proof.client_phone && (
-                                <div className="flex justify-between gap-3">
-                                    <dt className="font-semibold text-gray-700">Contacto telefónico</dt>
-                                    <dd className="text-right">{proof.client_phone}</dd>
-                                </div>
-                            )}
+                    )}
+
+                    {/* 1. Consultor Responsável */}
+                    <p className="mt-6 text-base">
+                        <span className="font-bold">1. Consultor Responsável:</span>{' '}
+                        <span className="text-gray-600">{proof.consultant_name || 'Não atribuído'}</span>
+                    </p>
+
+                    {/* 2. Identificação do Titular */}
+                    <h4 className="mt-5 text-base font-bold">
+                        2. Identificação do Titular dos Dados Consentidos:
+                    </h4>
+                    <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+                        <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                            {holderTab}
+                        </div>
+                        <dl>
+                            <ConsentRow label="Nome" value={proof.client_name} />
+                            <ConsentRow label="NIF" value={proof.client_nif} />
+                            <ConsentRow label="Email" value={proof.client_email} />
+                            <ConsentRow label="Contacto telefónico" value={proof.client_phone} />
                         </dl>
                     </div>
 
-                    {/* Documentos abrangidos por este consentimento. Antes da
-                        submissão mostra o âmbito (docs exigidos do tipo) marcado
-                        "a submeter"; depois mostra os ficheiros reais entregues. */}
-                    {Array.isArray(proof.documents) && proof.documents.length > 0 && (
-                        <div className="rounded-lg bg-gray-50 p-4 mb-4">
-                            <p className="text-xs font-bold text-gray-700 mb-3 uppercase tracking-wide">
-                                Documentos abrangidos por este consentimento
-                            </p>
-                            {!proof.docs_submitted ? (
-                                <>
-                                    <p className="text-xs text-gray-500 mb-2">
-                                        ⏳ A submeter (ainda não entregues):
-                                    </p>
-                                    <ul className="space-y-1 text-sm text-gray-900">
-                                        {proof.documents.map((doc, i) => (
-                                            <li key={i} className="flex items-start gap-2">
-                                                <span className="text-gray-400">•</span>
-                                                <span>{doc.title}</span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                </>
-                            ) : (
-                                <>
-                                    <ul className="space-y-2 text-sm text-gray-900">
-                                        {proof.documents.map((doc, i) => (
-                                            <li key={i} className="flex items-start gap-2">
-                                                <span>{doc.satisfied ? '✅' : '⚠️'}</span>
-                                                <span>
-                                                    <strong>{doc.title}</strong>
-                                                    {doc.files && doc.files.length > 0 ? (
-                                                        <span className="text-gray-600"> — {doc.files.join(', ')}</span>
-                                                    ) : doc.satisfied ? (
-                                                        <span className="text-gray-500"> — entregue</span>
-                                                    ) : (
-                                                        <span className="text-gray-500"> — em falta</span>
-                                                    )}
-                                                </span>
-                                            </li>
-                                        ))}
-                                    </ul>
-                                    {proof.docs_submitted_at_formatted && (
-                                        <p className="text-xs text-gray-500 mt-3">
-                                            Documentos submetidos em <strong>{proof.docs_submitted_at_formatted}</strong>
-                                        </p>
-                                    )}
-                                </>
-                            )}
+                    {/* 3. Histórico de Consentimento Granular */}
+                    <h4 className="mt-6 text-base font-bold">3. Histórico de Consentimento Granular</h4>
+                    <div className="mt-3 overflow-hidden rounded-xl border border-gray-100">
+                        <div className="flex bg-accent text-white text-sm font-bold">
+                            <div className="w-1/2 px-4 py-3">Finalidade do Tratamento</div>
+                            <div className="w-1/4 px-4 py-3">Estado do Consentimento</div>
+                            <div className="w-1/4 px-4 py-3">Artigo Legal do Fundamento</div>
                         </div>
+                        {/* Two finalidades, each with a single source of truth:
+                            • Intermediação — Autorizado once the consent is signed
+                              (the mandatory act the client accepted), and RETIRADO
+                              once he withdrew. It used to be a static "[ X ]
+                              Autorizado" that survived the withdrawal untouched.
+                            • Comunicações de Marketing — the REAL granular answer
+                              read from proof.marketing_consent (true → Autorizado,
+                              false → Não Autorizado, null → Não recolhido for
+                              consents that predate this feature), plus what the
+                              marketing register says today. Never a fabricated
+                              static value. */}
+                        <div className="flex text-sm">
+                            <div className="w-1/2 px-4 py-4 text-gray-700">
+                                Intermediação de Crédito e Seguros: Autorização para recolha, tratamento
+                                e transmissão dos dados e documentos às instituições financeiras e
+                                seguradoras mutuantes parceiras.
+                            </div>
+                            <div className="w-1/4 px-4 py-4 space-y-2">
+                                <p className="font-bold">[ X ] Autorizado</p>
+                                <p>[&nbsp;&nbsp;] Não Autorizado</p>
+                                {withdrawn && (
+                                    <p className="text-xs font-bold text-red-700">
+                                        Retirado em {rejected_at_formatted}
+                                    </p>
+                                )}
+                            </div>
+                            <div className="w-1/4 px-4 py-4 text-gray-700">
+                                Regulamento Geral sobre a Proteção de Dados
+                            </div>
+                        </div>
+                        <div className="flex text-sm border-t border-gray-100">
+                            <div className="w-1/2 px-4 py-4 text-gray-700">
+                                Comunicações de Marketing: Autorização, opcional e independente, para
+                                utilização dos contactos no envio de novidades, campanhas e ofertas do
+                                Grupo L&F.
+                            </div>
+                            <div className="w-1/4 px-4 py-4 space-y-2">
+                                {proof.marketing_consent === true ? (
+                                    <>
+                                        <p className="font-bold">[ X ] Autorizado</p>
+                                        <p>[&nbsp;&nbsp;] Não Autorizado</p>
+                                    </>
+                                ) : proof.marketing_consent === false ? (
+                                    <>
+                                        <p>[&nbsp;&nbsp;] Autorizado</p>
+                                        <p className="font-bold">[ X ] Não Autorizado</p>
+                                    </>
+                                ) : (
+                                    <p className="text-gray-500">Não recolhido</p>
+                                )}
+                                {/* O que o registo operacional diz HOJE, ao lado do
+                                    que foi respondido na assinatura. Vence sempre o
+                                    mais recente: uma anulação de subscrição
+                                    posterior não deixa este documento a afirmar o
+                                    contrário do que o registo já sabe. */}
+                                {proof.marketing_registry?.withdrawn_at_formatted ? (
+                                    <p className="text-xs font-bold text-red-700">
+                                        Subscrição anulada em{' '}
+                                        {proof.marketing_registry.withdrawn_at_formatted}
+                                    </p>
+                                ) : proof.marketing_registry && !proof.marketing_registry.confirmed_at_formatted ? (
+                                    <p className="text-xs text-gray-500">
+                                        Por confirmar pelo titular
+                                    </p>
+                                ) : null}
+                            </div>
+                            <div className="w-1/4 px-4 py-4 text-gray-700">
+                                Consentimento (Art. 6.º, n.º 1, al. a) do RGPD)
+                            </div>
+                        </div>
+                    </div>
+
+                    {/* 4. Declaração de Vinculação */}
+                    {/* CGU = the existing public page /condicoes-gerais (route
+                        'terms-of-use') — L&F hold-closing decision, Francisco 28/08.
+                        The public signing page (RgpdConsent.jsx) links both the
+                        Política de Privacidade and the CGU, so this declaration is
+                        collected at signing time. */}
+                    <h4 className="mt-6 text-base font-bold">
+                        4. Declaração de Vinculação à Política de Privacidade
+                    </h4>
+                    <p className="mt-2 text-sm text-gray-700 leading-relaxed">
+                        O titular acima identificado declara que tomou conhecimento, leu e aceitou
+                        expressamente as{' '}
+                        <a
+                            href={route('terms-of-use')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-bold text-accent-hover underline"
+                        >
+                            Condições Gerais de Utilização
+                        </a>{' '}
+                        e a{' '}
+                        <a
+                            href={route('privacy-policy')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-bold text-accent-hover underline"
+                        >
+                            Política de Privacidade
+                        </a>{' '}
+                        do Grupo L&F vigentes. Mais se declara que o consentimento para o tratamento
+                        dos dados foi obtido de forma livre, específica e informada no momento da
+                        submissão digital do pedido, de acordo com o Artigo 7.º, n.º 1 do RGPD.
+                    </p>
+
+                    <ProofFooter section="Consentimento" />
+                </div>
+
+                {/* ============ PÁGINA 2 ============ */}
+                <div className="rgpd-proof-page rgpd-page-break px-8 sm:px-12 pt-10 pb-8 text-gray-900">
+                    {/* 5. Inventário de Documentos Abrangidos */}
+                    {Array.isArray(proof.documents) && proof.documents.length > 0 && (
+                        <>
+                            <h4 className="text-base font-bold">5. Inventário de Documentos Abrangidos</h4>
+                            <div className="mt-3 rounded-xl border border-gray-100 shadow-sm overflow-hidden">
+                                <div className="inline-block rounded-t-xl bg-accent px-5 py-2 text-white font-bold text-sm">
+                                    Documentos Abrangidos
+                                </div>
+                                <ul>
+                                    {proof.documents.map((doc, i) => (
+                                        <li
+                                            key={i}
+                                            className="flex items-center justify-between gap-4 px-5 py-3.5 border-b border-gray-100 last:border-0"
+                                        >
+                                            <span className="font-bold text-gray-900 text-sm">{doc.title}</span>
+                                            <span className="text-right text-gray-500 text-sm">
+                                                {doc.satisfied
+                                                    ? (doc.files && doc.files.length > 0
+                                                        ? `Entregue — ${doc.files.join(', ')}`
+                                                        : 'Entregue')
+                                                    : 'A submeter (ainda não entregue)'}
+                                            </span>
+                                        </li>
+                                    ))}
+                                </ul>
+                            </div>
+                            {proof.docs_submitted && proof.docs_submitted_at_formatted && (
+                                <p className="mt-2 text-xs text-gray-500">
+                                    Documentos submetidos em{' '}
+                                    <strong>{proof.docs_submitted_at_formatted}</strong>
+                                </p>
+                            )}
+                        </>
                     )}
 
-                    <p className="text-sm text-gray-700 mb-4">
-                        Aceite em <strong>{proof.signed_at_formatted}</strong>
+                    {/* 6. Salvaguarda Legal e Direitos */}
+                    {/* Retention is stated as POLICY (per the Política de
+                        Privacidade), never as an operational guarantee — automated
+                        enforcement of the retention schedule does not exist yet and
+                        is tracked as LF-100135 (L&F hold-closing decision,
+                        Francisco 28/08). Do not reword this into an assertion that
+                        deletion happens. */}
+                    <h4 className="mt-6 text-base font-bold">6. Salvaguarda Legal e Direitos</h4>
+                    <p className="mt-3 text-sm text-gray-700 leading-relaxed">
+                        <span className="font-bold">Prazo de Conservação:</span> Os dados recolhidos para
+                        efeitos de intermediação estão sujeitos aos prazos de conservação previstos na{' '}
+                        <a
+                            href={route('privacy-policy')}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            className="font-bold text-accent-hover underline"
+                        >
+                            Política de Privacidade
+                        </a>{' '}
+                        do Grupo L&F (secção «Conservação dos Dados»): o período necessário às
+                        finalidades para que foram recolhidos e os prazos legais aplicáveis. A
+                        eliminação dos dados e os efeitos da revogação do consentimento pelo titular
+                        regem-se pela mesma política.
+                    </p>
+                    <p className="mt-3 text-sm text-gray-700 leading-relaxed">
+                        <span className="font-bold">Exercício de Direitos:</span> É garantido ao titular o
+                        direito de acesso, retificação, limitação ou apagamento ("direito ao esquecimento")
+                        dos seus dados pessoais. Para exercer estes direitos ou retirar este consentimento,
+                        o titular deverá enviar um pedido por escrito para o e-mail:
+                        financiamento@lfimovida.pt, contactar o consultor responsável ou clicar no link de
+                        retirada de consentimento disponível no email.
+                    </p>
+                    <p className="mt-3 text-sm text-gray-700 leading-relaxed">
+                        <span className="font-bold">Autoridade de Controlo:</span> O titular tem o direito de
+                        apresentar reclamação diretamente junto da Comissão Nacional de Proteção de Dados
+                        (CNPD) através do endereço{' '}
+                        <a href="https://www.cnpd.pt/" className="font-bold text-accent-hover underline">
+                            https://www.cnpd.pt/
+                        </a>
+                        .
                     </p>
 
-                    <p className="text-xs text-gray-500 leading-relaxed">
-                        Este registo serve como prova do consentimento dado pelo cliente
-                        ao abrigo do RGPD (Art. 7.1). Os dados pessoais foram confirmados
-                        pelo cliente no momento da assinatura; os documentos indicados são
-                        os abrangidos por este consentimento.
-                    </p>
+                    <ProofFooter section="Documentos e direitos" />
+                </div>
 
-                    <div className="flex justify-end gap-2 mt-6 print:hidden">
-                        <button
-                            type="button"
-                            onClick={onClose}
-                            className="px-4 py-2 rounded-md border border-gray-300 text-gray-700 text-sm font-semibold hover:bg-gray-50"
-                        >
-                            Fechar
-                        </button>
-                        <button
-                            type="button"
-                            onClick={handlePrint}
-                            className="px-4 py-2 rounded-md bg-primary text-white text-sm font-semibold hover:opacity-90"
-                        >
-                            Imprimir / Guardar PDF
-                        </button>
-                    </div>
+                {/* Rodapé — screen only (each printed page carries its own pinned
+                    footer via <ProofFooter> above). */}
+                <div className="bg-primary text-white text-center text-xs px-8 py-4 rounded-b-xl print:hidden">
+                    <p>Este registo serve como prova do consentimento dado pelo cliente ao abrigo do RGPD</p>
                 </div>
             </div>
         </div>,
@@ -934,10 +1216,25 @@ function ProcessStageCard({ stages, currentStage, persistedStage, onStageChange,
     //     when the gestor de crédito approves the submitted documentation.
     // We surface them in the list (so the consultor sees the current state when
     // the proposta IS in one of them), but disable selection and explain why.
+    //   - "Simulação banco" is set by ProcessManagementController::dispatchBankDocuments
+    //     on the FIRST send of the documentation to the banks.
+    //   - "Simulação de Bancos Enviada" is set when the simulations report is
+    //     sent to the client.
+    //   - "Banco Selecionado" is set by BankChoiceController when the CLIENT
+    //     confirms his bank on the public page — it is his decision, not ours.
+    //
+    // These three were selectable while every stage around them was locked, so
+    // the card invited a click it then refused: the stage flipped on screen, the
+    // server said no, and the only thing carrying the "no" was a toast that
+    // disappears. Locking them says the same thing before the click, and the
+    // tooltip explains what actually produces each one.
     const autoManagedStages = {
         "Documentos requisitados": "Definido automaticamente quando todos os titulares aceitam o RGPD. Não pode ser setado manualmente.",
         "Documentos em validação": "Definido automaticamente quando o cliente termina a submissão dos documentos. Move-se quando o gestor de crédito aprova ou rejeita.",
         "Documentos Aprovados": "Definido automaticamente quando o gestor de crédito aprova a documentação submetida pelo cliente.",
+        "Simulação banco": "Definido automaticamente no primeiro envio da documentação aos bancos, a partir de \"Documentos Aprovados\".",
+        "Simulação de Bancos Enviada": "Definido automaticamente quando o relatório de simulações é enviado ao cliente.",
+        "Banco Selecionado": "Definido automaticamente quando o cliente confirma o banco escolhido na página que lhe enviaste.",
     };
 
     return (
@@ -1174,14 +1471,26 @@ function RequiredDocChecklistRow({ row, proposalId, holderId, canUpload, canDele
 // shown only after the client has submitted (gated by the caller).
 
 // Holder Card Component
-function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false }) {
+function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, holderId, proposalId, requiredDocuments = [], docsSubmitted = false, docsHasToken = false, docsReturnedAt = null, docsReturnedNote = null, docsSentAt = null, canEdit = true, canViewDocuments = true, rgpdConsent = null, onRgpdResend = null, rgpdResending = false, onShowRgpdProof = null, docsRequestHasToken = false, addedAt = null, addedBy = null, onRemove = null, removing = false }) {
     const [isEditing, setIsEditing] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    // Uma caixa por titular: a chave leva o id para as duas se lembrarem em
+    // separado (LF-1086).
+    const [collapsed, setCollapsed] = useCollapseMemory(`holder:${holderId ?? holderNumber}`);
     const [resendingDocs, setResendingDocs] = useState(false);
     const [nameValue, setNameValue] = useState(holderName);
     const [emailValue, setEmailValue] = useState(email);
     const [phoneValue, setPhoneValue] = useState(phone);
+    const [birthDateValue, setBirthDateValue] = useState(birthDate || '');
     const [isSaving, setIsSaving] = useState(false);
+
+    // Ceiling for the date input, mirroring the server's before_or_equal:today.
+    // Built from local parts on purpose: toISOString() is UTC and would offer
+    // tomorrow to anyone editing late in the evening.
+    const todayIso = useMemo(() => {
+        const now = new Date();
+        const pad = (n) => String(n).padStart(2, '0');
+        return `${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
+    }, []);
 
     // Resumo do estado dos documentos pedidos (para a barra no card).
     const docsMissing = (requiredDocuments || []).filter((d) => !d.satisfied).length;
@@ -1198,12 +1507,13 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
         });
     };
 
-    // Update name, email, phone when props change
+    // Update name, email, phone, birth date when props change
     useEffect(() => {
         setNameValue(holderName);
         setEmailValue(email);
         setPhoneValue(phone);
-    }, [holderName, email, phone]);
+        setBirthDateValue(birthDate || '');
+    }, [holderName, email, phone, birthDate]);
 
     const handleSave = async () => {
         if (!holderId || !proposalId) return;
@@ -1213,7 +1523,8 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
             await router.patch(route('process.update-holder', { proposalId, holderId }), {
                 name: nameValue,
                 email: emailValue,
-                phone: phoneValue
+                phone: phoneValue,
+                birth_date: birthDateValue || null
             }, {
                 preserveScroll: true,
                 onSuccess: () => {
@@ -1272,6 +1583,42 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
 
             {/* Conteúdo colapsável */}
             {collapsed ? null : (<>
+            {/* Titular acrescentado a meio do processo: as datas do RGPD e dos
+                documentos dele começam aqui, não no início do processo. */}
+            {addedAt && (
+                <div className="mb-4 flex flex-wrap items-center justify-between gap-2">
+                    <p className="text-xs text-gray-500">
+                        Adicionado ao processo em <strong>{addedAt}</strong>
+                        {addedBy ? <> por <strong>{addedBy}</strong></> : null}.
+                    </p>
+                    {onRemove && (
+                        <button
+                            type="button"
+                            onClick={onRemove}
+                            disabled={removing}
+                            className="text-xs font-semibold text-red-600 hover:text-red-700 underline disabled:opacity-50"
+                        >
+                            {removing ? 'A remover…' : 'Remover titular'}
+                        </button>
+                    )}
+                </div>
+            )}
+
+            {/* Recusa do titular acrescentado. Ao contrário da recusa de um
+                titular original, não encerra o processo — mas trava-o até a
+                gestora decidir, por isso a saída tem de estar aqui. */}
+            {addedAt && rgpdConsent?.status === 'rejected' && (
+                <div className="mb-6 rounded-lg bg-red-50 text-red-800 text-sm px-4 py-3">
+                    <p>
+                        <strong>Este titular recusou o RGPD</strong>
+                        {rgpdConsent.rejected_at_formatted ? <> em {rgpdConsent.rejected_at_formatted}</> : null}.
+                        {' '}O processo <strong>não</strong> foi encerrado, mas não avança enquanto ele constar como titular.
+                    </p>
+                    <p className="mt-1">
+                        Remove-o para o processo voltar ao ponto onde estava, ou corrige os dados dele e envia um novo pedido.
+                    </p>
+                </div>
+            )}
             {/* Contact Information */}
             <div className="mb-6 space-y-4">
                 {/* Name Field */}
@@ -1297,9 +1644,15 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
                         <label className="block text-sm font-bold text-gray-700 mb-2">Data de Nascimento</label>
                         <input
                             type="date"
-                            value={birthDate || ''}
-                            disabled
-                            className="w-full px-4 py-2 border rounded-lg text-sm bg-gray-100 border-gray-300 text-gray-700"
+                            value={birthDateValue}
+                            onChange={(e) => setBirthDateValue(e.target.value)}
+                            disabled={!isEditing}
+                            max={todayIso}
+                            className={`w-full px-4 py-2 border rounded-lg text-sm ${
+                                isEditing
+                                    ? 'bg-white border-gray-300 text-gray-700'
+                                    : 'bg-gray-100 border-gray-300 text-gray-700'
+                            }`}
                         />
                     </div>
                     <div>
@@ -1428,12 +1781,160 @@ function HolderCard({ holderNumber, holderName, email, phone, nif, birthDate, ho
     );
 }
 
+// "Adicionar 2.º Titular" — a titular joining a process already under way
+// (LF-100084). Collapsed to a single button until the gestor(a) opens it,
+// because on most processes there is nothing to add here.
+//
+// The consequences are spelled out before the button, not after: adding a
+// titular sends him an RGPD request and takes the process back to "RGPD
+// enviado" while he catches up. What is NOT undone matters just as much — the
+// 1st titular keeps everything he already submitted and everything already
+// validated — so the card says both.
+function AddSecondHolderCard({ proposalId, currentStage, firstHolderName }) {
+    const [open, setOpen] = useState(false);
+    const [confirming, setConfirming] = useState(false);
+    const [saving, setSaving] = useState(false);
+    const [form, setForm] = useState({ name: '', email: '', phone: '', birth_date: '', nif: '' });
+    const [errors, setErrors] = useState({});
+
+    // Past the RGPD phase the process visibly moves backwards, so the button
+    // asks for confirmation naming the stage it is leaving.
+    const rewinds = !['Novo', 'RGPD enviado'].includes(currentStage);
+
+    const update = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
+
+    const handleSubmit = () => {
+        if (rewinds && !confirming) {
+            setConfirming(true);
+            return;
+        }
+        setConfirming(false);
+
+        setSaving(true);
+        setErrors({});
+        router.post(route('process.add-holder', { proposalId }), form, {
+            preserveScroll: true,
+            onSuccess: () => {
+                setOpen(false);
+                setForm({ name: '', email: '', phone: '', birth_date: '', nif: '' });
+            },
+            onError: (errs) => {
+                setErrors(errs || {});
+                handleToast({
+                    message: 'Não foi possível adicionar o 2.º titular',
+                    description: Object.values(errs || {})[0] || 'Verifica os dados e tenta novamente.',
+                    type: 'error',
+                });
+            },
+            onFinish: () => setSaving(false),
+        });
+    };
+
+    const field = (label, name, type = 'text', placeholder = '') => (
+        <div>
+            <label className="block text-sm font-bold text-gray-700 mb-2">{label}</label>
+            <input
+                type={type}
+                value={form[name]}
+                onChange={update(name)}
+                placeholder={placeholder}
+                className="w-full px-4 py-2 border rounded-lg text-sm bg-white border-gray-300 text-gray-700"
+            />
+            {errors[name] && <p className="mt-1 text-xs text-red-600">{errors[name]}</p>}
+        </div>
+    );
+
+    return (
+        <div className="bg-white rounded-2xl p-4 sm:p-6 shadow-below">
+            <div className="flex justify-between items-center gap-4">
+                <h3 className="text-primary font-extrabold text-base sm:text-lg">
+                    Adicionar 2.º Titular
+                </h3>
+                <button
+                    type="button"
+                    onClick={() => setOpen((v) => !v)}
+                    className="bg-accent text-white px-5 py-2 rounded-full text-sm font-bold hover:bg-accent-hover transition-colors"
+                >
+                    {open ? 'Cancelar' : '+ Adicionar'}
+                </button>
+            </div>
+
+            {!open ? (
+                <p className="mt-3 text-sm text-gray-600">
+                    O processo tem apenas {firstHolderName ? <strong>{firstHolderName}</strong> : 'um titular'} como
+                    titular. Se o crédito passar a ser pedido por duas pessoas, acrescenta aqui o 2.º titular.
+                </p>
+            ) : (
+                <div className="mt-5 space-y-4">
+                    <div className="rounded-lg bg-amber-50 text-amber-800 text-sm px-4 py-3 space-y-1">
+                        <p>
+                            <strong>O que acontece a seguir:</strong> o novo titular recebe o pedido de RGPD dele
+                            e, depois de assinar, o pedido de documentos é reenviado ao 1.º titular com as
+                            categorias dos dois. O prazo de 30 dias da documentação recomeça nessa altura.
+                        </p>
+                        {rewinds && (
+                            <p>
+                                O processo recua de <strong>«{currentStage}»</strong> para
+                                <strong> «RGPD enviado»</strong> enquanto isso — mas a documentação já submetida
+                                pelo 1.º titular, e as validações já feitas, mantêm-se. Volta a andar sozinho
+                                assim que o novo titular assinar; se ele recusar ou nunca assinar, podes removê-lo.
+                            </p>
+                        )}
+                    </div>
+
+                    {errors.titular && (
+                        <p className="text-sm text-red-600">{errors.titular}</p>
+                    )}
+
+                    {field('Nome', 'name', 'text', 'Nome completo')}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {field('Data de Nascimento', 'birth_date', 'date')}
+                        {field('NIF (opcional)', 'nif', 'text', 'Preenchido pelo titular no RGPD')}
+                    </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                        {field('Email', 'email', 'email', 'titular2@email.pt')}
+                        {field('Contacto Telefónico', 'phone', 'tel', '+351 911 111 111')}
+                    </div>
+
+                    <div className="flex justify-end">
+                        <button
+                            type="button"
+                            onClick={handleSubmit}
+                            disabled={saving}
+                            className="bg-accent text-white px-6 py-2 rounded-full text-sm font-bold hover:bg-accent-hover disabled:opacity-50"
+                        >
+                            {saving ? 'A adicionar…' : 'Adicionar e enviar RGPD'}
+                        </button>
+                    </div>
+                </div>
+            )}
+
+            <DeleteConfirmationDialog
+                isOpen={confirming}
+                onClose={() => setConfirming(false)}
+                onConfirm={handleSubmit}
+                title="Adicionar 2.º titular a um processo em curso"
+                description={
+                    `O processo está em «${currentStage}» e vai recuar para «RGPD enviado» até `
+                    + `${form.name || 'o novo titular'} assinar o RGPD e entregar os documentos dele. `
+                    + 'A documentação que o 1.º titular já submeteu — e as validações já feitas — mantêm-se. '
+                    + 'Até ele assinar, a página de documentos do cliente fica em espera e não aceita nada; '
+                    + 'assim que assinar, o pedido de documentos é reenviado com as categorias dos dois e o '
+                    + 'processo volta a andar sozinho. Se ele recusar ou nunca assinar, podes removê-lo para retomar.'
+                }
+                confirmText="Adicionar titular"
+                loading={saving}
+            />
+        </div>
+    );
+}
+
 // Process Notes Card Component (Comment List)
 function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false, hasPartner = false }) {
     const [notes, setNotes] = useState(initialNotes || []);
     const [newNote, setNewNote] = useState("");
     const [isSaving, setIsSaving] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('notes');
     // Atribuição da nota + canais de entrega do alerta.
     const [assign, setAssign] = useState({ consultor: false, cliente: false, parceiro: false });
     const [assignOpen, setAssignOpen] = useState(true);
@@ -1674,41 +2175,245 @@ function ProcessNotesCard({ proposalId, initialNotes = [], auth, canAdd = false,
 // public bank-choice page). Imported below with the same names.
 
 // FINE auto-analysis: map-column key → { label, bucket }. Backend
-// FineFieldMapper::MAP_COLUMNS produces these exact keys. "rate" columns live in
+// FineFieldMapper produces these exact keys. "rate" columns live in
 // scenario.rates, the rest in scenario.expenses.
+//
+// Note what is NOT here: seguroVida. The life-insurance value of a bank's FINE
+// is never used (Excel linha 340) — o seguro de vida aplicado é o nosso, vindo
+// do simulador Real Vida. O backend também o remove, isto é a segunda barreira.
 const FINE_MAP_FIELDS = {
     valorAquisicao: { label: "Valor de Aquisição", bucket: "expenses" },
     valorEmprestimo: { label: "Valor do empréstimo", bucket: "expenses" },
-    prestacao: { label: "Mensalidade", bucket: "expenses" },
+    prestacao: { label: "Mensalidade (período inicial)", bucket: "expenses" },
     duracao: { label: "Duração (anos)", bucket: "expenses" },
-    seguroVida: { label: "Seguro de Vida", bucket: "expenses" },
     multirriscos: { label: "Multirriscos", bucket: "expenses" },
+    outrasObrigacoes: { label: "Custos Contratuais", bucket: "expenses" },
+    custosOperacao: { label: "Despesas de escritura (DPA)", bucket: "expenses" },
+    impostosEscritura: { label: "Impostos de escritura (IMT + Selo)", bucket: "expenses" },
     spread: { label: "Spread", bucket: "rates" },
     euribor: { label: "TAN", bucket: "rates" },
+    estruturaTaxa: { label: "Estrutura da taxa", bucket: "rates" },
 };
 
+// Build the save payload for the Mapa de Simulações from the in-memory scenarios.
+// Pure + deterministic (fixed key order) so its JSON doubles as a dirty-check key.
+//
+// IMPORTANT — this is the SINGLE SOURCE OF TRUTH for what an auto-save writes.
+// Because updateSimulationMap() does delete-then-recreate, EVERY column the
+// controller writes MUST be produced here; any column missing here would be
+// nulled once a second by the auto-save (see PR #186 HIGH-4). A test
+// (SimMapPayloadCoverageTest) asserts this builder covers every column the
+// controller writes, so a future field addition that misses this builder fails.
+// #190 folded type/scenario_type, expenses.seguroVidaFonte,
+// expenses.impostosEscritura and rates.estruturaTaxa into THIS function (and the
+// controller) — there is deliberately no second payload path.
+function buildSimMapPayload(scenarios) {
+    return scenarios.map(s => ({
+        name: s.name || null,
+        // Um dos cinco cenários de taxa (LF-343); null nos cenários livres.
+        type: s.type || null,
+        // Drop half-added, unnamed bank columns (BLOCKER-2): a "+ Adicionar
+        // banco" column with no name yet must never block the rest of the map
+        // (the endpoint requires banks.*.name). The column stays in the UI; it
+        // simply isn't sent until it has a name. `origIndex` keeps every
+        // per-bank value array aligned to the ORIGINAL column position.
+        banks: s.banks
+            .map((bankName, origIndex) => ({ bankName, origIndex }))
+            .filter(({ bankName }) => (bankName || "").trim() !== "")
+            .map(({ bankName, origIndex }) => ({
+                name: bankName,
+                // Valor do empréstimo por banco (guardado na coluna loan_amount).
+                loan_amount: s.expenses.valorEmprestimo[origIndex] || "",
+                expenses: {
+                    valorAquisicao: s.expenses.valorAquisicao[origIndex] || "",
+                    valorEmprestimo: s.expenses.valorEmprestimo[origIndex] || "",
+                    prestacao: s.expenses.prestacao[origIndex] || "",
+                    duracao: s.expenses.duracao[origIndex] || "",
+                    seguroVida: s.expenses.seguroVida[origIndex] || "",
+                    // Proveniência do seguro de vida (linha 340): "simulador_lf"
+                    // quando veio do nosso simulador. Nunca da FINE do banco.
+                    seguroVidaFonte: s.expenses.seguroVidaFonte?.[origIndex] || "",
+                    multirriscos: s.expenses.multirriscos[origIndex] || "",
+                    outrasObrigacoes: s.expenses.outrasObrigacoes[origIndex] || "",
+                    custosOperacao: s.expenses.custosOperacao[origIndex] || "",
+                    impostosEscritura: s.expenses.impostosEscritura?.[origIndex] || "",
+                    // Total mensal recorrente — VAZIO enquanto faltar uma das
+                    // parcelas (prestação / seguro de vida / multirriscos). Um
+                    // "0,00€" gravado aqui viajava para o relatório FINE (que lê
+                    // despesas_totais) como se fosse o custo mensal do banco.
+                    despesasTotais: (() => {
+                        const total = simTotalValueOrNull(s, origIndex, "mensal");
+                        return total === null ? "" : simFmtMoney(total);
+                    })(),
+                },
+                rates: {
+                    spread: s.rates.spread[origIndex] || "",
+                    euribor: s.rates.euribor[origIndex] || "",
+                    // Texto da estrutura da taxa (decisão D2) — nunca uma projeção.
+                    estruturaTaxa: s.rates.estruturaTaxa?.[origIndex] || "",
+                },
+            })),
+    }));
+}
+
+// Stable string of the payload — two states with the same key are equal, so a
+// save is skipped when nothing actually changed (avoids spamming the server and
+// prevents any save-loop).
+function simMapPayloadKey(scenarios) {
+    return JSON.stringify(buildSimMapPayload(scenarios));
+}
+
+// Relógio da última gravação — "14:32:07" no próprio dia, "21/08/2026 às 14:32"
+// quando a gravação vem de um dia anterior (o carimbo agora sobrevive a um
+// refresh, por isso pode ser bem mais antigo do que a sessão atual).
+function simMapClock(date) {
+    const today = new Date();
+    const sameDay = date.getDate() === today.getDate()
+        && date.getMonth() === today.getMonth()
+        && date.getFullYear() === today.getFullYear();
+    if (sameDay) {
+        return date.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    }
+    return `${date.toLocaleDateString('pt-PT')} às ${date.toLocaleTimeString('pt-PT', { hour: '2-digit', minute: '2-digit' })}`;
+}
+
+// Inline auto-save status indicator (no modal, no button): sem "Guardar" a GC
+// precisa de ver, sem ambiguidade, que o mapa ficou gravado e a que horas.
+function SimMapSaveStatus({ status, lastSavedAt, onRetry, onReload, onForceSave }) {
+    if (status === 'saving') {
+        return (
+            <span className="inline-flex items-center gap-1.5 text-xs text-gray-500">
+                <FaSpinner className="animate-spin" /> A guardar…
+            </span>
+        );
+    }
+    if (status === 'conflict') {
+        // Optimistic-concurrency conflict (MED-6): another editor saved a newer
+        // version. We do NOT overwrite on our own — the auto-save pauses and the
+        // GC decides: reload and see theirs, or keep what she has and force it.
+        // Both exits must exist; a conflict with only "Recarregar" is a dead end
+        // that silently throws away everything typed since.
+        return (
+            <span className="inline-flex items-center gap-2 text-xs text-amber-600 font-medium">
+                Alterado por outro utilizador
+                <button type="button" onClick={onReload} className="underline hover:no-underline">Recarregar</button>
+                <button type="button" onClick={onForceSave} className="underline hover:no-underline">Guardar assim mesmo</button>
+            </span>
+        );
+    }
+    if (status === 'error') {
+        return (
+            <span className="inline-flex items-center gap-2 text-xs text-red-600 font-medium">
+                Erro ao guardar
+                <button type="button" onClick={onRetry} className="underline hover:no-underline">Tentar novamente</button>
+            </span>
+        );
+    }
+    if (lastSavedAt) {
+        return (
+            <span className="inline-flex items-center gap-1.5 text-xs text-green-600 font-medium">
+                Última gravação automática efetuada a {simMapClock(lastSavedAt)}
+            </span>
+        );
+    }
+    // Nunca gravado (mapa novo): sem botão e sem carimbo, o espaço ficaria vazio
+    // e nada diria à GC que o mapa se grava sozinho.
+    return (
+        <span className="inline-flex items-center gap-1.5 text-xs text-gray-500">
+            As alterações são guardadas automaticamente.
+        </span>
+    );
+}
+
 // Simulation Map Card Component
-function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEdit = false, defaultLoanCapital = "", financingType = "", defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false }) {
+function SimulationMapCard({ processId, proposalId, processNumber = "", clientName = "", initialScenarios = [], initialMapVersion = 0, initialMapSavedAt = null, canEdit = false, defaultLoanCapital = "", financingType = "", exclusiveBankColumn = null, defaultAcquisition = "", onRegisterPdf = null, fineExtractionEnabled = false, bankContacts = [], onRegisterFineAnalyzer = null, onFineAnalyzingChange = null }) {
     // Multiopções (cenários) + coluna "ATUAL" só nas Transferências: o cliente já
     // tem um empréstimo e quer comparar a situação atual com as opções de mudança.
     const isTransfer = financingType === 'Transferência';
-    const [isSaving, setIsSaving] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [saveStatus, setSaveStatus] = useState('idle'); // 'idle' | 'saving' | 'saved' | 'error' | 'conflict'
+    // Hora da última gravação. Semeada com o carimbo que vem do servidor para o
+    // indicador não desaparecer a cada refresh — sem botão "Guardar", um espaço
+    // vazio lê-se como "isto nunca foi gravado".
+    const [lastSavedAt, setLastSavedAt] = useState(() => (initialMapSavedAt ? new Date(initialMapSavedAt) : null));
+    const [collapsed, setCollapsed] = useCollapseMemory('simulation-map');
     const [view, setView] = useState("primeiroMes");
     const [activeIdx, setActiveIdx] = useState(0);
 
     const buildScenarios = (scen, capital, acquisition) => {
         if (scen && scen.length > 0) return scen.map(s => simScenarioFromBackend(s, capital, acquisition));
-        return [simBlankScenario(0, capital, isTransfer, acquisition)];
+        return [simBlankScenario(0, capital, isTransfer, acquisition, null, exclusiveBankColumn)];
     };
 
     const [scenarios, setScenarios] = useState(() => buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
 
+    // Auto-save plumbing: refs so the debounce/flush logic always sees the latest
+    // state without re-subscribing effects on every keystroke.
+    const scenariosRef = useRef(scenarios);
+    scenariosRef.current = scenarios;
+    const savedKeyRef = useRef(null); // payload key of the last successful save (baseline)
+    const savingRef = useRef(false);  // a save request is currently in flight (serialize)
+    const doSaveRef = useRef(null);   // always points at the latest doSave closure
+    const saveFailuresRef = useRef(0); // consecutive save failures (drives backoff; reset on success)
+    const mapVersionRef = useRef(initialMapVersion); // optimistic-concurrency token (max row id)
+    // A 409 pauses the auto-save until the GC picks an exit (reload / force).
+    // Without this gate every later keystroke re-fires a save that can only 409
+    // again, and the card looks broken while quietly dropping the work.
+    const conflictRef = useRef(false);
+    const conflictVersionRef = useRef(null); // server's current token, from the 409 body
+    // Separador que a aplicação de uma FINE quer deixar selecionado. A submissão
+    // que vem logo a seguir faz router.reload({ only: ['bankFines'] }) e o efeito
+    // aqui em baixo repunha o separador 0, mandando para o PDF e para a página do
+    // cliente o cenário antigo (vazio) em vez do que a FINE preencheu — validação
+    // #190, secção 4. A ref segura a seleção enquanto as props do servidor
+    // estiverem atrás do estado local. { proposalId, idx } — o proposalId evita
+    // que uma seleção pendente se aplique a outro processo.
+    const pendingActiveIdxRef = useRef(null);
+
     // Reload from backend when props change (after save / navigation).
+    //
+    // A comparação é por CONTEÚDO, não por referência: desde que a página se
+    // recarrega sozinha quando o servidor muda (LF-1087), `initialScenarios`
+    // chega como um array novo em cada atualização de fundo, mesmo quando o
+    // mapa não mexeu — e a dependência por referência descartava o que a GC
+    // estivesse a escrever na grelha. Só se recomeça quando os dados do
+    // servidor são mesmo outros.
+    const backendScenariosKey = JSON.stringify([initialScenarios, defaultLoanCapital, defaultAcquisition]);
     useEffect(() => {
-        setScenarios(buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition));
-        setActiveIdx(0);
-    }, [initialScenarios, defaultLoanCapital, defaultAcquisition]);
+        const rebuilt = buildScenarios(initialScenarios, defaultLoanCapital, defaultAcquisition);
+        const pending = pendingActiveIdxRef.current;
+        const pendingHere = pending !== null && pending.proposalId === proposalId;
+        // Props atrasadas em relação ao estado local: o reload parcial da
+        // submissão da FINE reentra aqui com os cenários de ANTES da aplicação
+        // (o auto-save do mapa ainda vai a caminho). Reconstruir daqui apagava
+        // os valores acabados de aplicar e repunha o separador 0 — por isso
+        // ignora-se este lote de props e a seleção continua pendente.
+        if (pendingHere && simMapPayloadKey(rebuilt) !== simMapPayloadKey(scenariosRef.current)) return;
+        pendingActiveIdxRef.current = null;
+        setScenarios(rebuilt);
+        setActiveIdx(pendingHere ? Math.min(Math.max(pending.idx, 0), rebuilt.length - 1) : 0);
+        // Freshly-loaded backend state IS the saved baseline — not dirty.
+        savedKeyRef.current = simMapPayloadKey(rebuilt);
+        // Resync the concurrency token — but NEVER backwards. The token is the
+        // map's MAX(id), so it only ever grows; a props re-run that arrives
+        // after the card has saved carries the version the page was RENDERED
+        // with, which is older than what we already know. Re-seeding blindly
+        // put the token behind the server and the next save — including the
+        // flush on the way out — died with a 409, losing the edit. Measured on
+        // lf.outsmartis.dev: prop 977 vs server 983.
+        mapVersionRef.current = Math.max(mapVersionRef.current ?? 0, initialMapVersion);
+        saveFailuresRef.current = 0;
+        conflictRef.current = false;
+        conflictVersionRef.current = null;
+        setLastSavedAt(initialMapSavedAt ? new Date(initialMapSavedAt) : null);
+        setSaveStatus('idle');
+        // Dependência por CONTEÚDO (backendScenariosKey), não por referência: a
+        // live-sync (LF-1087) faz router.reload({ only: [...] }) a cada ~30s e
+        // `initialScenarios` chega como um array novo em cada tick de fundo. Uma
+        // dep por referência re-corria este efeito e `setScenarios(rebuilt)`
+        // apagava as edições em curso da GC. Só se reconstrói quando os dados do
+        // servidor mudam mesmo. initialMapVersion/initialMapSavedAt continuam nas
+        // deps para ressincronizar o token de concorrência e o carimbo.
+    }, [backendScenariosKey, initialMapVersion, initialMapSavedAt]);
 
     const activeScenario = scenarios[activeIdx] || scenarios[0];
     const banks = activeScenario.banks;
@@ -1751,9 +2456,22 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         });
     };
 
-    const handleAddScenario = () => {
+    const handleAddScenario = (type = null) => {
         setScenarios(prev => {
-            const next = [...prev, simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition)];
+            // Herda as colunas de banco da aba atual (como um cenário criado a
+            // partir de uma FINE), para não voltar aos bancos por defeito e
+            // desalinhar as colunas entre cenários do mesmo processo.
+            const source = prev[activeIdx] || prev[0];
+            // LF-303: o cenário Multiopções ("o cliente quer pedir mais dinheiro")
+            // nasce IDÊNTICO em ESTRUTURA — mesmas colunas de banco e os valores
+            // herdados do processo (valor de aquisição / do empréstimo) — mas com
+            // as células de oferta VAZIAS, para manter a uniformidade do documento
+            // sem publicar números copiados do cenário de cima que não
+            // correspondem ao novo valor pedido. A GC preenche a oferta do novo
+            // montante. É blankScenarioLike, o mesmo do #190.
+            const next = [...prev, source
+                ? blankScenarioLike(source, type)
+                : simBlankScenario(prev.length, defaultLoanCapital, isTransfer, defaultAcquisition, type, exclusiveBankColumn)];
             setActiveIdx(next.length - 1);
             return next;
         });
@@ -1765,48 +2483,105 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
         setActiveIdx(prev => (index <= prev && prev > 0 ? prev - 1 : prev));
     };
 
-    // ---- FINE auto-analysis (Phase 1) ----
-    // Upload a FINE PDF for one bank column, get a prefill suggestion back, and
-    // let the GC review + confirm it. Nothing touches the map until the GC
-    // applies the suggestion AND then saves — never a silent overwrite.
-    const fineInputRef = useRef(null);
-    const [fineUploadBank, setFineUploadBank] = useState(null); // bank index being analysed
-    const [fineLoadingBank, setFineLoadingBank] = useState(null);
-    const [fineReview, setFineReview] = useState(null); // { bankIndex, fields:[{col,label,bucket,proposed,current,confidence,low,checked}] }
+    // Um cenário novo do mesmo processo: mesmas colunas de banco (para as
+    // extrações da FINE caírem na coluna certa) e os valores herdados do
+    // processo; tudo o resto vazio.
+    const blankScenarioLike = (source, type) => ({
+        name: "",
+        type,
+        banks: [...source.banks],
+        expenses: Object.fromEntries(Object.keys(source.expenses).map(key => [
+            key,
+            source.banks.map((_, i) => (
+                key === "valorAquisicao" || key === "valorEmprestimo" ? (source.expenses[key][i] || "") : ""
+            )),
+        ])),
+        rates: Object.fromEntries(Object.keys(source.rates).map(key => [key, source.banks.map(() => "")])),
+    });
 
-    const openFinePicker = (bankIndex) => {
-        setFineUploadBank(bankIndex);
+    // Tipos de cenário (LF-343) que ainda não existem no mapa.
+    const missingScenarioTypes = SIM_SCENARIO_TYPES.filter(t => !scenarios.some(s => s.type === t.key));
+
+    // ---- FINE auto-analysis (LF-1108: upload ÚNICO, sem coluna de destino) ----
+    // Um só ponto de upload (o "Adiciona mais FINES" em baixo, na caixa Bancos
+    // Mutuantes) corre a extração; a caixa de revisão ganha um dropdown de
+    // bancos com o MAIS PROVÁVEL pré-selecionado (BankNameMatcher sobre o
+    // mutuante extraído) e a GC pode corrigir antes de aplicar. Nothing touches
+    // the map until the GC applies the suggestion — never a silent overwrite.
+    //
+    // A FINE describes SEVERAL offers (LF-343): taxa variável 6M/12M, mista,
+    // fixa, outros. The review is grouped per scenario and each group lands on
+    // the map tab of that type, creating the tab when it does not exist yet.
+    // Scenarios the FINE does not describe stay empty.
+    const fineInputRef = useRef(null);
+    const [fineAnalyzing, setFineAnalyzing] = useState(false);
+    // { bankName, options, suggestedBank, fineBankName, rawGroups, threshold,
+    //   groups: [{ type, label, fields:[{col,label,bucket,proposed,current,confidence,low,checked}] }] }
+    const [fineReview, setFineReview] = useState(null);
+
+    const openFinePicker = () => {
         // Reset so re-selecting the same file re-triggers onChange.
         if (fineInputRef.current) fineInputRef.current.value = "";
         fineInputRef.current?.click();
     };
 
-    const handleFineFileSelected = async (e) => {
-        const file = e.target.files?.[0];
-        const bankIndex = fineUploadBank;
-        if (!file || bankIndex == null || !proposalId) return;
+    // O "Adiciona mais FINES" vive noutro cartão (BanksProcessCard); o picker, a
+    // extração e o modal de revisão vivem aqui, ao pé do mapa que preenchem.
+    // Regista-se o picker no pai a cada render (mesmo padrão do onRegisterPdf).
+    useEffect(() => {
+        if (onRegisterFineAnalyzer) onRegisterFineAnalyzer(openFinePicker);
+    });
+    useEffect(() => {
+        if (onFineAnalyzingChange) onFineAnalyzingChange(fineAnalyzing);
+    }, [fineAnalyzing]);
 
-        setFineLoadingBank(bankIndex);
-        try {
-            const fd = new FormData();
-            fd.append('fine', file);
-            fd.append('scenario_index', String(activeIdx));
-            fd.append('bank_name', banks[bankIndex] || '');
+    // Link to a known BankContact by an EXACT normalized-name match, not the
+    // lossy short-code (#187 review MED-4): bankShort() collapses everything
+    // outside its 9-entry map, so two different columns could resolve to the
+    // same code and submit against the wrong bank. The map columns are free
+    // text (no <select> to reuse), so exact bankNorm equality is the safe
+    // equivalent — no match simply sends no id (a free-text bank).
+    const fineContactIdFor = (bankName) => {
+        const contact = bankContacts.find((c) => bankNorm(c.bank_name) === bankNorm(bankName));
+        return contact?.id ? String(contact.id) : null;
+    };
 
-            const { data } = await axios.post(
-                route('process.analyze-fine', { id: proposalId }),
-                fd,
-                { headers: { 'Content-Type': 'multipart/form-data' } }
-            );
+    // Reconstrói os grupos de campos da revisão para o banco ESCOLHIDO no
+    // dropdown — o "atual" de cada campo é o da coluna desse banco, por isso
+    // mudar a escolha tem de recalcular tudo (e repõe os checks por defeito).
+    const buildFineGroups = (rawGroups, bankName, threshold) => {
+        // H-1 (revisão #190): a coluna de destino resolve-se pelo NOME do
+        // banco, nunca pelo índice da aba onde a FINE foi analisada. Cada
+        // cenário tem a sua própria lista de colunas (adicionar/remover/
+        // renomear mexem só na aba ativa), por isso o índice 1 de uma aba
+        // pode ser outro banco na aba seguinte — e a oferta vinculativa
+        // acabava por baixo do nome errado, no mapa, no PDF e na página do
+        // cliente. -1 = o banco ainda não tem coluna nesse cenário; a coluna
+        // é criada ao aplicar.
+        // "Valor de Aquisição" and "Valor do empréstimo" are SEEDED on every
+        // scenario from the process itself (simBlankScenario / simScenarioFromBackend),
+        // so their cells are never empty. Treating a seed as "a value the GC typed"
+        // meant the FINE's real figures were dropped for every bank after the first
+        // — only the first FINE landed while the scenario still had no columns — and
+        // the map ended up comparing one real loan against the process placeholder
+        // on all the other banks. A cell still holding the seed is nobody's edit.
+        const seededFromProcess = {
+            valorAquisicao: defaultAcquisition ? simFmtMoney(simParseNum(defaultAcquisition)) : '',
+            valorEmprestimo: defaultLoanCapital ? simFmtMoney(simParseNum(defaultLoanCapital)) : '',
+        };
+        const isUntouchedSeed = (key, current) =>
+            Object.prototype.hasOwnProperty.call(seededFromProcess, key)
+            && seededFromProcess[key] !== ''
+            && String(current).trim() === String(seededFromProcess[key]).trim();
 
-            const mapped = data?.mapped || {};
-            const threshold = data?.low_confidence_threshold ?? 0.7;
-            const fields = Object.entries(mapped).map(([col, info]) => {
-                const meta = FINE_MAP_FIELDS[col] || { label: col, bucket: 'expenses' };
-                const current = (activeScenario[meta.bucket]?.[col]?.[bankIndex]) || '';
+        const buildFields = (mapped, targetScenario) => {
+            const col = targetScenario ? simBankColumnIndex(targetScenario, bankName) : -1;
+            return Object.entries(mapped || {}).map(([key, info]) => {
+                const meta = FINE_MAP_FIELDS[key] || { label: key, bucket: 'expenses' };
+                const current = (col >= 0 ? targetScenario?.[meta.bucket]?.[key]?.[col] : '') || '';
                 const conf = info.confidence;
                 return {
-                    col,
+                    col: key,
                     label: meta.label,
                     bucket: meta.bucket,
                     proposed: info.value,
@@ -1815,134 +2590,690 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                     low: conf == null || conf < threshold,
                     // Default: keep out fields that would overwrite a value the GC
                     // already typed — those start unchecked so nothing is lost by
-                    // accident; empty cells are pre-checked for convenience.
-                    checked: current === '' || current == null,
+                    // accident; empty cells, and cells still holding the process
+                    // seed, are pre-checked for convenience.
+                    checked: current === '' || current == null || isUntouchedSeed(key, current),
                 };
             });
+        };
 
-            if (fields.length === 0) {
-                handleToast({
-                    message: 'FINE analisada',
-                    description: 'Não foram encontrados campos preenchíveis nesta FINE.',
-                    type: 'info',
-                });
-            } else {
-                setFineReview({ bankIndex, fields });
+        return rawGroups.map((group) => {
+            const existing = group.type ? scenariosRef.current.find(s => s.type === group.type) : (scenariosRef.current[activeIdx] || scenariosRef.current[0]);
+            return {
+                type: group.type || null,
+                label: group.label || (group.type ? simScenarioLabel({ type: group.type }, 0) : (activeScenario.name || 'Cenário atual')),
+                isNew: !!group.type && !existing,
+                fields: buildFields(group.mapped, existing),
+            };
+        }).filter(g => g.fields.length > 0);
+    };
+
+    // Banco escolhido no dropdown da revisão mudou: recalcular grupos + contacto.
+    const changeFineReviewBank = (bankName) => {
+        setFineReview(prev => prev ? {
+            ...prev,
+            bankName,
+            bankContactId: fineContactIdFor(bankName),
+            groups: buildFineGroups(prev.rawGroups, bankName, prev.threshold),
+        } : prev);
+    };
+
+    const handleFineFileSelected = async (e) => {
+        const file = e.target.files?.[0];
+        if (!file || !proposalId) return;
+
+        setFineAnalyzing(true);
+        try {
+            const fd = new FormData();
+            fd.append('fine', file);
+            fd.append('scenario_index', String(activeIdx));
+            // As colunas do mapa seguem no pedido: a resposta traz a MAIS
+            // PROVÁVEL (mutuante da FINE × BankNameMatcher) para pré-selecionar.
+            for (const b of banks) {
+                if (b) fd.append('bank_options[]', b);
             }
+
+            // ANALYSE ONLY — this does NOT submit the FINE (no BankFine is created,
+            // #187 review HIGH-1). Submission happens on confirm, in applyFineReview.
+            const { data } = await axios.post(
+                route('process.analyze-fine', { id: proposalId }),
+                fd,
+                { headers: { 'Content-Type': 'multipart/form-data' } }
+            );
+
+            const threshold = data?.low_confidence_threshold ?? 0.7;
+            // Cenários da FINE; sem eles (extração antiga) trata-se o "mapped"
+            // plano como um único cenário sem tipo, aplicado à aba ativa.
+            const rawGroups = (data?.scenarios?.length ? data.scenarios : [{ type: null, mapped: data?.mapped || {} }]);
+
+            const fineBankName = data?.fine_bank_name || '';
+            const suggestedBank = data?.suggested_bank || '';
+
+            // Opções do dropdown: as colunas do mapa (sem a coluna do
+            // empréstimo ATUAL — nem a pseudo-coluna nem uma renomeada tipo
+            // "BCP ATUAL": é o empréstimo atual do cliente numa Transferência,
+            // não um banco) e, quando a FINE é de um banco AINDA SEM coluna, a
+            // opção de criar essa coluna (o código curto do mutuante).
+            // applyFineReview já cria a coluna quando ela não existe no
+            // separador de destino.
+            const columnOptions = banks
+                .filter(b => b && !simBankIsCurrentLoan(b))
+                .map(b => ({ value: b, label: b, isNew: false }));
+            let newColumnOption = null;
+            if (fineBankName && !suggestedBank) {
+                const code = simBankCanonical(fineBankName);
+                if (code && !columnOptions.some(o => simBankMatches(o.value, code))) {
+                    newColumnOption = { value: code, label: `${code} (nova coluna)`, isNew: true };
+                }
+            }
+            const options = newColumnOption ? [...columnOptions, newColumnOption] : columnOptions;
+            // Pré-seleção: SÓ o banco sugerido pelo matcher. Sem sugestão fica
+            // por escolher (aviso âmbar, baixa confiança — a decisão é da GC):
+            // um mutuante ilegível/ruído de OCR pré-selecionava a sua própria
+            // "(nova coluna)" com um nome de lixo (revisão 28/08). A opção de
+            // nova coluna continua no dropdown, mas nunca pré-selecionada.
+            const initialBank = suggestedBank || '';
+
+            // Always open the confirm dialog (even with zero prefillable fields):
+            // that dialog is the ONLY place the FINE gets submitted, so the GC must
+            // reach it to publish. Carry what submitAnalysedFine needs.
+            setFineReview({
+                bankName: initialBank,
+                options,
+                suggestedBank,
+                fineBankName,
+                rawGroups,
+                threshold,
+                groups: buildFineGroups(rawGroups, initialBank, threshold),
+                extractionId: data?.extraction_id ?? null,
+                bankContactId: initialBank ? fineContactIdFor(initialBank) : null,
+            });
         } catch (err) {
+            // Nothing was submitted (no BankFine on failure), so there is no list to
+            // refresh — just surface the extraction error.
             handleToast({
                 message: 'Não foi possível analisar a FINE',
                 description: err?.response?.data?.message || 'Tente novamente.',
                 type: 'error',
             });
         } finally {
-            setFineLoadingBank(null);
-            setFineUploadBank(null);
+            setFineAnalyzing(false);
         }
     };
 
-    const toggleFineField = (idx) => {
+    const toggleFineField = (groupIdx, idx) => {
         setFineReview(prev => prev ? {
             ...prev,
-            fields: prev.fields.map((f, i) => i === idx ? { ...f, checked: !f.checked } : f),
+            groups: prev.groups.map((g, gi) => gi !== groupIdx ? g : {
+                ...g,
+                fields: g.fields.map((f, i) => i === idx ? { ...f, checked: !f.checked } : f),
+            }),
         } : prev);
     };
 
-    const applyFineReview = () => {
-        if (!fineReview) return;
-        const { bankIndex, fields } = fineReview;
-        setActive(s => {
-            for (const f of fields) {
-                if (!f.checked) continue;
-                if (s[f.bucket] && s[f.bucket][f.col]) {
-                    s[f.bucket][f.col][bankIndex] = f.proposed;
+    const [fineSubmitting, setFineSubmitting] = useState(false);
+    const applyFineReview = async () => {
+        if (!fineReview || fineSubmitting) return;
+        const { bankName, groups, extractionId, bankContactId } = fineReview;
+        // Sem banco escolhido não há coluna de destino — o botão está
+        // desativado, isto é só a rede de segurança.
+        if (!bankName) return;
+
+        // Quantos separadores novos isto criou. Contado no ciclo abaixo, onde a
+        // criação acontece de facto: contá-lo à cabeça passou a dar um número a
+        // mais desde que um separador vazio é reaproveitado em vez de duplicado.
+        let created = 0;
+
+        // 1) Copy the checked values into the map (client-side; the map's own
+        //    auto-save persists them — there is no "Guardar" button since #186).
+        //    O separador que recebeu a FINE fica SELECIONADO no fim: o PDF e a
+        //    página pública do cliente usam o cenário ativo, por isso deixar a
+        //    aba antiga (vazia) selecionada arriscava enviar um mapa em branco
+        //    ao cliente (validação #190, achado 3).
+        //    A aplicação é calculada FORA do updater do setScenarios: o updater
+        //    só corre na fase de render, por isso ler dele o índice aplicado era
+        //    uma corrida — o setActiveIdx a seguir podia ainda ver `null` e não
+        //    selecionar separador nenhum. `scenariosRef` traz sempre o estado
+        //    mais recente, e o resultado é aplicado de uma vez.
+        let appliedIdx = null;
+        let next = [...scenariosRef.current];
+        // Uma FINE pode descrever DOIS cenários do mesmo tipo (duas ofertas
+        // diferentes caem ambas em "outros"), por isso cada grupo tem de ir
+        // para um separador distinto — senão o segundo escrevia por cima do
+        // primeiro e a segunda oferta do banco desaparecia.
+        const usedIdx = new Set();
+        // LF-1127: quando um separador de destino JÁ tinha valores antes desta
+        // aplicação, avisa-se depois — só informativo, nada é bloqueado.
+        let targetHadValues = false;
+        // LF-1099: cada coluna preenchida pela FINE dispara a simulação
+        // automática do NOSSO seguro de vida (Real Vida) para essa coluna.
+        const autoQuoteTargets = [];
+        for (const group of (groups || [])) {
+            if (!group.fields.some(f => f.checked)) continue;
+
+            let idx = group.type
+                ? next.findIndex((s, i) => s.type === group.type && !usedIdx.has(i))
+                : activeIdx;
+            if (idx < 0) {
+                // The FINE's scenario type has no tab yet. Before creating one,
+                // adopt an untyped tab that is still empty — every process starts
+                // with exactly such a tab ("Cenário 1"), and appending beside it
+                // left it behind for good: a permanently empty FIRST tab. Clicking
+                // it showed a blank map, which reads as "it deleted everything",
+                // and applying the next FINE jumped back and made the data
+                // "reappear". Nothing was ever lost; the GC was just looking at a
+                // phantom tab. Prefer the tab she is on, then any other.
+                const canAdopt = (s, i) => !usedIdx.has(i) && !s.type && !simScenarioIsFilled(s);
+                const adoptIdx = canAdopt(next[activeIdx] ?? {}, activeIdx)
+                    ? activeIdx
+                    : next.findIndex(canAdopt);
+                if (adoptIdx >= 0) {
+                    // Clearing the name lets simScenarioLabel name it after the
+                    // type, so the tab stops reading "Cenário 1" once it holds a
+                    // typed offer.
+                    next[adoptIdx] = { ...next[adoptIdx], type: group.type, name: '' };
+                    idx = adoptIdx;
+                } else {
+                    // O cenário que a FINE descreve ainda não existe no mapa —
+                    // cria-se com as mesmas colunas de banco.
+                    next = [...next, blankScenarioLike(next[activeIdx] || next[0], group.type)];
+                    idx = next.length - 1;
+                    created += 1;
                 }
             }
-        });
-        setFineReview(null);
-        handleToast({
-            message: 'Valores aplicados ao mapa',
-            description: 'Reveja os campos assinalados e clique em “Guardar” para confirmar.',
-            type: 'success',
-        });
-    };
+            usedIdx.add(idx);
 
-    const handleSave = async () => {
-        if (!proposalId) return;
+            // LF-1127: o aviso mede o separador ANTES desta aplicação.
+            if (simScenarioIsFilled(next[idx])) targetHadValues = true;
 
-        setIsSaving(true);
-        try {
-            const scenariosData = scenarios.map(s => ({
-                name: s.name || null,
-                banks: s.banks.map((bankName, index) => ({
-                    name: bankName,
-                    // Valor do empréstimo por banco (guardado na coluna loan_amount).
-                    loan_amount: s.expenses.valorEmprestimo[index] || "",
-                    expenses: {
-                        valorAquisicao: s.expenses.valorAquisicao[index] || "",
-                        valorEmprestimo: s.expenses.valorEmprestimo[index] || "",
-                        prestacao: s.expenses.prestacao[index] || "",
-                        duracao: s.expenses.duracao[index] || "",
-                        seguroVida: s.expenses.seguroVida[index] || "",
-                        multirriscos: s.expenses.multirriscos[index] || "",
-                        outrasObrigacoes: s.expenses.outrasObrigacoes[index] || "",
-                        custosOperacao: s.expenses.custosOperacao[index] || "",
-                        despesasTotais: simFmtMoney(simTotalValue(s, index, "mensal")),
-                    },
-                    rates: {
-                        spread: s.rates.spread[index] || "",
-                        euribor: s.rates.euribor[index] || "",
-                    },
-                })),
-            }));
-
-            await router.patch(route('process.update-simulation-map', { id: proposalId }), {
-                scenarios: scenariosData
-            }, {
-                preserveScroll: true,
-                onSuccess: () => {
-                    handleToast({ message: 'Mapa de simulação guardado', type: 'success' });
-                },
-                onError: (errors) => {
-                    handleToast({
-                        message: 'Não foi possível guardar o mapa de simulação',
-                        description: Object.values(errors)[0] || 'Tente novamente.',
-                        type: 'error',
-                    });
-                },
-                onFinish: () => {
-                    setIsSaving(false);
+            const clone = JSON.parse(JSON.stringify(next[idx]));
+            // H-1: a coluna é a do BANCO desta FINE dentro DESTE cenário. Se
+            // este separador ainda não tem esse banco, cria-se a coluna em vez
+            // de escrever às cegas por cima da coluna de outro banco. Uma FINE
+            // escreve SEMPRE numa única coluna por separador — a escolhida no
+            // dropdown de revisão (invariante verificado na LF-1127).
+            let col = simBankColumnIndex(clone, bankName);
+            if (col < 0) col = simAppendBankColumn(clone, bankName);
+            for (const f of group.fields) {
+                if (!f.checked) continue;
+                if (clone[f.bucket] && clone[f.bucket][f.col]) {
+                    clone[f.bucket][f.col][col] = f.proposed;
                 }
-            });
-        } catch (error) {
+            }
+            // Auto-simulação do seguro (LF-1099): com os dados ACABADOS de
+            // aplicar nesta coluna. Nunca por cima de um valor que a GC
+            // escreveu à mão (fonte vazia + célula preenchida) — recalcular é
+            // sempre possível pela ação discreta na célula.
+            const manualSeguro = String(clone.expenses.seguroVida?.[col] || '').trim() !== ''
+                && !(clone.expenses.seguroVidaFonte?.[col]);
+            if (!manualSeguro) {
+                autoQuoteTargets.push({
+                    idx,
+                    bankName,
+                    loan: clone.expenses.valorEmprestimo?.[col] || '',
+                    duracao: clone.expenses.duracao?.[col] || '',
+                    spread: clone.rates.spread?.[col] || '',
+                    euribor: clone.rates.euribor?.[col] || '',
+                });
+            }
+            next[idx] = clone;
+            if (appliedIdx === null) appliedIdx = idx;
+        }
+        setScenarios(next);
+        if (appliedIdx !== null) {
+            setActiveIdx(appliedIdx);
+            // Segura a seleção contra o reload parcial que a submissão dispara
+            // já a seguir (ver pendingActiveIdxRef).
+            pendingActiveIdxRef.current = { proposalId, idx: appliedIdx };
+        }
+        if (targetHadValues) {
+            // LF-1127 — informativo apenas: nada foi apagado sem confirmação
+            // (os campos que sobrescrevem valores começam desmarcados), mas a
+            // GC deve saber que o separador não estava vazio.
             handleToast({
-                message: 'Não foi possível guardar o mapa de simulação',
-                description: 'Ocorreu um erro inesperado. Tente novamente.',
+                message: 'Este separador já tinha valores anteriores',
+                description: 'Os campos assinalados na revisão substituíram os valores da coluna deste banco; os restantes ficaram como estavam.',
+                type: 'info',
+            });
+        }
+        // Dispara as cotações do seguro em fundo — o resultado cai nas células
+        // quando chegar; falhas mostram toast e a célula fica manual com
+        // "recalcular" (LF-1099).
+        runAutoLifeQuotes(autoQuoteTargets);
+
+        // 2) SUBMIT the FINE — this is the explicit, confirmed publish (#187 review
+        //    HIGH-1). Without a completed extraction to promote there is nothing to
+        //    submit, so just close.
+        if (!extractionId) {
+            setFineReview(null);
+            handleToast({
+                message: 'Valores aplicados ao mapa',
+                description: created > 0
+                    ? `${created} cenário(s) criado(s) a partir da FINE. Reveja os valores antes de seguirem para o cliente. As alterações são guardadas automaticamente.`
+                    : 'Reveja os valores aplicados antes de seguirem para o cliente. As alterações são guardadas automaticamente.',
+                type: 'success',
+            });
+            return;
+        }
+
+        setFineSubmitting(true);
+        try {
+            await axios.post(route('process.fines.submit-analysed', { id: proposalId }), {
+                extraction_id: extractionId,
+                bank_contact_id: bankContactId,
+                bank_name: bankName,
+            });
+            // Now (and only now) is there a BankFine — refresh "FINEs submetidas".
+            router.reload({ only: ['bankFines'] });
+            setFineReview(null);
+            handleToast({
+                message: 'FINE submetida',
+                description: created > 0
+                    ? `Adicionada a “FINEs submetidas”. ${created} cenário(s) criado(s) a partir da FINE; reveja os valores antes de seguirem para o cliente.`
+                    : 'Adicionada a “FINEs submetidas”. Os valores assinalados foram copiados para o mapa e são guardados automaticamente.',
+                type: 'success',
+            });
+        } catch (err) {
+            handleToast({
+                message: 'Não foi possível submeter a FINE',
+                description: err?.response?.data?.message || 'Tente novamente.',
                 type: 'error',
             });
-            setIsSaving(false);
+        } finally {
+            setFineSubmitting(false);
         }
     };
 
+    // ---- Seguro de vida: sempre o NOSSO (Excel linha 340) ----
+    // O valor da FINE do banco nunca é usado. Desde a LF-1099 a simulação corre
+    // AUTOMATICAMENTE quando uma FINE preenche uma coluna (runAutoLifeQuotes);
+    // a ação discreta "recalcular" na célula é o caminho de recuperação quando
+    // a cotação falha ou a GC edita a célula à mão.
+    const [lifeQuoteBank, setLifeQuoteBank] = useState(null);
+
+    // Cotações automáticas depois de aplicar uma FINE (LF-1099): uma por
+    // separador preenchido, sequenciais (o SOAP da Real Vida não gosta de
+    // rajadas). O resultado escreve-se pela IDENTIDADE do banco dentro do
+    // separador de destino — nunca por índice guardado, que podia já ter
+    // mudado quando a resposta chega.
+    const runAutoLifeQuotes = async (targets) => {
+        if (!proposalId || !targets?.length) return;
+        let quoted = 0;
+        let firstError = null;
+        for (const t of targets) {
+            try {
+                const { data } = await axios.post(route('process.simulate-life-insurance', { id: proposalId }), {
+                    loan_amount: t.loan,
+                    duracao: t.duracao,
+                    spread: t.spread,
+                    euribor: t.euribor,
+                });
+                setScenarios(prev => prev.map((s, i) => {
+                    if (i !== t.idx) return s;
+                    const clone = JSON.parse(JSON.stringify(s));
+                    const col = simBankColumnIndex(clone, t.bankName);
+                    if (col < 0) return s; // a coluna já não existe — não escrever às cegas
+                    // Reavaliado à CHEGADA da resposta, não só ao disparo: se a GC
+                    // escreveu um valor à mão durante a ida-e-volta ao segurador
+                    // (célula preenchida sem proveniência do simulador), a cotação
+                    // não escreve por cima — o invariante é "nunca sobre um valor
+                    // posto à mão", em qualquer momento.
+                    if (String(clone.expenses.seguroVida?.[col] || '').trim() !== ''
+                        && !(clone.expenses.seguroVidaFonte?.[col])) {
+                        return s;
+                    }
+                    clone.expenses.seguroVida[col] = data.value;
+                    if (!clone.expenses.seguroVidaFonte) clone.expenses.seguroVidaFonte = clone.banks.map(() => "");
+                    clone.expenses.seguroVidaFonte[col] = data.source;
+                    return clone;
+                }));
+                quoted += 1;
+            } catch (err) {
+                if (!firstError) {
+                    firstError = err?.response?.data?.message || 'Preencha à mão o valor do nosso seguro.';
+                }
+            }
+        }
+        if (quoted > 0) {
+            handleToast({
+                message: 'Seguro de vida simulado',
+                description: 'Calculado automaticamente pelo nosso simulador (Real Vida) para a coluna preenchida pela FINE.',
+                type: 'success',
+            });
+        }
+        if (firstError) {
+            handleToast({
+                message: 'Não foi possível simular o seguro de vida',
+                description: `${firstError} A célula fica para preencher à mão — ou use “recalcular” na linha Seguro de Vida.`,
+                type: 'error',
+            });
+        }
+    };
+
+    const quoteLifeInsurance = async (bankIndex) => {
+        if (!proposalId) return;
+        setLifeQuoteBank(bankIndex);
+        try {
+            const { data } = await axios.post(route('process.simulate-life-insurance', { id: proposalId }), {
+                loan_amount: activeScenario.expenses.valorEmprestimo[bankIndex] || '',
+                // A linha "Duração" do mapa está em ANOS (é o que a extração da
+                // FINE lá escreve e o que o cabeçalho anuncia). O servidor
+                // converte se receber um prazo em meses.
+                duracao: activeScenario.expenses.duracao[bankIndex] || '',
+                spread: activeScenario.rates.spread[bankIndex] || '',
+                euribor: activeScenario.rates.euribor[bankIndex] || '',
+            });
+            setActive(s => {
+                s.expenses.seguroVida[bankIndex] = data.value;
+                if (!s.expenses.seguroVidaFonte) s.expenses.seguroVidaFonte = s.banks.map(() => "");
+                s.expenses.seguroVidaFonte[bankIndex] = data.source;
+            });
+            handleToast({
+                message: 'Seguro de vida simulado',
+                description: 'Valor calculado pelo nosso simulador (Real Vida).',
+                type: 'success',
+            });
+        } catch (err) {
+            handleToast({
+                message: 'Não foi possível simular o seguro de vida',
+                description: err?.response?.data?.message || 'Preencha à mão o valor do nosso seguro.',
+                type: 'error',
+            });
+        } finally {
+            setLifeQuoteBank(null);
+        }
+    };
+
+    // ---- Auto-save (debounced) ----
+    // The Mapa de Simulações persists itself ~1s after the last edit — no more
+    // relying on the GC clicking a button before navigating away. We use axios
+    // (JSON) rather than an Inertia visit on purpose: a background save must NOT
+    // reload props / reset the active scenario while the GC is still typing.
+    // `finalFlush` marks the save fired while the card is unmounting. There is
+    // no UI left to show a conflict on, so a 409 there would be silent by
+    // construction — it takes the version the server hands back and writes once.
+    const doSave = async ({ finalFlush = false } = {}) => {
+        if (!proposalId || !canEdit) return;
+        if (conflictRef.current) return; // paused on a conflict until the GC chooses
+        let retryFinalFlush = false;
+        const scen = scenariosRef.current;
+        const key = simMapPayloadKey(scen);
+        if (key === savedKeyRef.current) {
+            // Nothing changed since the last save — no-op (this is the save-loop guard).
+            setSaveStatus(prev => (prev === 'saving' ? 'saved' : prev));
+            return;
+        }
+        if (savingRef.current) return; // serialize: only one request in flight at a time
+        savingRef.current = true;
+        setSaveStatus('saving');
+        let ok = false; // did THIS request persist successfully?
+        try {
+            const { data } = await axios.patch(
+                route('process.update-simulation-map', { id: proposalId }),
+                { scenarios: buildSimMapPayload(scen), base_version: mapVersionRef.current }
+            );
+            savedKeyRef.current = key; // this exact snapshot is now persisted
+            if (data && typeof data.version !== 'undefined') {
+                mapVersionRef.current = data.version; // keep the concurrency token in sync
+            }
+            saveFailuresRef.current = 0; // healthy again — clear the backoff
+            setLastSavedAt(new Date());
+            setSaveStatus('saved');
+            ok = true;
+        } catch (error) {
+            // BLOCKER-1: on failure we STOP — no re-fire. A failing save must
+            // never become a hot retry loop; the next edit (debounce) or the
+            // "Tentar novamente" link drives the retry, spaced by a backoff.
+            saveFailuresRef.current += 1;
+            if (error?.response?.status === 409) {
+                // MED-6: the stored map is newer than our token. Do not overwrite
+                // on our own — pause the auto-save and let the GC choose. Keep
+                // the server's token: without it the card can never leave this
+                // state, because the token only ever advanced on a SUCCESSFUL
+                // save. Any write the server applied but whose response we never
+                // saw (a dropped connection, an unload beacon) would otherwise
+                // freeze it for good and 409 every later edit.
+                const serverVersion = error?.response?.data?.current_version;
+                const parsed = typeof serverVersion !== 'undefined' ? Number(serverVersion) : null;
+                if (finalFlush && parsed !== null) {
+                    // Leaving the page: nobody is left to answer a conflict, and
+                    // dropping the edit in silence is the worse outcome. Adopt
+                    // the server's version and try once more (not as a final
+                    // flush, so a second 409 stops at the conflict state).
+                    mapVersionRef.current = parsed;
+                    retryFinalFlush = true;
+                } else {
+                    conflictVersionRef.current = parsed;
+                    conflictRef.current = true;
+                    setSaveStatus('conflict');
+                }
+            } else {
+                setSaveStatus('error');
+            }
+        } finally {
+            savingRef.current = false;
+            // Re-fire ONLY after a successful save, and only if newer edits
+            // landed while this request was in flight. On failure we deliberately
+            // do not re-enter here (that was the unbounded 566 req/s loop) — the
+            // single exception is the unmount flush's one retry above.
+            if (retryFinalFlush) {
+                doSaveRef.current?.();
+            } else if (
+                ok && canEdit && proposalId &&
+                simMapPayloadKey(scenariosRef.current) !== savedKeyRef.current &&
+                doSaveRef.current
+            ) {
+                doSaveRef.current();
+            }
+        }
+    };
+    doSaveRef.current = doSave;
+
+    // Debounce: fire a save after the last change, and only while the map is
+    // both dirty and editable. Typing keeps resetting the timer, so the server
+    // sees one save after the pause, not one per keystroke. After consecutive
+    // failures we back off exponentially (2s, 4s, 8s… capped at 15s) so a
+    // persistently-failing endpoint is not hammered once per keystroke-pause.
+    useEffect(() => {
+        if (!canEdit || !proposalId) return;
+        if (conflictRef.current) return; // paused: a save could only 409 again
+        if (simMapPayloadKey(scenarios) === savedKeyRef.current) return; // not dirty
+        const fails = saveFailuresRef.current;
+        const delay = fails > 0 ? Math.min(1000 * 2 ** fails, 15000) : 1000;
+        const t = setTimeout(() => { doSaveRef.current?.(); }, delay);
+        return () => clearTimeout(t);
+    }, [scenarios, canEdit, proposalId]);
+
+    // Flush any pending debounced change when the card unmounts (Inertia
+    // navigation away) — that's the whole point: no silent data loss.
+    useEffect(() => {
+        return () => { doSaveRef.current?.({ finalFlush: true }); };
+    }, []);
+
+    // HIGH-3 — document unload guard. Flush-on-unmount only covers in-app
+    // Inertia navigation, NOT a browser reload / tab-close / back-button, so an
+    // edit made in the last ~1s before unload would be lost silently. We (a)
+    // best-effort flush the pending change via sendBeacon on pagehide, and (b)
+    // warn on beforeunload while the map is still dirty.
+    useEffect(() => {
+        if (!canEdit || !proposalId) return;
+
+        const isDirty = () => simMapPayloadKey(scenariosRef.current) !== savedKeyRef.current;
+
+        const beacon = () => {
+            if (!isDirty() || conflictRef.current) return;
+            try {
+                // POST alias — sendBeacon is POST-only and cannot set headers, so
+                // the CSRF token travels in the JSON body (Laravel reads _token
+                // from the request input).
+                const url = route('process.update-simulation-map.beacon', { id: proposalId });
+                const payload = JSON.stringify({
+                    scenarios: buildSimMapPayload(scenariosRef.current),
+                    base_version: mapVersionRef.current,
+                    _token: window?.document?.querySelector?.('meta[name="csrf-token"]')?.content,
+                });
+                navigator.sendBeacon?.(url, new Blob([payload], { type: 'application/json' }));
+            } catch (_) { /* best-effort only */ }
+        };
+
+        // beforeunload ONLY warns; it must not write. The prompt it raises can be
+        // cancelled, and a beacon fired here would already have been applied by
+        // the server while the page lives on with a stale token — every later
+        // auto-save would then 409 against a "conflict" the GC caused herself.
+        // pagehide only fires when the page really is going away, so the flush
+        // belongs there (and it is the more reliable of the two anyway).
+        const onBeforeUnload = (e) => {
+            if (!isDirty()) return;
+            e.preventDefault();
+            e.returnValue = ''; // triggers the browser's "unsaved changes" prompt
+            return '';
+        };
+        const onPageHide = () => beacon();
+
+        window.addEventListener('beforeunload', onBeforeUnload);
+        window.addEventListener('pagehide', onPageHide);
+        return () => {
+            window.removeEventListener('beforeunload', onBeforeUnload);
+            window.removeEventListener('pagehide', onPageHide);
+        };
+    }, [canEdit, proposalId]);
+
     // No PDF a ordem é diferente do ecrã: Mensal primeiro, depois 1º Mês, Anual e Período.
     const SIM_PDF_VIEW_ORDER = ["mensal", "primeiroMes", "anual", "final"];
+    // Uma vista sem um único valor não gera página: com três ou quatro cenários
+    // o documento chegava a dezasseis folhas, muitas delas só com zeros. A tira
+    // continua a mostrar as quatro, para o leitor saber o que existe.
+    const simViewHasValues = (view) => {
+        const rows = [...(view.expenseRows || []), ...(view.totalRows || []), ...(view.rateRows || [])];
+        return rows.some(row => (row.values || []).some(v => {
+            const t = String(v ?? '').trim();
+            if (t === '' || t === '-') return false;
+            return simParseNum(t) !== 0;
+        }));
+    };
+    // LF-1090 / anotação #29: o PDF só identifica o cenário quando o processo
+    // tem MAIS DO QUE UM cenário preenchido. Num processo com um cenário único
+    // (o caso de tudo o que não é transferência) não há "cenários" a mostrar —
+    // a regra é o número de cenários preenchidos, não o tipo de processo, para
+    // continuar certa agora que as FINEs preenchem vários (LF-343).
+    const filledScenarios = simFilledScenarioCount(scenarios);
+    // Rótulos das abas, numerados quando dois cenários partilham o tipo.
+    const scenarioLabels = simScenarioLabels(scenarios);
     // Use the PDF generator hook — one PDF per scenario, with the 3 views.
     const { handleDownloadPdf, getPdfBlob, isGenerating } = useSimulationMapPdfGenerator({
         processId,
-        scenarioName: activeScenario.name,
-        views: SIM_PDF_VIEW_ORDER.map(key => simBuildView(activeScenario, key)),
+        // XD header pills (LF-263). processNumber = numero do processo,
+        // clientName = 1º titular, financingType = tipo de crédito. loanAmount
+        // doubles as the "Valor em dívida" pill. Rendered only when present, so
+        // absent fields (e.g. AA's future per-scenario "Taxa") simply don't
+        // draw a pill.
+        processNumber,
+        clientName,
+        financingType,
+        loanAmount: defaultLoanCapital
+            ? `${Number(defaultLoanCapital).toLocaleString('pt-PT', { minimumFractionDigits: 2 })} €`
+            : "",
+        // TODOS os cenários preenchidos, cada um com as suas vistas — não só o que
+        // estava aberto no ecrã. Uma GC que monta três cenários de taxa enviava
+        // ao cliente apenas aquele em que por acaso tinha carregado por último.
+        //
+        // LF-1090 / anotação #29: o cenário só se identifica quando há mais do
+        // que um preenchido; com um só, o cabeçalho cai no tipo de financiamento
+        // (recurso do ViewPage).
+        scenarios: scenarios
+            .map((scen, idx) => ({ scen, idx }))
+            .filter(({ scen }) => simScenarioIsFilled(scen))
+            .map(({ scen, idx }) => {
+                const views = SIM_PDF_VIEW_ORDER
+                    .map(key => ({ key, ...simBuildView(scen, key) }))
+                    .filter(simViewHasValues);
+                return {
+                    label: filledScenarios > 1 ? scenarioLabels[idx] : null,
+                    // Um cenário cujas vistas ficaram todas vazias mantém a
+                    // primeira: melhor uma folha a zeros do que um cenário que a
+                    // GC preencheu e não aparece no documento de todo.
+                    views: views.length
+                        ? views
+                        : [{ key: SIM_PDF_VIEW_ORDER[0], ...simBuildView(scen, SIM_PDF_VIEW_ORDER[0]) }],
+                };
+            }),
     });
+
+    // PDF da simulação do Seguro de Vida (LF-1099): gerado do cenário ATIVO, só
+    // com as colunas cujo seguro foi calculado pelo NOSSO simulador
+    // (seguroVidaFonte). Sem nenhuma, devolve null — o relatório segue sem o
+    // anexo e o email não o promete. Nome no padrão dos anexos manuais das GCs
+    // ("…_TxMista3Anos_100000.pdf").
+    const getInsurancePdfBlob = async () => {
+        const scen = activeScenario;
+        const fontes = scen?.expenses?.seguroVidaFonte || [];
+        const rows = (scen?.banks || [])
+            .map((bank, i) => ({
+                bank,
+                capital: scen.expenses.valorEmprestimo?.[i] || '',
+                duracao: scen.expenses.duracao?.[i] || '',
+                premio: scen.expenses.seguroVida?.[i] || '',
+            }))
+            .filter((row, i) => fontes[i] && String(row.premio).trim() !== '');
+        if (!rows.length) return null;
+        const blob = await buildInsurancePdfBlob({
+            processNumber: processId,
+            clientName,
+            scenarioLabel: (filledScenarios > 1 || scen.type) ? scenarioLabels[activeIdx] : '',
+            rows,
+        });
+        if (!blob) return null;
+        return {
+            blob,
+            filename: insurancePdfFilename({
+                clientName,
+                scenarioLabel: scen.type ? scenarioLabels[activeIdx] : '',
+                capital: simParseNum(rows[0].capital),
+            }),
+        };
+    };
 
     // Expõe ao componente-pai a função que gera o PDF do mapa (Blob), para o
     // relatório ao cliente o poder anexar. Reregista a cada render para usar
-    // sempre o estado atual (cenário/edições).
+    // sempre o estado atual (cenário/edições). O gerador do PDF do seguro de
+    // vida (LF-1099) segue no mesmo registo.
     useEffect(() => {
         // The active scenario index rides along: the client report records it
         // so the public bank-choice page shows the scenario the GC sent.
-        if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx);
+        if (onRegisterPdf) onRegisterPdf(getPdfBlob, activeIdx, getInsurancePdfBlob);
     });
 
-    const gridStyle = { gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)` };
+    // O TEMPLATE não muda: as colunas continuam a repartir o espaço por igual,
+    // e por isso o caso de muitos bancos fica exatamente como está hoje.
+    //
+    // O que muda é um teto na largura do PRÓPRIO grid. Com `1fr repeat(n, 1fr)`
+    // sozinho, um mapa de um só banco dava-lhe 672px — uma caixa de texto do
+    // tamanho de meio ecrã. O teto limita o conjunto a ~220px por coluna, e só
+    // entra em jogo quando é mais apertado do que o espaço disponível: com sete
+    // bancos dá 1760px, acima da largura do cartão, portanto não tem efeito
+    // nenhum. (Uma pista-esponja `1fr` no fim seria o outro caminho, mas essa
+    // roubava espaço às colunas mesmo quando eram muitas — medido: 170px -> 150px.)
+    const gridStyle = {
+        gridTemplateColumns: `1fr repeat(${banks.length}, 1fr)`,
+        maxWidth: `${(banks.length + 1) * 220}px`,
+    };
+
+    // Um total só se mostra quando TODAS as parcelas de que depende estão
+    // preenchidas. Faltando alguma, sai "—" com o que falta ao lado: a GC é
+    // quem tem de reparar que a coluna ainda não é comparável, antes de o mapa
+    // seguir para o cliente (a página pública recusa-se a somar em branco, e o
+    // portão de publicação recusa-se a enviar um cenário sem uma única coluna
+    // comparável). Uma célula EM BRANCO não é zero; um 0 escrito à mão é.
+    const renderTotal = (bankIndex, keys, value) => {
+        if (value !== null) return simFmtMoney(value);
+        const missing = simMissingLabels(activeScenario, bankIndex, keys);
+        return (
+            <span className="flex flex-col items-center leading-tight" title={`Falta: ${missing.join(', ')}`}>
+                <span>—</span>
+                <span className="text-[9px] font-normal opacity-80">falta {missing.join(', ')}</span>
+            </span>
+        );
+    };
 
     return (
         <div className="p-4 sm:p-6">
@@ -1957,8 +3288,14 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
             </div>
 
             <div className={collapsed ? 'hidden' : ''}>
-            {/* Scenario tabs ("multiopções") — só em Transferência */}
-            {isTransfer && (
+            {/* Separadores de cenário. Dois conceitos convivem aqui:
+                 - cenários de TAXA (LF-343): os cinco que as FINEs descrevem,
+                   em qualquer tipo de processo, preenchidos pela análise da FINE;
+                 - cenários LIVRES "multiopções" (LF-303): comparação de pedir
+                   mais dinheiro, só em Transferência de Crédito.
+                A barra aparece quando há mais do que um cenário ou quando a GC
+                pode criar um. */}
+            {(scenarios.length > 1 || canEdit) && (
             <div className="flex flex-wrap items-center gap-2 mb-4">
                 {scenarios.map((sc, idx) => (
                     <div
@@ -1966,9 +3303,18 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         className={`flex items-center gap-1 rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium cursor-pointer transition-colors ${
                             idx === activeIdx ? 'bg-primary text-white' : 'bg-gray-100 text-gray-700 hover:bg-gray-200'
                         }`}
-                        onClick={() => setActiveIdx(idx)}
+                        onClick={() => {
+                            // A escolha à mão manda: descarta a seleção que a
+                            // aplicação de uma FINE tenha deixado pendente.
+                            pendingActiveIdxRef.current = null;
+                            setActiveIdx(idx);
+                        }}
+                        title={simScenarioIsFilled(sc) ? undefined : 'Cenário ainda por preencher'}
                     >
-                        <span>{sc.name || `Cenário ${idx + 1}`}</span>
+                        <span>{scenarioLabels[idx]}</span>
+                        {!simScenarioIsFilled(sc) && (
+                            <span className={`text-[9px] uppercase tracking-wide ${idx === activeIdx ? 'text-white/70' : 'text-gray-400'}`}>vazio</span>
+                        )}
                         {canEdit && scenarios.length > 1 && (
                             <button
                                 onClick={(e) => { e.stopPropagation(); handleRemoveScenario(idx); }}
@@ -1980,21 +3326,34 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         )}
                     </div>
                 ))}
-                {canEdit && (
+                {canEdit && missingScenarioTypes.length > 0 && (
+                    <select
+                        value=""
+                        onChange={(e) => { if (e.target.value) handleAddScenario(e.target.value); }}
+                        className="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors border-none focus:outline-none focus:ring-2 focus:ring-primary"
+                    >
+                        <option value="">+ Cenário de taxa</option>
+                        {missingScenarioTypes.map(t => (
+                            <option key={t.key} value={t.key}>{t.label}</option>
+                        ))}
+                    </select>
+                )}
+                {canEdit && isTransfer && (
                     <button
-                        onClick={handleAddScenario}
+                        onClick={() => handleAddScenario(null)}
+                        title="Multiopções — o cliente quer pedir mais dinheiro (só Transferência de Crédito). Cria um cenário com a mesma estrutura para preencheres a oferta do novo montante."
                         className="rounded-lg px-3 py-1.5 text-xs sm:text-sm font-medium bg-gray-100 text-gray-700 hover:bg-gray-200 transition-colors"
                     >
-                        + Cenário
+                        + Multiopções
                     </button>
                 )}
             </div>
             )}
 
-            {/* Header: nome do cenário (só Transferência) + seletor de vista.
+            {/* Header: nome do cenário livre (só Transferência) + seletor de vista.
                 O valor do empréstimo passou a ser editável por banco (linha na tabela). */}
             <div className="flex flex-wrap items-center gap-3 mb-6">
-                {isTransfer && canEdit && (
+                {isTransfer && canEdit && !activeScenario.type && (
                     <input
                         type="text"
                         value={activeScenario.name}
@@ -2002,6 +3361,11 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         placeholder="Nome do cenário"
                         className="rounded-lg px-3 py-2 text-xs sm:text-sm text-gray-700 bg-gray-100 border-none focus:outline-none focus:ring-2 focus:ring-primary w-40"
                     />
+                )}
+                {activeScenario.type && (
+                    <span className="rounded-lg px-3 py-2 text-xs sm:text-sm font-semibold text-primary bg-primary/10">
+                        {scenarioLabels[activeIdx]}
+                    </span>
                 )}
                 <div className="flex items-center gap-1 ml-auto bg-gray-100 rounded-lg p-1">
                     {SIM_VIEWS.map(v => (
@@ -2023,6 +3387,20 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 </p>
             )}
 
+            {/* Numa Transferência a 1.ª coluna não é uma proposta — é o que o
+                cliente já paga hoje. O cenário nasce com «ATUAL» lá escrito, mas
+                nada impedia que fosse apagado, e um mapa sem essa palavra imprime
+                o crédito atual do cliente no meio das ofertas, como se fosse mais
+                uma. O aviso só aparece quando a palavra falta: quem já a tem não
+                precisa de o ler. */}
+            {isTransfer && !simBankIsCurrentLoan(scenarios[activeIdx]?.banks?.[0] || '') && (
+                <p className="mb-3 -mt-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-[11px] leading-relaxed text-amber-800 sm:text-xs">
+                    <strong>A 1.ª coluna é o empréstimo que o cliente tem hoje</strong>, não uma proposta.
+                    Mantém a palavra <strong>ATUAL</strong> no nome dela (por exemplo «BCP ATUAL») — é assim
+                    que o PDF a separa das opções de transferência, em vez de a imprimir como mais uma oferta.
+                </p>
+            )}
+
             {/* Expenses Table */}
             <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
                 <div className="min-w-[600px] sm:min-w-full">
@@ -2032,6 +3410,9 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         {banks.map((bank, index) => (
                             <div key={index} className="flex items-center justify-center">
                                 {canEdit ? (
+                                    /* LF-1108: os botões de análise de FINE por coluna saíram —
+                                       o upload de FINEs é ÚNICO, em baixo ("Adiciona mais
+                                       FINES"), e a extração sugere o banco na revisão. */
                                     <div className="flex flex-col items-stretch gap-1 w-full">
                                         <div className="flex items-center gap-1 w-full">
                                             <input
@@ -2051,21 +3432,6 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                                 </button>
                                             )}
                                         </div>
-                                        {fineExtractionEnabled && proposalId && (
-                                            <button
-                                                type="button"
-                                                onClick={() => openFinePicker(index)}
-                                                disabled={fineLoadingBank != null}
-                                                title="Carregar a FINE deste banco e preencher automaticamente"
-                                                className="flex items-center justify-center gap-1 rounded-lg px-2 py-1 text-[9px] sm:text-[10px] md:text-xs font-medium text-primary bg-primary/10 hover:bg-primary/20 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
-                                            >
-                                                {fineLoadingBank === index ? (
-                                                    <><FaSpinner className="animate-spin" /> A analisar…</>
-                                                ) : (
-                                                    <><FaFile /> Analisar FINE</>
-                                                )}
-                                            </button>
-                                        )}
                                     </div>
                                 ) : (
                                     <span className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 text-center">
@@ -2084,28 +3450,73 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                 {view === "final" && expense.kind === "onetime" && (
                                     <span className="text-[9px] sm:text-[10px] text-gray-400 ml-1">(uma vez, na escritura)</span>
                                 )}
+                                {expense.key === "seguroVida" && (
+                                    <span
+                                        className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
+                                        title="O seguro de vida da FINE do banco não é usado — o seguro aplicado é o nosso (Real Vida)."
+                                    >
+                                        (o nosso)
+                                    </span>
+                                )}
                             </div>
                             {banks.map((bank, bankIndex) => (
                                 rowEditable(expense) ? (
+                                    <div key={bankIndex} className="flex flex-col gap-1">
                                     <input
-                                        key={bankIndex}
                                         type="text"
                                         value={activeScenario.expenses[expense.key][bankIndex]}
-                                        onChange={(e) => setActive(s => { s.expenses[expense.key][bankIndex] = e.target.value; })}
+                                        onChange={(e) => setActive(s => {
+                                            s.expenses[expense.key][bankIndex] = e.target.value;
+                                            // Escrito à mão deixa de ser "do nosso simulador".
+                                            if (expense.key === 'seguroVida' && s.expenses.seguroVidaFonte) {
+                                                s.expenses.seguroVidaFonte[bankIndex] = '';
+                                            }
+                                        })}
                                         onBlur={expense.kind === 'duration' ? undefined : () => setActive(s => {
                                             const v = s.expenses[expense.key][bankIndex];
                                             if (v !== '' && v != null) s.expenses[expense.key][bankIndex] = simFmtMoney(simParseNum(v));
                                         })}
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
                                     />
+                                    {/* Seguro de vida: calculado pelo NOSSO simulador (Real
+                                        Vida), nunca copiado da FINE do banco (linha 340).
+                                        LF-1099: a simulação corre sozinha quando uma FINE
+                                        preenche a coluna; aqui fica só o caminho de
+                                        recuperação — a ação discreta "recalcular" para
+                                        quando a cotação falhou ou a célula foi editada. */}
+                                    {expense.key === 'seguroVida' && proposalId && (
+                                        activeScenario.expenses.seguroVidaFonte?.[bankIndex] ? (
+                                            <span
+                                                className="text-[9px] sm:text-[10px] text-green-700 bg-green-50 rounded px-1.5 py-0.5 text-center"
+                                                title="Calculado pelo nosso simulador (Real Vida), com a data de nascimento dos titulares."
+                                            >
+                                                calculado pelo nosso simulador
+                                            </span>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => quoteLifeInsurance(bankIndex)}
+                                                disabled={lifeQuoteBank != null}
+                                                title="Recalcular o nosso seguro de vida (Real Vida) com os dados do processo e desta coluna"
+                                                className="self-center text-[9px] sm:text-[10px] text-gray-400 hover:text-primary underline underline-offset-2 disabled:opacity-50 inline-flex items-center gap-1"
+                                            >
+                                                {lifeQuoteBank === bankIndex ? (<><FaSpinner className="animate-spin" /> a simular…</>) : 'recalcular'}
+                                            </button>
+                                        )
+                                    )}
+                                    </div>
                                 ) : (
                                     <div
                                         key={bankIndex}
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
                                     >
                                         {expense.kind === 'duration'
-                                            ? (activeScenario.expenses.duracao[bankIndex] || '')
-                                            : simFmtMoney(simCellValue(activeScenario, expense.key, expense.kind, bankIndex, view))}
+                                            ? (activeScenario.expenses.duracao[bankIndex] || '—')
+                                            : (() => {
+                                                // Célula em branco → "—", nunca "0,00€".
+                                                const v = simCellValueOrNull(activeScenario, expense.key, expense.kind, bankIndex, view);
+                                                return v === null ? '—' : simFmtMoney(v);
+                                            })()}
                                     </div>
                                 )
                             ))}
@@ -2122,17 +3533,21 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                 </div>
                                 {banks.map((bank, bankIndex) => (
                                     <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
-                                        {simFmtMoney(simRecurringTotal(activeScenario, bankIndex, "final"))}
+                                        {renderTotal(bankIndex, SIM_RECURRING_FINAL_KEYS, simRecurringTotalOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
                             </div>
                             <div className="grid gap-2 sm:gap-3 lg:gap-4 mt-2" style={gridStyle}>
                                 <div className="text-[10px] sm:text-xs md:text-sm font-semibold text-gray-600 flex items-center">
-                                    Custos de escritura (uma vez)
+                                    {/* "impostos incluídos" é literal: inclui IMT + Selo,
+                                        ao contrário do "Valor aproximado a pagar de
+                                        Escritura" do relatório por email, que só soma
+                                        Custos Contratuais + DPA. */}
+                                    Custos de escritura, impostos incluídos (uma vez)
                                 </div>
                                 {banks.map((bank, bankIndex) => (
                                     <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 text-[10px] sm:text-xs md:text-sm font-semibold text-center flex items-center justify-center min-h-[32px] sm:min-h-[40px] w-full bg-gray-200 text-gray-800">
-                                        {simFmtMoney(simOnetimeTotal(activeScenario, bankIndex))}
+                                        {renderTotal(bankIndex, SIM_ESCRITURA_TOTAL_KEYS, simOnetimeTotalOrNull(activeScenario, bankIndex))}
                                     </div>
                                 ))}
                             </div>
@@ -2142,7 +3557,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                 </div>
                                 {banks.map((bank, bankIndex) => (
                                     <div key={bankIndex} className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black">
-                                        {simFmtMoney(simTotalValue(activeScenario, bankIndex, "final"))}
+                                        {renderTotal(bankIndex, simTotalKeysForView("final"), simTotalValueOrNull(activeScenario, bankIndex, "final"))}
                                     </div>
                                 ))}
                             </div>
@@ -2157,7 +3572,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                     key={bankIndex}
                                     className="rounded-lg px-2 sm:px-3 lg:px-4 py-2 sm:py-3 lg:py-4 text-[10px] sm:text-xs md:text-sm font-bold text-center flex items-center justify-center min-h-[36px] sm:min-h-[44px] md:min-h-[48px] w-full bg-accent text-black"
                                 >
-                                    {simFmtMoney(simTotalValue(activeScenario, bankIndex, view))}
+                                    {renderTotal(bankIndex, simTotalKeysForView(view), simTotalValueOrNull(activeScenario, bankIndex, view))}
                                 </div>
                             ))}
                         </div>
@@ -2165,22 +3580,47 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                 </div>
             </div>
 
+            {/* #190 review H-2 — a vista "Até fim do empréstimo" multiplica a
+                mensalidade do PERÍODO INICIAL por todo o prazo. Num cenário misto
+                ou variável isso é uma projeção à taxa de hoje; a GC vê aqui o
+                mesmo pressuposto que o cliente vê no PDF e na página pública.
+                Suprimir a vista para cenários variáveis é decisão de produto. */}
+            {view === "final" && (
+                <p className="text-[10px] sm:text-xs text-gray-500 bg-gray-50 border border-gray-200 rounded-lg px-3 py-2 mb-6 -mt-2">
+                    Os totais até ao fim do empréstimo assumem que a mensalidade do período
+                    inicial se mantém durante todo o prazo. Em taxa variável ou mista a
+                    prestação muda quando o período inicial termina, conforme a Euribor em
+                    vigor nessa data — que hoje é desconhecida.
+                </p>
+            )}
+
             {/* Rates Table */}
             <div className="mb-6 overflow-x-auto -mx-4 sm:-mx-6 px-4 sm:px-6">
                 <div className="min-w-[600px] sm:min-w-full">
                     {SIM_RATE_ROWS.map((rate) => (
                         <div key={rate.key} className="grid gap-2 sm:gap-3 lg:gap-4 mb-2" style={gridStyle}>
-                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center">
+                            <div className="text-[10px] sm:text-xs md:text-sm font-medium text-gray-700 flex items-center flex-wrap">
                                 {rate.label}
+                                {rate.key === 'estruturaTaxa' && (
+                                    <span
+                                        className="text-[9px] sm:text-[10px] text-gray-400 ml-1"
+                                        title="A prestação futura em taxa variável não é calculada nem apresentada — a Euribor a 2-3 anos é desconhecida. Comunica-se o spread e a estrutura da taxa."
+                                    >
+                                        (em vez de prestações futuras)
+                                    </span>
+                                )}
                             </div>
                             {banks.map((bank, bankIndex) => (
                                 editableInputs ? (
                                     <input
                                         key={bankIndex}
                                         type="text"
-                                        value={activeScenario.rates[rate.key][bankIndex]}
+                                        value={activeScenario.rates[rate.key]?.[bankIndex] || ''}
                                         onChange={(e) => setActive(s => { s.rates[rate.key][bankIndex] = e.target.value; })}
-                                        onBlur={() => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
+                                        // A estrutura da taxa é texto livre; as outras linhas
+                                        // são percentagens e formatam-se ao sair do campo.
+                                        onBlur={rate.kind === 'text' ? undefined : () => setActive(s => { s.rates[rate.key][bankIndex] = simFmtPct(s.rates[rate.key][bankIndex]); })}
+                                        placeholder={rate.kind === 'text' ? 'Ex.: Fixa 24 meses a 3,1%, depois Euribor 6M + 0,9%' : undefined}
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
                                     />
                                 ) : (
@@ -2188,7 +3628,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                         key={bankIndex}
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 w-full bg-gray-200 min-h-[30px] sm:min-h-[36px] flex items-center"
                                     >
-                                        {activeScenario.rates[rate.key][bankIndex] || ''}
+                                        {activeScenario.rates[rate.key]?.[bankIndex] || ''}
                                     </div>
                                 )
                             ))}
@@ -2199,7 +3639,12 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 
             {/* Action Buttons */}
             <div className="flex flex-wrap gap-3">
-                {canEdit && (
+                {/* Num produto vendido através de um único banco não há nada
+                    para acrescentar: só se pode simular com esse banco, e o
+                    servidor recusa a escolha de qualquer outro. O × da coluna já
+                    não aparece quando só existe uma (banks.length > 1), portanto
+                    a coluna também não se perde. */}
+                {canEdit && !exclusiveBankColumn && (
                     <button
                         onClick={handleAddBank}
                         className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors"
@@ -2207,21 +3652,29 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                         + Adicionar banco
                     </button>
                 )}
+                {/* Sem botão "Guardar": o mapa grava-se sozinho. Só fica o estado
+                    da gravação automática (pedido da Margarida, 21/08). */}
                 {canEdit && proposalId && (
-                    <button
-                        onClick={handleSave}
-                        disabled={isSaving}
-                        className="bg-accent text-black px-6 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
-                    >
-                        {isSaving ? (
-                            <>
-                                <FaSpinner className="animate-spin" />
-                                A guardar...
-                            </>
-                        ) : (
-                            "Guardar"
-                        )}
-                    </button>
+                    <div className="flex items-center">
+                        <SimMapSaveStatus
+                            status={saveStatus}
+                            lastSavedAt={lastSavedAt}
+                            onRetry={() => doSaveRef.current?.()}
+                            onReload={() => router.reload({ only: ['proposal'] })}
+                            onForceSave={() => {
+                                // Keep what is on screen and write over the stored
+                                // map: adopt the server's token, lift the pause and
+                                // save. Only ever reached by an explicit click.
+                                if (conflictVersionRef.current !== null) {
+                                    mapVersionRef.current = conflictVersionRef.current;
+                                }
+                                conflictVersionRef.current = null;
+                                conflictRef.current = false;
+                                saveFailuresRef.current = 0;
+                                doSaveRef.current?.();
+                            }}
+                        />
+                    </div>
                 )}
                 <button
                     onClick={handleDownloadPdf}
@@ -2257,18 +3710,83 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                     <div className="bg-white rounded-2xl shadow-xl w-full max-w-lg max-h-[85vh] overflow-y-auto p-5 sm:p-6" onClick={(e) => e.stopPropagation()}>
                         <div className="flex items-start justify-between mb-1">
                             <h4 className="text-primary font-extrabold text-base sm:text-lg">
-                                Análise da FINE — {banks[fineReview.bankIndex] || 'Banco'}
+                                Análise da FINE{fineReview.bankName ? ` — ${fineReview.bankName}` : ''}
                             </h4>
                             <button onClick={() => setFineReview(null)} className="text-gray-400 hover:text-gray-700 text-lg leading-none">×</button>
                         </div>
+
+                        {/* LF-1108 — o banco desta FINE. O mais provável (BankNameMatcher
+                            sobre o mutuante da Secção 1) vem pré-selecionado; a GC pode
+                            corrigir. Sem sugestão com confiança, fica por escolher. */}
+                        <div className="mb-3">
+                            <label className="block text-[11px] sm:text-xs font-semibold text-gray-700 mb-1">
+                                Banco desta FINE
+                            </label>
+                            <select
+                                value={fineReview.bankName || ''}
+                                onChange={(e) => changeFineReviewBank(e.target.value)}
+                                className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
+                            >
+                                <option value="">Escolher o banco…</option>
+                                {fineReview.options.map((o) => (
+                                    <option key={o.value} value={o.value}>{o.label}</option>
+                                ))}
+                            </select>
+                            {fineReview.suggestedBank ? (
+                                <p className="text-[10px] sm:text-[11px] text-gray-500 mt-1">
+                                    Banco detetado na FINE: <strong>{fineReview.fineBankName || fineReview.suggestedBank}</strong> — pré-selecionado automaticamente. Corrija se não for o certo.
+                                </p>
+                            ) : (
+                                <p className="text-[10px] sm:text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
+                                    {fineReview.fineBankName
+                                        ? <>A FINE identifica o mutuante <strong>«{fineReview.fineBankName}»</strong>, que não corresponde com confiança a nenhuma coluna do mapa — confirme a escolha do banco.</>
+                                        : <>Não foi possível identificar o banco desta FINE com confiança — escolha o banco manualmente.</>}
+                                </p>
+                            )}
+                            {/* Aviso NÃO bloqueante quando a escolha manual contradiz o
+                                mutuante da FINE — a troca é por vezes intencional. */}
+                            {fineReview.bankName && fineReview.fineBankName
+                                && !simBankMatches(fineReview.fineBankName, fineReview.bankName) && (
+                                <p className="text-[10px] sm:text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2 py-1.5 mt-1">
+                                    Esta FINE parece ser do <strong>«{fineReview.fineBankName}»</strong>, mas vai ser
+                                    aplicada na coluna <strong>«{fineReview.bankName}»</strong>. Confirme que é o banco certo.
+                                </p>
+                            )}
+                        </div>
+                        <p className="text-[11px] sm:text-xs text-gray-500 mb-2">
+                            {fineReview.groups.length > 0 ? (
+                                <>Valores extraídos automaticamente, um bloco por cenário descrito na FINE.
+                                Reveja, assinale os que quer aplicar (os campos com baixa confiança estão
+                                marcados para revisão) e clique em “Aplicar e submeter FINE”. Nenhum valor
+                                entra no mapa sem essa confirmação. </>
+                            ) : (
+                                <>Não foram encontrados campos preenchíveis nesta FINE. </>
+                            )}
+                            Ao confirmar, a FINE é <strong>submetida em “FINEs submetidas”</strong> e fica
+                            disponível ao cliente; os valores assinalados são copiados para o mapa e guardados
+                            automaticamente. Se já existir uma FINE submetida para este banco, é
+                            substituída por esta.
+                        </p>
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-4">
-                            Valores extraídos automaticamente. Reveja, assinale os que quer aplicar
-                            (os campos com baixa confiança estão marcados para revisão) e clique em
-                            “Aplicar ao mapa”. Nada é guardado até confirmar com o botão “Guardar”.
+                            Não são extraídas prestações futuras em taxa variável: a Euribor daqui a
+                            2-3 anos é desconhecida, por isso comunica-se o <strong>spread</strong> e a
+                            <strong> estrutura da taxa</strong>. O <strong>seguro de vida</strong> da FINE
+                            também não é usado — o seguro aplicado é o nosso.
                         </p>
 
-                        <div className="space-y-2 mb-5">
-                            {fineReview.fields.map((f, idx) => (
+                        <div className="space-y-4 mb-5">
+                            {fineReview.groups.map((group, gi) => (
+                            <div key={gi}>
+                                <div className="flex items-center gap-2 mb-2">
+                                    <span className="text-xs sm:text-sm font-bold text-gray-800">{group.label}</span>
+                                    {group.isNew && (
+                                        <span className="text-[9px] sm:text-[10px] font-bold text-primary bg-primary/10 rounded px-1.5 py-0.5">
+                                            novo cenário
+                                        </span>
+                                    )}
+                                </div>
+                                <div className="space-y-2">
+                            {group.fields.map((f, idx) => (
                                 <label
                                     key={f.col}
                                     className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition-colors ${
@@ -2278,7 +3796,7 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                     <input
                                         type="checkbox"
                                         checked={f.checked}
-                                        onChange={() => toggleFineField(idx)}
+                                        onChange={() => toggleFineField(gi, idx)}
                                         className="mt-0.5 h-4 w-4 accent-primary flex-shrink-0"
                                     />
                                     <div className="flex-1 min-w-0">
@@ -2303,21 +3821,26 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
                                     </div>
                                 </label>
                             ))}
+                                </div>
+                            </div>
+                            ))}
                         </div>
 
                         <div className="flex justify-end gap-3">
                             <button
                                 onClick={() => setFineReview(null)}
-                                className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors"
+                                disabled={fineSubmitting}
+                                className="bg-gray-100 text-gray-700 px-4 py-2 rounded-lg text-sm font-medium hover:bg-gray-200 transition-colors disabled:opacity-50"
                             >
                                 Cancelar
                             </button>
                             <button
                                 onClick={applyFineReview}
-                                disabled={!fineReview.fields.some(f => f.checked)}
-                                className="bg-accent text-black px-5 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed"
+                                disabled={fineSubmitting || !fineReview.bankName}
+                                title={!fineReview.bankName ? 'Escolha primeiro o banco desta FINE' : undefined}
+                                className="bg-accent text-black px-5 py-2 rounded-lg text-sm font-medium hover:bg-accent/90 transition-colors disabled:opacity-50 disabled:cursor-not-allowed inline-flex items-center gap-2"
                             >
-                                Aplicar ao mapa
+                                {fineSubmitting ? (<><FaSpinner className="animate-spin" /> A submeter…</>) : 'Aplicar e submeter FINE'}
                             </button>
                         </div>
                     </div>
@@ -2328,12 +3851,16 @@ function SimulationMapCard({ processId, proposalId, initialScenarios = [], canEd
 }
 
 // Details Card Component
-const FINANCING_TYPES = ['Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal'];
+// The list lives in @/lib/financingTypes — one source shared with the public
+// form and both emission wizards, so a label can never drift from its stored
+// value again. Must stay in step with the Rule::in of
+// ProcessManagementController::updateFundingDetails: the card re-submits the
+// stored type on every save, so a type missing there blocks the whole card.
 
 function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcquisition = false, docsRequest = {}, typeChangeHistory = [], currentStage = null }) {
     const [isEditing, setIsEditing] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('details');
     const [resendModalOpen, setResendModalOpen] = useState(false);
     const [isResending, setIsResending] = useState(false);
     const [historyExpanded, setHistoryExpanded] = useState(false);
@@ -2527,7 +4054,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                         >
                             <option value="" disabled>Selecione o tipo de financiamento</option>
                             {FINANCING_TYPES.map((t) => (
-                                <option key={t} value={t}>{t}</option>
+                                <option key={t.value} value={t.value}>{t.label}</option>
                             ))}
                         </select>
                     )}
@@ -2540,7 +4067,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
                     )}
                     {!isEditing && (
                         <div className="w-full px-4 py-2 bg-gray-100 rounded-lg text-gray-700 min-h-[38px] flex items-center">
-                            {details.financingType || '\u00A0'}
+                            {financingTypeLabel(details.financingType) || '\u00A0'}
                         </div>
                     )}
                 </div>
@@ -2750,7 +4277,7 @@ function DetailsCard({ details, onEdit, proposalId, canEdit = false, canEditAcqu
 // proposal_email_logs ledger; newest first.
 function EmailLogCard({ logs = [] }) {
     const [expanded, setExpanded] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('email-log');
     const visibleLogs = expanded ? logs : logs.slice(0, 5);
 
     return (
@@ -2769,17 +4296,32 @@ function EmailLogCard({ logs = [] }) {
                 <>
                     <div className="space-y-2">
                         {visibleLogs.map((log) => (
-                            <div key={log.id} className="flex flex-col sm:flex-row sm:items-center gap-1 sm:gap-3 bg-gray-50 rounded-lg px-3 py-2">
+                            <div key={log.id} className="flex flex-col sm:flex-row sm:items-start gap-1 sm:gap-3 bg-gray-50 rounded-lg px-3 py-2">
                                 <span className="text-xs text-gray-500 whitespace-nowrap sm:w-28">{log.sent_at_formatted}</span>
                                 <div className="flex-1 min-w-0">
                                     <p className="text-sm font-semibold text-gray-800 truncate">{log.type_name}</p>
-                                    <p className="text-xs text-gray-500 truncate">
+                                    {/* Qual foi o email, não só de que tipo era
+                                        (LF-1085) — é este registo que a Mida lê
+                                        para saber o que já foi comunicado. */}
+                                    {log.subject && (
+                                        <p className="text-xs font-medium text-gray-700 truncate" title={log.subject}>{log.subject}</p>
+                                    )}
+                                    {log.body_preview && (
+                                        <p className="text-xs text-gray-500 line-clamp-2" title={log.body_preview}>{log.body_preview}</p>
+                                    )}
+                                    <p className="text-[11px] text-gray-400 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
                                 </div>
+                                {/* Um envio que não saiu (LF-1118) não pode
+                                    ler-se como mais um email enviado. */}
+                                {log.failed && (
+                                    <span className="text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap bg-red-100 text-red-700">
+                                        Falhou
+                                    </span>
+                                )}
                                 {/* Um lembrete disparado pela equipa não tem
-                                    calendário; e com submissão parcial não há
-                                    prazo a contar, por isso só sai o dia. */}
+                                    calendário, por isso só sai o dia. */}
                                 {(log.is_manual || log.reminder_day != null) && (
                                     <span className={`text-[11px] font-bold px-2 py-1 rounded-full whitespace-nowrap ${
                                         log.is_manual ? 'bg-blue-100 text-blue-700'
@@ -2859,7 +4401,7 @@ function DevReminderDebugCard({ proposalId }) {
                         className="block mt-1 w-full max-w-full rounded-lg border-amber-300 text-sm"
                     >
                         <option value="rgpd">RGPD (7 dias — lembretes 2, 4, 6, 7; expira ≥ 8)</option>
-                        <option value="docs">Documentos (30 dias — lembretes 5,10,15,20,25 + 26–30; cancela ≥ 31; com submissão parcial não cancela e lembra de 7 em 7 dias até ao 90)</option>
+                        <option value="docs">Documentos (30 dias a contar do pedido — lembretes 5,10,15,20,25 + 26–30; cancela ≥ 31, incluindo submissões parciais, exceto documentação completa à espera de validação)</option>
                     </select>
                 </label>
                 <label className="text-xs font-bold text-amber-800">
@@ -3014,61 +4556,105 @@ const FINE_BANK_SHORT = {
     "credito agricola": "CA",
     "ca credito agricola": "CA",
     "bankinter": "BANKINTER",
+    // Sem estas duas, uma FINE registada como "Novo Banco" normalizava para
+    // "NOVO BANCO" e não casava com a coluna "NOVOBANCO" do mapa — a FINE
+    // ficava sem coluna, que é exatamente o que este mapa existe para evitar.
+    "novobanco": "NOVOBANCO",
+    "novo banco": "NOVOBANCO",
 };
 const bankNorm = (s) => (s || "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "").replace(/\s+/g, " ").trim();
 const bankShort = (name) => FINE_BANK_SHORT[bankNorm(name)] || (name || "").toUpperCase();
-const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER"];
+const BANK_COL_ORDER = ["CGD", "BPI", "SANTANDER", "UCI", "CA", "BANKINTER", "NOVOBANCO"];
 
-function GestorPill({ value, placeholder }) {
+// Marca uma célula cujo valor foi definido NESTE processo (override) em vez de
+// vir do cadastro global do banco. Com permissão de edição é um botão que repõe
+// o valor global; sem ela, é só a etiqueta.
+function GestorOverrideMark({ onReset = null }) {
+    const label = "definido neste processo";
+    if (!onReset) {
+        return <div className="mt-1 text-[10px] text-accent/70 text-center truncate" title={label}>{label}</div>;
+    }
     return (
-        <div className={`rounded-lg px-3 py-2 text-center text-sm truncate ${value ? "bg-gray-100 text-gray-800" : "bg-gray-100 text-accent/70"}`} title={value || ""}>
-            {value || placeholder}
+        <button
+            type="button"
+            onClick={onReset}
+            title="Repor o valor do cadastro global do banco"
+            className="mt-1 w-full text-[10px] text-accent/70 hover:text-accent text-center truncate"
+        >
+            {label} ✕
+        </button>
+    );
+}
+
+function GestorPill({ value, placeholder, overridden = false }) {
+    return (
+        <div>
+            <div className={`rounded-lg px-3 py-2 text-center text-sm truncate ${value ? "bg-gray-100 text-gray-800" : "bg-gray-100 text-accent/70"}`} title={value || ""}>
+                {value || placeholder}
+            </div>
+            {overridden && <GestorOverrideMark />}
         </div>
     );
 }
 
-// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava no
-// registo GLOBAL do banco (bank_contacts) ao sair do campo (blur). Só editável
-// pela gestão de crédito; caso contrário mostra o valor em leitura.
+// Campo editável do Gestor Responsável (Nome / Email / Contacto). Grava um
+// override POR PROCESSO (proposal_bank_managers) ao sair do campo (blur) — não
+// toca no cadastro global do banco. O override MANDA sobre o cadastro global
+// (ver mergeBankManager() no ProcessManagementController); apagar o campo limpa
+// o override e a célula volta ao valor global. Só editável pela gestão de
+// crédito; caso contrário mostra o valor em leitura.
 function GestorCell({ proposalId, bank, field, placeholder, type = "text", canManage }) {
     const [val, setVal] = useState(bank[field] || "");
     const [saving, setSaving] = useState(false);
+    const overridden = !!bank.overrides?.[field];
     useEffect(() => { setVal(bank[field] || ""); }, [bank[field]]);
 
-    if (!canManage) return <GestorPill value={bank[field]} placeholder={placeholder} />;
+    if (!canManage) return <GestorPill value={bank[field]} placeholder={placeholder} overridden={overridden} />;
 
-    const save = () => {
-        if ((bank[field] || "") === (val || "")) return; // sem alteração
+    const persist = (next) => {
+        if ((bank[field] || "") === (next || "")) return; // sem alteração
         setSaving(true);
-        // Grava POR PROCESSO (não altera o cadastro global do banco).
-        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: val }, {
+        // Vazio vai como null: '' não passa a regra `email` e deixaria a célula
+        // presa ao override antigo.
+        router.patch(route('process.update-bank-manager', { id: proposalId }), { bank_name: bank.bank_name, [field]: next || null }, {
             preserveScroll: true,
             preserveState: true,
-            onSuccess: () => handleToast({ message: 'Gestor atualizado.', type: 'success' }),
+            onSuccess: () => handleToast({ message: next ? 'Gestor atualizado.' : 'Reposto o valor global.', type: 'success' }),
             onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
             onFinish: () => setSaving(false),
         });
     };
 
+    const reset = () => { setVal(""); persist(""); };
+
     return (
-        <input
-            type={type}
-            value={val}
-            onChange={(e) => setVal(e.target.value)}
-            onBlur={save}
-            placeholder={placeholder}
-            disabled={saving}
-            className="w-full rounded-lg px-3 py-2 text-center text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60"
-        />
+        <div>
+            <input
+                type={type}
+                value={val}
+                onChange={(e) => setVal(e.target.value)}
+                onBlur={() => persist(val.trim())}
+                placeholder={placeholder}
+                disabled={saving}
+                className={`w-full rounded-lg px-3 py-2 text-center text-sm text-gray-800 border-0 focus:ring-2 focus:ring-accent placeholder-accent/60 disabled:opacity-60 ${overridden ? "bg-accent/10 ring-1 ring-accent/30" : "bg-gray-100"}`}
+            />
+            {overridden && <GestorOverrideMark onReset={reset} />}
+        </div>
     );
 }
 
-function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null }) {
+function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {}, bankChoice = {}, canManage = false, getMapPdfBlob = null, getActiveScenarioIndex = null, aiEnabled = false, onAnalyzeFine = null, fineAnalyzing = false, getInsurancePdfBlob = null }) {
     const [showReport, setShowReport] = useState(false);
     const [body, setBody] = useState(clientReport?.body || "");
     const [busy, setBusy] = useState(false);
+    // LF-100091 — Mida escreve o relatório. O rascunho da IA vive numa coluna
+    // SEPARADA (ai_draft); nunca sobrescreve o body. A GC lê-o e decide se e o
+    // que insere no relatório dela.
+    const [aiDraft, setAiDraft] = useState(clientReport?.ai_draft || "");
+    const [aiBusy, setAiBusy] = useState(false);
+    const [aiError, setAiError] = useState("");
     const [uploading, setUploading] = useState(false);
-    const [collapsed, setCollapsed] = useState(false);
+    const [collapsed, setCollapsed] = useCollapseMemory('banks-process');
     // FINE escolhida no picker, à espera que a GC diga a que banco pertence.
     const [pendingFine, setPendingFine] = useState(null);
     const [pendingFineBankId, setPendingFineBankId] = useState('');
@@ -3120,6 +4706,18 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         });
     };
 
+    // Associar/corrigir o banco de uma FINE já submetida (LF-1092): sem banco,
+    // a FINE não aparece na página de escolha do cliente.
+    const assignFineBank = (fineId, bankContactId) => {
+        router.patch(route('process.fines.assign-bank', { id: proposalId, fineId }), { bank_contact_id: bankContactId || null }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'FINE associada ao banco.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível associar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+        });
+    };
+
+    const finesWithoutBank = fines.filter((f) => !f.bank_name);
+
     // Reabrir a escolha do banco (LF-100065) — dialog da app, nunca window.confirm.
     const [reopenChoiceOpen, setReopenChoiceOpen] = useState(false);
     const reopenChoice = () => {
@@ -3129,6 +4727,48 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             onSuccess: () => handleToast({ message: 'Escolha do banco reaberta.', type: 'success' }),
             onError: (e) => handleToast({ message: 'Não foi possível reabrir', description: Object.values(e)[0], type: 'error' }),
         });
+    };
+
+    // Pede à Mida um rascunho gerado a partir do mapa de simulações APROVADO
+    // (não do PDF da FINE). Escreve só a coluna ai_draft no servidor; aqui
+    // apenas mostramos o texto para a GC comparar e, se quiser, inserir.
+    const generateAiDraft = async () => {
+        setAiBusy(true);
+        setAiError("");
+        try {
+            // O cenário ativo é o que o cliente vai ver na página de escolha do
+            // banco — o relatório é escrito para ESSE cenário (como o "Enviar").
+            const scenarioIndex = getActiveScenarioIndex ? (getActiveScenarioIndex() ?? 0) : 0;
+            const res = await fetch(route('process.client-report.ai-draft', { id: proposalId }), {
+                method: 'POST',
+                headers: {
+                    'Accept': 'application/json',
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
+                },
+                body: JSON.stringify({ scenario_index: scenarioIndex }),
+            });
+            const data = await res.json().catch(() => ({}));
+            if (res.ok && data.success) {
+                setAiDraft(data.ai_draft || "");
+                handleToast({ message: 'Rascunho da Mida gerado.', type: 'success' });
+            } else {
+                setAiError(data.message || 'Não foi possível gerar o rascunho.');
+            }
+        } catch (e) {
+            setAiError('Falha ao contactar a Mida. Tenta novamente.');
+        } finally {
+            setAiBusy(false);
+        }
+    };
+
+    // Insere o rascunho da Mida no corpo do relatório da GC. É SEMPRE um ato
+    // explícito da GC — nunca substituímos o body automaticamente.
+    const insertAiDraft = () => {
+        if (!aiDraft) return;
+        setBody((prev) => (prev && prev.trim() ? prev.trimEnd() + "\n\n" + aiDraft : aiDraft));
+        handleToast({ message: 'Rascunho inserido no relatório. Revê antes de enviar.', type: 'success' });
     };
 
     const saveReport = async (action) => {
@@ -3146,6 +4786,18 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                 const blob = await getMapPdfBlob();
                 if (blob) payload.map_pdf = new File([blob], 'mapa_simulacoes.pdf', { type: 'application/pdf' });
             } catch (e) { /* segue sem o mapa se falhar a geração */ }
+        }
+        // LF-1099: PDF da simulação do Seguro de Vida (também gerado no
+        // browser, mesmo pipeline do mapa). null quando o cenário ativo não tem
+        // seguros calculados pelo nosso simulador — o email só menciona o anexo
+        // quando ele segue mesmo.
+        if (action === 'send' && getInsurancePdfBlob) {
+            try {
+                const ins = await getInsurancePdfBlob();
+                if (ins?.blob) {
+                    payload.insurance_pdf = new File([ins.blob], ins.filename || 'Simulacao_Seguro_de_Vida.pdf', { type: 'application/pdf' });
+                }
+            } catch (e) { /* segue sem o seguro se falhar a geração */ }
         }
         router.post(route('process.client-report.save', { id: proposalId }), payload, {
             forceFormData: action === 'send',
@@ -3169,9 +4821,17 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             </div>
 
             <div className={collapsed ? 'hidden' : ''}>
-            {/* Dados do Gestor Responsável — matriz por banco (colunas = Mapa de Simulações) */}
+            {/* Dados do Gestor Responsável — matriz por banco (colunas = Mapa de
+                Simulações). Estes valores são DESTE processo e mandam sobre o
+                cadastro global do banco (que a caixa "Comunicação com os Bancos"
+                edita). O #190 tinha tirado a matriz daqui, o que deixou os
+                overrides sem forma de os ver ou limpar — voltou por decisão do
+                produto, agora com a marca "definido neste processo". */}
             <div className="overflow-x-auto">
-                <table className="w-full border-collapse">
+                {/* Mesmo teto do Mapa de Simulações, e pela mesma razão: com
+                    um banco só a sua coluna esticava para 1184px. Sem efeito
+                    quando há muitos — aí o teto fica acima do espaço disponível. */}
+                <table className="w-full border-collapse" style={{ maxWidth: `${(ordered.length + 1) * 220}px` }}>
                     <thead>
                         <tr>
                             <th className="text-left align-bottom font-bold text-gray-900 pb-3 pr-4 w-44">Dados do Gestor Responsável</th>
@@ -3183,18 +4843,21 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                     <tbody>
                         <tr>
                             <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Nome</td>
-                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell proposalId={proposalId} bank={b} field="gestor_nome" placeholder="Nome Apelido" canManage={canManage} /></td>))}
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="gestor_nome" placeholder="Nome Apelido" canManage={canManage} /></td>))}
                         </tr>
                         <tr>
                             <td className="text-sm text-gray-700 py-2 pr-4">Email</td>
-                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell proposalId={proposalId} bank={b} field="email" type="email" placeholder="Email" canManage={canManage} /></td>))}
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="email" type="email" placeholder="Email" canManage={canManage} /></td>))}
                         </tr>
                         <tr>
                             <td className="text-sm text-gray-700 py-2 pr-4 whitespace-nowrap">Contacto Telefónico</td>
-                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2"><GestorCell proposalId={proposalId} bank={b} field="gestor_contacto" placeholder="Contacto" canManage={canManage} /></td>))}
+                            {ordered.map((b) => (<td key={b.id} className="px-2 py-2 align-top"><GestorCell proposalId={proposalId} bank={b} field="gestor_contacto" placeholder="Contacto" canManage={canManage} /></td>))}
                         </tr>
                     </tbody>
                 </table>
+                <p className="mt-2 text-xs text-gray-500">
+                    Preenchido a partir do cadastro global do banco. O que escreveres aqui vale só neste processo.
+                </p>
             </div>
 
             {/* FINES submetidas */}
@@ -3221,16 +4884,58 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                         </div>
                     ))}
                     {canManage && (
-                        <button type="button" onClick={() => fileRef.current?.click()} disabled={uploading} className="w-28 border-2 border-dashed border-accent/60 rounded-xl p-3 hover:bg-accent/5 transition-colors disabled:opacity-50">
+                        /* LF-1108 — upload ÚNICO de FINEs: com a extração ligada,
+                           este botão corre a análise automática (extração +
+                           sugestão do banco + revisão) através do picker do Mapa
+                           de Simulações; sem ela, mantém o upload direto antigo. */
+                        <button
+                            type="button"
+                            onClick={() => (onAnalyzeFine ? onAnalyzeFine() : fileRef.current?.click())}
+                            disabled={uploading || fineAnalyzing}
+                            title={onAnalyzeFine ? 'Carregar uma FINE: os valores são extraídos e o banco é sugerido automaticamente' : undefined}
+                            className="w-28 border-2 border-dashed border-accent/60 rounded-xl p-3 hover:bg-accent/5 transition-colors disabled:opacity-50"
+                        >
                             <div className="flex items-center justify-center h-14 mb-2 text-accent">
-                                {uploading ? <FaSpinner className="animate-spin w-8 h-8" /> : <FaPlus className="w-8 h-8" />}
+                                {(uploading || fineAnalyzing) ? <FaSpinner className="animate-spin w-8 h-8" /> : <FaPlus className="w-8 h-8" />}
                             </div>
-                            <div className="text-center text-xs font-semibold text-accent leading-tight">Adiciona<br />mais FINES</div>
+                            <div className="text-center text-xs font-semibold text-accent leading-tight">
+                                {fineAnalyzing ? <>A analisar<br />a FINE…</> : <>Adiciona<br />mais FINES</>}
+                            </div>
                             <div className="text-center text-[10px] text-accent/60">Pdf</div>
                         </button>
                     )}
                     <input ref={fileRef} type="file" accept="application/pdf" className="hidden" onChange={(e) => askFineBank(e.target.files?.[0])} />
                 </div>
+
+                {/* LF-1092: uma FINE sem banco associado NÃO aparece na página de
+                    escolha do cliente. Em vez de falhar em silêncio, avisa e deixa
+                    associar aqui mesmo. */}
+                {finesWithoutBank.length > 0 && (
+                    <div className="mt-4 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3">
+                        <p className="text-sm text-amber-800 font-semibold mb-2">
+                            {finesWithoutBank.length === 1
+                                ? '1 FINE sem banco associado — não aparece ao cliente.'
+                                : `${finesWithoutBank.length} FINES sem banco associado — não aparecem ao cliente.`}
+                        </p>
+                        {finesWithoutBank.map((f) => (
+                            <div key={f.id} className="flex flex-wrap items-center gap-2 mb-1">
+                                <span className="text-xs text-amber-900 truncate max-w-[220px]" title={f.original_name}>{f.original_name || `FINE ${f.id}`}</span>
+                                {canManage && (
+                                    <select
+                                        defaultValue=""
+                                        onChange={(e) => { if (e.target.value) assignFineBank(f.id, e.target.value); }}
+                                        className="rounded-lg px-2 py-1 text-xs bg-white text-gray-800 border border-amber-200 focus:ring-2 focus:ring-accent"
+                                    >
+                                        <option value="">Associar a um banco…</option>
+                                        {ordered.map((b) => (
+                                            <option key={b.id} value={String(b.id)}>{bankShort(b.bank_name)}</option>
+                                        ))}
+                                    </select>
+                                )}
+                            </div>
+                        ))}
+                    </div>
+                )}
             </div>
 
             {/* Relatório para o cliente */}
@@ -3291,7 +4996,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             {ordered.map((b) => (
                                 <option key={b.id} value={String(b.id)}>{bankShort(b.bank_name)}</option>
                             ))}
-                            <option value="">Sem banco associado</option>
+                            <option value="">Sem banco associado (não aparece ao cliente)</option>
                         </select>
                         <div className="flex justify-end gap-2">
                             <button type="button" onClick={cancelFine} disabled={uploading}
@@ -3343,6 +5048,40 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                             placeholder="Insere aqui as tuas observações…"
                             className="w-full rounded-lg border border-gray-300 text-sm p-3 focus:outline-none focus:ring-2 focus:ring-accent mb-4"
                         />
+
+                        {/* LF-100091 — a Mida escreve um rascunho a partir do mapa APROVADO.
+                            Nunca sobrescreve o teu texto: aparece separado e só entra no
+                            relatório quando carregas em "Inserir no relatório". */}
+                        {aiEnabled && (
+                            <div className="mb-4 rounded-lg border border-accent/30 bg-accent/5 p-3">
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                    <span className="text-sm font-bold text-primary">Rascunho da Mida</span>
+                                    <button type="button" onClick={generateAiDraft} disabled={aiBusy}
+                                        className="px-3 py-1.5 rounded-lg border border-accent text-accent text-xs font-bold hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-2">
+                                        {aiBusy ? (<><FaSpinner className="animate-spin" /> A gerar…</>) : (aiDraft ? 'Gerar de novo' : 'Gerar rascunho com a Mida')}
+                                    </button>
+                                </div>
+                                <p className="text-[11px] text-gray-500 mb-2">
+                                    Gerado a partir do <strong>mapa de simulações aprovado</strong> (não da FINE), seguindo a
+                                    estrutura dos relatórios das Gestoras de Crédito. <strong>Não contém recomendação de
+                                    banco</strong> — a escolha é do cliente. Revê e edita antes de usar.
+                                </p>
+                                {aiError && <p className="text-xs text-red-600 mb-2">{aiError}</p>}
+                                {aiDraft && (
+                                    <>
+                                        <textarea readOnly value={aiDraft} rows={6}
+                                            className="w-full rounded-lg border border-gray-200 bg-white text-sm p-3 text-gray-700 mb-2" />
+                                        <div className="flex justify-end">
+                                            <button type="button" onClick={insertAiDraft}
+                                                className="px-3 py-1.5 rounded-lg bg-accent text-white text-xs font-bold hover:bg-accent/90">
+                                                Inserir no relatório
+                                            </button>
+                                        </div>
+                                    </>
+                                )}
+                            </div>
+                        )}
+
                         <div className="flex flex-wrap justify-end gap-2">
                             <button type="button" onClick={() => setShowReport(false)} disabled={busy} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">Cancelar</button>
                             <button type="button" onClick={() => saveReport('draft')} disabled={busy} className="px-5 py-2 rounded-lg border border-accent text-accent font-bold hover:bg-accent/10 disabled:opacity-50">Guardar Rascunho</button>
@@ -3357,7 +5096,211 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     );
 }
 
-export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, showSimulationMap = false, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false }) {
+// Etapas terminais: no menu lateral não vivem em "Por etapa" mas em
+// "CONCLUÍDOS", por isso um processo fechado marca a entrada correspondente.
+const SIDE_MENU_COMPLETED_BY_STAGE = {
+    'Escriturado': 'escriturados',
+    'Descontinuado': 'descontinuados',
+    'Cancelado': 'cancelados',
+    'Recusado RGPD': 'recusados-rgpd',
+};
+
+/**
+ * Props que descrevem "onde está o processo" (LF-1087). São as que a sentinela
+ * manda recarregar quando deteta uma mudança do lado do servidor. Ficam de fora
+ * as que não mexem enquanto a página está aberta (listas de bancos, opções de
+ * atribuição, flags de configuração) — não vale a pena pô-las no fio.
+ */
+const LIVE_SYNC_PROPS = [
+    'stateRevision',
+    'proposal',
+    'stages',
+    'unassignedCount',
+    'permissions',
+    'ccDocuments',
+    'sharedRequiredDocuments',
+    'docsSubmitted',
+    'docsApproved',
+    'docsComplete',
+    'docsTotalCount',
+    'docsValidation',
+    'showOtherDocuments',
+    'showSimulationMap',
+    'showBanksCommunication',
+    'stageIsTerminal',
+    'bankSendDraft',
+    'scheduledBankSends',
+    'bankEmailLogs',
+    'bankResponses',
+    'banksDailyReminderTime',
+    'banksRespondedAt',
+    'banksRespondedByName',
+    // Comunicação com os bancos (#189). Sem estes, o botão "Enviar para os
+    // bancos" e a etiqueta do primeiro envio ficavam parados depois de um envio
+    // do cron — um partial reload só devolve as props que forem pedidas aqui.
+    'banksAutoRemindersEnabled',
+    'banksFirstSentAt',
+    'banksNextReminderOn',
+    'canSendDocumentsToBanks',
+    // Coisas que mudam FORA da sessão da GC e que ela vê no ecrã. O bankChoice
+    // era o pior dos quatro: sai de colunas da própria proposta, portanto a
+    // escolha do cliente MEXIA a assinatura, a página recarregava, dava a
+    // revisão por vista — e não trazia o cartão. Ficava preso até a proposta
+    // mudar outra vez por outro motivo. Os outros três não mexiam a assinatura,
+    // por isso apenas envelheciam; entram na mesma pela regra desta costura:
+    // disparar a mais é inofensivo, disparar a menos é o bug.
+    'bankChoice',
+    'bankFines',
+    'clientReport',
+    'processBankManagers',
+    // Deriva do tipo de financiamento, tal como o processBankManagers logo
+    // acima — que agora é filtrado por ele. Se um viesse fresco e o outro não,
+    // a matriz do gestor e as colunas do mapa passavam a discordar.
+    'exclusiveBankColumn',
+];
+
+// Meio minuto: a sentinela é barata, mas em produção corre um único VPS e cada
+// detalhe aberto é um cliente a bater à porta. Para o caso de uso (a GC à espera
+// que o cliente submeta os documentos) meio minuto é "tempo real" que chegue.
+const LIVE_SYNC_POLL_MS = 30000;
+
+// Quanto tempo depois da última tecla é que um campo focado ainda conta como
+// "edição em curso". Generoso o suficiente para uma pausa a pensar no meio de
+// uma frase, curto o suficiente para um cursor esquecido não desligar a
+// sincronização o resto da tarde.
+const LIVE_SYNC_TYPING_GRACE_MS = 15000;
+
+/**
+ * Mantém o detalhe alinhado com o servidor sem F5 (LF-1087).
+ *
+ * Não recarrega às cegas de X em X segundos: pergunta a um endpoint minúsculo
+ * (`process.detail.state`) qual é a assinatura do estado do processo e só pede
+ * o recarregamento parcial quando ela difere da que veio com a página. Assim a
+ * página não pisca a barra de progresso de meio em meio minuto nem repete o
+ * showDetail inteiro sem motivo — e quando o cliente submete os documentos, a
+ * etapa muda em toda a página (cartão, cartão de pendências e menu lateral) em
+ * poucos segundos.
+ *
+ * Fica em pausa enquanto a utilizadora está a meio de qualquer coisa (a gravar,
+ * a apagar, com um modal aberto, a escrever num campo, ou com qualquer visita
+ * Inertia no ar): trocar-lhe os dados debaixo das mãos seria pior do que ficar
+ * desatualizado mais uns segundos.
+ */
+function useLiveProcessState({ processId, revision, paused }) {
+    const revisionRef = useRef(revision);
+    const pausedRef = useRef(paused);
+    const checkingRef = useRef(false);
+    const reloadingRef = useRef(false);
+
+    // A prop `revision` é a única fonte do que a página tem mesmo em mãos, e por
+    // isso é o único sítio que escreve em revisionRef: ela só muda quando um
+    // recarregamento chega ao fim e traz props novas. A assinatura NUNCA é
+    // adiantada à mão — se o reload falhar (rede em baixo, 500, sessão
+    // expirada), fica de pé a assinatura antiga e a ronda seguinte volta a
+    // tentar, em vez de a página ficar convencida de que já está atualizada e só
+    // recuperar caso o processo mude outra vez.
+    useEffect(() => { revisionRef.current = revision; }, [revision]);
+    useEffect(() => { pausedRef.current = paused; }, [paused]);
+
+    useEffect(() => {
+        if (!processId || typeof window === 'undefined') return undefined;
+
+        let cancelled = false;
+
+        // Uma visita Inertia em curso seria CANCELADA por um reload nosso, e uma
+        // visita cancelada dispara onCancel/onFinish mas não onSuccess — ou seja,
+        // o formulário do cartão nunca se limpava e a GC voltaria a submeter por
+        // cima de um pedido que o servidor pode já ter gravado. As gravações dos
+        // cartões filhos (titular, notas, mapa, detalhes, ...) são visitas
+        // Inertia que os estados desta página não veem, por isso contam-se as
+        // visitas no ar e a sentinela fica quieta enquanto houver alguma.
+        let visitsInFlight = 0;
+        const offStart = router.on('start', () => { visitsInFlight += 1; });
+        const offFinish = router.on('finish', () => { visitsInFlight = Math.max(0, visitsInFlight - 1); });
+
+        // Alguém a escrever num campo é alguém a meio de uma edição que ainda não
+        // chegou ao servidor.
+        //
+        // Mas ter o CURSOR num campo não é estar a escrever, e a primeira versão
+        // disto olhava só para o activeElement: bastava clicar na caixa de notas e
+        // não escrever nada para a sentinela ficar calada para sempre — sem teto,
+        // sem aviso, e sem sequer sondar ao focar a janela. Media-se ao segundo:
+        // zero sondagens em 38s com a etapa já mudada no servidor. E o cenário que
+        // partia era o desta funcionalidade, a GC à espera que o cliente submeta.
+        //
+        // Agora conta a última tecla, não o foco: só é "edição em curso" um campo
+        // focado onde se escreveu há pouco. Um cursor esquecido deixa de bloquear,
+        // e quem está mesmo a escrever continua protegido — a cada tecla a janela
+        // recomeça.
+        let lastTypedAt = 0;
+        const noteTyping = () => { lastTypedAt = Date.now(); };
+        document.addEventListener('keydown', noteTyping, true);
+        document.addEventListener('input', noteTyping, true);
+
+        const isEditing = () => {
+            const el = document.activeElement;
+            if (!el) return false;
+            const tag = el.tagName;
+            const inField = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || el.isContentEditable === true;
+
+            return inField && (Date.now() - lastTypedAt) < LIVE_SYNC_TYPING_GRACE_MS;
+        };
+
+        const busy = () => pausedRef.current || visitsInFlight > 0 || isEditing();
+
+        const check = async () => {
+            if (cancelled || checkingRef.current || reloadingRef.current || busy()) return;
+            // Sem assinatura (processo mock) não há nada para vigiar.
+            if (!revisionRef.current) return;
+            if (document.visibilityState === 'hidden') return;
+
+            checkingRef.current = true;
+            try {
+                const { data } = await axios.get(route('process.detail.state', { processId }));
+                if (cancelled || !data?.revision || data.revision === revisionRef.current) return;
+                // A resposta demorou o que demorou: reavaliar antes de disparar,
+                // porque entretanto pode ter começado uma gravação.
+                if (busy()) return;
+                reloadingRef.current = true;
+                router.reload({
+                    only: LIVE_SYNC_PROPS,
+                    preserveScroll: true,
+                    preserveState: true,
+                    // Liberta a ronda seguinte aconteça o que acontecer (sucesso,
+                    // erro ou cancelamento). Quem marca a assinatura como vista é
+                    // a prop que vier nas props novas, não este callback.
+                    onFinish: () => { reloadingRef.current = false; },
+                });
+            } catch {
+                // Rede em baixo ou sessão expirada: cala-se e tenta à próxima.
+                reloadingRef.current = false;
+            } finally {
+                checkingRef.current = false;
+            }
+        };
+
+        const onVisibilityChange = () => {
+            if (document.visibilityState === 'visible') check();
+        };
+
+        const timer = setInterval(check, LIVE_SYNC_POLL_MS);
+        document.addEventListener('visibilitychange', onVisibilityChange);
+        window.addEventListener('focus', check);
+
+        return () => {
+            cancelled = true;
+            clearInterval(timer);
+            offStart();
+            offFinish();
+            document.removeEventListener('keydown', noteTyping, true);
+            document.removeEventListener('input', noteTyping, true);
+            document.removeEventListener('visibilitychange', onVisibilityChange);
+            window.removeEventListener('focus', check);
+        };
+    }, [processId]);
+}
+
+export default function Detail({ auth, processId = "12345678", from = null, filter = null, proposal = null, stages = [], issuers = [], showIssuers = true, creditManagers = [], showCreditManagers = false, unassignedCount = 0, permissions = {}, bankContacts = [], bankSendDraft = null, scheduledBankSends = [], bankEmailLogs = [], bankResponses = {}, banksDailyReminderTime = null, banksAutoRemindersEnabled = false, banksFirstSentAt = null, banksNextReminderOn = null, bankChoice = {}, banksRespondedAt = null, banksRespondedByName = null, showBanksCommunication = false, canSendDocumentsToBanks = false, processBankManagers = [], bankFines = [], clientReport = {}, ccDocuments = [], sharedRequiredDocuments = [], docsSubmitted = false, docsApproved = false, showOtherDocuments = false, importantDocuments = [], showSimulationMap = false, exclusiveBankColumn = null, stageIsTerminal = false, docsComplete = false, docsTotalCount = 0, docsValidation = null, isCoordinator = false, assignableUsers = [], gcOptions = [], partnerOptions = [], devDebug = {}, fineExtractionEnabled = false, stagePendingSideMap = {}, stateRevision = null }) {
     // Modal "Enviar aos bancos" (aberto pelo botão "Enviar seleção para bancos"
     // do painel de documentos submetidos, com os documentos selecionados).
     const [bankModalOpen, setBankModalOpen] = useState(false);
@@ -3366,7 +5309,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     // Pending side: automatic by default (backend syncs from the stage), but a
     // manual pin is always respected. Editable when the user has permission.
-    const pendingSide = proposal?.pending_side || "Cliente";
+    // NOTE: the derived `pendingSide` lives just below the `currentStage` state,
+    // because it now follows that (optimistic) stage — see the comment there.
     const pendingSideManual = !!proposal?.pending_side_manual;
 
     const updatePendingSide = (value, successMessage) => {
@@ -3388,6 +5332,24 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     useEffect(() => {
         setCurrentStage(proposal?.stage || "Novo");
     }, [proposal?.stage]);
+
+    // The pending side auto-follows the stage (backend Proposal::STAGE_TO_PENDING_SIDE,
+    // passed down as `stagePendingSideMap`). Saving a stage change is a slow
+    // round-trip — updateStageFromDetail sends the stage-change notification
+    // emails before redirect()->back(), which on sync-queue instances blocks the
+    // response for seconds — so the server-confirmed pending_side lands well after
+    // the stage card has already moved (it reads the local, optimistic
+    // `currentStage`). That gap is exactly the "etapa lateral não atualiza sem F5"
+    // report: the side looked stale until the response finally arrived / a reload.
+    // To keep both cards in lockstep we derive the displayed side from the SAME
+    // `currentStage`: in automatic mode a non-terminal stage shows its mapped side
+    // immediately. A manual pin (side frozen by the user) or a terminal stage
+    // (null in the map -> side frozen at close) always defers to the server value.
+    const autoSideForCurrentStage = pendingSideManual
+        ? null
+        : (stagePendingSideMap?.[currentStage] ?? null);
+    const pendingSide = autoSideForCurrentStage || proposal?.pending_side || "Cliente";
+
     const [isMobileMenuOpen, setIsMobileMenuOpen] = useState(false);
     const [isSaving, setIsSaving] = useState(false);
     const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
@@ -3414,6 +5376,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         canDeleteDocuments: false,
         canEditFundingDetails: false,
         canEditAccountHolder: false,
+        canAddAccountHolder: false,
         canAddProcessNote: false,
         canUploadDocuments: false,
         canViewDocuments: false,
@@ -3483,11 +5446,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         const labelFor = (c) =>
             (totalHolders > 1 ? `${c.is_first_holder ? '1º titular' : '2º titular'} (${c.holder_name})` : c.holder_name);
 
-        // Case: every holder is missing a consent record (legacy proposal that
-        // never went through the RGPD flow). Surface this prominently — the
-        // consultor needs to know the process is operating without consent
-        // coverage even though no per-card action is available.
+        // Case: every holder is missing a consent record. Two very different
+        // situations share this shape and the message must not confuse them
+        // (LF-100141): a LEGACY process predates the flow and is handled
+        // manually; a NON-legacy one should have consents and the dispatch
+        // silently no-opped — the remedy there is the opposite: move the
+        // process to «RGPD enviado», which creates and sends the missing
+        // requests. isLegacyProcess comes from the backend and reads the
+        // explicit rgpd_consent_flow_exempt column.
         if (active.length === 0 && missing.length > 0) {
+            const isLegacy = !!proposal?.isLegacyProcess;
             return {
                 tone: 'orange',
                 icon: '⚠️',
@@ -3501,9 +5469,20 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             </span>
                         ))}
                         {' '}{missing.length > 1 ? 'não receberam' : 'não recebeu'} pedido de consentimento RGPD.
-                        {' '}Este processo é <strong>anterior ao fluxo de RGPD e documentos online</strong>, por isso
-                        o pedido de RGPD <strong>não pode ser enviado nem reenviado pela plataforma</strong> — o
-                        consentimento e a documentação têm de ser tratados <strong>manualmente</strong> com o cliente.
+                        {isLegacy ? (
+                            <>
+                                {' '}Este processo é <strong>anterior ao fluxo de RGPD e documentos online</strong>, por isso
+                                o pedido de RGPD <strong>não pode ser enviado nem reenviado pela plataforma</strong> — o
+                                consentimento e a documentação têm de ser tratados <strong>manualmente</strong> com o cliente.
+                            </>
+                        ) : (
+                            <>
+                                {' '}Este processo <strong>devia ter consentimentos e não tem nenhum</strong> — o pedido
+                                não chegou a ser criado. Move o processo para a etapa <strong>«RGPD enviado»</strong> para
+                                criar e enviar os pedidos em falta; até lá, o processo <strong>não pode avançar</strong> e a
+                                página de documentos do cliente fica bloqueada.
+                            </>
+                        )}
                     </>
                 ),
             };
@@ -3540,9 +5519,18 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
                             </span>
                         ))}
-                        {' '}{missing.length > 1 ? 'não têm' : 'não tem'} pedido de RGPD registado — parte
-                        <strong> anterior ao fluxo online</strong>, que tem de ser tratada <strong>manualmente</strong>
-                        com o cliente (não é possível enviar o RGPD pela plataforma).{' '}
+                        {' '}{missing.length > 1 ? 'não têm' : 'não tem'} pedido de RGPD registado
+                        {proposal?.isLegacyProcess ? (
+                            <>
+                                {' '}— parte <strong>anterior ao fluxo online</strong>, que tem de ser tratada{' '}
+                                <strong>manualmente</strong> com o cliente (não é possível enviar o RGPD pela plataforma).
+                            </>
+                        ) : (
+                            <>
+                                {' '}— o pedido em falta tem de ser <strong>criado e enviado</strong> (mover o processo
+                                para <strong>«RGPD enviado»</strong>) antes de o processo poder avançar.
+                            </>
+                        )}{' '}
                         {origRender(HolderLink)}
                     </>
                 ),
@@ -3563,7 +5551,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                 {idx > 0 ? ' ' : ''}
                                 <HolderLink holderId={c.account_holder_id} label={labelFor(c)} />
                                 {c.status === 'email_invalid'
-                                    ? ' — email inválido, o pedido não foi enviado.'
+                                    ? ' — o pedido não foi enviado; confirma o email e reenvia.'
                                     : ' — email alterado, o pedido anterior está obsoleto.'}
                             </span>
                         ))}
@@ -3754,9 +5742,14 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
 
     const fundingProposal = proposal?.fundingProposal || {};
     // Guarda a função que gera o PDF do mapa (registada pelo SimulationMapCard),
-    // para o relatório ao cliente o poder anexar.
+    // para o relatório ao cliente o poder anexar. O PDF do seguro de vida
+    // (LF-1099) e o picker de análise de FINEs (LF-1108) registam-se da mesma
+    // forma — vivem no SimulationMapCard, mas são disparados do BanksProcessCard.
     const mapPdfBlobRef = useRef(null);
     const mapScenarioIdxRef = useRef(0);
+    const insurancePdfBlobRef = useRef(null);
+    const fineAnalyzerRef = useRef(null);
+    const [fineAnalyzing, setFineAnalyzing] = useState(false);
     const detailsData = {
         financingType: fundingProposal.financing_type || "",
         notes: fundingProposal.notes || "",
@@ -3882,6 +5875,47 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         return groups.filter((g) => g.categories.length > 0);
     }, [hasSecondHolder, holder1Data.id, holder1Data.required_documents, holder2Data.id, holder2Data.required_documents, sharedRequiredDocuments, holder1RequiredDocuments, identityTypeByHolder]);
 
+    // When each bank last heard from this process. bankEmailLogs arrives newest
+    // first, so the first row per bank is the latest one.
+    const lastBankSendByName = useMemo(() => {
+        const out = {};
+        for (const log of (bankEmailLogs || [])) {
+            // A failed attempt (LF-1118) is not something the bank "heard".
+            if (log.failed) continue;
+            if (log.bank_name && !out[log.bank_name]) out[log.bank_name] = log.sent_at_formatted;
+        }
+        return out;
+    }, [bankEmailLogs]);
+
+    // Flat list of the files already on the process, for the bank compose box
+    // to attach without a fresh upload (LF-356). Same files the documents panel
+    // shows, minus the purged ones; the label carries the category so two
+    // "documento.pdf" from different checklists stay distinguishable.
+    const bankAttachableDocuments = useMemo(() => {
+        const seen = new Set();
+        const out = [];
+        for (const group of docGroups) {
+            for (const category of group.categories || []) {
+                for (const file of category.files || []) {
+                    if (!file?.id || file.purged || seen.has(file.id)) continue;
+                    seen.add(file.id);
+                    out.push({
+                        id: file.id,
+                        name: file.name || category.title,
+                        // Split out, not only pre-joined: the picker groups by
+                        // holder and drops the type when the name already says
+                        // it, and it can do neither from the joined string.
+                        // `category` stays for whoever still wants one label.
+                        type: category.title,
+                        holder: group.label || null,
+                        category: [group.label, category.title].filter(Boolean).join(' · '),
+                    });
+                }
+            }
+        }
+        return out;
+    }, [docGroups]);
+
     // Lista fundida (todas as categorias) — usada pela lista "Documentos carregados".
     const submittedCategories = useMemo(
         () => buildCategoriesFrom([
@@ -3909,8 +5943,16 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 byId.set(r.required_document_id, { id: r.required_document_id, title: r.title, is_per_holder: r.is_per_holder !== false });
             }
         }
-        return [...byId.values()];
-    }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments]);
+        let opts = [...byId.values()];
+        // LF-253: quem só pode submeter (o Consultor, canViewDocuments=false) não
+        // carrega identificação por aqui — o slot do Cartão de Cidadão encaminha
+        // para cc-documents.upload, vedado à rede comercial (403 → 500). Fica fora
+        // da lista para não oferecer um upload que falharia.
+        if (!effectivePermissions.canViewDocuments) {
+            opts = opts.filter((c) => c.title !== 'Cartão de Cidadão');
+        }
+        return opts;
+    }, [holder1Data.required_documents, holder2Data.required_documents, sharedRequiredDocuments, effectivePermissions.canViewDocuments]);
 
     const docHolderOptions = useMemo(() => {
         const opts = [];
@@ -4034,6 +6076,31 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
         );
     }, [proposal?.id]);
 
+    // Removing a titular who was added mid-process — the way back when he
+    // refuses the RGPD or never signs. Only ever offered on a titular carrying
+    // added_at; the backend refuses it for the original ones.
+    const [holderRemoving, setHolderRemoving] = useState({});
+    const [holderToRemove, setHolderToRemove] = useState(null);
+    const handleRemoveHolder = useCallback((holderId) => {
+        if (!proposal?.id || !holderId) return;
+        setHolderToRemove(null);
+        setHolderRemoving(prev => ({ ...prev, [holderId]: true }));
+        router.delete(
+            route('process.remove-holder', { proposalId: proposal.id, holderId }),
+            {
+                preserveScroll: true,
+                preserveState: false,
+                onFinish: () => setHolderRemoving(prev => ({ ...prev, [holderId]: false })),
+                onSuccess: () => handleToast({ message: 'Titular removido do processo', type: 'success' }),
+                onError: (errors) => handleToast({
+                    message: 'Não foi possível remover o titular',
+                    description: Object.values(errors || {})[0],
+                    type: 'error',
+                }),
+            }
+        );
+    }, [proposal?.id]);
+
     // Which holder's RGPD consent proof modal is currently open (null = closed).
     const [rgpdProofConsent, setRgpdProofConsent] = useState(null);
 
@@ -4107,6 +6174,41 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     const stagesData = stages.map(s => ({ number: s.count, label: s.label }));
     const issuersData = issuers;
 
+    // O menu lateral passa a marcar a etapa DESTE processo, e não a lista de
+    // onde se entrou nele (LF-1087). Era essa a origem do "no menu lateral
+    // continua a dizer rgpd assinado": a marca seguia o filtro do URL, que fica
+    // congelado enquanto se está dentro do processo, e por isso divergia do
+    // cartão da etapa assim que o processo avançava.
+    //
+    // Anchored to the PERSISTED stage, never to the optimistic `currentStage`.
+    // The side menu is a navigation index over the whole pipeline — its rows
+    // carry server-side counts — so marking a stage the process is not in yet
+    // contradicts those very counts: picking an unsaved stage used to move the
+    // mark onto a row counting 0 while this process stayed counted under its
+    // real stage. Selecting is not deciding; only "Guardar" is. The stage card
+    // draws the unsaved selection (it owns the edit), the menu draws the truth.
+    //
+    // This does NOT weaken LF-1087: `proposal` is in LIVE_SYNC_PROPS, so
+    // `proposal.stage` still tracks the server while the page is open and the
+    // mark keeps moving on its own (e.g. the client choosing his bank), no F5.
+    // After a successful save the props effect above realigns `currentStage`
+    // with `proposal.stage`, so card and menu converge on the same stage.
+    const persistedStage = proposal?.stage || "Novo";
+    const sideMenuCompleted = SIDE_MENU_COMPLETED_BY_STAGE[persistedStage] ?? null;
+    const sideMenuStage = sideMenuCompleted ? null : persistedStage;
+
+    // Vigia o servidor enquanto a página está aberta: o cliente pode submeter os
+    // documentos (e a etapa mudar sozinha) sem esta sessão ter feito nada.
+    useLiveProcessState({
+        processId: proposal?.id ?? processId,
+        revision: stateRevision,
+        paused: isSaving
+            || isDeleting
+            || isDeleteDialogOpen
+            || bankModalOpen
+            || cancelReasonModalOpen,
+    });
+
     const handleStageChange = (stage) => {
         setCurrentStage(stage);
     };
@@ -4129,6 +6231,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 // The "RGPD já enviado" case ships a confirmation flag — give the
                 // user a chance to confirm a resend instead of dead-ending in a toast.
                 if (errors?.requires_rgpd_resend_confirmation) {
+                    // Not a refusal — the save is still on the table, so the
+                    // selection stays as she left it.
                     const proceed = window.confirm(
                         (errors.stage || 'O pedido de RGPD já foi enviado a este cliente.')
                         + '\n\nPretende reenviar o pedido?'
@@ -4138,10 +6242,24 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                     }
                     return;
                 }
+                // The save was refused, so the page must stop showing the stage
+                // she picked. Until now the selection stayed put and "De que
+                // lado estão as pendências?" — which follows the selected stage
+                // on purpose (LF-100075) — kept the side the refused stage would
+                // have produced. The toast said no while the screen said yes,
+                // and the toast is the half that disappears after a few seconds.
+                setCurrentStage(proposal?.stage || 'Novo');
+
                 handleToast({
                     message: errors?.cancel_reason || errors?.stage || 'Erro ao guardar processo',
                     type: 'error',
                 });
+                // A gravação falhou: a etapa continua a ser a que o servidor tem.
+                // Sem isto a escolha otimista ficava no ecrã — e agora que o menu
+                // lateral também a segue (LF-1087), a página inteira passava a
+                // afirmar uma etapa que não existe, sem nada que a corrigisse (a
+                // sentinela só reage a mudanças, e aqui nada mudou).
+                setCurrentStage(proposal?.stage || 'Novo');
             },
             onFinish: () => {
                 setIsSaving(false);
@@ -4229,6 +6347,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
     };
 
     return (
+        // Memória do estado minimizado das caixas e das secções de documentos
+        // (LF-1086), por utilizador e por processo.
+        <CollapseMemoryProvider userId={auth?.user?.id} scopeId={proposal?.id ?? processId}>
         <AuthenticatedLayout
             bgColor="bg-secondary"
             user={auth.user}
@@ -4265,8 +6386,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         stages={stagesData}
                         issuers={issuersData}
                         currentPriority={from === 'priority' && filter ? decodeURIComponent(filter) : null}
-                        currentStage={from === 'stage' && filter ? decodeURIComponent(filter) : null}
-                        currentCompleted={from === 'completed' && filter ? decodeURIComponent(filter) : null}
+                        currentStage={sideMenuStage}
+                        currentCompleted={sideMenuCompleted}
                         currentIssuerId={from === 'issuer' && filter ? Number(filter) : null}
                         currentCreditManagerId={from === 'gc' && filter && filter !== 'por-atribuir' ? Number(filter) : null}
                         currentUnassigned={from === 'gc' && filter === 'por-atribuir'}
@@ -4707,9 +6828,35 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                                 onRgpdResend={() => handleRgpdResend(holder2Data.id)}
                                                 rgpdResending={!!rgpdResending[holder2Data.id]}
                                                 onShowRgpdProof={() => setRgpdProofConsent(getRgpdConsentForHolder(holder2Data.id))}
+                                                addedAt={holder2Data.added_at_formatted}
+                                                addedBy={holder2Data.added_by_name}
+                                                onRemove={effectivePermissions.canAddAccountHolder
+                                                    ? (() => setHolderToRemove(holder2Data))
+                                                    : null}
+                                                removing={!!holderRemoving[holder2Data.id]}
                                             />
                                         </div>
                                     )}
+                                    {!hasSecondHolder && effectivePermissions.canAddAccountHolder && (
+                                        <AddSecondHolderCard
+                                            proposalId={proposal?.id}
+                                            currentStage={currentStage}
+                                            firstHolderName={holder1Data.holderName || holder1Data.name}
+                                        />
+                                    )}
+                                    <DeleteConfirmationDialog
+                                        isOpen={!!holderToRemove}
+                                        onClose={() => setHolderToRemove(null)}
+                                        onConfirm={() => handleRemoveHolder(holderToRemove?.id)}
+                                        title={`Remover ${holderToRemove?.name || 'o titular'} do processo`}
+                                        description={
+                                            'Este titular foi acrescentado a meio do processo. Ao removê-lo, os documentos '
+                                            + 'e o consentimento RGPD dele são apagados — o RGPD e os documentos do 1.º titular '
+                                            + 'não são tocados, e o processo volta ao ponto onde estava. Esta ação não pode ser desfeita.'
+                                        }
+                                        confirmText="Remover titular"
+                                        loading={!!holderRemoving[holderToRemove?.id]}
+                                    />
                                 </div>
                             </section>
                         )}
@@ -4758,7 +6905,11 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     rejectionHistory={docsRequest.rejection_history || []}
                                     validation={docsValidation}
                                     onSendToBanks={openBankModal}
-                                    canSendToBanks={!!effectivePermissions.canSendToBanks && proposal?.stage === 'Documentos Aprovados' && !showBanksCommunication}
+                                    // Repeated, partial sends: the button survives the
+                                    // first send and the appearance of the box, and
+                                    // only leaves when the simulations are in
+                                    // (canSendDocumentsToBanks, LF-353).
+                                    canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
                                     hasBankSendDraft={!!bankSendDraft}
                                 />
                             </section>
@@ -4771,7 +6922,44 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             ProcessManagementController. Upload sempre disponível
                             (decisão do cliente 19/08), exceto em "Recusado RGPD",
                             onde canEditProposal recusa qualquer edição. */}
-                        {!isCoordinator && effectivePermissions.canViewDocuments && showOtherDocuments && (
+                        {/* LF-249 — "Documento Importante" anexado na emissão. Secção
+                            própria, sempre visível a quem pode ver documentos
+                            (independente da janela "Outros Documentos"). */}
+                        {!isCoordinator && effectivePermissions.canViewDocuments && importantDocuments.length > 0 && (
+                            <section className="mb-6 sm:mb-8">
+                                <div className="rounded-xl border border-gray-200 bg-white p-5">
+                                    <h3 className="text-primary uppercase font-bold text-base mb-3">Documento Importante</h3>
+                                    <div className="rounded-xl border border-gray-100 divide-y divide-gray-100">
+                                        {importantDocuments.map((d) => (
+                                            <div key={d.id} className="flex items-center gap-3 px-3 sm:px-4 py-2.5 hover:bg-gray-50">
+                                                <div className="flex-1 min-w-0">
+                                                    <p className="truncate text-sm text-gray-700" title={d.name}>{d.name}</p>
+                                                </div>
+                                                <a
+                                                    href={route('documents.view', d.id)}
+                                                    target="_blank"
+                                                    rel="noreferrer"
+                                                    className="inline-flex items-center gap-1.5 rounded-full border border-gray-200 bg-white px-3 py-1.5 text-xs font-semibold text-gray-700 hover:bg-gray-50 shrink-0"
+                                                >
+                                                    Visualizar
+                                                </a>
+                                                <a
+                                                    href={route('documents.download', d.id)}
+                                                    className="inline-flex items-center gap-1.5 rounded-full bg-primary px-3 py-1.5 text-xs font-semibold text-white hover:bg-primary-hover shrink-0"
+                                                >
+                                                    Descarregar
+                                                </a>
+                                            </div>
+                                        ))}
+                                    </div>
+                                </div>
+                            </section>
+                        )}
+
+                        {/* LF-253: também aparece a quem só pode SUBMETER (Consultor
+                            no seu processo) — aí sem a lista de documentos já
+                            carregados (canView=false), apenas o upload. */}
+                        {!isCoordinator && (effectivePermissions.canViewDocuments || effectivePermissions.canUploadDocuments) && showOtherDocuments && (
                             <section className="mb-6 sm:mb-8">
                                 <OtherDocumentsCard
                                     proposalId={proposal?.id}
@@ -4781,6 +6969,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     categoryCounts={docCategoryCounts}
                                     identityCategoryId={identityCategoryId}
                                     identitySlotsByHolder={identitySlotsByHolder}
+                                    canView={effectivePermissions.canViewDocuments}
                                     canUpload={effectivePermissions.canUploadDocuments && proposal?.stage !== 'Recusado RGPD'}
                                     canDelete={effectivePermissions.canDeleteDocuments && proposal?.stage !== 'Recusado RGPD'}
                                     docsSubmitted={docsSubmitted}
@@ -4797,6 +6986,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                             bankContacts={bankContacts}
                             selectedDocumentIds={bankModalDocIds}
                             draft={bankSendDraft}
+                            previousSends={lastBankSendByName}
                         />
 
                         {/* RGPD consent proof modal — opens from the green
@@ -4834,8 +7024,9 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {/* Comunicação com os Bancos — lembretes e emails aos bancos
                             (pedido de simulações). Só existe depois de a GC ter
                             interagido com os bancos através de "Enviar para os
-                            bancos" (envio, agendamento ou rascunho) — até lá o
-                            ponto de entrada é esse botão no painel de documentos.
+                            bancos" (envio ou agendamento) — até lá o ponto de
+                            entrada é esse botão no painel de documentos, que
+                            agora continua lá para os envios seguintes (LF-353).
                             Posição: por baixo das notas, decisão do cliente 18/08. */}
                         {effectivePermissions.canViewDocuments && showBanksCommunication && (
                             <section className="mb-6 sm:mb-8">
@@ -4846,6 +7037,10 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     bankEmailLogs={bankEmailLogs}
                                     bankResponses={bankResponses}
                                     banksDailyReminderTime={banksDailyReminderTime}
+                                    banksAutoRemindersEnabled={banksAutoRemindersEnabled}
+                                    banksFirstSentAt={banksFirstSentAt}
+                                    banksNextReminderOn={banksNextReminderOn}
+                                    processDocuments={bankAttachableDocuments}
                                     banksRespondedAt={banksRespondedAt}
                                     banksRespondedByName={banksRespondedByName}
                                     canManage={effectivePermissions.canSendToBanks}
@@ -4861,16 +7056,29 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                         {showSimulationMap && (
                         <section className="mb-6 sm:mb-8">
                             <div className="bg-white rounded-2xl shadow-below overflow-hidden">
+                                {/* key={proposal?.id}: navegar entre processos remonta o
+                                    cartão do zero — nenhum estado do mapa (cenários, refs
+                                    de auto-save, revisão de FINE) sobrevive a uma troca de
+                                    processo (endurecimento barato apurado na LF-1127). */}
                                 <SimulationMapCard
+                                    key={proposal?.id}
                                     processId={processId}
                                     proposalId={proposal?.id}
+                                    processNumber={displayNumber}
                                     initialScenarios={proposal?.simulationScenarios || []}
+                                    initialMapVersion={proposal?.simulationMapVersion || 0}
+                                    initialMapSavedAt={proposal?.simulationMapSavedAt || null}
                                     canEdit={effectivePermissions.canEditSimulationMap}
                                     defaultLoanCapital={fundingProposal.loan_capital ? parseFloat(fundingProposal.loan_capital).toFixed(2) : ""}
                                     financingType={fundingProposal.financing_type || ""}
+                                    exclusiveBankColumn={exclusiveBankColumn}
                                     defaultAcquisition={fundingProposal.acquisition_value ? parseFloat(fundingProposal.acquisition_value).toFixed(2) : ""}
-                                    onRegisterPdf={(fn, idx) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; }}
+                                    onRegisterPdf={(fn, idx, insuranceFn) => { mapPdfBlobRef.current = fn; mapScenarioIdxRef.current = idx; insurancePdfBlobRef.current = insuranceFn || null; }}
                                     fineExtractionEnabled={fineExtractionEnabled}
+                                    bankContacts={bankContacts}
+                                    clientName={holder1Data.id ? (holder1Data.holderName || holder1Data.name || '') : ''}
+                                    onRegisterFineAnalyzer={(fn) => { fineAnalyzerRef.current = fn; }}
+                                    onFineAnalyzingChange={setFineAnalyzing}
                                 />
                                 {effectivePermissions.canSendToBanks && (
                                     <BanksProcessCard
@@ -4880,8 +7088,12 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                         clientReport={clientReport}
                                         getMapPdfBlob={() => (mapPdfBlobRef.current ? mapPdfBlobRef.current() : null)}
                                         getActiveScenarioIndex={() => mapScenarioIdxRef.current ?? 0}
+                                        getInsurancePdfBlob={() => (insurancePdfBlobRef.current ? insurancePdfBlobRef.current() : null)}
                                         bankChoice={bankChoice}
                                         canManage={effectivePermissions.canSendToBanks}
+                                        aiEnabled={fineExtractionEnabled}
+                                        onAnalyzeFine={fineExtractionEnabled && effectivePermissions.canEditSimulationMap ? () => fineAnalyzerRef.current?.() : null}
+                                        fineAnalyzing={fineAnalyzing}
                                     />
                                 )}
                             </div>
@@ -4905,6 +7117,7 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                 </div>
             </div>
         </AuthenticatedLayout>
+        </CollapseMemoryProvider>
     );
 }
 

@@ -14,9 +14,18 @@ Schedule::command('rgpd:check-expired')
     ->onOneServer()
     ->withoutOverlapping();
 
-// Docs-window expiry: cancels processes whose documents were not submitted
-// within 30 days of the request (day 30 gets the final reminder below; expiry
-// fires from day 31 on). Runs before the reminders, like rgpd:check-expired.
+// Docs-window expiry (LF-100081): cancels every process whose documentation is
+// not COMPLETE 30 days after the request — partial submissions included. Day 30
+// still belongs to the client and gets the final reminder below; the
+// cancellation fires on the day-31 run, the first one after 30 full days have
+// actually elapsed. Runs before the reminders, like rgpd:check-expired.
+//
+// Antes da PRIMEIRA corrida agendada em produção: `php artisan
+// docs:check-expired --dry-run` (não escreve nem envia nada) e põe
+// DOCS_CANCEL_NOT_BEFORE na data do deploy. O comando já se recusa a cancelar
+// processos com mais de 7 dias para lá do prazo — nunca receberam a escada de
+// lembretes — mas o corte explícito é o que garante que nenhuma janela aberta
+// sob a regra antiga dos 90 dias é apanhada. Ver CheckExpiredDocsRequests.
 Schedule::command('docs:check-expired')
     ->dailyAt('07:05')
     ->timezone('Europe/Lisbon')
@@ -58,3 +67,30 @@ Schedule::command('banks:send-daily-reminders')
     ->timezone('Europe/Lisbon')
     ->onOneServer()
     ->withoutOverlapping();
+
+// Envio automático do teste de avaliação da academia (LF-258). Corre com
+// frequência para apanhar as aulas cuja hora de fim já passou; marca-as como
+// concluídas e atribui os testes do módulo aos formandos. Idempotente (só
+// processa aulas ainda não concluídas e não re-atribui testes já atribuídos).
+// NOTE (prod): on prod, schedule:run does not fire (proc_open disabled) — this
+// entry must be mirrored as a direct artisan cron entry on the host, exactly
+// like banks:send-*. See the PR deploy-checklist. The 10-min overlap expiry
+// stops a hard-killed run from leaving a 24h lock that silently pauses sends.
+Schedule::command('academy:auto-send-tests')
+    ->everyFiveMinutes()
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping(10);
+
+// O índice único em proposals.number é o que faz o token [LF-n] de um email a um
+// banco resolver para UM processo. A migração não o cria quando já há duplicados
+// — e não pode rebentar, porque a produção migra à mão e o contentor migra em
+// cada arranque —, mas isso deixava a falta do índice invisível a partir daí.
+// Esta verificação é a repetição: cria-o assim que for possível e, enquanto não
+// for, volta a dizer que falta, todos os dias, em vez de ficar esquecida.
+Schedule::command('bancos:indice-numero-processo --quiet-when-ok')
+    ->dailyAt('06:40')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+

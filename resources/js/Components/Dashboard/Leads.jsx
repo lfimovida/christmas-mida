@@ -2,17 +2,41 @@ import React from "react";
 import { router } from "@inertiajs/react";
 import CardSingle from "@/Components/Dashboard/CardSingle";
 import SegmentedToggle from "@/Components/Dashboard/SegmentedToggle";
-import { IoShieldCheckmark, IoCard } from "react-icons/io5";
+import {
+    IoShieldCheckmark,
+    IoCard,
+    IoLayers,
+    IoArrowForward,
+} from "react-icons/io5";
 
+// Proposal-funnel sector toggle (the legacy "Funil de Propostas" section).
 const SECTORS = [
     { value: "insurances", label: "Seguros", Icon: IoShieldCheckmark },
     { value: "fundings", label: "Crédito", Icon: IoCard },
+];
+
+// Leads CRM interest filter — maps to the lead's `interest`. "Todos" clears it.
+const INTERESTS = [
+    { value: "", label: "Todos", Icon: IoLayers },
+    { value: "seguro", label: "Seguro", Icon: IoShieldCheckmark },
+    { value: "financiamento", label: "Financiamento", Icon: IoCard },
+    { value: "imobiliario", label: "Imobiliário", Icon: IoLayers },
 ];
 
 const MONTHS = [
     "Janeiro", "Fevereiro", "Março", "Abril", "Maio", "Junho",
     "Julho", "Agosto", "Setembro", "Outubro", "Novembro", "Dezembro",
 ];
+
+// Per-stage bar colours, matching the Leads CRM report (/leads/relatorio).
+const STAGE_COLOR = {
+    novo: { bg: "bg-blue-50", text: "text-blue-600" },
+    contactado: { bg: "bg-indigo-50", text: "text-indigo-600" },
+    qualificado: { bg: "bg-yellow-50", text: "text-yellow-700" },
+    proposta: { bg: "bg-orange-50", text: "text-orange-600" },
+    ganho: { bg: "bg-green-50", text: "text-green-700" },
+    perdido: { bg: "bg-red-50", text: "text-red-600" },
+};
 
 // Native <select> with an explicit chevron, matching the ranking page.
 const SELECT_CLASS =
@@ -26,14 +50,18 @@ const SELECT_STYLE = {
 
 export default function LeadsDashboard({ resultados }) {
     const funnel = resultados?.funnel || [];
+    const kpis = resultados?.kpis || {};
+    const proposalFunnel = resultados?.proposal_funnel || [];
     const filters = resultados?.filters || {};
     const years = resultados?.years || [];
-    const sector = filters.sector || "insurances";
+    const interest = filters.interest || "";
+    const proposalSector = filters.proposal_sector || "insurances";
     const month = filters.month ?? null;
     const year = filters.year || new Date().getFullYear();
     const scopeLabel = resultados?.scope_label || "";
 
-    const sectorLabel = SECTORS.find((s) => s.value === sector)?.label || "";
+    const interestLabel = INTERESTS.find((i) => i.value === interest)?.label || "Todos";
+    const proposalSectorLabel = SECTORS.find((s) => s.value === proposalSector)?.label || "";
     const periodLabel = month ? `${MONTHS[month - 1]} ${year}` : `Ano de ${year}`;
 
     const reload = (patch) => {
@@ -59,19 +87,20 @@ export default function LeadsDashboard({ resultados }) {
                 <div>
                     <h2 className="text-primary font-black text-xl sm:text-2xl">Leads</h2>
                     <p className="text-sm text-gray-500">
-                        {sectorLabel} · {periodLabel}
+                        {interestLabel} · {periodLabel}
                         {scopeLabel && <> · {scopeLabel}</>}
                     </p>
                 </div>
 
                 <div className="flex flex-col sm:flex-row sm:items-center gap-2">
-                    {/* Product / service filter — same switch as the period one on
-                        the other tabs, so the dashboards have one shape for
-                        "choose one of two". */}
+                    {/* Interest filter — same segmented switch as the period one
+                        on the other tabs, so the dashboards have one shape for
+                        "choose one". */}
                     <SegmentedToggle
-                        value={sector}
-                        onChange={(value) => reload({ sector: value })}
-                        options={SECTORS.map((s) => ({ value: s.value, label: s.label, Icon: s.Icon }))}
+                        value={interest}
+                        onChange={(value) => reload({ interest: value })}
+                        options={INTERESTS.map((i) => ({ value: i.value, label: i.label, Icon: i.Icon }))}
+                        keepLabels
                     />
 
                     <div className="flex items-center gap-2">
@@ -100,45 +129,145 @@ export default function LeadsDashboard({ resultados }) {
                 </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
-                {funnel.map((item, index) => (
+            {/* KPIs Principais — the XD's four cards (Consultor - Dashboard
+                Nova – 2, LEADS tab), mirroring /leads/relatorio and narrowed to
+                this tab's interest + period filters. The four buckets are
+                disjoint: Novas + Em Tratamento + Convertidas + Perdidas (no
+                card; see the funnel) = Total. Taxa de conversão lives in the
+                explainer below to keep the row at exactly four cards. */}
+            <div>
+                <h3 className="text-primary font-bold text-sm sm:text-base uppercase mb-3">
+                    KPIs Principais
+                </h3>
+                <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+                    <CardSingle title="Total de Leads" value={String(kpis.total ?? 0)} />
                     <CardSingle
-                        key={index}
-                        title={item.title}
-                        value={item.value}
-                        backgroundColor="bg-primary-light"
-                        textColor="text-primary"
+                        title="Leads Novas (sem 1º contacto)"
+                        value={String(kpis.novas ?? 0)}
+                        backgroundColor="bg-blue-50"
+                        textColor="text-blue-600"
                     />
-                ))}
+                    <CardSingle
+                        title="Leads em Tratamento"
+                        value={String(kpis.tratamento ?? 0)}
+                        backgroundColor="bg-yellow-50"
+                        textColor="text-yellow-700"
+                    />
+                    <CardSingle
+                        title="Leads Convertidas"
+                        value={String(kpis.convertidas ?? 0)}
+                        backgroundColor="bg-green-50"
+                        textColor="text-green-700"
+                    />
+                </div>
             </div>
 
-            {/* States plainly what these numbers are, so the funnel is not read
-                as a set of exclusive steps that add up. */}
+            {/* Pipeline funnel by stage. */}
+            <div>
+                <div className="flex items-center justify-between mb-3">
+                    <h3 className="text-primary font-bold text-sm sm:text-base uppercase">
+                        Funil de Leads
+                    </h3>
+                    <a
+                        href={route("leads.index")}
+                        className="inline-flex items-center gap-1.5 rounded-3xl bg-primary px-4 py-2 text-sm font-semibold text-white hover:bg-primary/90 transition"
+                    >
+                        Abrir Centro de Leads
+                        <IoArrowForward size={16} />
+                    </a>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
+                    {funnel.map((item) => {
+                        const color = STAGE_COLOR[item.status] || {
+                            bg: "bg-primary-light",
+                            text: "text-primary",
+                        };
+                        return (
+                            <CardSingle
+                                key={item.status}
+                                title={item.title}
+                                value={item.value}
+                                backgroundColor={color.bg}
+                                textColor={color.text}
+                            />
+                        );
+                    })}
+                </div>
+            </div>
+
+            {/* How to read the leads figures. */}
             <div className="rounded-2xl bg-primary-light p-4 text-xs sm:text-sm text-gray-600 space-y-1">
                 <p className="font-bold text-primary">Como ler estes números</p>
                 <p>
-                    Cada etapa conta as propostas de <strong>{sectorLabel.toLowerCase()}</strong> pelo
-                    estado em que se encontram neste momento, filtradas pela data de submissão
-                    ({periodLabel.toLowerCase()}).
+                    Refletem o <strong>Centro de Leads</strong> (CRM), com a mesma
+                    visibilidade do quadro e do relatório: {scopeLabel.toLowerCase()}.
                 </p>
                 <p>
-                    As etapas <strong>não são exclusivas entre si</strong> — a mesma proposta pode ser
-                    contada em mais do que uma — e por isso não somam o total do primeiro cartão.
+                    Cada etapa conta as leads pelo estado atual no pipeline, filtradas
+                    por <strong>{interestLabel.toLowerCase()}</strong> e pela data de
+                    criação ({periodLabel.toLowerCase()}).
                 </p>
                 <p>
-                    O percurso apresentado é o de <strong>angariação e adesão à L&amp;F</strong>,
-                    terminando em "Inscreveram-se na L&amp;F".
+                    Nos KPIs, <strong>Leads Novas</strong> são as leads no estado Novo
+                    ainda sem 1ª tentativa de contacto; <strong>Leads em Tratamento</strong>{" "}
+                    são as que estão a ser trabalhadas — Contactado, Qualificado ou
+                    Proposta, mais as Novas que já tiveram uma tentativa de contacto;{" "}
+                    <strong>Leads Convertidas</strong> são as Ganhas. Novas + Em
+                    Tratamento + Convertidas + Perdidas (no funil) = Total de Leads.
+                </p>
+                <p>
+                    A <strong>Taxa de conversão</strong> — Convertidas ÷ Total — é de{" "}
+                    <strong>{kpis.conversion_rate ?? 0}%</strong>. Para a lista completa
+                    e o detalhe de cada lead, abre o Centro de Leads.
                 </p>
             </div>
 
-            {/* "Percentagem de Adesão" (Portugal maps) — hidden on purpose: the
-                controller never sent resultados.maps, so the maps always showed
-                the component's default state rather than real data. Bring back
-                once per-district adhesion data exists:
+            {/* Legacy proposal funnel — preserved under a clear name. This is a
+                sales/recruiting funnel over the propostas table, NOT the Leads
+                CRM. Kept so the previous "Leads" tab view is not lost. */}
+            <div className="border-t border-gray-100 pt-6 space-y-4">
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
+                        <h3 className="text-primary font-bold text-sm sm:text-base uppercase">
+                            Funil de Propostas
+                        </h3>
+                        <p className="text-xs text-gray-500">
+                            {proposalSectorLabel} · {periodLabel.toLowerCase()}
+                        </p>
+                    </div>
+                    <SegmentedToggle
+                        value={proposalSector}
+                        onChange={(value) => reload({ proposal_sector: value })}
+                        options={SECTORS.map((s) => ({ value: s.value, label: s.label, Icon: s.Icon }))}
+                    />
+                </div>
 
-                import Maps from "./Maps";
-                <Maps params={resultados?.maps?.produto || {}} />
-            */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 sm:gap-4">
+                    {proposalFunnel.map((item, index) => (
+                        <CardSingle
+                            key={index}
+                            title={item.title}
+                            value={item.value}
+                            backgroundColor="bg-gray-50"
+                            textColor="text-gray-700"
+                        />
+                    ))}
+                </div>
+
+                <div className="rounded-2xl bg-gray-50 p-4 text-xs sm:text-sm text-gray-600 space-y-1">
+                    <p className="font-bold text-gray-700">Como ler estes números</p>
+                    <p>
+                        Este é o antigo funil de <strong>propostas</strong> de{" "}
+                        {proposalSectorLabel.toLowerCase()}, contadas pelo estado em que
+                        se encontram (data de submissão, {periodLabel.toLowerCase()}).
+                    </p>
+                    <p>
+                        As etapas <strong>não são exclusivas entre si</strong> — a mesma
+                        proposta pode ser contada em mais do que uma — e por isso não
+                        somam o total do primeiro cartão.
+                    </p>
+                </div>
+            </div>
         </div>
     );
 }

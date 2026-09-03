@@ -128,4 +128,46 @@ return [
         'contact' => env('CONTACTO_EMAIL'),
     ],
 
+    /*
+    |--------------------------------------------------------------------------
+    | Email Footer Contacts (company defaults)
+    |--------------------------------------------------------------------------
+    |
+    | Contactos genéricos da empresa mostrados no rodapé / blocos de contacto
+    | dos emails. Nos emails de cliente de um processo de crédito com Gestor(a)
+    | de Crédito atribuído(a) são substituídos, campo a campo, pelos contactos
+    | da GC (LF-100134) — ver Proposal::footerContact().
+    |
+    */
+
+    'footer_contacts' => [
+        'phone' => '+351 912 653 866',
+        'email' => 'financiamento@lfimovida.pt',
+    ],
+
+    /*
+    |--------------------------------------------------------------------------
+    | Desvio de correio (test/staging)
+    |--------------------------------------------------------------------------
+    |
+    | Com `recipient` preenchido, o AppServiceProvider redireciona TODO o
+    | correio de saída para esse endereço, preservando o destinatário original
+    | em X-Original-To. É a única coisa que impede um ambiente montado sobre um
+    | dump de produção (lf.outsmartis.dev) de escrever a clientes reais.
+    |
+    | Tem de viver AQUI, e não num env() dentro do provider: o `config:cache`
+    | salta o carregamento do .env, e um env() fora de config/ passaria a
+    | devolver null — desarmando o desvio em silêncio, com a variável ainda
+    | definida no ambiente.
+    |
+    | Uma variável não definida chega do Coolify como "" (não como ausente),
+    | por isso o provider testa com !empty() e "" vale como desligado.
+    |
+    */
+
+    'override' => [
+        'recipient' => env('MAIL_OVERRIDE_RECIPIENT'),
+        'subject_prefix' => env('MAIL_OVERRIDE_SUBJECT_PREFIX', '[TESTE] '),
+    ],
+
 ];

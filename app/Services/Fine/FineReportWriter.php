@@ -1,0 +1,961 @@
+<?php
+
+namespace App\Services\Fine;
+
+use App\Models\Proposal;
+use App\Services\Mida\Contracts\MidaProvider;
+use App\Services\SimulationMapService;
+use App\Support\BankNameMatcher;
+use RuntimeException;
+
+/**
+ * LF-100091 — Mida WRITES the FINE report (successor to LF-232, which shipped
+ * only the container in PR #149).
+ *
+ * Produces the draft of the client report email for a credit process. The
+ * Gestora de Crédito reviews and edits it before it ever reaches the client:
+ * the output lands in `proposal_client_reports.ai_draft`, NEVER over `body`,
+ * and nothing is sent from here — the existing draft/"Enviar" pair stays the
+ * sole human approval gate (requirement F2 of the 20/08 meeting).
+ *
+ * CALIBRATED against the three REAL manual reports the GCs write today
+ * (/root/Shared "Fwd_ Simulação Financiamento - GC …" examples, 28/08 —
+ * checklist in LF-100091 «Calibração»). The draft follows their structure,
+ * MINUS the saudação (product decision Francisco 28/08: the sending template
+ * client-report.blade.php already greets the client, so a greeting in the
+ * draft would be duplicated — the draft starts directly at the enquadramento):
+ *   enquadramento ("No seguimento… FINEs… pelos Bancos: X, Y, Z");
+ *   valor de aquisição (só em aquisição); um parágrafo por banco com fórmula
+ *   fixa (montante simulado, prestação mensal, prazo, estrutura de taxa POR
+ *   EXTENSO); custos de escritura por banco + nota IMT/Selo; Seguro de Vida
+ *   sempre o da L&F/Real Vida (um valor mensal, nunca o do banco); em
+ *   transferência, comparação com a situação atual (a DIFERENÇA DE PRESTAÇÃO,
+ *   calculada AQUI e não pelo modelo — não é uma "poupança": os seguros que o
+ *   cliente paga hoje não constam do mapa) + custos do processo (certidão permanente ~15€,
+ *   levantamento de hipoteca ~50€); fecho boilerplate determinístico (anexos,
+ *   Multirriscos junto da Instituição, "meras simulações", validade 30 dias).
+ *   E NUNCA uma recomendação ou ranking de bancos — apresentação factual.
+ *
+ * CRUCIAL SOURCE OF TRUTH: this reads the GC-APPROVED simulation map
+ * (SimulationMapService::scenariosFor), NOT the FINE PDF. The numbers that go
+ * to the client are the ones the GC validated in the map, not what the
+ * extraction guessed from the document. A value missing from the map means the
+ * corresponding sentence is OMITTED — never invented.
+ *
+ * SCENARIO-SCOPED: the report is written for ONE scenario — the one the client
+ * will actually be shown on the bank-choice page.
+ *
+ * The prompt restates the rules Mida historically violates (L1 of the 20/08
+ * meeting — she gives excessive or incorrect information):
+ *  - D2: NO projected future variable-rate instalment; describe the spread and
+ *    the rate STRUCTURE only, in words. The rate line is labelled TAN (the map
+ *    column), never "Euribor + spread", which would invite the model to sum
+ *    them.
+ *  - Excel row 340 / LF-100079: the FINE's own life-insurance is IGNORED; OUR
+ *    life insurance (Real Vida) is what applies. The seguro de vida is labelled
+ *    "nosso — Real Vida" ONLY when the map's provenance confirms it
+ *    (seguro_vida_fonte === 'simulador_lf'); otherwise it is flagged as
+ *    unconfirmed rather than mislabelled as ours.
+ *  - Calibration 28/08: the real reports NEVER recommend a bank. The draft
+ *    contains NO recommendation; a model output with recommendation-flavoured
+ *    prose ANYWHERE in the document is rejected — whether or not it names a
+ *    bank (assertNoRecommendation). The deterministic lowest-monthly-cost
+ *    computation is still returned as AUDIT METADATA (ai_draft_recommendation)
+ *    for the blocked LF-100104 work — it is never part of the draft text.
+ *  - Staging 28/08 (proposal 131): a number may only ever appear under its OWN
+ *    label. The ambiguous legacy valor_credito cell is never forwarded, missing
+ *    formula fields are spelled out as "(em falta)" instead of silently
+ *    skipped, and assertNumericProvenance rejects any draft quoting a €-amount
+ *    that was not in the data sent to the model.
+ *  - LF-1126 (Francisco 28/08): the real reports quote ONE per-bank escritura
+ *    number, but the map stores the parts (Custos Contratuais + DPA), so the
+ *    model summed them (202,80 + 915 = 1.117,80€) — arithmetic the provenance
+ *    guard rejects, and it rewrote the same sum on every regeneration, wedging
+ *    the GC in a rejection loop. The per-column subtotal is now PRE-COMPUTED in
+ *    PHP and sent as its own labelled line (escrituraTotal), and the prompt
+ *    forbids ALL arithmetic with that exact failure as the negative example.
+ */
+class FineReportWriter
+{
+    /**
+     * Provenance value that means the seguro de vida came from OUR Real Vida
+     * simulator (RealVidaHabitacaoSimulator::SOURCE, introduced by #190). Kept
+     * as a literal so this composes on main where that class does not yet exist.
+     */
+    private const SEGURO_VIDA_OURS = 'simulador_lf';
+
+    /**
+     * The transferência comparison line. "Diferença de prestação", never
+     * "poupança": it compares instalments only, and the client's current
+     * insurance premiums are not in the map, so the real monthly saving is
+     * unknown. Public so the wording is testable.
+     */
+    public const DIFERENCA_PRESTACAO_LABEL =
+        'Diferença de prestação mensal face à prestação atual (calculada pelo sistema — compara SÓ prestações; não inclui seguros, que a coluna «ATUAL» não traz)';
+
+    /** Boilerplate process costs of a transferência (real-report constants). */
+    private const CUSTO_CERTIDAO_PERMANENTE = '15,00€';
+    private const CUSTO_LEVANTAMENTO_HIPOTECA = '50,00€';
+
+    public function __construct(
+        private readonly MidaProvider $provider,
+    ) {
+    }
+
+    /**
+     * Generate the report draft for ONE scenario of a proposal's APPROVED map.
+     *
+     * @param  int|null  $scenarioIndex  the scenario the client will be shown;
+     *                                    null falls back to the first filled one.
+     * @return array{draft: string, recommendation: ?array, scenario_index: int, model: string}
+     *
+     * @throws RuntimeException on empty map, missing scenario, model misbehaviour.
+     */
+    public function writeFor(Proposal $proposal, ?int $scenarioIndex = null): array
+    {
+        $scenarios = SimulationMapService::scenariosFor($proposal);
+        $scenarios = array_values(array_filter($scenarios, fn ($s) => !empty($s['banks'] ?? [])));
+
+        if (empty($scenarios)) {
+            throw new RuntimeException('O mapa de simulações ainda não tem bancos preenchidos — não há nada aprovado para resumir.');
+        }
+
+        // Scope to the single scenario the client will actually see.
+        $scenario = null;
+        if ($scenarioIndex !== null) {
+            foreach ($scenarios as $s) {
+                if ((int) ($s['index'] ?? 0) === $scenarioIndex) {
+                    $scenario = $s;
+                    break;
+                }
+            }
+            if ($scenario === null) {
+                throw new RuntimeException('O cenário indicado não tem bancos preenchidos no mapa aprovado.');
+            }
+        } else {
+            $scenario = $scenarios[0];
+        }
+
+        // Split the «ATUAL» pseudo-column (the client's CURRENT loan in a
+        // Transferência map, LF-303) away from the proposed banks: it is a
+        // comparison baseline, never a bank offer.
+        [$current, $banks] = $this->splitCurrentLoan($scenario);
+
+        if (empty($banks)) {
+            throw new RuntimeException('O cenário só tem a coluna «ATUAL» preenchida — não há bancos propostos para o relatório.');
+        }
+
+        $isTransfer = $this->isTransfer($proposal, $current !== null);
+
+        // Deterministic lowest-recurring-monthly-cost pick, computed WITHIN this
+        // scenario over the PROPOSED banks only. Audit metadata — NEVER in the
+        // draft (calibration 28/08: real reports never recommend a bank).
+        $recommendation = $this->ruleBasedRecommendation($scenario, $banks);
+
+        $userPrompt = $this->userPrompt($scenario, $banks, $current, $isTransfer);
+
+        $response = $this->provider->chat([
+            ['role' => 'system', 'content' => $this->systemPrompt()],
+            ['role' => 'user', 'content' => $userPrompt],
+        ]);
+
+        $modelDraft = trim((string) ($response['content'] ?? ''));
+        if ($modelDraft === '') {
+            throw new RuntimeException('A Mida não devolveu texto para o relatório. Tenta novamente.');
+        }
+
+        // Reject a draft with ANY recommendation/ranking phrasing — the real
+        // reports are strictly factual; the choice is the client's.
+        $this->assertNoRecommendation($modelDraft);
+
+        // Staging bug 28/08 (proposal 131): every €-amount in the draft must be
+        // a number we actually sent the model — a draft quoting any other value
+        // (invented, summed, or lifted from a cell we deliberately withheld) is
+        // rejected on the same 422 path as the recommendation guard.
+        $this->assertNumericProvenance($modelDraft, $userPrompt);
+
+        // The fixed closing (anexos, Multirriscos, "meras simulações", 30 days —
+        // and the transferência process costs) is bound deterministically in
+        // PHP, not trusted to the model.
+        $draft = $modelDraft . $this->closingBlock($isTransfer, count($banks), $this->hasOurInsurance($banks));
+
+        return [
+            'draft' => $draft,
+            'recommendation' => $recommendation,
+            'scenario_index' => (int) ($scenario['index'] ?? 0),
+            'model' => $this->provider->name(),
+        ];
+    }
+
+    /**
+     * Separate the Transferência «ATUAL» pseudo-column (the client's current
+     * loan) from the proposed bank columns.
+     *
+     * @return array{0: ?array, 1: array} [currentLoanRow|null, proposedBanks]
+     */
+    private function splitCurrentLoan(array $scenario): array
+    {
+        $current = null;
+        $banks = [];
+
+        foreach ($scenario['banks'] ?? [] as $bank) {
+            if ($this->isCurrentLoanColumn($bank['bank_name'] ?? null)) {
+                $current = $current ?? $bank;
+                continue;
+            }
+            $banks[] = $bank;
+        }
+
+        return [$current, $banks];
+    }
+
+    /**
+     * Whether a map column header denotes the client's CURRENT loan rather
+     * than a bank offer. Exact «ATUAL» matches via the canonical pseudo-bank;
+     * additionally, ANY header containing the token "atual" (review 28/08: a
+     * GC renames the column to "BCP ATUAL" to note which bank holds the loan)
+     * is the baseline — because BankNameMatcher canonicalizes "BCP ATUAL" to
+     * the BCP bank and would turn the client's current loan into a competing
+     * offer (and the savings baseline is lost).
+     *
+     * The rule lives in BankNameMatcher::isCurrentLoan() so the FINE
+     * suggestion endpoint and the JS editor apply the exact same token test
+     * (SimBankMatchParityTest pins it on both sides).
+     */
+    private function isCurrentLoanColumn(?string $name): bool
+    {
+        return BankNameMatcher::isCurrentLoan($name);
+    }
+
+    /**
+     * Transferência vs aquisição variant. The process's own financing_type is
+     * authoritative; the presence of the «ATUAL» column (which only Transferência
+     * maps have) covers processes where the type was never filled in.
+     */
+    private function isTransfer(Proposal $proposal, bool $hasCurrentColumn): bool
+    {
+        $type = (string) ($proposal->proposalDetails?->financing_type ?? '');
+
+        return $type === 'Transferência' || $hasCurrentColumn;
+    }
+
+    /**
+     * Lowest recurring monthly cost among the PROPOSED banks, WITHIN one
+     * scenario. Audit metadata only (never written into the draft). Returns
+     * null when no bank has a comparable number.
+     *
+     * @return array{bank_name: string, scenario_index: int, scenario_label: ?string, monthly_total: float}|null
+     */
+    private function ruleBasedRecommendation(array $scenario, array $banks): ?array
+    {
+        $best = null;
+
+        foreach ($banks as $bank) {
+            $total = $this->monthlyTotal($bank);
+            if ($total === null) {
+                continue;
+            }
+            if ($best === null || $total < $best['monthly_total']) {
+                $best = [
+                    'bank_name' => (string) ($bank['bank_name'] ?? ''),
+                    'scenario_index' => (int) ($scenario['index'] ?? 0),
+                    // type_label is only present once #190 lands; fall back to name.
+                    'scenario_label' => $scenario['type_label'] ?? $scenario['name'] ?? null,
+                    'monthly_total' => $total,
+                ];
+            }
+        }
+
+        return $best;
+    }
+
+    /**
+     * Comparable RECURRING monthly cost of a bank row from the approved map.
+     *
+     * Primary: the map's `despesas_totais`, stored as simTotalValue(...,"mensal")
+     * = prestação + seguro de vida + multirriscos (recurring only) — the app's
+     * own monthly total. Fallback (when that cell is empty): the same recurring
+     * sum recomputed from its parts. The one-off escritura costs
+     * (outras_obrigacoes = "Custos Contratuais", custos_operacao = "DPA") are
+     * NEVER added — adding a one-off to a monthly total would name the wrong
+     * bank. Mirrors SIM_TOTAL_KEYS in resources/js/lib/simulationMap.js.
+     */
+    private function monthlyTotal(array $bank): ?float
+    {
+        $despesas = $this->mapNumber($bank['despesas_totais'] ?? null);
+        if ($despesas !== null && $despesas > 0) {
+            return $despesas;
+        }
+
+        // Recurring monthly parts only — NO outras_obrigacoes / custos_operacao.
+        $parts = array_map(
+            fn ($key) => $this->mapNumber($bank[$key] ?? null) ?? 0.0,
+            ['prestacao', 'seguro_vida', 'multirriscos'],
+        );
+        $sum = array_sum($parts);
+
+        return $sum > 0 ? $sum : null;
+    }
+
+    /**
+     * The strict system prompt: the structure of the REAL manual reports
+     * (calibration 28/08) plus the hard rules, so a drifting model cannot
+     * reintroduce the forbidden output.
+     */
+    public function systemPrompt(): string
+    {
+        return <<<'PROMPT'
+És a Mida, a assistente da L&F Imóvida. Escreves o RASCUNHO do relatório de
+simulações que segue por email ao cliente de um processo de crédito à
+habitação. Português de Portugal, tom formal simples, PROSA CORRIDA de email —
+sem tabelas, sem markdown, sem títulos; a única lista permitida é a dos custos
+de escritura, com travessões. O texto é um RASCUNHO — a Gestora de Crédito
+revê-o e edita-o antes de qualquer envio.
+
+FONTE DOS DADOS — REGRA ABSOLUTA:
+Recebes UM CENÁRIO do MAPA DE SIMULAÇÕES JÁ APROVADO pela Gestora de Crédito.
+Usas EXCLUSIVAMENTE os valores desse cenário. NUNCA inventes, estimes ou
+acrescentes números que não estejam no mapa. Se um valor não estiver no mapa,
+OMITE a frase correspondente — não a substituas por estimativas nem por
+espaços em branco. Não tens acesso à FINE em PDF e não deves referir-te a ela
+como fonte de números — os números que valem são os que a Gestora validou no
+mapa.
+
+REGRAS OBRIGATÓRIAS (não as podes violar):
+1. (D2) NADA de projeções de prestação futura em taxa variável. NUNCA calcules
+   nem apresentes uma prestação futura. NUNCA somes a TAN/Euribor ao spread para
+   inventar uma taxa (ex.: NÃO escrevas "3,20 + 0,90 = 4,10%"). Descreve APENAS o
+   spread e a ESTRUTURA da taxa por palavras. A prestação que podes mencionar é
+   só a que consta do mapa como valor atual.
+2. (Linha 340) O seguro de vida da FINE do banco é IGNORADO. O seguro de vida
+   do mapa é o NOSSO (simulador Real Vida / L&F) —
+   é UM valor mensal, nunca o do banco.
+   Usa o valor e o rótulo de seguro de vida EXATAMENTE como aparecem no
+   cenário que recebes — se o rótulo disser "proveniência não confirmada", NÃO
+   afirmes que é o nosso; apresenta o valor com a nota "(a confirmar pela
+   Gestora de Crédito)".
+3. NUNCA recomendes, aconselhes, compares qualitativamente ou ordenes bancos
+   ("recomendamos", "o melhor banco", "a opção mais vantajosa"…). O relatório é
+   uma apresentação FACTUAL — a escolha é do cliente.
+   NÃO inventes critérios por tipo de cliente (perfil, idade, apetência ao
+   risco, etc.). A única comparação permitida é, em transferência, a DIFERENÇA
+   DE PRESTAÇÃO face à situação atual que o sistema já calculou.
+4. Os custos marcados como "custo único" (escritura) NUNCA podem ser
+   apresentados como mensais.
+5. Em transferência, usa APENAS a diferença de prestação CALCULADA PELO SISTEMA
+   que recebes nos dados — nunca faças tu a subtração nem outra aritmética. Essa
+   diferença compara PRESTAÇÕES e mais nada: NÃO lhe chames "poupança", nem
+   "poupança mensal", nem digas que o cliente passa a pagar menos X por mês. Os
+   seguros não entram nela, e a coluna «ATUAL» do mapa não traz o que o cliente
+   paga hoje de seguros, por isso a poupança total é desconhecida. Escreve
+   "uma prestação inferior em X€" ou "uma diferença de prestação de X€".
+6. RÓTULOS: cada valor chega numa linha com o seu rótulo e SÓ pode ser usado
+   com o significado EXATO desse rótulo — NUNCA apresentes o número de uma
+   linha sob outro conceito (uma prestação nunca é o montante do empréstimo,
+   um seguro nunca é a prestação, e vice-versa). O montante de empréstimo de
+   um banco vem SÓ da linha "Valor do empréstimo (deste banco)"; a prestação
+   vem SÓ da linha "Prestação mensal (valor atual do mapa)"; o prazo vem SÓ da
+   linha "Prazo / duração". Uma linha marcada "(em falta no mapa…)" significa
+   que esse dado NÃO existe: OMITE por completo a parte da frase
+   correspondente e reformula a frase para ficar gramaticalmente completa —
+   NUNCA deixes uma cláusula pendurada (ex.: "com uma prestação mensal,") nem
+   preenchas o vazio com um número de outra linha.
+7. NADA DE ARITMÉTICA — NUNCA. Não somes, subtraias, multipliques nem dividas
+   valores do mapa; cada número que escreves tem de ser um número que
+   recebeste, copiado tal e qual. Qualquer total ou subtotal de que precises
+   JÁ vem calculado pelo sistema numa linha própria. Exemplo de ERRO real que
+   é sempre rejeitado: com "Custos Contratuais: 202,80€" e "DPA: 915,00€",
+   escrever "1.117,80€" (a soma das duas células) — mesmo sendo a soma da
+   mesma coluna, é um número que NÃO recebeste; a linha "Valor aproximado a
+   pagar de Escritura" já traz esse total feito. Um rascunho com um número que
+   não consta dos dados é rejeitado e tens de o escrever de novo.
+
+ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
+1. Enquadramento, uma frase, LOGO NO INÍCIO: em aquisição, "No seguimento da sua
+   solicitação de simulação para o financiamento, enviamos as FINEs, que
+   demonstram as análises efetuadas pelos Bancos: X, Y e Z."; em transferência,
+   "No seguimento da sua solicitação de simulação para a transferência do seu
+   crédito habitação, enviamos a FINE, que demonstra a análise efetuada pelo
+   Banco X." Usa os nomes dos bancos propostos tal como constam do cenário.
+2. Só em AQUISIÇÃO: o valor de aquisição ("Valor de Aquisição: 350.000€"). Se o
+   valor variar entre bancos, indica o valor respetivo antes do parágrafo de
+   cada banco.
+3. UM parágrafo por banco proposto, fórmula fixa: o montante de empréstimo
+   simulado pelo Banco X, a prestação mensal, o prazo da simulação e a
+   ESTRUTURA da taxa POR EXTENSO (ex.: "com uma taxa mista, fixa durante 2 anos
+   a 2,8%, passando depois a taxa variável indexada à Euribor a 6 meses com um
+   spread de 0,75%").
+4. Só em AQUISIÇÃO: os custos de escritura por banco, em lista curta ("O valor
+   aproximado a pagar de Escritura é o seguinte:" seguido de "- Banco X: N€"),
+   apenas para os bancos com valor no mapa. O N€ de cada banco é EXATAMENTE o
+   valor da linha "Valor aproximado a pagar de Escritura" desse banco — já vem
+   somado pelo sistema; NUNCA o calcules tu a partir das parcelas (regra 7).
+   Se essa linha não existir para um banco, omite esse banco da lista. O
+   rótulo dessa linha diz QUAIS as parcelas que entraram na soma: se disser
+   "APENAS ...", NÃO afirmes nem sugiras que o valor cobre a outra parcela.
+   Esse valor NÃO inclui IMT nem Imposto do Selo. Se constar do mapa, os
+   impostos (IMT e Imposto do Selo) sobre o valor de aquisição vão numa frase
+   À PARTE, como valor adicional — nunca somados ao de Escritura nem descritos
+   como se já lá estivessem dentro.
+5. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
+   junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2). Se o
+   valor diferir entre bancos, indica cada valor.
+6. Só em TRANSFERÊNCIA: a comparação com a situação atual — a prestação atual, a
+   prestação proposta e a diferença de prestação calculada pelo sistema, se
+   fornecida (regra 5: é uma diferença de PRESTAÇÕES, nunca uma "poupança").
+   Se o nome do banco atual não constar dos dados, escreve "no banco atual".
+NÃO escrevas saudação: NUNCA comeces com "Caro(a) Cliente", "Cara Cliente",
+"Caros Clientes", "Exmo(a). Sr(a)." nem qualquer outro cumprimento — o modelo de
+email que envia o relatório já sauda o cliente, e uma saudação no rascunho
+ficaria duplicada. O teu texto começa DIRETAMENTE na frase de enquadramento
+("No seguimento da sua solicitação…").
+NÃO escrevas fecho, despedida, assinatura nem referências aos anexos — o fecho
+(anexos, Seguro Multirriscos, validade de 30 dias) é acrescentado
+automaticamente pelo sistema a seguir ao teu texto.
+
+Devolve APENAS o texto do email, sem JSON, sem blocos de código markdown.
+PROMPT;
+    }
+
+    /**
+     * The user turn: a compact, sanitized, faithful serialization of ONE
+     * approved scenario — process type, the current-loan baseline (transfer),
+     * the proposed banks, and the PRE-COMPUTED monthly savings. Every value is
+     * sanitized (newlines stripped, length capped) because map cells are
+     * FINE-prefilled from an uploaded PDF and a crafted value could otherwise
+     * forge prompt sections (injection).
+     */
+    private function userPrompt(array $scenario, array $banks, ?array $current, bool $isTransfer): string
+    {
+        $label = $this->sanitize($scenario['type_label'] ?? $scenario['name'] ?? ('Cenário ' . (((int) ($scenario['index'] ?? 0)) + 1)), 80);
+        $lines = [
+            'TIPO DE PROCESSO: ' . ($isTransfer ? 'Transferência de crédito habitação' : 'Aquisição (crédito à habitação)'),
+            "CENÁRIO APROVADO (fonte única dos números): {$label}",
+            '',
+        ];
+
+        $currentPrestacao = $current ? $this->mapNumber($current['prestacao'] ?? null) : null;
+
+        if ($isTransfer && $current !== null) {
+            $lines[] = 'SITUAÇÃO ATUAL DO CLIENTE (coluna «ATUAL» do mapa — o empréstimo que o cliente tem hoje, NÃO é uma proposta):';
+            foreach ($this->rowLines($this->rowsFor($current, includeAcquisition: false)) as $line) {
+                $lines[] = $line;
+            }
+            $lines[] = '';
+        }
+
+        $lines[] = 'BANCOS PROPOSTOS:';
+        foreach ($banks as $bank) {
+            $lines[] = '- Banco: ' . $this->sanitize($bank['bank_name'] ?? 's/ nome', 60);
+            foreach ($this->rowLines($this->rowsFor($bank, includeAcquisition: ! $isTransfer)) as $line) {
+                $lines[] = $line;
+            }
+
+            // Pre-computed difference vs the current instalment (rule 5): the
+            // model never does arithmetic. Only a real, positive one is stated.
+            //
+            // It is a PRESTAÇÃO-to-PRESTAÇÃO difference and the label now says
+            // so. It used to be injected as "Poupança mensal", while the
+            // bank-choice page the same email links to totals prestação +
+            // seguro de vida + multirriscos. On this file's own canonical
+            // example (ATUAL 1.051,51€, CGD 951,59€, CGD seguro de vida
+            // 30,34€) the email said 99,92€/mês and the page implied
+            // 69,58€/mês — two numbers, one word, no authority.
+            //
+            // The prestação-only definition is the one kept, because it is the
+            // only one that can be computed honestly: the «ATUAL» column
+            // carries the client's current instalment but NOT what they pay
+            // today for life and multirisk cover, so a total-to-total saving
+            // would be comparing a complete column against an incomplete one —
+            // the very H1 error this batch removes. And the page no longer
+            // offers the rival figure: with H1 the ATUAL column has no
+            // comparable total at all while its insurance cells are blank.
+            if ($isTransfer && $currentPrestacao !== null) {
+                $prestacao = $this->mapNumber($bank['prestacao'] ?? null);
+                if ($prestacao !== null && $prestacao < $currentPrestacao) {
+                    $lines[] = '    ' . self::DIFERENCA_PRESTACAO_LABEL . ': '
+                        . $this->money($currentPrestacao - $prestacao)
+                        . ' (de ' . $this->money($currentPrestacao)
+                        . ' para ' . $this->money($prestacao) . ')';
+                }
+            }
+        }
+        $lines[] = '';
+        $lines[] = 'Escreve o rascunho do email seguindo TODAS as regras e a estrutura do sistema.';
+
+        return implode("\n", $lines);
+    }
+
+    /**
+     * The FIXED-FORMULA fields of the per-bank paragraph (montante, prestação,
+     * prazo). These are the fields whose ABSENCE the model must see spelled
+     * out: staging 28/08 (proposal 131) proved that silently skipping a missing
+     * montante makes the model absorb the nearest loan-ish number under the
+     * montante label and leave the prestação clause dangling. A missing
+     * formula field is emitted as an explicit "(em falta)" line instead.
+     */
+    private const FORMULA_LABELS = [
+        'Valor do empréstimo (deste banco)',
+        'Prestação mensal (valor atual do mapa)',
+        'Prazo / duração',
+    ];
+
+    /** The explicit marker for a formula field with no value in the map. */
+    public const EM_FALTA = '(em falta no mapa — OMITE por completo a parte correspondente da frase)';
+
+    /**
+     * Render labelled rows as prompt lines: filled values are sanitized;
+     * empty FORMULA fields become explicit "(em falta)" lines (never silently
+     * skipped — see FORMULA_LABELS); other empty rows are omitted.
+     *
+     * @param  array<string, mixed>  $rows
+     * @return list<string>
+     */
+    private function rowLines(array $rows): array
+    {
+        $lines = [];
+        foreach ($rows as $field => $value) {
+            if ($value !== null && $value !== '') {
+                $lines[] = "    {$field}: " . $this->sanitize($value, 120);
+            } elseif (in_array($field, self::FORMULA_LABELS, true)) {
+                $lines[] = "    {$field}: " . self::EM_FALTA;
+            }
+        }
+
+        return $lines;
+    }
+
+    /**
+     * The labelled rows of one map column, in the order the report uses them.
+     * Acquisition-only rows (valor de aquisição, escritura, IMT/Selo) are left
+     * out of transferência prompts.
+     *
+     * @return array<string, mixed>
+     */
+    private function rowsFor(array $bank, bool $includeAcquisition): array
+    {
+        $rows = [];
+
+        if ($includeAcquisition) {
+            $rows['Valor de aquisição'] = $bank['valor_aquisicao'] ?? null;
+        }
+
+        $rows += [
+            // Per-bank loan amount (LF-303 made it per-bank), not scenario-level.
+            'Valor do empréstimo (deste banco)' => $bank['loan_amount'] ?? null,
+            // The legacy "valor_credito" projection (DB column `mensalidade`) is
+            // DELIBERATELY not forwarded: in the wild that column holds MIXED
+            // semantics — proposal 131 (staging 28/08) carried the loan amount
+            // (140000.00) in four rows and the monthly INSTALMENT (495.09€) in
+            // two others of the SAME map — so no label for it can be truthful.
+            // The current editor cannot even write the column (no such row in
+            // SIM_EXPENSE_ROWS). The montante comes ONLY from loan_amount; when
+            // that is empty the montante clause is omitted, never back-filled.
+            'Prestação mensal (valor atual do mapa)' => $bank['prestacao'] ?? null,
+            'Prazo / duração' => $bank['duracao'] ?? null,
+            'Spread' => $bank['spread'] ?? null,
+            'TAN (taxa anual nominal do mapa)' => $bank['euribor'] ?? null,
+            'Estrutura da taxa' => $bank['estrutura_taxa'] ?? null,
+            $this->seguroVidaLabel($bank) => $bank['seguro_vida'] ?? null,
+            'Multirriscos (mensal)' => $bank['multirriscos'] ?? null,
+        ];
+
+        if ($includeAcquisition) {
+            $rows += [
+                'Custos Contratuais (custo único, na escritura)' => $bank['outras_obrigacoes'] ?? null,
+                'DPA (custo único)' => $bank['custos_operacao'] ?? null,
+                // LF-1126: the real GC reports quote ONE per-bank escritura number
+                // ("O valor aproximado a pagar de Escritura é o seguinte: - Banco
+                // X: N€"), but the map stores it as TWO cells (Custos Contratuais
+                // + DPA). Asked for a single number while holding only the parts,
+                // the model summed them (202,80 + 915 = 1.117,80) — arithmetic
+                // the provenance guard rightly rejects, and it repeated the same
+                // sum on every regeneration, wedging the GC in a rejection loop.
+                // The subtotal is therefore PRE-COMPUTED HERE and sent as its own
+                // labelled input: the model quotes a provided number (rule 7),
+                // and — because the guard's allowed-set is exactly the numbers in
+                // this prompt — the draft passes.
+                // H2: o rótulo diz o que foi REALMENTE somado. O subtotal
+                // degrada graciosamente (só uma das células → é essa a soma),
+                // mas o rótulo não degradava com ele: com o DPA ausente do mapa
+                // o email dizia "Custos Contratuais + DPA: 202,80€" — cerca de
+                // 915€ a menos do que o cliente precisa de levar ao notário,
+                // apresentados como o valor completo.
+                $this->escrituraTotalLabel($bank) => $this->escrituraTotal($bank),
+                'Impostos IMT + Imposto do Selo (sobre o valor de aquisição — NÃO incluídos no valor de Escritura acima)' => $bank['impostos_escritura'] ?? null,
+            ];
+        }
+
+        $rows['Despesas mensais totais (recorrentes)'] = $bank['despesas_totais'] ?? null;
+
+        return $rows;
+    }
+
+    /**
+     * The one per-bank escritura number the real reports quote (LF-1126). Label
+     * says "calculada pelo sistema" so the model treats it like the pre-computed
+     * difference: a number to quote, never to derive.
+     *
+     * The label is BUILT PER COLUMN (escrituraTotalLabel), because the subtotal
+     * degrades: with only one of the two cells in the map, the sum is that one
+     * cell, and a label naming both would overstate what the number covers.
+     */
+    private const ESCRITURA_TOTAL_PREFIX = 'Valor aproximado a pagar de Escritura (custo único — ';
+
+    /** Excluded from this subtotal on purpose — see escrituraTotalLabel(). */
+    private const ESCRITURA_TOTAL_SUFFIX = '; NÃO inclui IMT nem Imposto do Selo, que vão na sua própria linha)';
+
+    /** Backwards-compatible name for the both-components label. */
+    public const ESCRITURA_TOTAL_LABEL = self::ESCRITURA_TOTAL_PREFIX
+        . 'Custos Contratuais + DPA, JÁ SOMADO pelo sistema'
+        . self::ESCRITURA_TOTAL_SUFFIX;
+
+    /**
+     * The label that describes what was ACTUALLY summed for this column.
+     *
+     * Two things it now says that it did not:
+     *  - H2: which components went in. escrituraTotal() degrades to whatever
+     *    exists (a deliberate behaviour, pinned by
+     *    FineReportWriterTest::test_lf1126_escritura_subtotal_single_component_and_absence),
+     *    but the label always claimed "Custos Contratuais + DPA". With the DPA
+     *    missing from the map the email said "Escritura: 202,80€" while the
+     *    client actually needs ~915€ more at the notary.
+     *  - Scope: this subtotal EXCLUDES IMT/Imposto do Selo, while the client
+     *    page's "Custos de escritura, impostos incluídos (uma vez)" includes
+     *    them. On CC 202,80 + DPA 915,00 + IMT/Selo 8.500,00 that is 1.117,80€
+     *    in the email and 9.617,80€ on the page — both defensible, nothing
+     *    reconciling them. Each side now names its own scope.
+     */
+    private function escrituraTotalLabel(array $bank): string
+    {
+        $hasCustos = $this->mapNumber($bank['outras_obrigacoes'] ?? null) !== null;
+        $hasDpa = $this->mapNumber($bank['custos_operacao'] ?? null) !== null;
+
+        $components = match (true) {
+            $hasCustos && $hasDpa => 'Custos Contratuais + DPA, JÁ SOMADO pelo sistema',
+            $hasCustos => 'APENAS Custos Contratuais; o DPA não consta do mapa, por isso NÃO está incluído',
+            $hasDpa => 'APENAS o DPA; os Custos Contratuais não constam do mapa, por isso NÃO estão incluídos',
+            // Sem nenhuma das células escrituraTotal() devolve null e a linha
+            // nem sequer é emitida; o rótulo completo é o valor por omissão.
+            default => 'Custos Contratuais + DPA, JÁ SOMADO pelo sistema',
+        };
+
+        return self::ESCRITURA_TOTAL_PREFIX . $components . self::ESCRITURA_TOTAL_SUFFIX;
+    }
+
+    /**
+     * Pre-computed per-column escritura subtotal: Custos Contratuais
+     * (outras_obrigacoes) + DPA (custos_operacao). Both are one-off costs paid
+     * at the escritura; the IMT/Selo taxes stay on their own line because they
+     * do not depend on the bank. Null when neither cell has a value OR when the
+     * cells sum to zero, so the line is simply omitted — a "0,00€ de Escritura"
+     * claim would be as fabricated as an invented number.
+     */
+    private function escrituraTotal(array $bank): ?string
+    {
+        $custos = $this->mapNumber($bank['outras_obrigacoes'] ?? null);
+        $dpa = $this->mapNumber($bank['custos_operacao'] ?? null);
+
+        if ($custos === null && $dpa === null) {
+            return null;
+        }
+
+        $total = ($custos ?? 0.0) + ($dpa ?? 0.0);
+
+        return $total > 0.0 ? $this->money($total) : null;
+    }
+
+    /**
+     * THE parser for a map cell inside this writer. One parser, not two.
+     *
+     * FineFieldMapper::parseNumber alone reads a dot-only-grouped hand-typed
+     * cell ("1.500") as the EN decimal 1.5. This adds numberCandidates'
+     * thousands heuristic: a dot-only separator matching the PT grouping
+     * pattern (optionally with a trailing €) is grouped thousands, never a
+     * decimal. The heuristic exists because such cells are real — the GCs type
+     * them (PR #233 review F1) — so it is kept, not dropped.
+     *
+     * It used to apply ONLY to the escritura subtotal, which meant that inside
+     * ONE document the escritura and the prestação were parsed by different
+     * rules: a "1.500" cell was 1.500,00€ on the escritura line and 1,50€ on
+     * the monthly total. Every map cell this writer turns into a number now
+     * goes through here.
+     *
+     * Still divergent, deliberately, and reported rather than changed:
+     * FineFieldMapper::parseNumber keeps the plain reading, because in the FINE
+     * EXTRACTION path the ambiguity is resolved upstream by numberCandidates
+     * over the PDF text, and changing it would move numbers in the extractor.
+     */
+    private function mapNumber($raw): ?float
+    {
+        if (is_string($raw) && preg_match('/^\s*(\d{1,3}(?:\.\d{3})+)\s*€?\s*$/u', $raw, $m)) {
+            return (float) str_replace('.', '', $m[1]);
+        }
+
+        return FineFieldMapper::parseNumber($raw);
+    }
+
+    /**
+     * Row-340 conditional label for the seguro de vida line: only claim it is
+     * ours when the map's provenance confirms it. On main (no provenance column)
+     * this is always "proveniência não confirmada" rather than a false claim.
+     * Public so the row-340 labelling is behaviourally testable on both paths.
+     */
+    public function seguroVidaLabel(array $bank): string
+    {
+        $fonte = $this->sanitize($bank['seguro_vida_fonte'] ?? '', 40);
+
+        return $fonte === self::SEGURO_VIDA_OURS
+            ? 'Seguro de vida (nosso — Real Vida, mensal)'
+            : 'Seguro de vida (proveniência não confirmada, mensal)';
+    }
+
+    /**
+     * The fixed closing of the real reports, appended deterministically in PHP
+     * so it is always present and always exact: anexos, Multirriscos junto da
+     * Instituição, "meras simulações", validade de 30 dias — and, in a
+     * transferência, the two process costs the GCs always quote.
+     */
+    /**
+     * O cenário tem pelo menos um Seguro de Vida calculado pelo NOSSO simulador?
+     * É o mesmo sinal que faz o envio do relatório anexar o PDF da simulação do
+     * Seguro de Vida (LF-1099) — a frase "enviamos em anexo a simulação do
+     * Seguro de Vida" só entra no fecho quando o anexo vai mesmo existir.
+     */
+    private function hasOurInsurance(array $banks): bool
+    {
+        foreach ($banks as $bank) {
+            if (
+                $this->sanitize($bank['seguro_vida_fonte'] ?? '', 40) === self::SEGURO_VIDA_OURS
+                && trim((string) ($bank['seguro_vida'] ?? '')) !== ''
+            ) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private function closingBlock(bool $isTransfer, int $bankCount, bool $hasOurInsurance = false): string
+    {
+        $paragraphs = [];
+
+        if ($isTransfer) {
+            $paragraphs[] = 'A nível da transferência do crédito habitação, as despesas que terá com o processo são '
+                . 'o pagamento da Certidão Permanente, no valor de ' . self::CUSTO_CERTIDAO_PERMANENTE
+                . ', e o levantamento da hipoteca junto do banco atual, com um custo aproximado de '
+                . self::CUSTO_LEVANTAMENTO_HIPOTECA . '.';
+            $paragraphs[] = 'Em anexo segue a FINE com a simulação, para que possa verificar todos os pormenores.';
+        } else {
+            $paragraphs[] = ($bankCount > 1
+                    ? 'Em anexo seguem as FINEs das simulações, para que possa verificar todos os pormenores'
+                    : 'Em anexo segue a FINE da simulação, para que possa verificar todos os pormenores')
+                . ' e, ainda, os valores necessários para a aquisição; quanto a emolumentos e impostos, '
+                . 'queira sempre confirmar os valores junto das entidades competentes.';
+            // Só quando a simulação do Seguro de Vida segue mesmo em anexo
+            // (LF-1099): prometer um anexo que não existe é pior do que omiti-lo.
+            if ($hasOurInsurance) {
+                $paragraphs[] = 'Enviamos, ainda, em anexo a simulação do Seguro de Vida, que será efetuado connosco.';
+            }
+        }
+
+        $paragraphs[] = 'Quanto ao Seguro Multirriscos, será efetuado junto da Instituição. '
+            . 'Caso não o pretenda fazer na Instituição, teremos de ser avisados previamente.';
+
+        $paragraphs[] = $isTransfer
+            ? 'Informamos que se trata de meras simulações.'
+            : 'Informamos que se trata de meras simulações; para aprovação é necessário ter o imóvel.';
+
+        $paragraphs[] = 'Enviamos o presente e-mail para a sua melhor análise e aguardamos uma resposta da sua parte. '
+            . 'As simulações têm uma validade de 30 dias, após o que, não havendo feedback da sua parte, '
+            . 'descontinuamos o processo.';
+
+        $paragraphs[] = 'Com os melhores cumprimentos.';
+
+        return "\n\n" . implode("\n\n", $paragraphs);
+    }
+
+    /**
+     * Reject a draft carrying ANY recommendation/ranking phrasing, anywhere in
+     * the document — the calibrated reports are strictly factual, so the draft
+     * must NEVER contain such prose, whether or not the sentence names a bank
+     * (review 28/08: "a primeira proposta apresentada", "o banco com as
+     * melhores condições" and friends recommend without naming anyone).
+     *
+     * Runs on the ASCII-flattened lowercase form (norm), so accents and casing
+     * are irrelevant. The factual sentences of the three real GC reports
+     * ("prestação mensal de 951,59€", "diferença de prestação de 99,92€", "para a sua
+     * melhor análise", "Com os melhores cumprimentos") must all pass — the
+     * curated patterns below deliberately avoid them.
+     */
+    private function assertNoRecommendation(string $draft): void
+    {
+        $flat = $this->norm($draft);
+
+        $patterns = [
+            // recomendar / recomendação / aconselhar / aconselhável…
+            '/recomend|aconselh/',
+            // sugiro / sugere / sugerimos / sugerir / sugestão…
+            '/\bsug(?:iro|ere|erimos|erir|eria|est)/',
+            // opte / opta / optar / optamos / optando pelo|pela|por…
+            '/\bopt(?:e|a|ar|amos|ando|aria)\s+(?:pel|por\b)/',
+            // melhor banco / melhor(es) opção|condições|escolha|proposta|solução|oferta|alternativa
+            // (NOT bare "melhor": "para a sua melhor análise" and "melhores
+            // cumprimentos" are real-report boilerplate).
+            '/\bmelhor(?:es)?\s+(?:banco|opcao|opcoes|escolha|proposta|solucao|oferta|alternativa|condicao|condicoes)/',
+            // mais económica / mais vantajosa / mais barata / mais favorável / mais competitiva / mais atrativa
+            '/\bmais\s+(?:economic|vantajos|barat|favorav|competitiv|atrativ)/',
+            // vantajosa/vantajoso in any comparative garb
+            '/\bvantajos/',
+            // preferível / preferimos / preferência / prefira…
+            '/\bprefer|\bprefir/',
+            // escolha/opção "ideal"
+            '/\bideal\b/',
+            // positional ranking: "primeira opção", "em primeiro lugar",
+            // "o primeiro banco", "apresentado em primeiro"
+            '/\bprimeir[ao]s?\s+(?:opcao|opcoes|escolha|posicao|lugar|banco)/',
+            '/apresentad\w*\s+em\s+primeiro/',
+        ];
+
+        foreach ($patterns as $pattern) {
+            if (preg_match($pattern . 'u', $flat)) {
+                throw new RuntimeException('A Mida escreveu uma recomendação de banco — o relatório tem de ser factual. Gera o rascunho de novo.');
+            }
+        }
+    }
+
+    /**
+     * Numeric-provenance guard (staging bug 28/08, proposal 131): every
+     * €-amount in the model's draft must be a number we actually SENT it — a
+     * value from the forwarded scenario lines (the user prompt is exactly that
+     * set) or one of the deterministic closing constants the real reports also
+     * quote mid-body. Anything else — invented, model-summed, or lifted from a
+     * cell we deliberately withheld (the ambiguous legacy valor_credito) — is
+     * rejected, reaching the GC as the same 422 the recommendation guard uses.
+     *
+     * Matching is numeric, not textual: the model reformats ("140000.00" →
+     * "140.000,00€"), so each token is parsed into its plausible PT/EN
+     * interpretations (numberCandidates) on BOTH sides and compared with a
+     * cent tolerance.
+     */
+    private function assertNumericProvenance(string $modelDraft, string $userPrompt): void
+    {
+        $allowed = [];
+        preg_match_all('/\d[\d.,]*/u', $userPrompt, $promptTokens);
+        foreach ($promptTokens[0] as $token) {
+            foreach ($this->numberCandidates($token) as $n) {
+                $allowed[] = $n;
+            }
+        }
+        foreach ([self::CUSTO_CERTIDAO_PERMANENTE, self::CUSTO_LEVANTAMENTO_HIPOTECA] as $constant) {
+            foreach ($this->numberCandidates($constant) as $n) {
+                $allowed[] = $n;
+            }
+        }
+
+        // €-amounts in the draft: digits (with PT separators / NBSP thousands,
+        // but no plain spaces, so unrelated numbers never merge) followed by €.
+        preg_match_all('/(\d[\d.,\x{00A0}\x{202F}]*)\s*€/u', $modelDraft, $draftTokens);
+
+        foreach ($draftTokens[1] as $raw) {
+            $ok = false;
+            foreach ($this->numberCandidates($raw) as $candidate) {
+                foreach ($allowed as $a) {
+                    if (abs($a - $candidate) < 0.005) {
+                        $ok = true;
+                        break 2;
+                    }
+                }
+            }
+            if (! $ok) {
+                throw new RuntimeException(
+                    'A Mida escreveu um valor (' . trim($raw, " .,") . '€) que não consta do cenário aprovado do mapa — o rascunho foi rejeitado. Gera o rascunho de novo.'
+                );
+            }
+        }
+    }
+
+    /**
+     * Plausible numeric readings of one formatted token. Unambiguous forms give
+     * one candidate; a dot-only or comma-only separator that LOOKS like a
+     * thousands grouping ("135.000") additionally yields the grouped reading,
+     * because the GCs' hand-typed cells and the model's prose use both
+     * conventions. Used on both sides of the provenance comparison.
+     *
+     * @return list<float>
+     */
+    private function numberCandidates(string $raw): array
+    {
+        $s = preg_replace('/[€%\s\x{00A0}\x{202F}]+/u', '', $raw);
+        $s = trim((string) $s, '.,');
+        if ($s === '' || ! preg_match('/^\d[\d.,]*$/', $s)) {
+            return [];
+        }
+
+        $hasComma = str_contains($s, ',');
+        $hasDot = str_contains($s, '.');
+        $out = [];
+
+        if ($hasComma && $hasDot) {
+            // The LAST separator is the decimal one ("1.051,51" PT / "1,051.51" EN).
+            if (strrpos($s, ',') > strrpos($s, '.')) {
+                $out[] = (float) str_replace(',', '.', str_replace('.', '', $s));
+            } else {
+                $out[] = (float) str_replace(',', '', $s);
+            }
+        } elseif ($hasComma) {
+            if (preg_match('/^\d{1,3}(,\d{3})+$/', $s)) {
+                $out[] = (float) str_replace(',', '', $s); // EN thousands
+            }
+            $out[] = (float) str_replace(',', '.', $s);    // PT decimal
+        } elseif ($hasDot) {
+            if (preg_match('/^\d{1,3}(\.\d{3})+$/', $s)) {
+                $out[] = (float) str_replace('.', '', $s); // PT thousands
+            }
+            if (substr_count($s, '.') === 1) {
+                $out[] = (float) $s;                       // EN decimal
+            }
+        } else {
+            $out[] = (float) $s;
+        }
+
+        return $out;
+    }
+
+    /**
+     * PT money for the pre-computed savings line, WITH the thousands separator
+     * ("1.051,51€") — the hand-typed map cells use it, so the model sees one
+     * format. Local on purpose: FineFieldMapper::formatMoneyPt mirrors the
+     * frontend's simFmtMoney (no separator) so prefilled cells keep matching
+     * hand-typed ones, and must not change here.
+     */
+    private function money(float $n): string
+    {
+        return number_format(round($n * 100) / 100, 2, ',', '.') . '€';
+    }
+
+    /** Lowercase ASCII-flattened form for tolerant substring matching. */
+    private function norm(?string $text): string
+    {
+        $s = mb_strtolower(trim((string) $text));
+        $ascii = @iconv('UTF-8', 'ASCII//TRANSLIT//IGNORE', $s);
+        if ($ascii !== false) {
+            $s = mb_strtolower($ascii);
+        }
+
+        return trim(preg_replace('/\s+/', ' ', $s));
+    }
+
+    /** Strip newlines/control chars and cap length — anti prompt-injection. */
+    private function sanitize($value, int $max): string
+    {
+        $s = (string) $value;
+        $s = preg_replace('/[\x00-\x1F\x7F]+/u', ' ', $s); // drop CR/LF/control
+        $s = trim(preg_replace('/\s+/', ' ', $s));
+        if (mb_strlen($s) > $max) {
+            $s = mb_substr($s, 0, $max) . '…';
+        }
+
+        return $s;
+    }
+}

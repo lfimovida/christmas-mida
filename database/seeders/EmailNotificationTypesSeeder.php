@@ -74,6 +74,41 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-1131 — aviso de que entrou uma lead pelo simulador de
+                // crédito público. Destinatários por defeito: CEO (que vê a
+                // listagem) + CreditManager, que já recebe o
+                // new_funding_proposal das leads de crédito vindas do site.
+                'key' => 'new_credit_simulation_lead',
+                'name' => 'Nova Lead do Simulador de Crédito',
+                'description' => 'Quando alguém faz uma simulação no simulador de crédito público e deixa contacto.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['CEO', 'CreditManager'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            [
+                // LF-1131 — a Super Gestor(a) de Crédito atribuiu a lead a
+                // alguém. O destinatário muda a cada atribuição, por isso é
+                // user_related sobre assigned_user_id e não uma lista de papéis.
+                'key' => 'credit_simulation_lead_assigned',
+                'name' => 'Lead do Simulador Atribuída',
+                'description' => 'Quando uma lead do simulador de crédito é atribuída a um utilizador, avisa quem a recebeu.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => [],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'assigned_user_id',
+                ],
+            ],
+            [
                 'key' => 'proposal_status_changed',
                 'name' => 'Estado da Proposta Alterado',
                 'description' => 'Quando o estado de uma proposta é alterado',
@@ -300,6 +335,57 @@ class EmailNotificationTypesSeeder extends Seeder
                 ],
             ],
             [
+                // LF-100094: o relatório que a Gestora de Crédito envia ao cliente
+                // (mapa de simulações + FINEs) passa por este portão. Semeado aqui
+                // — e não só na migração 2026_08_14_130000 — para o interruptor se
+                // auto-curar se a linha se perder (o entrypoint re-semeia a cada
+                // boot). O envio inteiro (cliente + cópias internas) é bloqueado se
+                // este tipo estiver desligado.
+                'key' => 'client_report_sent',
+                'name' => 'Relatório enviado ao cliente',
+                'description' => 'Relatório do processo de crédito enviado ao cliente (com o mapa de simulações e as FINEs em anexo). Esta configuração define quem recebe CÓPIA além do cliente (ex.: CEO e responsável hierárquico) e desligá-la impede o envio ao cliente.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'mixed',
+                    'recipient_roles' => ['CEO'],
+                    'recipient_emails' => [],
+                    'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
+                // Recipients are the banks the Gestora de Crédito picks on each
+                // process, so there is no recipient rule to configure here —
+                // what this entry gives the admin page is the on/off switch.
+                'key' => 'documents_sent_to_bank',
+                'name' => 'Documentação enviada ao Banco',
+                'description' => 'Email da Gestora de Crédito para o banco com a documentação do processo em anexo e o pedido explícito de envio das simulações. Os destinatários são os bancos escolhidos em cada processo; esta definição é o interruptor geral do envio.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => null,
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
+                'key' => 'bank_daily_reminder',
+                'name' => 'Lembrete diário ao Banco',
+                'description' => 'Lembrete automático diário aos bancos que ainda não responderam, a partir do dia seguinte ao primeiro envio da documentação. Além deste interruptor geral, a automação tem de ser ligada pela Gestora de Crédito processo a processo — por omissão está desligada.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => null,
+                    'user_related_field' => 'form_email',
+                ],
+            ],
+            [
                 'key' => 'funding_documents_rejected',
                 'name' => 'Documentação Rejeitada (Notificação ao Cliente)',
                 'description' => 'Email ao cliente quando a equipa de crédito rejeita a documentação submetida. Inclui a nota explicativa para o cliente saber o que corrigir.',
@@ -411,6 +497,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => ['CreditManager'],
                     'recipient_emails' => [],
                     'user_related_field' => 'creator_id',
+                ],
+            ],
+            [
+                'key' => 'funding_approved_client',
+                'name' => 'Crédito Aprovado (Cliente)',
+                'description' => 'Email ao cliente a avisar que o banco aprovou o crédito e que se segue a escritura.',
+                'category' => 'financing',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
                 ],
             ],
             [
@@ -546,6 +646,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'recipient_roles' => ['AdministrativeCoordinator', 'FinancialDirector'],
                     'recipient_emails' => [],
                     'user_related_field' => 'user_id',
+                ],
+            ],
+            [
+                'key' => 'policy_created_client',
+                'name' => 'Seguro Ativo — Pedido de Feedback (Cliente)',
+                'description' => 'Email ao tomador do seguro quando a apólice é emitida, a pedir avaliação no Google.',
+                'category' => 'policies',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email',
                 ],
             ],
             [
@@ -700,6 +814,20 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'form_email', // Sends to the email from the form
                 ],
             ],
+            [
+                'key' => 'marketing_consent_confirmation',
+                'name' => 'Confirmação de Subscrição de Marketing (Double Opt-in)',
+                'description' => 'Email de confirmação enviado ao endereço que subscreveu comunicações de marketing. A subscrição só fica ativa depois de confirmada a partir deste email.',
+                'category' => 'system',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related', // Sends to the subscriber's own address
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // Dynamic email passed by MarketingConsent
+                ],
+            ],
 
             // Academy
             [
@@ -801,6 +929,51 @@ class EmailNotificationTypesSeeder extends Seeder
                     'user_related_field' => 'sent_by', // The director who sent the form
                 ],
             ],
+            // LF-306 — notify the DA (Diretor de Academia) when a trainee submits the test.
+            [
+                'key' => 'test_submitted',
+                'name' => 'Formando Submeteu o Teste (Notificação ao DA)',
+                'description' => 'Dispara quando um formando submete o teste de avaliação. Notifica o Diretor de Academia (DA).',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'roles',
+                    'recipient_roles' => ['AcademyDirector'],
+                    'recipient_emails' => [],
+                    'user_related_field' => null,
+                ],
+            ],
+            // LF-258 — issue the day's document to the trainee once the test is completed.
+            [
+                'key' => 'academy_day_document_issued',
+                'name' => 'Documento da Formação Emitido ao Formando',
+                'description' => 'Dispara quando um formando conclui o teste do dia; envia-lhe o documento referente à formação desse dia.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
+            // LF-261 — trainee moved to the next training after a justified absence.
+            [
+                'key' => 'academy_absence_advanced',
+                'name' => 'Formando Movido para a Próxima Formação',
+                'description' => 'Dispara quando um formando com falta justificada é automaticamente movido para a próxima formação. Notifica o formando.',
+                'category' => 'academy',
+                'is_active' => true,
+                'default_setting' => [
+                    'is_enabled' => true,
+                    'recipient_type' => 'user_related',
+                    'recipient_roles' => null,
+                    'recipient_emails' => [],
+                    'user_related_field' => 'form_email', // dynamic email (trainee)
+                ],
+            ],
         ];
 
         // Internal process notifications (seguros + financiamentos) that should
@@ -814,6 +987,7 @@ class EmailNotificationTypesSeeder extends Seeder
             'funding_created',
             'funding_documents_submitted',
             'funding_bank_selected',
+            'client_report_sent',
             'funding_documents_rejected_consultant',
             'rgpd_consent_expired',
             'process_note_added',

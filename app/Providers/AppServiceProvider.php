@@ -10,6 +10,8 @@ use Illuminate\Cache\RateLimiting\Limit;
 use Illuminate\Http\Request;
 use Illuminate\Mail\Events\MessageSending;
 use Illuminate\Support\Facades\Event;
+use App\Support\QueueWorkerGuard;
+use Illuminate\Foundation\Console\AboutCommand;
 
 
 class AppServiceProvider extends ServiceProvider
@@ -34,10 +36,168 @@ class AppServiceProvider extends ServiceProvider
      */
     public function boot(): void
     {
+        // LF-100160 — QUEUE_CONNECTION=sync é uma dependência de produção.
+        // Sem worker de filas, um driver de filas a sério faz com que NENHUM
+        // email seja entregue, em silêncio. Isto grita (log `error` → Sentry)
+        // em vez de bloquear; ver App\Support\QueueWorkerGuard.
+        QueueWorkerGuard::check();
+
+        AboutCommand::add('Filas (LF-100160)', fn () => [
+            'Worker' => QueueWorkerGuard::aboutLine(),
+        ]);
+
         Model::preventLazyLoading(! app()->isProduction());
         RateLimiter::for('api', function (Request $request) {
             return Limit::perMinute(60)->by($request->user()?->id ?: $request->ip());
         });
+
+        // Public, unauthenticated form + simulator endpoints. These have no auth
+        // and (for the simulators) no CSRF, so they are the widest-open door on
+        // the site — a per-IP cap is the baseline defence the #195 review asked
+        // for (LF-100096). Generous enough for a real person filling forms.
+        RateLimiter::for('public-forms', function (Request $request) {
+            return Limit::perMinute(20)->by($request->ip());
+        });
+
+        // Marketing confirm / unsubscribe. TWO buckets, and it needs both.
+        //
+        // The per-token bucket is the one that protects the person: these are
+        // one-per-address secrets, and a shared corporate IP (NAT / CGNAT /
+        // email click-proxy) must never be able to rate-limit a genuine GDPR
+        // unsubscribe by burning a bucket someone else filled.
+        //
+        // But the token is supplied by the caller and the route always has one,
+        // so keyed on the token ALONE every distinct string opens a fresh
+        // bucket — one host could hammer these endpoints without limit simply
+        // by varying the token, and each request costs a DB lookup. The per-IP
+        // bucket is therefore set well above what any real person clicking
+        // links in their mail would reach, purely to cap that.
+        RateLimiter::for('marketing-consent', fn (Request $request) => [
+            Limit::perMinute(30)->by('marketing-consent-token:'.($request->route('token') ?: $request->ip())),
+            Limit::perMinute(120)->by('marketing-consent-ip:'.$request->ip()),
+        ]);
+        // LF-100143 — as duas superfícies públicas de simulações. O grupo
+        // `publico` não declara middleware nenhum e ambas estão isentas de CSRF
+        // (bootstrap/app.php), por isso são alcançáveis com um único `curl` e
+        // trivialmente scriptáveis. A consulta aceita um telemóvel, e o espaço
+        // dos 9 dígitos dos telemóveis PT é enumerável.
+        //
+        // SOBRE A CHAVE DOS BALDES (LF-100138) — e isto MUDOU, leia-se antes de
+        // mexer nos números.
+        //
+        // Estes valores foram escolhidos num mundo em que request->ip() devolvia
+        // o IP do contentor do Traefik, igual para todos os visitantes do
+        // planeta: o boot() chamava Request::setTrustedProxies(['*'], ...) e o
+        // '*' do Symfony é lido como um IP/CIDR literal, não como wildcard
+        // (IpUtils::checkIp('203.0.113.9', '*') === false), pelo que não se
+        // confiava em proxy nenhum. Um balde "por IP" apertado não era então uma
+        // proteção por cliente, era um balde único global — com 60/min, o 11.º
+        // visitante legítimo do mundo levava 429. Daí os 300/600, folgados de
+        // propósito.
+        //
+        // O LF-1129 (#241) ATERROU: a configuração dos proxies passou para
+        // bootstrap/app.php (trustProxies) e request->ip() é hoje o IP real do
+        // cliente. Ou seja, o balde por IP tornou-se pela primeira vez o que o
+        // nome diz. Os números abaixo continuam os do mundo antigo e estão, por
+        // isso, folgados de mais — apertá-los é trabalho do LF-100138, que
+        // estava à espera exatamente disto e ficou desbloqueado. Não é para
+        // fazer de passagem: mexer aqui muda quem leva 429 numa página pública.
+        //
+        // Os três baldes, então:
+        //  - SESSÃO (10/min): é o que molda o utilizador real e o atacante que
+        //    guarda cookies. Contorna-se simplesmente não guardando cookies —
+        //    é essa a lacuna que o LF-100138 vai fechar, agora que pode.
+        //  - IP (300/min): já é mesmo por cliente. Herdado do mundo antigo,
+        //    onde coincidia com o balde global; a rever no LF-100138.
+        //  - GLOBAL (600/min): chave constante, logo o único que um enumerador
+        //    não consegue rodar. É o teto de verdade, posto ACIMA do balde por
+        //    IP para que — agora que o LF-1129 aterrou — seja o martelo por
+        //    cliente a bater primeiro e o global a apanhar só varreduras
+        //    distribuídas.
+        //
+        // Nota de proporção: depois da projeção explícita em
+        // publicSimulations(), enumerar telemóveis já quase não paga — a
+        // resposta deixou de levar public_token, form_data e api_response. Estes
+        // limites são defesa em profundidade, não o controlo principal, e é por
+        // isso que se erra para o lado da disponibilidade.
+        $sessionBucket = fn (Request $request, string $prefix) => $prefix.':'.
+            ($request->hasSession() ? $request->session()->getId() : $request->ip());
+
+        RateLimiter::for('public-simulation-lookup', fn (Request $request) => [
+            Limit::perMinute(10)->by($sessionBucket($request, 'sim-lookup')),
+            Limit::perMinute(300)->by('sim-lookup-ip:'.$request->ip()),
+            Limit::perMinute(600)->by('sim-lookup-global'),
+        ]);
+
+        RateLimiter::for('public-simulation-contact', fn (Request $request) => [
+            Limit::perMinute(10)->by($sessionBucket($request, 'sim-contact')),
+            Limit::perMinute(300)->by('sim-contact-ip:'.$request->ip()),
+            Limit::perMinute(600)->by('sim-contact-global'),
+        ]);
+
+        // LF-100143 — POST /api/real-estate/leads. Terceira superfície pública:
+        // o beacon que a página de detalhe do imóvel dispara quando o visitante
+        // carrega em "Contacta-me" (PropertyDetails.jsx). Não tem autenticação,
+        // grava uma linha em real_estate_leads por pedido e aterra no quadro de
+        // um consultor — sem limite nenhum, enche-se o CRM de lixo.
+        //
+        // Ao contrário das duas rotas acima, ESTA continua com CSRF (não está na
+        // lista de exceções do bootstrap/app.php) e é chamada por axios, ou seja
+        // tem sessão a sério — por isso o balde por sessão aqui é mesmo por
+        // cliente, e não uma formalidade.
+        //
+        // Mesma forma e mesmos números das duas anteriores, e herdados da mesma
+        // razão: foram escolhidos quando request->ip() era o IP do contentor do
+        // Traefik para toda a gente, e um balde "por IP" apertado era na prática
+        // um balde GLOBAL. Um `throttle:20,1` simples (que é por IP quando não há
+        // autenticação — ThrottleRequests::resolveRequestSignature) daria 20/min
+        // para o planeta inteiro: bastava alguém pedir um token CSRF e mandar 21
+        // pedidos por minuto para calar a captação de leads do site todo, em
+        // silêncio. Trocaríamos um CRM sujo (visível, recuperável) por leads
+        // perdidas (invisíveis).
+        //
+        // Com o LF-1129 (#241) aterrado, request->ip() já é o IP do cliente e
+        // esse risco deixou de existir nesta forma — os tetos podem ser
+        // revistos, no LF-100138 e não aqui.
+        RateLimiter::for('public-real-estate-lead', fn (Request $request) => [
+            Limit::perMinute(10)->by($sessionBucket($request, 'lead')),
+            Limit::perMinute(300)->by('lead-ip:'.$request->ip()),
+            Limit::perMinute(600)->by('lead-global'),
+        ]);
+
+        // LF-264 — simulador de crédito. Cada submissão/refresh pode abrir
+        // chamadas SOAP síncronas ao segurador (5 s de connect + 12 s de
+        // timeout, num worker PHP-FPM), por isso as duas superfícies são
+        // limitadas.
+        //
+        // Chave: a SESSÃO, não o IP — escolha feita quando os trusted proxies
+        // ainda não estavam corrigidos e request->ip() devolvia o IP do
+        // contentor do Traefik para TODOS os visitantes, o que fazia de um balde
+        // por IP um balde global onde a 11.ª pessoa do mundo levava 429. O teto
+        // por IP ficou cá, deliberadamente folgado, só para apanhar um martelo.
+        //
+        // O LF-1129 (#241) já aterrou e request->ip() é agora o IP real do
+        // cliente, portanto estes números estão folgados de mais — a revisão é
+        // do LF-100138, junto com as três superfícies públicas acima, e não
+        // deve ser feita a solo neste bloco.
+        RateLimiter::for('credit-simulator-store', fn (Request $request) => [
+            Limit::perMinute(10)->by($sessionBucket($request, 'cs-store')),
+            Limit::perMinute(300)->by('cs-store-ip:'.$request->ip()),
+        ]);
+
+        RateLimiter::for('credit-simulator-results', fn (Request $request) => [
+            // B-1 (defesa em profundidade): as cotações — sucessos E falhas — já
+            // ficam em sessão, por isso um refresh não chega ao segurador; este
+            // teto é o que impede um dedo no F5 de consumir workers na mesma.
+            Limit::perMinute(30)->by($sessionBucket($request, 'cs-results')),
+            Limit::perMinute(600)->by('cs-results-ip:'.$request->ip()),
+        ]);
+
+        // M-5 — o simulador interno também cota o seguro (SOAP de 12 s por
+        // cenário). Aqui há utilizador autenticado, portanto o balde é mesmo
+        // por pessoa.
+        RateLimiter::for('credit-simulator-internal', fn (Request $request) => Limit::perMinute(20)
+            ->by('cs-internal:'.($request->user()?->id ?: $sessionBucket($request, 'guest'))));
 
         // Implicitly grant "Super Admin" role all permissions
         // This works in the app by using gate-related functions like auth()->user->can() and @can()
@@ -61,16 +221,12 @@ class AppServiceProvider extends ServiceProvider
             }
         }
 
-        // Configure trusted proxies for HTTPS detection behind proxy/load balancer
-        // This ensures Laravel properly detects HTTPS when behind shared hosting proxies
-        Request::setTrustedProxies(
-            ['*'], // Trust all proxies (safe for shared hosting)
-            Request::HEADER_X_FORWARDED_FOR |
-            Request::HEADER_X_FORWARDED_HOST |
-            Request::HEADER_X_FORWARDED_PORT |
-            Request::HEADER_X_FORWARDED_PROTO |
-            Request::HEADER_X_FORWARDED_AWS_ELB
-        );
+        // NOTE: trusted proxies are configured in bootstrap/app.php via
+        // $middleware->trustProxies(). This used to be a raw
+        // Request::setTrustedProxies(['*'], …) here, which never worked: Symfony has
+        // no '*' wildcard (only Laravel's TrustProxies middleware translates it), and
+        // that middleware resets the trusted-proxy list on every request anyway — so
+        // the call was both wrong and dead. See LF-1129.
 
         // NOTE: App\Listeners\LogProposalEmail (proposal email ledger) is wired
         // by Laravel's event auto-discovery — do NOT also register it here or
@@ -79,9 +235,15 @@ class AppServiceProvider extends ServiceProvider
         // Redirect every outgoing email to a single inbox (test/staging only).
         // Set MAIL_OVERRIDE_RECIPIENT in .env to enable. Optional MAIL_OVERRIDE_SUBJECT_PREFIX
         // tags the subject so test mail is easy to spot.
-        $overrideRecipient = env('MAIL_OVERRIDE_RECIPIENT');
+        //
+        // Read through config(), NEVER env(): `php artisan config:cache` skips
+        // LoadEnvironmentVariables, so an env() call outside config/ returns null
+        // once the config is cached — the !empty() guard would read "not
+        // configured" and this redirect would silently switch itself off on a box
+        // running a production dump. config/mail.php holds the env() default.
+        $overrideRecipient = config('mail.override.recipient');
         if (!empty($overrideRecipient)) {
-            $subjectPrefix = env('MAIL_OVERRIDE_SUBJECT_PREFIX', '[TESTE] ');
+            $subjectPrefix = config('mail.override.subject_prefix', '[TESTE] ');
 
             Event::listen(function (MessageSending $event) use ($overrideRecipient, $subjectPrefix) {
                 $message = $event->message;
