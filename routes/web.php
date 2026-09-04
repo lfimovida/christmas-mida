@@ -550,6 +550,17 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
             ->name('process.client-report.save');
 
+        // LF-1146 — simulação de seguro emitida pela Real Vida, carregada pela
+        // GC para seguir no relatório em vez da que geramos a partir do mapa.
+        // Uma por processo, disco PRIVADO: a leitura é esta rota autenticada,
+        // nunca um /storage/… público.
+        Route::post('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'uploadClientReportInsurance'])
+            ->name('process.client-report.insurance.upload');
+        Route::get('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'viewClientReportInsurance'])
+            ->name('process.client-report.insurance.view');
+        Route::delete('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'deleteClientReportInsurance'])
+            ->name('process.client-report.insurance.delete');
+
         // LF-100091 — Mida escreve o relatório: gera um rascunho (coluna ai_draft,
         // nunca por cima do body) a partir do mapa de simulações aprovado. Não
         // envia nada; o "Enviar" da GC continua a ser o portão humano.
