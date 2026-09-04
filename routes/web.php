@@ -562,10 +562,12 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map');
 
-        // POST alias for the on-unload beacon (HIGH-3): navigator.sendBeacon can
-        // only issue POST and cannot set headers, so the last-second flush of the
-        // Mapa de Simulações hits the same controller through this route with the
-        // CSRF token carried in the JSON body.
+        // POST alias for the on-unload beacon (HIGH-3): the last-second flush of
+        // the Mapa de Simulações hits the same controller through this route.
+        // It started life as a navigator.sendBeacon (POST-only, no headers, CSRF
+        // token in the JSON body); LF-1149 moved it to a keepalive fetch that
+        // sends X-XSRF-TOKEN from the cookie, but the alias stays — the flush
+        // still POSTs here and the URL is baked into the shipped ziggy routes.
         Route::post('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map.beacon');
 
