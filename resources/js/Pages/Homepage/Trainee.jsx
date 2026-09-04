@@ -5,13 +5,13 @@ import MockConsultantResponsibilities from "@/Components/Homepage/Responsibiliti
 export default function TraineeHomepage({ auth }) {
     return (
         <HomepageLayout auth={auth}>
-            {/* Section 1: Academy Features */}
+            {/* Section 1: Academy Features (XD: "NAVEGA AQUI") */}
             <section className="mt-10 py-10 flex flex-col items-center rounded-lg">
                 <span className="text-xs font-normal text-accent">
-                    Bem-vindo à Academia
+                    Bem-vindo à Academia da L&F
                 </span>
                 <span className="mt-4 uppercase font-black text-2xl sm:text-3xl md:text-4xl lg:text-[42px] text-primary">
-                    A tua área
+                    Navega Aqui
                 </span>
 
                 <div className="mt-10">

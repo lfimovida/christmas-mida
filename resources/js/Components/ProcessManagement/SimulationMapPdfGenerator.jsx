@@ -43,7 +43,7 @@ const FOOTER_DISCLAIMER =
  * Estava escrita à mão aqui, com a lista de mutuantes por dentro. Era a quarta
  * cópia da mesma declaração registada no Banco de Portugal e já estava
  * desatualizada: faltava-lhe o Novo Banco, num PDF que segue para o cliente e
- * que, num Crédito ao Consumo, tem o NOVOBANCO como única coluna da tabela.
+ * que, num Crédito Pessoal, tem o NOVOBANCO como única coluna da tabela.
  *
  * Devolve null sem a prop. Sem cópia de recurso, de propósito: uma declaração
  * ausente vê-se; uma desatualizada, não.

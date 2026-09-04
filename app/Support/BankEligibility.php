@@ -6,12 +6,18 @@ namespace App\Support;
  * Which banks a credit process may reach, given its financing type.
  *
  * Some products are sold through a single lender. LF-267 introduced the first:
- * "Crédito ao Consumo" is offered exclusively through Novo Banco, and the public
+ * "Crédito Pessoal" is offered exclusively through Novo Banco, and the public
  * financing form says so to the client in writing. Until this class existed that
- * promise was only a label — nothing in the bank flow read financing_type, so a
- * consumer-credit process could be sent to any of the six contacted banks and,
- * because Novo Banco was not a registered bank contact at all, could not be sent
- * to the one bank that actually offers it.
+ * promise was only a label — nothing in the bank flow read financing_type, so the
+ * process could be sent to any of the six contacted banks and, because Novo Banco
+ * was not a registered bank contact at all, could not be sent to the one bank
+ * that actually offers it.
+ *
+ * LF-1142 — the product this rule hangs off was WRONG when it shipped. #209 put
+ * the restriction on "Crédito ao Consumo"; André corrected it on 03/09/2026:
+ * «Crédito Pessoal» is the Novo Banco product, «Crédito ao Consumo» is the
+ * empresarial one and reaches every bank. Only the key below moved — the whole
+ * mechanism was already product-agnostic.
  *
  * ONE place on purpose. The rule has to hold at several unrelated call sites
  * (the send-to-banks endpoint, the scheduled send, the client's bank-choice
@@ -32,7 +38,10 @@ class BankEligibility
      * is canonical, so the spelling here only has to be the one we want to show.
      */
     public const EXCLUSIVE = [
-        'Crédito ao Consumo' => 'Novo Banco',
+        // «Crédito Pessoal» é o produto do Novo Banco (LF-1142). O «Crédito ao
+        // Consumo» é o produto empresarial e NÃO entra aqui: não tem banco
+        // exclusivo, pelo que continua a poder ser enviado a qualquer banco.
+        'Crédito Pessoal' => 'Novo Banco',
     ];
 
     /**
