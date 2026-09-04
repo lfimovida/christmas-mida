@@ -2,6 +2,7 @@ import { useRef, useState, useEffect } from "react";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
 import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import NumberInput from "../NumberInput";
 import TextInput from "../TextInput";
@@ -22,6 +23,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [simulationFailed, setSimulationFailed] = useState(false);
     const [loadingProfessions, setLoadingProfessions] = useState(false);
     const [loadingQuestions, setLoadingQuestions] = useState(false);
 
@@ -30,7 +32,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
     // page scrolls ONCE to its top; the result then swaps into the same place,
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
-    const resultsSlot = resultsSlotState({ loading, isResult, resultData });
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -314,6 +316,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             marketing_consent: isPublic ? formData.marketing_consent : undefined,
         };
 
+        setSimulationFailed(false);
         setLoading(true);
 
         try {
@@ -350,6 +353,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
 
             if (!response.ok || !result.success) {
                 setLoading(false);
+                setSimulationFailed(true);
                 const errorMessage = result.error || `Error: ${response.statusText}`;
                 handleToast({
                     type: 'error',
@@ -381,6 +385,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
             }
         } catch (error) {
             setLoading(false);
+            setSimulationFailed(true);
             console.error("Simulation error:", error);
             handleToast({
                 type: 'error',
@@ -613,6 +618,7 @@ export default function SimulatorPersonalAccidents({ isPublic = false }) {
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton cards={4} />}
+                {resultsSlot === "error" && <SimulatorResultError />}
                 {resultsSlot === "results" && (
                     <div className="mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40">
                         <div ref={printRef} className="p-4 md:p-8 bg-white rounded-3xl">

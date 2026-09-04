@@ -9,6 +9,7 @@ import { validateNIF } from "@/Utils/nifValidation";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
 import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
 import Loader from "../Loader";
@@ -25,6 +26,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
     const [loading, setLoading] = useState(false);
+    const [simulationFailed, setSimulationFailed] = useState(false);
     const [paymentSplitting, setPaymentSplitting] = useState("");
 
     // LF-100176 — results slot (same rule as the health simulator, LF-100172).
@@ -32,7 +34,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
     // page scrolls ONCE to its top; the result then swaps into the same place,
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
-    const resultsSlot = resultsSlotState({ loading, isResult, resultData });
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -636,6 +638,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     return;
                                 }
 
+                                setSimulationFailed(false);
                                 setLoading(true);
 
                                 const submitData = {
@@ -679,6 +682,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
 
                                     if (!response.ok || !result.success) {
                                         setLoading(false);
+                                        setSimulationFailed(true);
                                         const errorMessage = result.error || `Error: ${response.statusText}`;
                                         handleToast({
                                             type: 'error',
@@ -735,6 +739,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                                     }
                                 } catch (error) {
                                     setLoading(false);
+                                    setSimulationFailed(true);
                                     console.error("Simulation error:", error);
                                     handleToast({
                                         type: 'error',
@@ -753,6 +758,7 @@ export default function SimulatorVH({ paymentSplittings, coverages, isPublic = f
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton />}
+                {resultsSlot === "error" && <SimulatorResultError />}
                 {resultsSlot === "results" && (
                     <div className="pt-8 md:pt-16 lg:pt-32 mt-4 md:mt-8 pb-8 md:pb-12 px-4 md:px-8 lg:px-40 bg-gradient-to-br from-lf-blue to-lf-light-blue">
                         <section className="flex mt-4 md:mt-8 pl-2 md:pl-4 justify-center mb-8">

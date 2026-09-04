@@ -4,6 +4,7 @@ import Checkbox from "@/Components/Checkbox";
 import { Button } from "@headlessui/react";
 import GuestLayout from "@/Layouts/GuestLayout";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
 import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import DateInput from "../DateInput";
 import PaymentSplittingSelector from "./PaymentSplittingSelector";
@@ -51,6 +52,7 @@ export default function SimulatorVP({
         marketing_consent: false,
     });
     const [loading, setLoading] = useState(false);
+    const [simulationFailed, setSimulationFailed] = useState(false);
     const [simulationError, setSimulationError] = useState(null); // { message, type }
 
     // LF-100176 — results slot (same rule as the health simulator, LF-100172).
@@ -58,7 +60,7 @@ export default function SimulatorVP({
     // page scrolls ONCE to its top; the result then swaps into the same place,
     // so the footer never jumps and nothing scrolls past the results.
     const resultsRef = useRef(null);
-    const resultsSlot = resultsSlotState({ loading, isResult, resultData });
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -216,6 +218,7 @@ export default function SimulatorVP({
             }
         }
         
+        setSimulationFailed(false);
         setLoading(true);
 
         // Ensure mandatory coverages are always included
@@ -301,6 +304,7 @@ export default function SimulatorVP({
 
             if (!response.ok || !result.success) {
                 setLoading(false);
+                setSimulationFailed(true);
                 const errorType = result.error_type || null;
                 const errorMessage = result.error || `Erro: ${response.statusText}`;
                 // Show inline error for specific cases so the user sees actionable guidance
@@ -337,8 +341,9 @@ export default function SimulatorVP({
             if (isPublic && typeof window.gtag_report_conversion === 'function') {
                 window.gtag_report_conversion();
             }
-                    } catch (error) {
+        } catch (error) {
             setLoading(false);
+            setSimulationFailed(true);
             console.error("Simulation error:", error);
             setSimulationError({ message: 'Não foi possível contactar a seguradora. Verifique a sua ligação e tente novamente.', type: null });
             handleToast({
@@ -994,6 +999,7 @@ export default function SimulatorVP({
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton />}
+                {resultsSlot === "error" && <SimulatorResultError />}
                 {resultsSlot === "results" && (
                     <div className="mt-8 pb-12">
                         <PrintableVPResult 

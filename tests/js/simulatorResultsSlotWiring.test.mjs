@@ -24,10 +24,13 @@ import { fileURLToPath } from 'node:url';
 const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
 const dir = join(root, 'resources/js/Components/Simulator');
 
-// Simulators converted to the slot. #268 adds VH / VP / Acidentes Pessoais.
+// Every simulator with a results slot (#263: saúde; #268: VH / VP / Acidentes Pessoais).
 const CONVERTED = [
     'SimulatorHealth.jsx',
     'SimulatorHealthRVS.jsx',
+    'SimulatorVH.jsx',
+    'SimulatorVP.jsx',
+    'SimulatorPersonalAccidents.jsx',
 ];
 
 for (const file of CONVERTED) {
