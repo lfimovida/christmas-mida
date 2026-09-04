@@ -185,12 +185,46 @@ class AcademyTraineesController extends Controller
             ->value('max_code');
         $nextAgentCode = $lastAgentCode ? (string) ((int) $lastAgentCode + 1) : '1';
 
+        // LF-262 — surface the Formulário de Acompanhamento records on the
+        // formando detail. DA-facing only; trainers don't see call records.
+        $canSeeAcompanhamentos = $authUser->hasAnyRole(['CEO', 'SuperAdmin', 'AcademyDirector']);
+
         return Inertia::render('Academy/Trainees/Show', [
             'trainee' => $trainee,
             'canComplete' => $canComplete,
             'nextAgentCode' => $nextAgentCode,
             'videoProgress' => $this->buildVideoProgress($trainee),
+            'canManageAcompanhamentos' => $canSeeAcompanhamentos,
+            'acompanhamentos' => $canSeeAcompanhamentos
+                ? $this->acompanhamentosFor($trainee)
+                : [],
         ]);
+    }
+
+    /**
+     * LF-262 — Formulário de Acompanhamento records for this trainee's user,
+     * newest first. Returns [] when the trainee is not linked to a user yet.
+     */
+    private function acompanhamentosFor(AcademyTrainee $trainee): array
+    {
+        if (!$trainee->user_id) {
+            return [];
+        }
+
+        return \App\Models\PostTrainingFormSubmission::where('user_id', $trainee->user_id)
+            ->with(['filledBy', 'answers'])
+            ->orderByDesc('created_at')
+            ->get()
+            ->map(fn ($s) => [
+                'id' => $s->id,
+                'status' => $s->status,
+                'atendeu' => $s->atendeu,
+                'observacoes' => $s->observacoes,
+                'answers_count' => $s->answers->count(),
+                'filled_by' => $s->filledBy?->name,
+                'created_at' => $s->created_at?->toISOString(),
+            ])
+            ->all();
     }
 
     /**
