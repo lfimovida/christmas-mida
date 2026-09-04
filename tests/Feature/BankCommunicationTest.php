@@ -77,7 +77,10 @@ class BankCommunicationTest extends TestCase
 
         $details = FundingProposal::create([
             'proposal_id'       => $proposal->id,
-            'financing_type'    => 'Crédito Pessoal',
+            // LF-1142: tipo sem banco exclusivo. O «Crédito Pessoal» passou a ser o
+            // produto exclusivo do Novo Banco (App\Support\BankEligibility) e este
+            // teste exercita envios/escolhas noutros bancos.
+            'financing_type'    => 'Nova Aquisição',
             'requested_capital' => 100000,
         ]);
 
@@ -95,7 +98,7 @@ class BankCommunicationTest extends TestCase
     /** A submitted slot document with a real file behind it. */
     private function makeDocument(Proposal $proposal): Document
     {
-        $req = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+        $req = FundingRequiredDocument::where('financing_type', 'Nova Aquisição')
             ->where('title', 'Recibos de vencimento')->firstOrFail();
 
         $proposal->loadProposalDetails();
@@ -1373,35 +1376,108 @@ class BankCommunicationTest extends TestCase
     // -- Repeated partial sends (LF-353) -------------------------------------
 
     /**
-     * The button in the documents panel used to disappear the moment the
-     * communication box appeared, which turned "Enviar para os bancos" into a
-     * one-shot. Documentation reaches the GC piecemeal — four papers to the BPI
-     * today, two to the CGD tomorrow — so it has to survive the first send and
-     * only leave once the simulations are in.
+     * Whether the process detail page offers the "Enviar para os bancos" button
+     * with the process parked in $stage.
      */
-    public function test_the_send_button_survives_the_first_send_and_leaves_after_the_simulations(): void
+    private function sendButtonOfferedAt(Proposal $proposal, string $stage): bool
     {
-        $proposal = $this->makeProcess();
-
         // The assertion is about a prop, not about the page's assets — and the
         // built manifest is not in the repo (it is produced in the image).
         $this->withoutVite();
 
-        $offered = function (Proposal $p): bool {
-            $response = $this->actingAs($this->creditManager)
-                ->get("/processos/detalhe/{$p->id}");
-            $response->assertOk();
+        $proposal->forceFill(['stage' => $stage])->save();
 
-            return (bool) $response->viewData('page')['props']['canSendDocumentsToBanks'];
-        };
+        $response = $this->actingAs($this->creditManager)
+            ->get("/processos/detalhe/{$proposal->fresh()->id}");
+        $response->assertOk();
 
-        $this->assertTrue($offered($proposal), 'Documentos Aprovados');
+        return (bool) $response->viewData('page')['props']['canSendDocumentsToBanks'];
+    }
 
-        $proposal->forceFill(['stage' => 'Simulação banco'])->save();
-        $this->assertTrue($offered($proposal->fresh()), 'Simulação banco — envios parciais seguintes');
+    /**
+     * The button in the documents panel used to disappear the moment the
+     * communication box appeared, which turned "Enviar para os bancos" into a
+     * one-shot. Documentation reaches the GC piecemeal — four papers to the BPI
+     * today, two to the CGD tomorrow — so it has to survive the first send.
+     */
+    public function test_the_send_button_survives_the_first_send(): void
+    {
+        $proposal = $this->makeProcess();
 
-        $proposal->forceFill(['stage' => 'Simulação de Bancos Enviada'])->save();
-        $this->assertFalse($offered($proposal->fresh()), 'simulações recebidas');
+        $this->assertTrue($this->sendButtonOfferedAt($proposal, 'Documentos Aprovados'), 'Documentos Aprovados');
+        $this->assertTrue($this->sendButtonOfferedAt($proposal, 'Simulação banco'), 'Simulação banco — envios parciais seguintes');
+    }
+
+    /**
+     * LF-1151 (processo 5009): the window used to end at "Simulação banco",
+     * which is one stage short of the normal flow — saveClientReport() moves the
+     * process to "Simulação de Bancos Enviada", so sending the report to the
+     * client took the button away by itself and documents that arrived
+     * afterwards (by WhatsApp, in the reported case) had no way out. The chosen
+     * bank keeps asking for papers up to the deed, so the button now lives for
+     * as long as the simulation map does: approved and still open.
+     */
+    public function test_the_send_button_stays_through_the_whole_bank_negotiation(): void
+    {
+        $proposal = $this->makeProcess();
+
+        foreach ([
+            'Simulação de Bancos Enviada', // a etapa do 5009
+            'Banco Selecionado',
+            'Crédito Aprovado',
+            'Escrituras Agendada',
+        ] as $stage) {
+            $this->assertTrue($this->sendButtonOfferedAt($proposal, $stage), $stage);
+        }
+    }
+
+    public function test_the_send_button_is_absent_before_the_documents_are_approved(): void
+    {
+        $proposal = $this->makeProcess();
+
+        foreach ([
+            'Novo',
+            'RGPD enviado',
+            'RGPD Submetido',
+            'Documentos requisitados',
+            'Documentos em validação',
+        ] as $stage) {
+            $this->assertFalse($this->sendButtonOfferedAt($proposal, $stage), $stage);
+        }
+    }
+
+    public function test_the_send_button_is_absent_on_a_closed_process(): void
+    {
+        $proposal = $this->makeProcess();
+
+        foreach (['Escriturado', 'Cancelado', 'Descontinuado', 'Recusado RGPD'] as $stage) {
+            $this->assertFalse($this->sendButtonOfferedAt($proposal, $stage), $stage);
+        }
+    }
+
+    /**
+     * Widening the window must not turn a late re-send into a stage change: the
+     * process moves to "Simulação banco" only on the first send out of
+     * "Documentos Aprovados". A process already at "Banco Selecionado" is being
+     * fed extra papers, not restarted.
+     */
+    public function test_a_late_re_send_does_not_move_the_stage_back(): void
+    {
+        $proposal = $this->makeProcess();
+        $document = $this->makeDocument($proposal);
+        $proposal->forceFill(['stage' => 'Banco Selecionado'])->save();
+
+        Mail::fake();
+
+        $this->actingAs($this->creditManager)
+            ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
+                'note'         => 'Documentos que chegaram por WhatsApp.',
+                'recipients'   => $this->recipients(),
+                'document_ids' => [$document->id],
+            ])->assertSessionHas('success');
+
+        Mail::assertSent(ProcessDocumentsToBanksMail::class, 1);
+        $this->assertSame('Banco Selecionado', $proposal->fresh()->stage);
     }
 
     public function test_a_second_partial_send_reaches_only_the_bank_chosen_this_time(): void

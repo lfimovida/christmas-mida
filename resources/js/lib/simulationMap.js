@@ -66,6 +66,24 @@ export function simScenarioTypeLabel(type) {
     return SIM_SCENARIO_TYPES.find(t => t.key === type)?.label || null;
 }
 
+// Rótulo do cenário de uma FINE submetida (LF-100181). Cada PDF de FINE traz um
+// só cenário; sem tipo significa "não identificado" — nunca "serve todos", que
+// era a leitura errada. Usado na lista "FINES submetidas" e nos seletores.
+export const SIM_FINE_SCENARIO_NONE_LABEL = "Sem cenário (não identificado)";
+
+export function simFineScenarioLabel(type) {
+    return simScenarioTypeLabel(type) || SIM_FINE_SCENARIO_NONE_LABEL;
+}
+
+// Opções do seletor de cenário de uma FINE: os cinco tipos + "não identificado"
+// (valor ""), que é o que o backend guarda como NULL.
+export function simFineScenarioOptions() {
+    return [
+        ...SIM_SCENARIO_TYPES.map(t => ({ value: t.key, label: t.label })),
+        { value: "", label: SIM_FINE_SCENARIO_NONE_LABEL },
+    ];
+}
+
 // Nome a mostrar num separador de cenário: o tipo, o nome livre, ou a ordem.
 export function simScenarioLabel(scenario, index = 0) {
     return simScenarioTypeLabel(scenario?.type) || scenario?.name || `Cenário ${index + 1}`;
@@ -105,6 +123,9 @@ export function simScenarioIsFilled(scenario) {
         "valorAquisicao",
         "valorEmprestimo",
         "seguroVidaFonte", // proveniência, não um valor
+        // LF-1150: "esta coluna tem valor próprio" é metadado; o valor está em
+        // impostosEscritura, que já conta.
+        "impostosEscrituraProprio",
     ];
     const anyValue = (bucket, ignored = []) =>
         Object.entries(bucket || {}).some(([key, values]) =>
@@ -116,6 +137,97 @@ export function simScenarioIsFilled(scenario) {
 export function simFilledScenarioCount(scenarios = []) {
     return scenarios.filter(simScenarioIsFilled).length;
 }
+
+// ---- Impostos da escritura: um valor do CENÁRIO (LF-1150) ----
+//
+// O IMT e o Imposto do Selo incidem sobre a AQUISIÇÃO, não sobre o empréstimo:
+// não dependem do banco. Só que o valor era gravado por coluna e só era
+// preenchido a partir da FINE do banco analisado — analisar a FINE do BPI
+// enchia a célula do BPI e deixava CGD, Santander, etc. em branco (reportado
+// pelo Francisco a 04/09: «Impostos normalmente deviam ser iguais em todos os
+// bancos e não assumiu»).
+//
+// Modelo: o cenário tem `impostosEscrituraComum` e cada coluna pode DIVERGIR
+// (`expenses.impostosEscrituraProprio[i]`). `expenses.impostosEscritura[i]`
+// continua a ser o valor EFETIVO da coluna — é o que a grelha, os totais, o PDF
+// e a página do cliente leem, sem saberem desta regra.
+//
+// As despesas da escritura (Custos Contratuais / DPA) NÃO seguem esta regra:
+// essas são mesmo de cada banco, e a diferença entre colunas é o que o mapa
+// serve para mostrar.
+export const SIM_TAX_KEY = "impostosEscritura";
+export const SIM_TAX_OWN_KEY = "impostosEscrituraProprio";
+
+/** Valor comum do cenário (""=sem valor comum). */
+export function simTaxShared(scenario) {
+    const v = scenario?.impostosEscrituraComum;
+    return v == null ? "" : String(v);
+}
+
+/** Esta coluna deixou de seguir o valor comum? */
+export function simTaxColumnIsOwn(scenario, bankIdx) {
+    const v = scenario?.expenses?.[SIM_TAX_OWN_KEY]?.[bankIdx];
+    return !!v && String(v) !== "0" && String(v).toLowerCase() !== "false";
+}
+
+/**
+ * Escrever o valor COMUM: fica no cenário e desce a todas as colunas que o
+ * seguem — incluindo as que forem acrescentadas depois (simTaxSyncColumns).
+ * Muta o cenário (é sempre chamado sobre um clone).
+ */
+export function simTaxSetShared(scenario, value) {
+    if (!scenario?.expenses) return scenario;
+    scenario.impostosEscrituraComum = value == null ? "" : String(value);
+    const cells = scenario.expenses[SIM_TAX_KEY] || [];
+    for (let i = 0; i < cells.length; i++) {
+        if (!simTaxColumnIsOwn(scenario, i)) cells[i] = scenario.impostosEscrituraComum;
+    }
+    return scenario;
+}
+
+/**
+ * Escrever NUMA célula: numa coluna que segue o comum, escreve-se o comum (e
+ * portanto todas as outras acompanham — é o critério de aceitação do LF-1150);
+ * numa coluna com valor próprio, só essa célula muda.
+ */
+export function simTaxSetCell(scenario, bankIdx, value) {
+    if (!scenario?.expenses) return scenario;
+    if (simTaxColumnIsOwn(scenario, bankIdx)) {
+        (scenario.expenses[SIM_TAX_KEY] || [])[bankIdx] = value == null ? "" : String(value);
+        return scenario;
+    }
+    return simTaxSetShared(scenario, value);
+}
+
+/**
+ * Ligar/desligar o valor próprio de uma coluna. Ao voltar a seguir, a célula
+ * reassume o valor comum — senão ficava um número órfão sem nada a dizer de
+ * onde veio.
+ */
+export function simTaxSetColumnIsOwn(scenario, bankIdx, isOwn) {
+    if (!scenario?.expenses) return scenario;
+    if (!scenario.expenses[SIM_TAX_OWN_KEY]) {
+        scenario.expenses[SIM_TAX_OWN_KEY] = (scenario.banks || []).map(() => "");
+    }
+    scenario.expenses[SIM_TAX_OWN_KEY][bankIdx] = isOwn ? "1" : "";
+    if (!isOwn) {
+        (scenario.expenses[SIM_TAX_KEY] || [])[bankIdx] = simTaxShared(scenario);
+    }
+    return scenario;
+}
+
+/**
+ * Repor as colunas que seguem o comum — usado depois de acrescentar uma coluna
+ * de banco, para que uma coluna nova nasça já com os impostos do cenário. Um
+ * comum vazio não apaga nada (um mapa gravado antes do LF-1150 não tem valor
+ * comum e as suas células têm de ficar como estão).
+ */
+export function simTaxSyncColumns(scenario) {
+    const shared = simTaxShared(scenario);
+    if (shared.trim() === "") return scenario;
+    return simTaxSetShared(scenario, shared);
+}
+
 // Títulos das vistas. São CUSTOS, não poupanças: cada tabela mostra o que o
 // cliente PAGA em cada banco (prestação + seguros, e os custos únicos da
 // escritura). Chamar-lhes "Poupança Mensal" era um erro de rótulo com
@@ -386,6 +498,9 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
         name: sc.name || "",
         // Um dos cinco tipos de cenário (LF-343) ou null nos cenários livres.
         type: sc.type || null,
+        // LF-1150: IMT + Imposto do Selo do cenário. "" num mapa gravado antes
+        // desta funcionalidade — cada coluna vale o que já lá estava.
+        impostosEscrituraComum: sc.impostos_escritura_comum || "",
         banks,
         expenses: {
             // "Valor de Aquisição" por banco — pré-preenchido com o valor submetido
@@ -403,7 +518,10 @@ export function simScenarioFromBackend(sc, capital, acquisition = "") {
             multirriscos: col(b => b.multirriscos),
             outrasObrigacoes: col(b => b.outras_obrigacoes),
             custosOperacao: col(b => b.custos_operacao),
+            // Valor EFETIVO da coluna (já materializado pelo servidor).
             impostosEscritura: col(b => b.impostos_escritura),
+            // Colunas que DIVERGEM do valor comum do cenário (LF-1150).
+            impostosEscrituraProprio: col(b => (b.impostos_escritura_proprio ? "1" : "")),
         },
         rates: {
             spread: col(b => b.spread),
@@ -432,6 +550,8 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
     return {
         name: type ? "" : `Cenário ${indexForName + 1}`,
         type,
+        // LF-1150: valor comum dos impostos da escritura, ainda por preencher.
+        impostosEscrituraComum: "",
         banks,
         expenses: {
             valorAquisicao: Array(n).fill(acq),
@@ -444,6 +564,7 @@ export function simBlankScenario(indexForName, capital, isTransfer = false, acqu
             outrasObrigacoes: Array(n).fill(""),
             custosOperacao: Array(n).fill(""),
             impostosEscritura: Array(n).fill(""),
+            impostosEscrituraProprio: Array(n).fill(""),
         },
         rates: { spread: Array(n).fill(""), euribor: Array(n).fill(""), estruturaTaxa: Array(n).fill("") },
     };
@@ -571,6 +692,10 @@ export function simAppendBankColumn(scenario, bankName) {
     scenario.banks.push(bankName || "");
     for (const key of Object.keys(scenario.expenses)) scenario.expenses[key].push("");
     for (const key of Object.keys(scenario.rates)) scenario.rates[key].push("");
+    // LF-1150: a coluna nova nasce com os impostos da escritura do cenário —
+    // são da aquisição, não do banco, e é justamente a coluna acrescentada
+    // depois que ficava em branco.
+    simTaxSyncColumns(scenario);
     return scenario.banks.length - 1;
 }
 

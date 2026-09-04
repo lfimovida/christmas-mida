@@ -16,7 +16,7 @@ const roleLabels = {
     'JuniorDistrictDirector': 'Diretor(a) de Distrito Júnior',
 };
 
-export default function Show({ auth, trainee, canComplete, nextAgentCode, videoProgress = [] }) {
+export default function Show({ auth, trainee, canComplete, nextAgentCode, videoProgress = [], acompanhamentos = [], canManageAcompanhamentos = false }) {
     const { errors } = usePage().props;
     const [showCompleteModal, setShowCompleteModal] = useState(false);
     const [targetRole, setTargetRole] = useState('');
@@ -451,6 +451,54 @@ export default function Show({ auth, trainee, canComplete, nextAgentCode, videoP
                             </div>
                         )}
                     </div>
+
+                    {/* Formulário de Acompanhamento (LF-262) — DA-facing call records */}
+                    {canManageAcompanhamentos && (
+                        <div className="bg-white overflow-hidden shadow-sm sm:rounded-lg p-4 sm:p-6 mt-6">
+                            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-4">
+                                <h3 className="text-lg font-semibold">Acompanhamentos de 30 dias</h3>
+                                {trainee.user_id && (
+                                    <Link href={route('post-training-followup.record.create', { user_id: trainee.user_id })}>
+                                        <PrimaryButton className="text-sm py-1 px-3">Registar Acompanhamento</PrimaryButton>
+                                    </Link>
+                                )}
+                            </div>
+                            {acompanhamentos.length > 0 ? (
+                                <div className="space-y-3">
+                                    {acompanhamentos.map((a) => (
+                                        <Link
+                                            key={a.id}
+                                            href={route('post-training-followup.submission.show', a.id)}
+                                            className="block border rounded-lg p-4 hover:bg-gray-50 transition"
+                                        >
+                                            <div className="flex items-start justify-between gap-3">
+                                                <div>
+                                                    <span className={`px-2 py-1 rounded-full text-xs font-semibold ${a.atendeu === true ? 'bg-green-100 text-green-800' : a.atendeu === false ? 'bg-red-100 text-red-800' : 'bg-gray-100 text-gray-700'}`}>
+                                                        {a.atendeu === true ? 'Atendeu' : a.atendeu === false ? 'Não atendeu' : 'N/D'}
+                                                    </span>
+                                                    {a.filled_by && (
+                                                        <span className="ml-2 text-xs text-gray-500">por {a.filled_by}</span>
+                                                    )}
+                                                    {a.observacoes && (
+                                                        <p className="mt-2 text-sm text-gray-700 line-clamp-2">{a.observacoes}</p>
+                                                    )}
+                                                </div>
+                                                <span className="text-xs text-gray-400 whitespace-nowrap">
+                                                    {a.created_at ? new Date(a.created_at).toLocaleDateString('pt-PT') : ''}
+                                                </span>
+                                            </div>
+                                        </Link>
+                                    ))}
+                                </div>
+                            ) : (
+                                <p className="text-gray-500">
+                                    {trainee.user_id
+                                        ? 'Nenhum acompanhamento registado ainda.'
+                                        : 'Este formando ainda não está associado a um utilizador.'}
+                                </p>
+                            )}
+                        </div>
+                    )}
                 </div>
             </div>
             {/* Complete Training Modal */}
