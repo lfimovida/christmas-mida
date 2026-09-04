@@ -53,7 +53,10 @@ createInertiaApp({
             <QueryClientProvider client={queryClient}>
                 <App {...props} />
                 <Toaster />
-                <MidaWidget enabled={!!props?.initialPage?.props?.midaEnabled} />
+                <MidaWidget
+                    enabled={!!props?.initialPage?.props?.midaEnabled}
+                    alwaysVisible={!!props?.initialPage?.props?.midaAlwaysVisible}
+                />
                 <CookieConsentBanner />
             </QueryClientProvider>
         )

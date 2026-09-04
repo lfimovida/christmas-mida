@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { router } from "@inertiajs/react";
-import { FaRobot, FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute } from "react-icons/fa";
+import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
 import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
+import MidaAvatar from "./Avatar/MidaAvatar";
 
 // Mida lives behind "god mode": it only appears when the URL carries
 // ?mode=god (mirrors TheCalendar's god-mode gate). This keeps the agent hidden
@@ -18,10 +19,12 @@ const isGodMode = () =>
  * on every page regardless of layout. `enabled` comes from the initial Inertia
  * page props (midaEnabled), which is false for guests and only changes on a
  * full reload (login/logout). Visibility additionally requires god mode
- * (?mode=god), tracked reactively across Inertia navigations. Talks to
- * /web-api/mida via the pre-configured axios instance (session auth + CSRF).
+ * (?mode=god), tracked reactively across Inertia navigations — unless
+ * `alwaysVisible` (midaAlwaysVisible page prop, MIDA_ALWAYS_VISIBLE env) is
+ * on, in which case every logged-in user sees it regardless of the URL. Talks
+ * to /web-api/mida via the pre-configured axios instance (session auth + CSRF).
  */
-export default function MidaWidget({ enabled = false }) {
+export default function MidaWidget({ enabled = false, alwaysVisible = false }) {
     const [god, setGod] = useState(isGodMode());
     const [open, setOpen] = useState(false);
     const [conversationId, setConversationId] = useState(null);
@@ -39,7 +42,10 @@ export default function MidaWidget({ enabled = false }) {
     }, [messages, loading]);
 
     // Re-evaluate god mode whenever the URL changes (Inertia visit or back/forward).
+    // When alwaysVisible is on, Mida ignores ?mode=god entirely — including not
+    // auto-closing the panel when the param disappears from the URL.
     useEffect(() => {
+        if (alwaysVisible) return undefined;
         const sync = () => {
             const on = isGodMode();
             setGod(on);
@@ -51,7 +57,7 @@ export default function MidaWidget({ enabled = false }) {
             off();
             window.removeEventListener("popstate", sync);
         };
-    }, []);
+    }, [alwaysVisible]);
 
     const ensureConversation = useCallback(async () => {
         if (conversationId) return conversationId;
@@ -93,8 +99,12 @@ export default function MidaWidget({ enabled = false }) {
 
     // Voice (Tier 1, browser-native). Dictation feeds straight into send();
     // controls below are only rendered where the browser supports each API.
-    const { sttSupported, ttsSupported, listening, toggleListening, stopListening, speak, cancelSpeech } =
+    const { sttSupported, ttsSupported, listening, speaking, toggleListening, stopListening, speak, cancelSpeech } =
         useMidaVoice({ onTranscript: (text) => send(text) });
+
+    // Drives the 3D avatar's pose/expression. Precedence: a reply being
+    // generated beats dictation, which beats a reply being read aloud.
+    const avatarState = loading ? "thinking" : listening ? "listening" : speaking ? "speaking" : "idle";
 
     // Speak each new assistant reply aloud while the toggle is on (skip our own
     // ⚠️ error bubbles). Read from a ref so toggling doesn't re-fire on old messages.
@@ -133,7 +143,7 @@ export default function MidaWidget({ enabled = false }) {
         }
     };
 
-    if (!enabled || !god) return null;
+    if (!enabled || (!alwaysVisible && !god)) return null;
 
     return (
         <>
@@ -142,9 +152,14 @@ export default function MidaWidget({ enabled = false }) {
                     type="button"
                     onClick={() => setOpen(true)}
                     aria-label="Abrir assistente Mida"
-                    className="fixed bottom-5 right-5 z-40 flex items-center justify-center h-14 w-14 rounded-full bg-neutral-900 text-white shadow-lg hover:bg-primary transition-colors focus:outline-none focus:ring-2 focus:ring-accent"
+                    className="fixed bottom-5 right-5 z-40 flex items-center justify-center h-14 w-14 rounded-full bg-white shadow-lg ring-2 ring-accent hover:ring-[3px] overflow-hidden transition-all focus:outline-none focus:ring-4 focus:ring-accent"
                 >
-                    <FaRobot className="h-6 w-6" />
+                    <img
+                        src="/mida/avatar/mida-fab.png"
+                        alt=""
+                        className="h-full w-full object-cover object-top rounded-full"
+                        draggable={false}
+                    />
                 </button>
             )}
 
@@ -153,47 +168,53 @@ export default function MidaWidget({ enabled = false }) {
                     side="right"
                     className="w-full sm:max-w-md p-0 flex flex-col gap-0"
                 >
-                    <SheetHeader className="px-4 py-3 border-b bg-neutral-900 text-left">
-                        <SheetTitle className="text-white flex items-center justify-between gap-2">
-                            <span className="flex items-center gap-2">
-                                <FaRobot className="h-5 w-5 text-accent" /> Mida
-                            </span>
-                            {ttsSupported && (
-                                // mr-7 keeps this clear of the Sheet's own close (X)
-                                // button, which is absolutely positioned at right-4
-                                // top-4 — without it the X overlaps the toggle's right
-                                // half and real clicks land on close, dismissing Mida.
-                                <button
-                                    type="button"
-                                    onClick={() => setSpeakReplies((v) => !v)}
-                                    aria-pressed={speakReplies}
-                                    aria-label={speakReplies ? "Desativar leitura em voz alta" : "Ler respostas em voz alta"}
-                                    title={speakReplies ? "Leitura em voz alta ativada" : "Ler respostas em voz alta"}
-                                    className={`mr-7 flex items-center justify-center h-8 w-8 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-accent ${
-                                        speakReplies
-                                            ? "bg-accent text-neutral-900"
-                                            : "text-neutral-300 hover:text-white hover:bg-neutral-800"
-                                    }`}
-                                >
-                                    {speakReplies ? (
-                                        <FaVolumeUp className="h-4 w-4" />
-                                    ) : (
-                                        <FaVolumeMute className="h-4 w-4" />
-                                    )}
-                                </button>
-                            )}
-                        </SheetTitle>
-                        <SheetDescription className="sr-only">
-                            Assistente interna da LF Seguros. Escreva ou dite a sua
-                            mensagem e a Mida responde.
-                        </SheetDescription>
-                        <button
-                            type="button"
-                            onClick={newConversation}
-                            className="text-xs text-neutral-300 hover:text-white text-left w-fit"
+                    <SheetHeader className="p-0 gap-0 border-b text-left">
+                        <div
+                            className="relative px-4 pt-3 pb-2"
+                            style={{ background: "linear-gradient(135deg, #e2a90c 0%, #f3c552 100%)" }}
                         >
-                            + Nova conversa
-                        </button>
+                            <SheetTitle className="text-neutral-900 flex items-center justify-between gap-2 relative z-10">
+                                <span className="text-base font-semibold drop-shadow-sm">Mida</span>
+                                {ttsSupported && (
+                                    // mr-7 keeps this clear of the Sheet's own close (X)
+                                    // button, which is absolutely positioned at right-4
+                                    // top-4 — without it the X overlaps the toggle's right
+                                    // half and real clicks land on close, dismissing Mida.
+                                    <button
+                                        type="button"
+                                        onClick={() => setSpeakReplies((v) => !v)}
+                                        aria-pressed={speakReplies}
+                                        aria-label={speakReplies ? "Desativar leitura em voz alta" : "Ler respostas em voz alta"}
+                                        title={speakReplies ? "Leitura em voz alta ativada" : "Ler respostas em voz alta"}
+                                        className={`mr-7 flex items-center justify-center h-8 w-8 rounded-full transition-colors focus:outline-none focus:ring-2 focus:ring-neutral-900/50 ${
+                                            speakReplies
+                                                ? "bg-neutral-900 text-accent"
+                                                : "text-neutral-900/70 hover:text-neutral-900 hover:bg-white/40"
+                                        }`}
+                                    >
+                                        {speakReplies ? (
+                                            <FaVolumeUp className="h-4 w-4" />
+                                        ) : (
+                                            <FaVolumeMute className="h-4 w-4" />
+                                        )}
+                                    </button>
+                                )}
+                            </SheetTitle>
+                            <SheetDescription className="sr-only">
+                                Assistente interna da LF Seguros. Escreva ou dite a sua
+                                mensagem e a Mida responde.
+                            </SheetDescription>
+
+                            <MidaAvatar state={avatarState} height={220} className="w-full" />
+
+                            <button
+                                type="button"
+                                onClick={newConversation}
+                                className="relative z-10 text-xs font-medium text-neutral-900/80 hover:text-neutral-900 text-left w-fit"
+                            >
+                                + Nova conversa
+                            </button>
+                        </div>
                     </SheetHeader>
 
                     <div
@@ -202,7 +223,6 @@ export default function MidaWidget({ enabled = false }) {
                     >
                         {messages.length === 0 && (
                             <div className="text-center text-sm text-neutral-500 mt-10 px-6">
-                                <FaRobot className="h-10 w-10 mx-auto mb-3 text-neutral-400" />
                                 Olá! Sou a <strong>Mida</strong>, a assistente interna da LF
                                 Seguros. Posso consultar os seus processos, apólices e
                                 notificações — e ajudar a tratá-los. Em que posso ajudar?

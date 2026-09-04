@@ -1,0 +1,28 @@
+import { Canvas } from "@react-three/fiber";
+import MidaModel from "./MidaModel";
+
+/**
+ * The R3F canvas for the Mida avatar. Transparent background so it sits on
+ * whatever gradient/header the caller places behind it. No drei
+ * <Environment> — that fetches an HDR from a CDN at runtime, which we don't
+ * want for a small chat-panel avatar. Lighting is a plain 3-light studio rig
+ * instead.
+ */
+export default function MidaAvatarScene({ state = "idle", reducedMotion = false }) {
+    return (
+        <Canvas
+            gl={{ alpha: true, antialias: true }}
+            dpr={[1, 2]}
+            frameloop={reducedMotion ? "demand" : "always"}
+            camera={{ position: [0, 0, 0.9], fov: 30 }}
+            onCreated={({ camera }) => camera.lookAt(0, 0, 0)}
+        >
+            <ambientLight intensity={0.6} />
+            {/* Warm key light, front-top-right. */}
+            <directionalLight position={[0.6, 0.8, 1]} intensity={0.9} color="#fff1d6" />
+            {/* Cool rim light, behind-left. */}
+            <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.5} color="#bcd8ff" />
+            <MidaModel state={state} reducedMotion={reducedMotion} />
+        </Canvas>
+    );
+}

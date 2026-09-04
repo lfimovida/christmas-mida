@@ -61,6 +61,10 @@ function stripMarkdownForSpeech(md) {
  */
 export function useMidaVoice({ onTranscript } = {}) {
     const [listening, setListening] = useState(false);
+    // True while a TTS utterance is actually being spoken (between the
+    // browser's onstart and onend/onerror/cancel), so callers can drive the
+    // avatar's "speaking" state without polling speechSynthesis themselves.
+    const [speaking, setSpeaking] = useState(false);
     const recognitionRef = useRef(null);
     // Keep the latest callback without rebuilding the recognition instance.
     const onTranscriptRef = useRef(onTranscript);
@@ -129,6 +133,7 @@ export function useMidaVoice({ onTranscript } = {}) {
 
     const cancelSpeech = useCallback(() => {
         if (ttsSupported) window.speechSynthesis.cancel();
+        setSpeaking(false);
     }, []);
 
     const speak = useCallback((text) => {
@@ -140,6 +145,9 @@ export function useMidaVoice({ onTranscript } = {}) {
         synth.cancel();
         const utterance = new SpeechSynthesisUtterance(clean);
         utterance.lang = VOICE_LANG;
+        utterance.onstart = () => setSpeaking(true);
+        utterance.onend = () => setSpeaking(false);
+        utterance.onerror = () => setSpeaking(false);
         // Prefer an installed Portuguese voice when one exists (pt-PT first, then
         // any pt-*). Voices are cached and refreshed on `voiceschanged`.
         const voices = cachedVoices.length ? cachedVoices : (refreshVoices(), cachedVoices);
@@ -158,6 +166,7 @@ export function useMidaVoice({ onTranscript } = {}) {
         sttSupported: !!SpeechRecognitionCtor,
         ttsSupported,
         listening,
+        speaking,
         startListening,
         stopListening,
         toggleListening,

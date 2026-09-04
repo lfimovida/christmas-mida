@@ -90,6 +90,7 @@ services:
       RV_PASSWORD_VP: ${RV_PASSWORD_VP}
       # Mida (AI agent) — Azure OpenAI. Values set in Coolify per environment.
       MIDA_ENABLED: ${MIDA_ENABLED}
+      MIDA_ALWAYS_VISIBLE: ${MIDA_ALWAYS_VISIBLE}
       MIDA_PROVIDER: ${MIDA_PROVIDER}
       MIDA_AZURE_ENDPOINT: ${MIDA_AZURE_ENDPOINT}
       MIDA_AZURE_API_KEY: ${MIDA_AZURE_API_KEY}

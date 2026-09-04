@@ -4,6 +4,7 @@ import { IoSend } from "react-icons/io5";
 import { usePage } from "@inertiajs/react";
 import { apiUrl } from "@/Utils/apiUrl";
 import MidaMessage from "./MidaMessage";
+import MidaAvatar from "./Avatar/MidaAvatar";
 
 /**
  * Mida embutida (inline) — versão em painel do chat da Mida para a Área do
@@ -82,7 +83,13 @@ export default function MidaInlinePanel({ context = null }) {
 
     return (
         <div className="flex flex-col h-96">
-            <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 bg-secondary-light rounded-t-xl">
+            <div
+                className="rounded-t-xl"
+                style={{ background: "linear-gradient(135deg, #e2a90c 0%, #f3c552 100%)" }}
+            >
+                <MidaAvatar state={loading ? "thinking" : "idle"} height={140} />
+            </div>
+            <div ref={scrollRef} className="flex-1 overflow-y-auto p-3 space-y-3 bg-secondary-light">
                 {messages.length === 0 && (
                     <div className="text-center text-sm text-neutral-500 mt-8 px-4">
                         <FaRobot className="h-8 w-8 mx-auto mb-2 text-neutral-400" />
