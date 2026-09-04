@@ -192,7 +192,7 @@ class AcademyConsultantContractService
 
         $contract = AcademyConsultantContract::firstOrNew(['trainee_id' => $trainee->id]);
         if ($contract->exists && $contract->contract_path) {
-            $this->deletePrivate($contract->contract_path);
+            $this->deletePrivate($contract->contract_path, except: [$path]);
         }
         $contract->fill([
             'triggered_by_attempt_id' => $attempt?->id ?? $contract->triggered_by_attempt_id,
@@ -286,9 +286,12 @@ class AcademyConsultantContractService
         $this->putPrivate($signedPath, file_get_contents($signedContract->getRealPath()));
         $this->putPrivate($idPath, file_get_contents($idDocument->getRealPath()));
 
-        // Uma nova entrega substitui a anterior — a cópia antiga do BI não fica a viver no disco.
-        $this->deletePrivate($contract->signed_contract_path);
-        $this->deletePrivate($contract->id_document_path);
+        // Uma nova entrega substitui a anterior — a cópia antiga do BI não fica a
+        // viver no disco. Os nomes levam carimbo ao segundo: duas entregas no
+        // mesmo segundo (duplo clique) produzem o MESMO caminho, e apagar o
+        // "anterior" apagaria o ficheiro acabado de gravar — daí a exclusão.
+        $this->deletePrivate($contract->signed_contract_path, except: [$signedPath, $idPath]);
+        $this->deletePrivate($contract->id_document_path, except: [$signedPath, $idPath]);
 
         $contract->update([
             'status' => AcademyConsultantContract::STATUS_SUBMITTED,
@@ -446,9 +449,10 @@ class AcademyConsultantContractService
         @chmod($disk->path($path), 0600);
     }
 
-    private function deletePrivate(?string $path): void
+    /** Apaga um ficheiro do disco privado — nunca um dos caminhos em $except (o que acabou de ser gravado). */
+    private function deletePrivate(?string $path, array $except = []): void
     {
-        if ($path && Storage::disk(self::DISK)->exists($path)) {
+        if ($path && !in_array($path, $except, true) && Storage::disk(self::DISK)->exists($path)) {
             Storage::disk(self::DISK)->delete($path);
         }
     }

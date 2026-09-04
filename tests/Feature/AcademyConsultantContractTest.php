@@ -232,6 +232,44 @@ class AcademyConsultantContractTest extends TestCase
         Notification::assertSentTimes(AcademyContractReadyNotification::class, 0);
     }
 
+    /**
+     * O limiar é inclusivo (>=): exatamente 50% aprova; um ponto abaixo não.
+     * Fixa a fronteira para que trocar `>=` por `>` no serviço rebente aqui.
+     */
+    public function test_exactly_the_threshold_passes_and_just_below_does_not(): void
+    {
+        // 5/10 = 50% → contrato.
+        $trainee = $this->makeTrainee();
+        $quiz = $this->makeQuiz();
+        $attempt = $this->startAttempt($trainee, $quiz);
+        $questions = $quiz->questions()->with('options')->orderBy('ordem')->get();
+
+        $this->actingAs($trainee->user)
+            ->post(route('academy.trainee.quiz-attempts.submit', $attempt->id), ['answers' => [
+                ['question_id' => $questions[0]->id, 'selected_option_id' => $questions[0]->options->firstWhere('is_correct', true)->id],
+                ['question_id' => $questions[1]->id, 'selected_option_id' => $questions[1]->options->firstWhere('is_correct', false)->id],
+            ]]);
+
+        $this->assertSame(5.0, (float) $attempt->fresh()->score);
+        $this->assertDatabaseHas('academy_consultant_contracts', ['trainee_id' => $trainee->id, 'status' => 'generated']);
+
+        // 5/11 ≈ 45% → sem contrato.
+        $trainee2 = $this->makeTrainee();
+        $quiz2 = $this->makeQuiz();
+        $quiz2->update(['pontuacao_maxima' => 11]);
+        $attempt2 = $this->startAttempt($trainee2, $quiz2);
+        $questions2 = $quiz2->questions()->with('options')->orderBy('ordem')->get();
+
+        $this->actingAs($trainee2->user)
+            ->post(route('academy.trainee.quiz-attempts.submit', $attempt2->id), ['answers' => [
+                ['question_id' => $questions2[0]->id, 'selected_option_id' => $questions2[0]->options->firstWhere('is_correct', true)->id],
+                ['question_id' => $questions2[1]->id, 'selected_option_id' => $questions2[1]->options->firstWhere('is_correct', false)->id],
+            ]]);
+
+        $this->assertSame(5.0, (float) $attempt2->fresh()->score);
+        $this->assertDatabaseMissing('academy_consultant_contracts', ['trainee_id' => $trainee2->id]);
+    }
+
     public function test_contract_waits_until_every_module_with_a_test_is_passed(): void
     {
         $trainee = $this->makeTrainee();
@@ -300,6 +338,33 @@ class AcademyConsultantContractTest extends TestCase
         $this->assertSame('generated', $contract->status);
         $this->assertNull($contract->signed_contract_path);
         $this->assertNull($contract->id_document_path);
+    }
+
+    /**
+     * O serviço verifica o tipo pelo conteúdo por si próprio (finfo), sem contar
+     * com as regras `mimes`/`mimetypes` do controlador — defesa em profundidade
+     * para quem o chamar a partir de outro sítio.
+     */
+    public function test_service_refuses_wrong_types_by_content_without_the_controller_rules(): void
+    {
+        $trainee = $this->makeTrainee();
+        $contract = $this->makeContract($trainee);
+        $service = app(\App\Services\Academy\AcademyConsultantContractService::class);
+
+        $html = UploadedFile::fake()->createWithContent('contrato.pdf', '<html><body>nada de pdf</body></html>');
+        $png = UploadedFile::fake()->image('bi.png');
+
+        try {
+            $service->submit($contract, $html, $png);
+            $this->fail('Um HTML com extensão .pdf não pode ser aceite como contrato assinado.');
+        } catch (\Illuminate\Validation\ValidationException $e) {
+            $this->assertArrayHasKey('signed_contract', $e->errors());
+        }
+
+        $contract->refresh();
+        $this->assertSame('generated', $contract->status);
+        $this->assertNull($contract->signed_contract_path);
+        $this->assertCount(1, Storage::disk('private')->allFiles("academy/contracts/{$trainee->id}"), 'Só a minuta no disco');
     }
 
     public function test_valid_upload_stores_both_files_privately_and_notifies_the_academy(): void
