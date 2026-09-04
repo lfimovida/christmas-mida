@@ -41,8 +41,12 @@ class SimMapPayloadCoverageTest extends TestCase
         $src = file_get_contents(base_path('resources/js/Pages/ProcessManagement/Detail.jsx'));
         $start = strpos($src, 'function buildSimMapPayload(');
         $this->assertNotFalse($start, 'buildSimMapPayload not found');
-        // Grab a generous slice; the function is short.
-        return substr($src, $start, 3500);
+        // Exactly the function: up to the next declaration. A fixed-length slice
+        // silently truncated the tail as the builder grew (LF-1150 added two
+        // fields), which would turn a real regression into a green test.
+        $end = strpos($src, 'function simMapPayloadKey(', $start);
+        $this->assertNotFalse($end, 'simMapPayloadKey not found (it follows the builder)');
+        return substr($src, $start, $end - $start);
     }
 
     /**
@@ -57,7 +61,8 @@ class SimMapPayloadCoverageTest extends TestCase
             'proposal_id', 'scenario_index', 'scenario_name', 'loan_amount',
             'valor_aquisicao', 'bank_name', 'mensalidade', 'prestacao', 'duracao',
             'seguro_vida', 'seguro_vida_fonte', 'multirriscos', 'outras_obrigacoes',
-            'custos_operacao', 'impostos_escritura', 'despesas_totais', 'spread',
+            'custos_operacao', 'impostos_escritura', 'impostos_escritura_comum',
+            'impostos_escritura_proprio', 'despesas_totais', 'spread',
             'euribor', 'scenario_type', 'estrutura_taxa',
         ];
         sort($expected);
@@ -95,6 +100,11 @@ class SimMapPayloadCoverageTest extends TestCase
             'outras_obrigacoes' => 'outrasObrigacoes:',
             'custos_operacao'   => 'custosOperacao:',
             'impostos_escritura' => 'impostosEscritura:',
+            // LF-1150 — o valor comum do cenário e a marca de "valor próprio"
+            // desta coluna. Sem ambos no payload, o auto-save anulava-os uma vez
+            // por segundo e os impostos voltavam a ser de uma só coluna.
+            'impostos_escritura_comum' => 'impostos_escritura_comum:',
+            'impostos_escritura_proprio' => 'impostosEscrituraProprio:',
             'despesas_totais'   => 'despesasTotais:',
             'spread'            => 'spread:',
             'euribor'           => 'euribor:',

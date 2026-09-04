@@ -40,6 +40,14 @@ class SimulationMapService
                     'type' => $first->scenario_type,
                     'type_label' => SimulationScenarioType::label($first->scenario_type),
                     'loan_amount' => $first->loan_amount,
+                    // LF-1150: IMT + Imposto do Selo do CENÁRIO. Gravado igual em
+                    // todas as linhas (o mapa não tem tabela de cenários), mas
+                    // lido da primeira linha que o traga — um mapa gravado antes
+                    // do LF-1150 não o tem em lado nenhum e devolve null, que é
+                    // "sem valor comum": cada coluna continua a valer o seu.
+                    'impostos_escritura_comum' => $rows
+                        ->map(fn ($m) => $m->impostos_escritura_comum)
+                        ->first(fn ($v) => $v !== null && trim((string) $v) !== ''),
                     'banks' => $rows->map(fn ($m) => [
                         'bank_name' => $m->bank_name,
                         // "Valor do empréstimo" por banco (loan_amount da linha).
@@ -60,7 +68,14 @@ class SimulationMapService
                         // IMT + Imposto do Selo numa linha própria: não dependem
                         // do banco, e somados à escritura escondiam a diferença
                         // entre colunas, que é o que o mapa serve para mostrar.
+                        // Valor EFETIVO da coluna (o comum do cenário, ou o
+                        // próprio quando a coluna diverge — LF-1150): quem lê o
+                        // mapa (PDF, página do cliente, FineReportWriter) lê esta
+                        // chave e não precisa de saber da regra.
                         'impostos_escritura' => $m->impostos_escritura,
+                        // Metadado do editor, não um valor: esta coluna deixou de
+                        // seguir o valor comum do cenário.
+                        'impostos_escritura_proprio' => (bool) $m->impostos_escritura_proprio,
                         // Total das despesas RECORRENTES mensais (prestação +
                         // seguro de vida + multirriscos), gravado em "mensal"
                         // (Detail.jsx = simTotalValue(...,"mensal")). É o número
@@ -97,6 +112,9 @@ class SimulationMapService
             'loan_amount',
             'valor_credito',      // espelha loan_amount na coluna legada
             'seguro_vida_fonte',  // proveniência, não um valor
+            // LF-1150: dizer "esta coluna tem valor próprio" não é um valor —
+            // o valor está em impostos_escritura, que já conta acima.
+            'impostos_escritura_proprio',
         ];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
@@ -130,7 +148,7 @@ class SimulationMapService
      */
     public static function scenarioHasAnyValue(array $scenario): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
 
         foreach ($scenario['banks'] ?? [] as $bank) {
             foreach ($bank as $key => $value) {
@@ -394,7 +412,7 @@ class SimulationMapService
      */
     public static function bankColumnHasValue(array $bank): bool
     {
-        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount'];
+        $inherited = ['bank_name', 'seguro_vida_fonte', 'valor_aquisicao', 'loan_amount', 'impostos_escritura_proprio'];
 
         foreach ($bank as $key => $value) {
             if (in_array($key, $inherited, true)) {

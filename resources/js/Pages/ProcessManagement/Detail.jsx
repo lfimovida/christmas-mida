@@ -49,6 +49,14 @@ import {
     simScenarioLabels,
     simScenarioIsFilled,
     simFilledScenarioCount,
+    // LF-1150 — impostos da escritura (IMT + Selo) como valor do CENÁRIO.
+    SIM_TAX_KEY,
+    simTaxShared,
+    simTaxColumnIsOwn,
+    simTaxSetShared,
+    simTaxSetCell,
+    simTaxSetColumnIsOwn,
+    simTaxSyncColumns,
     simBankColumnIndex,
     simAppendBankColumn,
     simBankCanonical,
@@ -2192,7 +2200,9 @@ const FINE_MAP_FIELDS = {
     multirriscos: { label: "Multirriscos", bucket: "expenses" },
     outrasObrigacoes: { label: "Custos Contratuais", bucket: "expenses" },
     custosOperacao: { label: "Despesas de escritura (DPA)", bucket: "expenses" },
-    impostosEscritura: { label: "Impostos de escritura (IMT + Selo)", bucket: "expenses" },
+    // LF-1150: os impostos não dependem do banco — o valor extraído de QUALQUER
+    // FINE do cenário alimenta a linha comum, aplicada a todas as colunas.
+    impostosEscritura: { label: "Impostos de escritura (IMT + Selo) — todas as colunas", bucket: "expenses" },
     spread: { label: "Spread", bucket: "rates" },
     euribor: { label: "TAN", bucket: "rates" },
     estruturaTaxa: { label: "Estrutura da taxa", bucket: "rates" },
@@ -2215,6 +2225,9 @@ function buildSimMapPayload(scenarios) {
         name: s.name || null,
         // Um dos cinco cenários de taxa (LF-343); null nos cenários livres.
         type: s.type || null,
+        // LF-1150 — IMT + Imposto do Selo do CENÁRIO: o servidor aplica-o a
+        // todas as colunas que não tenham valor próprio.
+        impostos_escritura_comum: s.impostosEscrituraComum || "",
         // Drop half-added, unnamed bank columns (BLOCKER-2): a "+ Adicionar
         // banco" column with no name yet must never block the rest of the map
         // (the endpoint requires banks.*.name). The column stays in the UI; it
@@ -2239,7 +2252,11 @@ function buildSimMapPayload(scenarios) {
                     multirriscos: s.expenses.multirriscos[origIndex] || "",
                     outrasObrigacoes: s.expenses.outrasObrigacoes[origIndex] || "",
                     custosOperacao: s.expenses.custosOperacao[origIndex] || "",
+                    // Valor efetivo da coluna. O servidor só o guarda tal e qual
+                    // quando a coluna DIVERGE do valor comum do cenário; caso
+                    // contrário reescreve-o a partir do comum (LF-1150).
                     impostosEscritura: s.expenses.impostosEscritura?.[origIndex] || "",
+                    impostosEscrituraProprio: s.expenses.impostosEscrituraProprio?.[origIndex] ? "1" : "",
                     // Total mensal recorrente — VAZIO enquanto faltar uma das
                     // parcelas (prestação / seguro de vida / multirriscos). Um
                     // "0,00€" gravado aqui viajava para o relatório FINE (que lê
@@ -2447,6 +2464,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             s.banks.push("");
             for (const key in s.expenses) s.expenses[key].push("");
             for (const key in s.rates) s.rates[key].push("");
+            // LF-1150: uma coluna acrescentada DEPOIS nasce com os impostos da
+            // escritura do cenário — é o caso do Francisco, em que o BPI (o
+            // banco da FINE) tinha impostos e as colunas ao lado não.
+            simTaxSyncColumns(s);
         });
     };
 
@@ -2492,6 +2513,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const blankScenarioLike = (source, type) => ({
         name: "",
         type,
+        // Um cenário novo é uma OFERTA nova: as células ficam vazias, incluindo
+        // os impostos comuns (LF-1150). É a GC (ou a FINE desse cenário) que os
+        // preenche — e aí descem a todas as colunas deste cenário.
+        impostosEscrituraComum: "",
         banks: [...source.banks],
         expenses: Object.fromEntries(Object.keys(source.expenses).map(key => [
             key,
@@ -2581,7 +2606,12 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             const col = targetScenario ? simBankColumnIndex(targetScenario, bankName) : -1;
             return Object.entries(mapped || {}).map(([key, info]) => {
                 const meta = FINE_MAP_FIELDS[key] || { label: key, bucket: 'expenses' };
-                const current = (col >= 0 ? targetScenario?.[meta.bucket]?.[key]?.[col] : '') || '';
+                let current = (col >= 0 ? targetScenario?.[meta.bucket]?.[key]?.[col] : '') || '';
+                // LF-1150: os impostos da escritura são do CENÁRIO. O "atual" é o
+                // valor comum — mesmo quando este banco ainda não tem coluna —,
+                // senão uma FINE de outro banco chegava pré-assinalada e
+                // substituía em silêncio o valor que já valia para todas.
+                if (key === SIM_TAX_KEY) current = current || simTaxShared(targetScenario);
                 const conf = info.confidence;
                 return {
                     col: key,
@@ -2803,6 +2833,16 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
             if (col < 0) col = simAppendBankColumn(clone, bankName);
             for (const f of group.fields) {
                 if (!f.checked) continue;
+                // LF-1150: os impostos da escritura (IMT + Selo) não são deste
+                // banco — são do cenário. A FINE de QUALQUER banco alimenta o
+                // valor comum (a mais recente ganha), que desce a todas as
+                // colunas menos às que a GC pôs a divergir. Sem isto, analisar a
+                // FINE do BPI enchia a célula do BPI e deixava as restantes em
+                // branco — o que o Francisco reportou a 04/09.
+                if (f.col === SIM_TAX_KEY) {
+                    simTaxSetShared(clone, f.proposed);
+                    continue;
+                }
                 if (clone[f.bucket] && clone[f.bucket][f.col]) {
                     clone[f.bucket][f.col][col] = f.proposed;
                 }
@@ -3498,6 +3538,13 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         type="text"
                                         value={activeScenario.expenses[expense.key][bankIndex]}
                                         onChange={(e) => setActive(s => {
+                                            // LF-1150: os impostos da escritura são do CENÁRIO.
+                                            // Escrever numa coluna que segue o valor comum escreve
+                                            // o valor comum — e todas as outras acompanham.
+                                            if (expense.key === SIM_TAX_KEY) {
+                                                simTaxSetCell(s, bankIndex, e.target.value);
+                                                return;
+                                            }
                                             s.expenses[expense.key][bankIndex] = e.target.value;
                                             // Escrito à mão deixa de ser "do nosso simulador".
                                             if (expense.key === 'seguroVida' && s.expenses.seguroVidaFonte) {
@@ -3506,10 +3553,42 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                         })}
                                         onBlur={expense.kind === 'duration' ? undefined : () => setActive(s => {
                                             const v = s.expenses[expense.key][bankIndex];
-                                            if (v !== '' && v != null) s.expenses[expense.key][bankIndex] = simFmtMoney(simParseNum(v));
+                                            if (v === '' || v == null) return;
+                                            const formatted = simFmtMoney(simParseNum(v));
+                                            if (expense.key === SIM_TAX_KEY) {
+                                                simTaxSetCell(s, bankIndex, formatted);
+                                                return;
+                                            }
+                                            s.expenses[expense.key][bankIndex] = formatted;
                                         })}
                                         className="rounded-lg px-2 sm:px-3 py-1.5 sm:py-2 text-[10px] sm:text-xs md:text-sm text-gray-700 border-none focus:outline-none focus:ring-2 focus:ring-primary w-full bg-gray-100"
                                     />
+                                    {/* LF-1150 — impostos da escritura: valor do cenário,
+                                        igual em todas as colunas. Uma coluna pode DIVERGIR
+                                        (o IMT muda quando, por exemplo, só um dos bancos
+                                        financia uma segunda habitação); quando diverge, vê-se
+                                        que está diferente e há caminho de volta. */}
+                                    {expense.key === SIM_TAX_KEY && (
+                                        simTaxColumnIsOwn(activeScenario, bankIndex) ? (
+                                            <button
+                                                type="button"
+                                                onClick={() => setActive(s => simTaxSetColumnIsOwn(s, bankIndex, false))}
+                                                title="Esta coluna tem um valor de impostos diferente das restantes. Clique para voltar a seguir o valor comum do cenário."
+                                                className="self-center text-[9px] sm:text-[10px] text-amber-700 bg-amber-50 rounded px-1.5 py-0.5 text-center hover:bg-amber-100"
+                                            >
+                                                valor próprio — seguir o comum
+                                            </button>
+                                        ) : (
+                                            <button
+                                                type="button"
+                                                onClick={() => setActive(s => simTaxSetColumnIsOwn(s, bankIndex, true))}
+                                                title="Os impostos (IMT + Imposto do Selo) são iguais em todas as colunas do cenário. Clique para dar a esta coluna um valor próprio."
+                                                className="self-center text-[9px] sm:text-[10px] text-gray-400 hover:text-primary underline underline-offset-2"
+                                            >
+                                                igual em todas as colunas
+                                            </button>
+                                        )
+                                    )}
                                     {/* Seguro de vida: calculado pelo NOSSO simulador (Real
                                         Vida), nunca copiado da FINE do banco (linha 340).
                                         LF-1099: a simulação corre sozinha quando uma FINE
