@@ -10,6 +10,7 @@ import { useSimulationMapPdfGenerator } from "@/Components/ProcessManagement/Sim
 import { handleToast } from "@/Components/toast";
 import DeleteConfirmationDialog from "@/Components/DeleteConfirmationDialog";
 import { maybeCompressImage } from "@/lib/compressImage";
+import { csrfHeaders } from "@/lib/csrfToken";
 import { CollapseMemoryProvider, useCollapseMemory } from "@/lib/collapseMemory";
 import CancelReasonModal from "@/Components/ProcessManagement/CancelReasonModal";
 import ClientSubmittedDocsCard, { OtherDocumentsCard } from "@/Components/ProcessManagement/ClientSubmittedDocsCard";
@@ -3101,7 +3102,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     // HIGH-3 — document unload guard. Flush-on-unmount only covers in-app
     // Inertia navigation, NOT a browser reload / tab-close / back-button, so an
     // edit made in the last ~1s before unload would be lost silently. We (a)
-    // best-effort flush the pending change via sendBeacon on pagehide, and (b)
+    // best-effort flush the pending change with a keepalive POST on pagehide, and (b)
     // warn on beforeunload while the map is still dirty.
     useEffect(() => {
         if (!canEdit || !proposalId) return;
@@ -3111,16 +3112,36 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
         const beacon = () => {
             if (!isDirty() || conflictRef.current) return;
             try {
-                // POST alias — sendBeacon is POST-only and cannot set headers, so
-                // the CSRF token travels in the JSON body (Laravel reads _token
-                // from the request input).
+                // POST alias — o pedido tem de sobreviver ao unload da página, e é
+                // por isso que aqui não se usa o axios.
+                //
+                // Era um `navigator.sendBeacon`, que não deixa pôr cabeçalhos: o
+                // token viajava no corpo (`_token`), lido do `<meta>` — ou seja,
+                // congelado no carregamento da página e obsoleto a partir da
+                // primeira rotação do token da sessão, altura em que este flush
+                // passava a 419 em silêncio e a última edição desaparecia
+                // (LF-1149). `fetch` com `keepalive` faz o mesmo que o sendBeacon
+                // (é assim que o sendBeacon está especificado) e, esse sim, leva
+                // cabeçalhos: o token vai no `X-XSRF-TOKEN`, lido do COOKIE que o
+                // Laravel refresca em cada resposta. Num browser sem `keepalive` a
+                // opção é simplesmente ignorada e o pedido continua a partir — no
+                // pior caso fica pelo "best-effort" que já era.
                 const url = route('process.update-simulation-map.beacon', { id: proposalId });
                 const payload = JSON.stringify({
                     scenarios: buildSimMapPayload(scenariosRef.current),
                     base_version: mapVersionRef.current,
-                    _token: window?.document?.querySelector?.('meta[name="csrf-token"]')?.content,
                 });
-                navigator.sendBeacon?.(url, new Blob([payload], { type: 'application/json' }));
+                fetch(url, {
+                    method: 'POST',
+                    keepalive: true,
+                    credentials: 'same-origin',
+                    headers: {
+                        'Content-Type': 'application/json',
+                        'X-Requested-With': 'XMLHttpRequest',
+                        ...csrfHeaders(),
+                    },
+                    body: payload,
+                }).catch(() => { /* best-effort only */ });
             } catch (_) { /* best-effort only */ }
         };
 
@@ -4784,25 +4805,36 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             // O cenário ativo é o que o cliente vai ver na página de escolha do
             // banco — o relatório é escrito para ESSE cenário (como o "Enviar").
             const scenarioIndex = getActiveScenarioIndex ? (getActiveScenarioIndex() ?? 0) : 0;
-            const res = await fetch(route('process.client-report.ai-draft', { id: proposalId }), {
-                method: 'POST',
-                headers: {
-                    'Accept': 'application/json',
-                    'Content-Type': 'application/json',
-                    'X-Requested-With': 'XMLHttpRequest',
-                    'X-CSRF-TOKEN': document.querySelector('meta[name="csrf-token"]')?.content || '',
-                },
-                body: JSON.stringify({ scenario_index: scenarioIndex }),
-            });
-            const data = await res.json().catch(() => ({}));
-            if (res.ok && data.success) {
+            // axios, como os outros 5 pedidos deste ficheiro — e NÃO `fetch` com o
+            // token do `<meta name="csrf-token">`. O `<meta>` é escrito uma vez, no
+            // carregamento da página, e fica obsoleto assim que o Laravel roda o
+            // token da sessão (basta autenticar noutro separador): a sessão continua
+            // viva, mas este pedido levava 419 e nem chegava ao controlador — por
+            // isso nem log deixava. Em produção foram 7x 419 no processo 5009,
+            // enquanto o POST vizinho do Inertia, 13s depois, deu 302 (LF-1149).
+            // O axios (ver `bootstrap.js`, `withCredentials`) envia o
+            // `X-XSRF-TOKEN` a partir do COOKIE, que o Laravel refresca em cada
+            // resposta.
+            const { data } = await axios.post(
+                route('process.client-report.ai-draft', { id: proposalId }),
+                { scenario_index: scenarioIndex }
+            );
+            if (data?.success) {
                 setAiDraft(data.ai_draft || "");
                 handleToast({ message: 'Rascunho da Mida gerado.', type: 'success' });
             } else {
-                setAiError(data.message || 'Não foi possível gerar o rascunho.');
+                setAiError(data?.message || 'Não foi possível gerar o rascunho.');
             }
         } catch (e) {
-            setAiError('Falha ao contactar a Mida. Tenta novamente.');
+            // O axios rejeita em qualquer resposta != 2xx, ao contrário do `fetch`.
+            // Se HOUVE resposta do servidor (tipicamente o 422 com a mensagem de
+            // domínio: mapa vazio, o modelo recomendou outro banco…) mostra-se essa
+            // mensagem, com o mesmo fallback de antes. Sem resposta é falha de rede.
+            if (e?.response) {
+                setAiError(e.response.data?.message || 'Não foi possível gerar o rascunho.');
+            } else {
+                setAiError('Falha ao contactar a Mida. Tenta novamente.');
+            }
         } finally {
             setAiBusy(false);
         }
