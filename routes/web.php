@@ -237,6 +237,9 @@ Route::middleware('auth')->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'index'])->name('index');
         Route::get('/criar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'create'])->name('create');
         Route::post('/', [\App\Http\Controllers\PostTrainingFollowupController::class, 'store'])->name('store');
+        // LF-262 — Diretor(a) de Academia records an acompanhamento during a call (XD screens 08/05/09)
+        Route::get('/registar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'recordCreate'])->name('record.create');
+        Route::post('/registar', [\App\Http\Controllers\PostTrainingFollowupController::class, 'recordStore'])->name('record.store');
         Route::get('/submissao/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'showSubmission'])->name('submission.show');
         Route::get('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'show'])->name('show');
         Route::put('/{id}', [\App\Http\Controllers\PostTrainingFollowupController::class, 'update'])->name('update');
@@ -555,6 +558,17 @@ Route::middleware('auth')->group(function () {
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
             ->name('process.client-report.save');
 
+        // LF-1146 — simulação de seguro emitida pela Real Vida, carregada pela
+        // GC para seguir no relatório em vez da que geramos a partir do mapa.
+        // Uma por processo, disco PRIVADO: a leitura é esta rota autenticada,
+        // nunca um /storage/… público.
+        Route::post('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'uploadClientReportInsurance'])
+            ->name('process.client-report.insurance.upload');
+        Route::get('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'viewClientReportInsurance'])
+            ->name('process.client-report.insurance.view');
+        Route::delete('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'deleteClientReportInsurance'])
+            ->name('process.client-report.insurance.delete');
+
         // LF-100091 — Mida escreve o relatório: gera um rascunho (coluna ai_draft,
         // nunca por cima do body) a partir do mapa de simulações aprovado. Não
         // envia nada; o "Enviar" da GC continua a ser o portão humano.
@@ -567,10 +581,12 @@ Route::middleware('auth')->group(function () {
         Route::patch('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map');
 
-        // POST alias for the on-unload beacon (HIGH-3): navigator.sendBeacon can
-        // only issue POST and cannot set headers, so the last-second flush of the
-        // Mapa de Simulações hits the same controller through this route with the
-        // CSRF token carried in the JSON body.
+        // POST alias for the on-unload beacon (HIGH-3): the last-second flush of
+        // the Mapa de Simulações hits the same controller through this route.
+        // It started life as a navigator.sendBeacon (POST-only, no headers, CSRF
+        // token in the JSON body); LF-1149 moved it to a keepalive fetch that
+        // sends X-XSRF-TOKEN from the cookie, but the alias stays — the flush
+        // still POSTs here and the URL is baked into the shipped ziggy routes.
         Route::post('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
             ->name('process.update-simulation-map.beacon');
 

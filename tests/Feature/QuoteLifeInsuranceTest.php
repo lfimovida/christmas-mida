@@ -118,6 +118,62 @@ class QuoteLifeInsuranceTest extends TestCase
             ]);
     }
 
+    /**
+     * LF-1145 — as coberturas do nosso seguro vêm das Configurações Gerais
+     * (por omissão as três ligadas: ITP 60%, Doenças Graves, capital
+     * atualizado) e a resposta diz o que está coberto e que o valor é estimado,
+     * para o mapa e o PDF o poderem dizer ao cliente.
+     */
+    public function test_the_quote_carries_the_cover_settings_and_says_what_is_covered(): void
+    {
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')
+                ->once()
+                ->withArgs(fn (array $input) => $input['itp60'] === true
+                    && $input['doencas_graves'] === true
+                    && $input['update_capital'] === true)
+                ->andReturn([
+                    'monthly' => 10.59,
+                    'annual' => 127.10,
+                    'coverages' => ['Morte', 'Invalidez Absoluta e Definitiva', 'Invalidez Total e Permanente 60%', 'Doenças Graves'],
+                    'coverages_label' => 'Morte, Invalidez Absoluta e Definitiva, Invalidez Total e Permanente 60% e Doenças Graves — capital atualizado com o empréstimo',
+                    'projection' => [],
+                    'raw' => [],
+                ]);
+        });
+
+        $this->quote($this->makeProposal())
+            ->assertStatus(200)
+            ->assertJson([
+                'success' => true,
+                'value' => '10,59€',
+                'annual' => 127.10,
+                'estimated' => true,
+                'coverages' => 'Morte, Invalidez Absoluta e Definitiva, Invalidez Total e Permanente 60% e Doenças Graves — capital atualizado com o empréstimo',
+                'source' => RealVidaHabitacaoSimulator::SOURCE,
+            ]);
+    }
+
+    public function test_covers_switched_off_in_the_backoffice_reach_the_insurer_switched_off(): void
+    {
+        \App\Models\GeneralSetting::setValue('life_quote_itp60', false);
+        \App\Models\GeneralSetting::setValue('life_quote_doencas_graves', false);
+        \App\Models\GeneralSetting::setValue('life_quote_update_capital', false);
+
+        $this->mock(RealVidaHabitacaoSimulator::class, function ($mock) {
+            $mock->shouldReceive('quoteMonthly')
+                ->once()
+                ->withArgs(fn (array $input) => $input['itp60'] === false
+                    && $input['doencas_graves'] === false
+                    && $input['update_capital'] === false)
+                ->andReturn(['monthly' => 5.73, 'annual' => 68.768, 'coverages_label' => 'Morte e Invalidez Absoluta e Definitiva — capital fixo no montante do empréstimo', 'raw' => []]);
+        });
+
+        $this->quote($this->makeProposal())
+            ->assertStatus(200)
+            ->assertJson(['success' => true, 'value' => '5,73€']);
+    }
+
     public function test_a_map_duration_in_months_reaches_the_insurer_in_years(): void
     {
         // Mapa antigo preenchido à mão: 360 MESES têm de virar 30 anos
