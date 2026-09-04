@@ -3751,6 +3751,13 @@ class ProcessManagementController extends Controller
         $showOtherDocuments = $stageIndex !== false
             && !in_array($proposal->stage, Proposal::RGPD_PENDING_STAGES, true);
 
+        // "The process is inside the bank-negotiation phase": the documentation
+        // is approved and the process is still open. Shared by the simulation
+        // map card and by the "Enviar para os bancos" button (LF-1151), so the
+        // two windows cannot drift apart again.
+        $stageIsInBankPhase = !$stageIsTerminal
+            && $stageIndex >= array_search('Documentos Aprovados', $stageOrder, true);
+
         // Simulation map + Bancos Mutuantes: asking banks for simulations only
         // starts once the documentation is approved, so the card has no place
         // before that. On a closed process the stage no longer tells how far it
@@ -3764,8 +3771,7 @@ class ProcessManagementController extends Controller
                         $q->orWhereNotNull($col);
                     }
                 })->exists()
-            : $stageIndex !== false
-                && $stageIndex >= array_search('Documentos Aprovados', $stageOrder, true);
+            : $stageIsInBankPhase;
 
         return Inertia::render('ProcessManagement/Detail', [
             'processId' => $processId,
@@ -4018,14 +4024,20 @@ class ProcessManagementController extends Controller
             // "Enviar para os bancos", in the documents panel, is not a one-shot
             // any more (L&F, 19/08 — LF-353): documentation arrives in dribs and
             // drabs, so the GC sends four papers to the BPI today and two to the
-            // CGD tomorrow, choosing documents and banks each time. The button
-            // stays until the simulations are in — which is the moment the
-            // process leaves the two stages below.
-            'canSendDocumentsToBanks' => in_array(
-                $proposal->stage,
-                ['Documentos Aprovados', 'Simulação banco'],
-                true
-            ),
+            // CGD tomorrow, choosing documents and banks each time.
+            //
+            // It used to end at "Simulação banco", which put the button one
+            // stage short of the normal flow: saveClientReport() — sending the
+            // report to the client — moves the process to "Simulação de Bancos
+            // Enviada", so the window closed by itself and the GC could no
+            // longer forward documents that arrived late (L&F, 04/09, processo
+            // 5009 — LF-1151). The window is now the same one the simulation
+            // map uses: from "Documentos Aprovados" until the process closes.
+            // The chosen bank keeps asking for papers right up to the deed, and
+            // the server never gated this by stage anyway — sendDocumentsToBanks
+            // only advances the stage from "Documentos Aprovados", so a late
+            // re-send delivers the email and leaves the stage where it is.
+            'canSendDocumentsToBanks' => $stageIsInBankPhase,
             'stageIsTerminal' => $stageIsTerminal,
             'docsComplete' => $docsSlotSummary['total'] > 0 && $docsSlotSummary['filled'] === $docsSlotSummary['total'],
             'docsTotalCount' => $docsSlotSummary['total'],

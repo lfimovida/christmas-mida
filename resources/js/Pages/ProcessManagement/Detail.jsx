@@ -6983,8 +6983,8 @@ export default function Detail({ auth, processId = "12345678", from = null, filt
                                     onSendToBanks={openBankModal}
                                     // Repeated, partial sends: the button survives the
                                     // first send and the appearance of the box, and
-                                    // only leaves when the simulations are in
-                                    // (canSendDocumentsToBanks, LF-353).
+                                    // only leaves when the process closes
+                                    // (canSendDocumentsToBanks, LF-353/LF-1151).
                                     canSendToBanks={!!effectivePermissions.canSendToBanks && canSendDocumentsToBanks}
                                     hasBankSendDraft={!!bankSendDraft}
                                 />
