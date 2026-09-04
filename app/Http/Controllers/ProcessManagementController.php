@@ -4044,6 +4044,11 @@ class ProcessManagementController extends Controller
             // Mapa de Simulações is inert unless the flag is on. The backend
             // route is independently gated (404 when disabled).
             'fineExtractionEnabled' => (bool) config('services.fine.enabled'),
+            // LF-1145 — what the map's life-insurance quote covers (badge
+            // tooltip + note on the PDF sent to the client).
+            'lifeQuoteCoverages' => \App\Services\Insurance\RealVidaHabitacaoSimulator::coveragesLabel(
+                \App\Models\GeneralSetting::lifeQuoteOptions()
+            ),
         ]);
     }
 
@@ -7962,7 +7967,11 @@ class ProcessManagementController extends Controller
                 'term_years' => (int) ($termYears ?? 0),
                 'spread' => $spread,
                 'euribor' => $euribor,
-            ]);
+                // LF-1145: as coberturas (ITP 60%, Doenças Graves) e a
+                // actualização do capital vêm das Configurações Gerais — sem
+                // elas o SOAP cotava só Morte + IAD com o capital fixo, metade
+                // do que as GCs simulavam à mão para o mesmo cliente.
+            ] + \App\Models\GeneralSetting::lifeQuoteOptions());
         } catch (\RuntimeException $e) {
             // MED-2 (#190 review): as nossas mensagens de validação — dados em
             // falta, prazo fora do intervalo, ou a recusa de negócio que o
@@ -7995,6 +8004,12 @@ class ProcessManagementController extends Controller
             'success' => true,
             'value' => \App\Services\Fine\FineFieldMapper::formatMoneyPt($quote['monthly']),
             'monthly' => $quote['monthly'],
+            // Prémio ANUAL do 1.º ano e o que está coberto — o valor é uma
+            // estimativa (a Real Vida recalcula todos os anos com a idade e o
+            // capital em dívida) e o mapa/PDF dizem-no.
+            'annual' => $quote['annual'],
+            'coverages' => $quote['coverages_label'] ?? null,
+            'estimated' => true,
             'source' => \App\Services\Insurance\RealVidaHabitacaoSimulator::SOURCE,
             'holders' => $birth($second) ? 2 : 1,
         ]);
