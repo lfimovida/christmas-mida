@@ -8,34 +8,88 @@ import InputLabel from '@/Components/InputLabel';
 import InputError from '@/Components/InputError';
 
 export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge = false }) {
+    // Secções (LF-271): cada uma tem uma `key` estável usada pelos vídeos para
+    // se lhe referirem antes de existir no servidor. Existentes: `s-<id>`.
+    const initialSections = (module.sections || [])
+        .slice()
+        .sort((a, b) => (a.ordem ?? 0) - (b.ordem ?? 0))
+        .map((s) => ({ id: s.id, key: `s-${s.id}`, titulo: s.titulo || '' }));
+
+    const sectionKeyForVideo = (video) => {
+        if (!video.section_id) return '';
+        const match = initialSections.find((s) => s.id === video.section_id);
+        return match ? match.key : '';
+    };
+
     const { data, setData, processing, errors, progress } = useForm({
         nome: module.nome || '',
         tipo: module.tipo || 'consultor',
         descricao: module.descricao || '',
         ordem: module.ordem || 0,
         is_active: module.is_active ?? true,
+        sections: initialSections,
         // Existing videos carry an id + current file metadata; new ones carry a file.
         videos: (module.videos || []).map((video) => ({
             id: video.id,
             titulo: video.titulo || '',
+            section_key: sectionKeyForVideo(video),
             file: null,
+            // Duração autoritativa (segundos) — decide o "visto até ao fim" do
+            // no-skip no servidor (LF-271). Confirmada/editada pelo staff.
+            duration: video.duration != null ? String(video.duration) : '',
             existingName: video.original_name || video.titulo || 'Vídeo',
             url: video.url || null,
         })),
     });
+
+    const newSectionKey = () => `new-s-${Date.now()}-${Math.floor(Math.random() * 1000)}`;
+    const addSection = () => setData('sections', [...data.sections, { id: null, key: newSectionKey(), titulo: '' }]);
+    const updateSection = (index, value) =>
+        setData('sections', data.sections.map((s, i) => (i === index ? { ...s, titulo: value } : s)));
+    const removeSection = (index) => {
+        const removed = data.sections[index];
+        setData('sections', data.sections.filter((_, i) => i !== index));
+        // Vídeos que apontavam para a secção removida ficam sem secção.
+        setData('videos', data.videos.map((v) => (v.section_key === removed.key ? { ...v, section_key: '' } : v)));
+    };
 
     // Effective per-video limit (config bounded by PHP) shared by the
     // controller — reject oversized files locally instead of uploading them
     // just to be refused by the server (LF-100061).
     const maxUploadBytes = maxUploadMb * 1024 * 1024;
 
-    const addVideo = () => setData('videos', [...data.videos, { id: null, titulo: '', file: null }]);
+    const addVideo = () => setData('videos', [...data.videos, { id: null, titulo: '', section_key: '', file: null, duration: '' }]);
 
     const updateVideo = (index, field, value) => {
         const videos = data.videos.map((video, i) =>
             i === index ? { ...video, [field]: value } : video
         );
         setData('videos', videos);
+    };
+
+    // Lê a duração (segundos) dos metadados do ficheiro escolhido para PRÉ-PREENCHER
+    // o campo (o staff confirma). É esta duração, no servidor, que decide o
+    // "visto até ao fim" do no-skip (LF-271).
+    const probeDuration = (index, file) => {
+        try {
+            const url = URL.createObjectURL(file);
+            const probe = document.createElement('video');
+            probe.preload = 'metadata';
+            probe.onloadedmetadata = () => {
+                const secs = isFinite(probe.duration) ? Math.round(probe.duration) : null;
+                URL.revokeObjectURL(url);
+                if (secs && secs > 0) {
+                    setData((prev) => ({
+                        ...prev,
+                        videos: prev.videos.map((v, i) => (i === index ? { ...v, duration: String(secs) } : v)),
+                    }));
+                }
+            };
+            probe.onerror = () => URL.revokeObjectURL(url);
+            probe.src = url;
+        } catch (_) {
+            // Sem metadados → o staff introduz a duração manualmente.
+        }
     };
 
     const handleFileChange = (index, e) => {
@@ -60,6 +114,9 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
             i === index ? { ...video, file, fileError: null } : video
         );
         setData('videos', videos);
+        if (file) {
+            probeDuration(index, file);
+        }
     };
 
     const removeVideo = (index) => {
@@ -82,11 +139,25 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
         formData.append('ordem', data.ordem ?? 0);
         formData.append('is_active', data.is_active ? '1' : '0');
 
+        data.sections.forEach((section, index) => {
+            if (section.id) {
+                formData.append(`sections[${index}][id]`, section.id);
+            }
+            formData.append(`sections[${index}][key]`, section.key);
+            formData.append(`sections[${index}][titulo]`, section.titulo || '');
+        });
+
         data.videos.forEach((video, index) => {
             if (video.id) {
                 formData.append(`videos[${index}][id]`, video.id);
             }
             formData.append(`videos[${index}][titulo]`, video.titulo || '');
+            if (video.section_key) {
+                formData.append(`videos[${index}][section_key]`, video.section_key);
+            }
+            if (video.duration !== undefined && video.duration !== null && video.duration !== '') {
+                formData.append(`videos[${index}][duration]`, video.duration);
+            }
             if (video.file) {
                 formData.append(`videos[${index}][file]`, video.file);
             }
@@ -187,6 +258,48 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                 </label>
                             </div>
 
+                            {/* Secções (LF-271) */}
+                            <div className="border-t border-gray-200 pt-6">
+                                <div className="flex items-center justify-between mb-3">
+                                    <InputLabel value="Secções" />
+                                    <button
+                                        type="button"
+                                        onClick={addSection}
+                                        className="text-sm font-medium text-primary hover:underline"
+                                    >
+                                        + Adicionar secção
+                                    </button>
+                                </div>
+                                <p className="text-xs text-gray-500 mb-3">
+                                    Organiza os vídeos em secções ordenadas. A ordem das secções (e dos vídeos dentro
+                                    de cada uma) define a sequência que o formando tem de seguir.
+                                </p>
+                                {data.sections.length === 0 ? (
+                                    <p className="text-sm text-gray-500">Nenhuma secção. Os vídeos aparecem numa secção "Geral".</p>
+                                ) : (
+                                    <div className="space-y-2">
+                                        {data.sections.map((section, index) => (
+                                            <div key={section.key} className="flex items-center gap-2">
+                                                <span className="text-sm text-gray-400 w-6 shrink-0">{index + 1}.</span>
+                                                <TextInput
+                                                    value={section.titulo}
+                                                    onChange={(e) => updateSection(index, e.target.value)}
+                                                    className="flex-1"
+                                                    placeholder="Nome da secção"
+                                                />
+                                                <button
+                                                    type="button"
+                                                    onClick={() => removeSection(index)}
+                                                    className="text-sm font-medium text-red-600 hover:underline shrink-0"
+                                                >
+                                                    Remover
+                                                </button>
+                                            </div>
+                                        ))}
+                                    </div>
+                                )}
+                            </div>
+
                             {/* Vídeos */}
                             <div className="border-t border-gray-200 pt-6">
                                 <div className="flex items-center justify-between mb-3">
@@ -227,6 +340,40 @@ export default function Edit({ auth, module, maxUploadMb = 2048, uploadTooLarge 
                                                             placeholder="Ex: Introdução ao módulo"
                                                         />
                                                         <InputError message={errors[`videos.${index}.titulo`]} className="mt-2" />
+                                                    </div>
+
+                                                    <div>
+                                                        <InputLabel htmlFor={`video_section_${index}`} value="Secção" />
+                                                        <select
+                                                            id={`video_section_${index}`}
+                                                            value={video.section_key || ''}
+                                                            onChange={(e) => updateVideo(index, 'section_key', e.target.value)}
+                                                            className="mt-1 block w-full border-gray-300 focus:border-primary focus:ring-primary rounded-md shadow-sm"
+                                                        >
+                                                            <option value="">— Sem secção (Geral) —</option>
+                                                            {data.sections.map((s, si) => (
+                                                                <option key={s.key} value={s.key}>
+                                                                    {s.titulo || `Secção ${si + 1}`}
+                                                                </option>
+                                                            ))}
+                                                        </select>
+                                                    </div>
+
+                                                    <div>
+                                                        <InputLabel htmlFor={`video_duration_${index}`} value="Duração (segundos) *" />
+                                                        <TextInput
+                                                            id={`video_duration_${index}`}
+                                                            type="number"
+                                                            min="1"
+                                                            value={video.duration ?? ''}
+                                                            onChange={(e) => updateVideo(index, 'duration', e.target.value)}
+                                                            className="mt-1 block w-full"
+                                                            placeholder="Ex: 320"
+                                                        />
+                                                        <p className="mt-1 text-xs text-gray-500">
+                                                            É esta duração que impede o formando de saltar o vídeo. Confirma o valor.
+                                                        </p>
+                                                        <InputError message={errors[`videos.${index}.duration`]} className="mt-2" />
                                                     </div>
 
                                                     {video.id ? (
