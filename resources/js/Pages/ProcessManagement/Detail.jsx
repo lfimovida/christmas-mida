@@ -42,6 +42,8 @@ import {
     simScenarioFromBackend,
     simBlankScenario,
     SIM_SCENARIO_TYPES,
+    simFineScenarioLabel,
+    simFineScenarioOptions,
     simScenarioLabel,
     simScenarioLabels,
     simScenarioIsFilled,
@@ -2687,6 +2689,10 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 groups: buildFineGroups(rawGroups, initialBank, threshold),
                 extractionId: data?.extraction_id ?? null,
                 bankContactId: initialBank ? fineContactIdFor(initialBank) : null,
+                // LF-100181 — cada FINE é de UM cenário. O que a extração
+                // identificou vem pré-selecionado; a GC confirma ou corrige.
+                scenarioType: data?.detected_scenario_type || '',
+                scenarioDetected: data?.detected_scenario_type || '',
             });
         } catch (err) {
             // Nothing was submitted (no BankFine on failure), so there is no list to
@@ -2714,7 +2720,7 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
     const [fineSubmitting, setFineSubmitting] = useState(false);
     const applyFineReview = async () => {
         if (!fineReview || fineSubmitting) return;
-        const { bankName, groups, extractionId, bankContactId } = fineReview;
+        const { bankName, groups, extractionId, bankContactId, scenarioType } = fineReview;
         // Sem banco escolhido não há coluna de destino — o botão está
         // desativado, isto é só a rede de segurança.
         if (!bankName) return;
@@ -2862,6 +2868,8 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                 extraction_id: extractionId,
                 bank_contact_id: bankContactId,
                 bank_name: bankName,
+                // "" no seletor = cenário não identificado (NULL no servidor).
+                scenario_type: scenarioType || null,
             });
             // Now (and only now) is there a BankFine — refresh "FINEs submetidas".
             router.reload({ only: ['bankFines'] });
@@ -3752,6 +3760,28 @@ function SimulationMapCard({ processId, proposalId, processNumber = "", clientNa
                                     aplicada na coluna <strong>«{fineReview.bankName}»</strong>. Confirme que é o banco certo.
                                 </p>
                             )}
+                        </div>
+                        {/* LF-100181 — o cenário desta FINE. Um banco que oferece
+                            três cenários manda TRÊS FINEs, e é este campo que as
+                            distingue: sem ele, a segunda substituía a primeira. */}
+                        <div className="mb-3">
+                            <label className="block text-[11px] sm:text-xs font-semibold text-gray-700 mb-1">
+                                Cenário desta FINE
+                            </label>
+                            <select
+                                value={fineReview.scenarioType || ''}
+                                onChange={(e) => setFineReview(prev => prev ? { ...prev, scenarioType: e.target.value } : prev)}
+                                className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-primary"
+                            >
+                                {simFineScenarioOptions().map((o) => (
+                                    <option key={o.value || 'none'} value={o.value}>{o.label}</option>
+                                ))}
+                            </select>
+                            <p className="text-[10px] sm:text-[11px] text-gray-500 mt-1">
+                                {fineReview.scenarioDetected
+                                    ? <>Cenário detetado na FINE: <strong>{simFineScenarioLabel(fineReview.scenarioDetected)}</strong> — pré-selecionado automaticamente. Corrija se não for o certo.</>
+                                    : <>A extração não identificou o cenário desta FINE — escolha-o para o cliente a ver na coluna certa.</>}
+                            </p>
                         </div>
                         <p className="text-[11px] sm:text-xs text-gray-500 mb-2">
                             {fineReview.groups.length > 0 ? (
@@ -4658,6 +4688,8 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     // FINE escolhida no picker, à espera que a GC diga a que banco pertence.
     const [pendingFine, setPendingFine] = useState(null);
     const [pendingFineBankId, setPendingFineBankId] = useState('');
+    // LF-100181 — o cenário da FINE carregada à mão (o caminho sem extração).
+    const [pendingFineScenario, setPendingFineScenario] = useState('');
     const fileRef = useRef(null);
 
     const ordered = [...banks].sort((a, b) => {
@@ -4673,6 +4705,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         if (!file) return;
         setPendingFine(file);
         setPendingFineBankId(ordered[0]?.id ? String(ordered[0].id) : '');
+        setPendingFineScenario('');
     };
 
     const addFine = () => {
@@ -4681,6 +4714,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         setUploading(true);
         const payload = { file };
         if (pendingFineBankId) payload.bank_contact_id = pendingFineBankId;
+        if (pendingFineScenario) payload.scenario_type = pendingFineScenario;
         router.post(route('process.fines.upload', { id: proposalId }), payload, {
             forceFormData: true,
             preserveScroll: true,
@@ -4696,6 +4730,7 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
 
     const cancelFine = () => {
         setPendingFine(null);
+        setPendingFineScenario('');
         if (fileRef.current) fileRef.current.value = '';
     };
 
@@ -4713,6 +4748,16 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             preserveScroll: true,
             onSuccess: () => handleToast({ message: 'FINE associada ao banco.', type: 'success' }),
             onError: (e) => handleToast({ message: 'Não foi possível associar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+        });
+    };
+
+    // Corrigir o cenário de uma FINE já submetida (LF-100181), pelo mesmo
+    // caminho que corrige o banco. "" = não identificado (NULL no servidor).
+    const assignFineScenario = (fineId, scenarioType) => {
+        router.patch(route('process.fines.assign-bank', { id: proposalId, fineId }), { scenario_type: scenarioType || null }, {
+            preserveScroll: true,
+            onSuccess: () => handleToast({ message: 'Cenário da FINE atualizado.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível atualizar o cenário', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
         });
     };
 
@@ -4875,7 +4920,24 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 </div>
                                 <div className="text-center text-xs font-semibold text-gray-800 truncate" title={f.original_name}>{(f.original_name || 'FINE').replace(/\.pdf$/i, '')}</div>
                                 <div className="text-center text-[10px] text-gray-400 truncate">{f.bank_name ? bankShort(f.bank_name) : 'Sem banco'}</div>
+                                {/* LF-100181 — duas FINEs do mesmo banco só se
+                                    distinguem pelo cenário; a lista tem de o dizer. */}
+                                <div className="text-center text-[10px] text-gray-500 truncate" title={simFineScenarioLabel(f.scenario_type)}>
+                                    {f.scenario_label || 'Sem cenário'}
+                                </div>
                             </a>
+                            {canManage && (
+                                <select
+                                    value={f.scenario_type || ''}
+                                    onChange={(e) => assignFineScenario(f.id, e.target.value)}
+                                    title="Corrigir o cenário desta FINE"
+                                    className="mt-1 w-full rounded-lg px-1 py-1 text-[10px] bg-gray-100 text-gray-700 border-0 focus:ring-2 focus:ring-accent"
+                                >
+                                    {simFineScenarioOptions().map((o) => (
+                                        <option key={o.value || 'none'} value={o.value}>{o.label}</option>
+                                    ))}
+                                </select>
+                            )}
                             {canManage && (
                                 <button type="button" onClick={() => removeFine(f.id)} title="Remover" className="absolute -top-2 -right-2 bg-white border border-gray-200 rounded-full w-5 h-5 flex items-center justify-center text-red-400 hover:text-red-600 opacity-0 group-hover:opacity-100 transition-opacity">
                                     <FaTimes size={10} />
@@ -4982,10 +5044,11 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             {pendingFine && (
                 <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4" onClick={() => !uploading && cancelFine()}>
                     <div onClick={(e) => e.stopPropagation()} className="bg-white rounded-2xl p-6 w-full max-w-lg shadow-xl">
-                        <h3 className="text-lg font-black text-primary mb-3">A que banco corresponde esta FINE?</h3>
+                        <h3 className="text-lg font-black text-primary mb-3">A que banco e cenário corresponde esta FINE?</h3>
                         <p className="text-sm text-gray-600 mb-4">
                             <strong>{pendingFine.name}</strong> — o banco escolhido é o que liga esta FINE à coluna
-                            correspondente na página de simulações do cliente.
+                            correspondente na página de simulações do cliente, e o cenário é o que a coloca no
+                            separador certo (um banco com três cenários manda três FINEs).
                         </p>
                         <select
                             value={pendingFineBankId}
@@ -4997,6 +5060,16 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 <option key={b.id} value={String(b.id)}>{bankShort(b.bank_name)}</option>
                             ))}
                             <option value="">Sem banco associado (não aparece ao cliente)</option>
+                        </select>
+                        <select
+                            value={pendingFineScenario}
+                            onChange={(e) => setPendingFineScenario(e.target.value)}
+                            disabled={uploading}
+                            className="w-full rounded-lg px-3 py-2 text-sm bg-gray-100 text-gray-800 border-0 focus:ring-2 focus:ring-accent mb-5"
+                        >
+                            {simFineScenarioOptions().map((o) => (
+                                <option key={o.value || 'none'} value={o.value}>{o.label}</option>
+                            ))}
                         </select>
                         <div className="flex justify-end gap-2">
                             <button type="button" onClick={cancelFine} disabled={uploading}
