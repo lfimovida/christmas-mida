@@ -4345,6 +4345,22 @@ function EmailLogCard({ logs = [] }) {
                                     <p className="text-[11px] text-gray-400 truncate">
                                         Para: {log.recipient_name ? `${log.recipient_name} — ` : ''}{log.recipient_email}
                                     </p>
+                                    {/* LF-1146 — no relatório ao cliente, qual
+                                        simulação de seguro seguiu: a que a GC
+                                        carregou (Real Vida) ou a que geramos a
+                                        partir do mapa. Sem isto dois envios do
+                                        mesmo processo liam-se igual. */}
+                                    {log.insurance_attachment && log.insurance_attachment !== 'none' && (
+                                        <p className="text-[11px] text-gray-500 truncate"
+                                            title={log.insurance_attachment_name || undefined}>
+                                            Simulação de seguro: {log.insurance_attachment === 'uploaded'
+                                                ? `ficheiro carregado pela Gestora de Crédito${log.insurance_attachment_name ? ` (${log.insurance_attachment_name})` : ''}`
+                                                : 'gerada pelo sistema a partir do mapa'}
+                                        </p>
+                                    )}
+                                    {log.insurance_attachment === 'none' && (
+                                        <p className="text-[11px] text-gray-400 truncate">Sem simulação de seguro em anexo.</p>
+                                    )}
                                 </div>
                                 {/* Um envio que não saiu (LF-1118) não pode
                                     ler-se como mais um email enviado. */}
@@ -4694,6 +4710,12 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     // LF-100181 — o cenário da FINE carregada à mão (o caminho sem extração).
     const [pendingFineScenario, setPendingFineScenario] = useState('');
     const fileRef = useRef(null);
+    // LF-1146 — a simulação de seguro emitida pela Real Vida que a GC pode
+    // carregar. Vive NO PROCESSO (disco privado, rota autenticada), não no
+    // formulário: fechar e reabrir a caixa, ou enviar noutro dia, não a perde.
+    const insuranceFileRef = useRef(null);
+    const [insuranceBusy, setInsuranceBusy] = useState(false);
+    const uploadedInsurance = clientReport?.insurance_pdf || null;
 
     const ordered = [...banks].sort((a, b) => {
         const ia = BANK_COL_ORDER.indexOf(bankShort(a.bank_name));
@@ -4741,6 +4763,36 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         router.delete(route('process.fines.delete', { fineId: id }), {
             preserveScroll: true,
             onSuccess: () => handleToast({ message: 'FINE removida.', type: 'success' }),
+        });
+    };
+
+    // LF-1146 — carregar/substituir a simulação de seguro da Real Vida.
+    // preserveState: a caixa do relatório está aberta por cima; sem isto o
+    // Inertia remonta a página e o modal fecha-se a meio do trabalho da GC.
+    const uploadInsurance = (file) => {
+        if (!file) return;
+        setInsuranceBusy(true);
+        router.post(route('process.client-report.insurance.upload', { id: proposalId }), { file }, {
+            forceFormData: true,
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: 'Simulação de seguro carregada.', description: 'Segue no relatório em vez da simulação gerada pelo sistema.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível carregar', description: Object.values(e)[0] || 'PDF, máx. 20MB.', type: 'error' }),
+            onFinish: () => {
+                setInsuranceBusy(false);
+                if (insuranceFileRef.current) insuranceFileRef.current.value = '';
+            },
+        });
+    };
+
+    const removeInsurance = () => {
+        setInsuranceBusy(true);
+        router.delete(route('process.client-report.insurance.delete', { id: proposalId }), {
+            preserveScroll: true,
+            preserveState: true,
+            onSuccess: () => handleToast({ message: 'Simulação de seguro removida.', description: 'Volta a seguir a simulação gerada pelo sistema.', type: 'success' }),
+            onError: (e) => handleToast({ message: 'Não foi possível remover', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
+            onFinish: () => setInsuranceBusy(false),
         });
     };
 
@@ -4822,6 +4874,9 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
     const saveReport = async (action) => {
         setBusy(true);
         const payload = { body, action };
+        // LF-1146 — qual das duas simulações de seguro vai seguir, para a
+        // confirmação não prometer um anexo que não existe.
+        let insuranceSource = uploadedInsurance ? 'uploaded' : 'none';
         if (action === 'send') {
             // O cenário ativo do mapa fica registado no processo: é o que a
             // página pública de escolha do banco vai mostrar ao cliente.
@@ -4839,11 +4894,17 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
         // browser, mesmo pipeline do mapa). null quando o cenário ativo não tem
         // seguros calculados pelo nosso simulador — o email só menciona o anexo
         // quando ele segue mesmo.
-        if (action === 'send' && getInsurancePdfBlob) {
+        //
+        // LF-1146: se a GC carregou a simulação da Real Vida, é ESSA que segue —
+        // nem se gera o PDF do nosso simulador. (O servidor decide o mesmo, a
+        // partir do que está guardado no processo; isto só evita gerar e enviar
+        // um ficheiro que ele ia deitar fora.)
+        if (action === 'send' && getInsurancePdfBlob && !uploadedInsurance) {
             try {
                 const ins = await getInsurancePdfBlob();
                 if (ins?.blob) {
                     payload.insurance_pdf = new File([ins.blob], ins.filename || 'Simulacao_Seguro_de_Vida.pdf', { type: 'application/pdf' });
+                    insuranceSource = 'generated';
                 }
             } catch (e) { /* segue sem o seguro se falhar a geração */ }
         }
@@ -4851,7 +4912,18 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
             forceFormData: action === 'send',
             preserveScroll: true,
             onSuccess: () => {
-                handleToast({ message: action === 'send' ? 'Relatório enviado ao cliente.' : 'Rascunho guardado.', type: 'success' });
+                handleToast({
+                    message: action === 'send' ? 'Relatório enviado ao cliente.' : 'Rascunho guardado.',
+                    // LF-1146 — a confirmação diz QUAL simulação de seguro seguiu.
+                    description: action === 'send'
+                        ? (insuranceSource === 'uploaded'
+                            ? 'Seguiu a simulação de seguro que carregaste.'
+                            : insuranceSource === 'generated'
+                                ? 'Seguiu a simulação de seguro gerada pelo sistema.'
+                                : 'Sem simulação de seguro em anexo.')
+                        : undefined,
+                    type: 'success',
+                });
                 if (action === 'send') setShowReport(false);
             },
             onError: (e) => handleToast({ message: 'Não foi possível guardar', description: Object.values(e)[0] || 'Tenta novamente.', type: 'error' }),
@@ -5157,6 +5229,59 @@ function BanksProcessCard({ proposalId, banks = [], fines = [], clientReport = {
                                 )}
                             </div>
                         )}
+
+                        {/* LF-1146 — simulação de seguro (opcional).
+                            Sem ficheiro, o email leva a simulação que geramos a
+                            partir do mapa (LF-1099), exatamente como até aqui.
+                            Com ficheiro, leva o da Real Vida e não o nosso. */}
+                        <div className="mb-4 rounded-lg border border-gray-200 p-3">
+                            <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+                                <span className="text-sm font-bold text-primary">Simulação de seguro (opcional)</span>
+                                {!uploadedInsurance && (
+                                    <button type="button" onClick={() => insuranceFileRef.current?.click()} disabled={insuranceBusy}
+                                        className="px-3 py-1.5 rounded-lg border border-accent text-accent text-xs font-bold hover:bg-accent/10 disabled:opacity-50 inline-flex items-center gap-2">
+                                        {insuranceBusy ? (<><FaSpinner className="animate-spin" /> A carregar…</>) : 'Carregar PDF'}
+                                    </button>
+                                )}
+                            </div>
+                            <p className="text-[11px] text-gray-500">
+                                Carrega aqui a simulação emitida pela <strong>Real Vida</strong> para seguir no email em vez da que o
+                                sistema gera a partir do mapa. Sem ficheiro, segue a gerada — como até aqui. PDF, máx. 20MB.
+                            </p>
+                            {uploadedInsurance ? (
+                                <div className="mt-2 flex flex-wrap items-center gap-2 rounded-lg bg-green-50 border border-green-200 px-3 py-2">
+                                    <FaFile className="text-green-600 shrink-0" />
+                                    <a
+                                        href={route('process.client-report.insurance.view', { id: proposalId })}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                        className="text-sm font-semibold text-green-800 hover:underline truncate max-w-[260px]"
+                                        title={uploadedInsurance.name}
+                                    >
+                                        {uploadedInsurance.name || 'Simulação de seguro.pdf'}
+                                    </a>
+                                    {uploadedInsurance.uploaded_at && (
+                                        <span className="text-[11px] text-green-700">carregada em {uploadedInsurance.uploaded_at}</span>
+                                    )}
+                                    <div className="ml-auto flex items-center gap-2">
+                                        <button type="button" onClick={() => insuranceFileRef.current?.click()} disabled={insuranceBusy}
+                                            className="text-xs font-semibold text-green-700 hover:underline disabled:opacity-50">
+                                            Substituir
+                                        </button>
+                                        <button type="button" onClick={removeInsurance} disabled={insuranceBusy}
+                                            className="text-xs font-semibold text-red-600 hover:underline disabled:opacity-50">
+                                            Remover
+                                        </button>
+                                    </div>
+                                </div>
+                            ) : (
+                                <p className="mt-2 text-[11px] text-gray-400">
+                                    Nenhum ficheiro carregado — segue a simulação gerada pelo sistema.
+                                </p>
+                            )}
+                            <input ref={insuranceFileRef} type="file" accept="application/pdf" className="hidden"
+                                onChange={(e) => uploadInsurance(e.target.files?.[0])} />
+                        </div>
 
                         <div className="flex flex-wrap justify-end gap-2">
                             <button type="button" onClick={() => setShowReport(false)} disabled={busy} className="px-5 py-2 rounded-lg border border-gray-300 text-gray-600 font-bold hover:bg-gray-50 disabled:opacity-50">Cancelar</button>

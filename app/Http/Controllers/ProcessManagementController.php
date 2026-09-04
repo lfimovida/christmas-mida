@@ -3621,6 +3621,12 @@ class ProcessManagementController extends Controller
                     'days_left'         => $log->context['days_left'] ?? null,
                     'is_final_day'      => (bool) ($log->context['is_final_day'] ?? false),
                     'is_manual'         => (bool) ($log->context['is_manual'] ?? false),
+                    // LF-1146 — qual simulação de seguro seguiu no relatório ao
+                    // cliente: 'uploaded' (PDF da Real Vida carregado pela GC),
+                    // 'generated' (o nosso, a partir do mapa) ou 'none'. Só as
+                    // linhas escritas a partir daqui o trazem.
+                    'insurance_attachment'      => $log->context['insurance_attachment'] ?? null,
+                    'insurance_attachment_name' => $log->context['insurance_attachment_name'] ?? null,
                     // Um envio que NÃO saiu (LF-1118) tem de se distinguir no
                     // registo geral — sem isto a linha lia-se como mais um
                     // email enviado.
@@ -3943,9 +3949,18 @@ class ProcessManagementController extends Controller
                 ])->values(),
             'clientReport' => (function () use ($proposal) {
                 $r = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
+                // LF-1146 — a simulação de seguro que a GC carregou (se
+                // carregou). Só metadados: os bytes só saem pela rota
+                // autenticada, nunca por um URL público.
+                $insurance = self::storedClientReportInsurance($r);
+                $insurancePdf = $insurance ? [
+                    'name'        => $insurance->insurance_pdf_name,
+                    'size'        => $insurance->insurance_pdf_size,
+                    'uploaded_at' => $insurance->insurance_pdf_uploaded_at?->format('d-m-Y H:i'),
+                ] : null;
                 return $r
-                    ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at, 'ai_draft' => $r->ai_draft, 'ai_draft_generated_at' => $r->ai_draft_generated_at]
-                    : ['body' => '', 'status' => null, 'sent_at' => null, 'ai_draft' => null, 'ai_draft_generated_at' => null];
+                    ? ['body' => $r->body, 'status' => $r->status, 'sent_at' => $r->sent_at, 'ai_draft' => $r->ai_draft, 'ai_draft_generated_at' => $r->ai_draft_generated_at, 'insurance_pdf' => $insurancePdf]
+                    : ['body' => '', 'status' => null, 'sent_at' => null, 'ai_draft' => null, 'ai_draft_generated_at' => null, 'insurance_pdf' => null];
             })(),
             // Public bank choice (LF-100065): what the client picked on the
             // "Simulações e Comparações" page, plus the link the report email
@@ -6784,6 +6799,235 @@ class ProcessManagementController extends Controller
     }
 
     /**
+     * LF-1146 — disco da simulação de seguro carregada pela GC.
+     *
+     * PRIVADO pela mesma razão que as FINEs (LF-100074): a simulação da Real
+     * Vida traz o nome do cliente, o capital e o prazo. Nunca há um URL
+     * /storage/…; a única leitura é a rota autenticada viewClientReportInsurance.
+     */
+    public const CLIENT_REPORT_INSURANCE_DISK = 'private';
+
+    private static function clientReportInsuranceDirectory(Proposal|int $proposal): string
+    {
+        return 'client-report-insurance/' . ($proposal instanceof Proposal ? $proposal->id : $proposal);
+    }
+
+    /**
+     * Nome com que um PDF de simulação de seguro viaja no email.
+     *
+     * O nome vem do browser (o gerado pelo frontend no LF-1099, ou o do
+     * ficheiro que a GC escolheu no LF-1146), por isso é saneado aqui: ASCII,
+     * sem separadores de caminho, com um fallback quando não sobra nada legível.
+     */
+    private static function insuranceAttachmentName(?string $originalName): string
+    {
+        $base = pathinfo($originalName ?: '', PATHINFO_FILENAME);
+        $base = trim(
+            preg_replace('/[^A-Za-z0-9._-]+/', '_', \Illuminate\Support\Str::ascii($base)),
+            '._-'
+        );
+
+        return preg_match('/[A-Za-z0-9]/', $base)
+            ? $base . '.pdf'
+            : 'Simulacao Seguro de Vida.pdf';
+    }
+
+    /**
+     * A simulação de seguro que a GC carregou para ESTE processo, ou null.
+     * Devolve null (em vez de um ponteiro morto) quando a linha aponta para um
+     * ficheiro que já não existe no disco.
+     */
+    private static function storedClientReportInsurance(?\App\Models\ProposalClientReport $report): ?\App\Models\ProposalClientReport
+    {
+        if (! $report || ! $report->insurance_pdf_path) {
+            return null;
+        }
+
+        return Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)->exists($report->insurance_pdf_path)
+            ? $report
+            : null;
+    }
+
+    /**
+     * LF-1146 — carregar a simulação de seguro emitida pela Real Vida.
+     *
+     * Fica guardada NO PROCESSO (disco privado) e não no formulário: a GC pode
+     * fechar e reabrir a caixa do relatório, ou carregá-la hoje e enviar
+     * amanhã, sem voltar a escolher o ficheiro. Uma por processo — carregar
+     * outra substitui a anterior, apagando o ficheiro antigo do disco.
+     *
+     * Mesmo portão de papéis e de âmbito do envio do relatório: só quem já pode
+     * enviar o relatório deste processo pode carregar o que vai nele.
+     */
+    public function uploadClientReportInsurance(Request $request, $id)
+    {
+        $this->checkBankManagerAccess();
+
+        $request->validate([
+            // `mimes` valida a extensão adivinhada a partir do CONTEÚDO e
+            // `mimetypes` o tipo lido do conteúdo — as duas juntas recusam um
+            // .exe renomeado para .pdf, que só a extensão deixaria passar.
+            'file' => ['required', 'file', 'mimes:pdf', 'mimetypes:application/pdf', 'max:20480'],
+        ], [
+            'file.required'  => 'Escolhe o PDF da simulação de seguro.',
+            'file.mimes'     => 'A simulação de seguro tem de ser um ficheiro PDF.',
+            'file.mimetypes' => 'A simulação de seguro tem de ser um ficheiro PDF.',
+            'file.max'       => 'A simulação de seguro não pode exceder 20MB.',
+        ]);
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        $file = $request->file('file');
+        $path = $file->store(self::clientReportInsuranceDirectory($proposal), self::CLIENT_REPORT_INSURANCE_DISK);
+        if (! $path) {
+            return redirect()->back()->withErrors(['file' => 'Não foi possível guardar a simulação de seguro. Tenta novamente.']);
+        }
+
+        $report = \App\Models\ProposalClientReport::firstOrNew(['proposal_id' => $proposal->id]);
+        $previous = $report->insurance_pdf_path;
+
+        $report->fill([
+            // basename(): o nome é escolhido pelo browser e é usado como nome do
+            // anexo — nenhum caminho pode viajar dentro dele. Cortado a 200
+            // caracteres para caber na coluna (o anexo recebe sempre .pdf em
+            // insuranceAttachmentName, por isso o corte não perde a extensão útil).
+            'insurance_pdf_name'        => \Illuminate\Support\Str::limit(
+                basename($file->getClientOriginalName() ?: 'simulacao-seguro.pdf'),
+                200,
+                ''
+            ),
+            'insurance_pdf_path'        => $path,
+            'insurance_pdf_size'        => $file->getSize(),
+            'insurance_pdf_uploaded_by' => Auth::id(),
+            'insurance_pdf_uploaded_at' => now(),
+        ]);
+        if (! $report->exists) {
+            $report->status = 'draft';
+            $report->updated_by = Auth::id();
+        }
+        $report->save();
+
+        // Uma por processo: o ficheiro anterior deixa de ter dono, e é papelada
+        // do cliente — não fica a acumular no disco.
+        if ($previous && $previous !== $path) {
+            self::deleteClientReportInsuranceFile($previous);
+        }
+
+        return redirect()->back()->with('success', 'Simulação de seguro carregada. Segue no relatório em vez da simulação gerada pelo sistema.');
+    }
+
+    /**
+     * LF-1146 — remover a simulação carregada. O relatório volta a seguir com a
+     * simulação gerada a partir do mapa (o comportamento do LF-1099).
+     */
+    public function deleteClientReportInsurance($id)
+    {
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        $report = \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first();
+        if ($report && $report->insurance_pdf_path) {
+            self::deleteClientReportInsuranceFile($report->insurance_pdf_path);
+            $report->forceFill([
+                'insurance_pdf_path'        => null,
+                'insurance_pdf_name'        => null,
+                'insurance_pdf_size'        => null,
+                'insurance_pdf_uploaded_by' => null,
+                'insurance_pdf_uploaded_at' => null,
+            ])->save();
+        }
+
+        return redirect()->back()->with('success', 'Simulação de seguro removida. Volta a seguir a simulação gerada pelo sistema.');
+    }
+
+    /**
+     * LF-1146 — ler a simulação carregada. Rota AUTENTICADA (o ficheiro está no
+     * disco privado, tal como as FINEs desde LF-100074).
+     */
+    public function viewClientReportInsurance($id)
+    {
+        $this->checkBankManagerAccess();
+
+        $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
+        $this->assertBankManagerProcessScope($proposal);
+
+        $report = self::storedClientReportInsurance(
+            \App\Models\ProposalClientReport::where('proposal_id', $proposal->id)->first()
+        );
+        if (! $report) {
+            abort(404);
+        }
+
+        $contents = Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)->get($report->insurance_pdf_path);
+
+        // Mesmo tratamento do nome que streamFine: makeDisposition rebenta com
+        // '/' ou '%' no nome, e uma simulação chamada "LTV 80%.pdf" dava 500.
+        $name = $report->insurance_pdf_name ?: 'Simulacao Seguro de Vida.pdf';
+        $name = str_replace(['/', '\\'], '_', $name);
+        $fallback = str_replace('%', '_', preg_replace('/[^\x20-\x7e]/', '_', $name));
+        $disposition = \Symfony\Component\HttpFoundation\HeaderUtils::makeDisposition(
+            \Symfony\Component\HttpFoundation\HeaderUtils::DISPOSITION_INLINE,
+            $name,
+            $fallback
+        );
+
+        return response()->stream(function () use ($contents) {
+            echo $contents;
+        }, 200, [
+            'Content-Type'           => 'application/pdf',
+            'Content-Length'         => strlen($contents),
+            'Content-Disposition'    => $disposition,
+            'X-Content-Type-Options' => 'nosniff',
+            'Cache-Control'          => 'private, no-cache, no-store, must-revalidate',
+        ]);
+    }
+
+    private static function deleteClientReportInsuranceFile(string $path): void
+    {
+        try {
+            Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)->delete($path);
+        } catch (\Throwable $e) {
+            Log::warning('Falha ao apagar a simulação de seguro do relatório ao cliente', [
+                'path'  => $path,
+                'error' => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
+     * Tudo o que este processo guardou como simulação de seguro do relatório.
+     * Usado pelo expurgo RGPD, que percorre a tabela `documents` e deixaria
+     * este ficheiro para trás — é papelada do cliente na mesma.
+     */
+    public static function purgeClientReportInsurance(Proposal|int $proposal): void
+    {
+        $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
+
+        try {
+            Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)
+                ->deleteDirectory(self::clientReportInsuranceDirectory($proposal));
+            // O ponteiro vai com os bytes: o nome do ficheiro é escolhido pela
+            // GC e costuma trazer o nome do cliente.
+            \App\Models\ProposalClientReport::where('proposal_id', $proposalId)
+                ->update([
+                    'insurance_pdf_path'        => null,
+                    'insurance_pdf_name'        => null,
+                    'insurance_pdf_size'        => null,
+                    'insurance_pdf_uploaded_by' => null,
+                    'insurance_pdf_uploaded_at' => null,
+                ]);
+        } catch (\Throwable $e) {
+            Log::warning('Falha ao expurgar a simulação de seguro do relatório ao cliente', [
+                'proposal_id' => $proposalId,
+                'error'       => $e->getMessage(),
+            ]);
+        }
+    }
+
+    /**
      * Save (draft) or send the client report for this process. When action is
      * "send" the report is emailed to the process's first account holder.
      */
@@ -6913,28 +7157,45 @@ class ProcessManagementController extends Controller
                 'mime' => 'application/pdf',
             ];
         }
-        // PDF da simulação do Seguro de Vida (LF-1099). O nome vem do frontend
-        // (cliente + cenário + capital, como os que as GCs anexavam à mão —
-        // "…_TxMista3Anos_100000.pdf"), saneado aqui porque é um nome de
-        // ficheiro fornecido pelo browser.
+        // PDF da simulação do Seguro de Vida. Duas proveniências, uma só vaga:
+        //
+        //  - LF-1146 — a simulação REAL emitida pela Real Vida, carregada pela
+        //    GC e guardada no processo (disco privado). Quando existe, é ESTA
+        //    que segue; o PDF gerado no browser é ignorado. É a razão de ser do
+        //    cartão: enquanto as coberturas do nosso simulador (PR #274) não
+        //    estiverem confirmadas, este upload é a via fiável para o cliente
+        //    receber o valor certo.
+        //  - LF-1099 — na falta dela, o PDF gerado a partir do mapa (mesmo
+        //    pipeline @react-pdf do mapa), exatamente como até aqui. O nome vem
+        //    do frontend (cliente + cenário + capital, como os que as GCs
+        //    anexavam à mão — "…_TxMista3Anos_100000.pdf") e é saneado porque é
+        //    um nome de ficheiro fornecido pelo browser.
         $tempInsurancePath = null;
         $withInsurancePdf = false;
-        if ($request->hasFile('insurance_pdf')) {
+        // 'uploaded' | 'generated' | 'none' — fica no histórico de emails e na
+        // confirmação, para se saber sempre qual das duas foi.
+        $insuranceSource = 'none';
+        $insuranceName = null;
+        $uploadedInsurance = self::storedClientReportInsurance($report);
+        if ($uploadedInsurance) {
+            $insuranceName = self::insuranceAttachmentName($uploadedInsurance->insurance_pdf_name);
+            $attachments[] = [
+                'path' => Storage::disk(self::CLIENT_REPORT_INSURANCE_DISK)->path($uploadedInsurance->insurance_pdf_path),
+                'name' => $insuranceName,
+                'mime' => 'application/pdf',
+            ];
+            $withInsurancePdf = true;
+            $insuranceSource = 'uploaded';
+        } elseif ($request->hasFile('insurance_pdf')) {
             $tempInsurancePath = $request->file('insurance_pdf')->store('temp');
-            $insuranceBase = pathinfo($request->file('insurance_pdf')->getClientOriginalName() ?: '', PATHINFO_FILENAME);
-            $insuranceBase = trim(
-                preg_replace('/[^A-Za-z0-9._-]+/', '_', \Illuminate\Support\Str::ascii($insuranceBase)),
-                '._-'
-            );
-            $insuranceName = preg_match('/[A-Za-z0-9]/', $insuranceBase)
-                ? $insuranceBase . '.pdf'
-                : 'Simulacao Seguro de Vida.pdf';
+            $insuranceName = self::insuranceAttachmentName($request->file('insurance_pdf')->getClientOriginalName());
             $attachments[] = [
                 'path' => Storage::disk('local')->path($tempInsurancePath),
                 'name' => $insuranceName,
                 'mime' => 'application/pdf',
             ];
             $withInsurancePdf = true;
+            $insuranceSource = 'generated';
         }
         foreach (\App\Models\BankFine::where('proposal_id', $proposal->id)->get() as $fine) {
             // Private disk since LF-100074; 'public' stays as a fallback for rows
@@ -7079,7 +7340,15 @@ class ProcessManagementController extends Controller
                 'recipient_email' => $firstHolder->email,
                 'recipient_name'  => $firstHolder->name,
                 'subject'         => "Relatório do seu processo de crédito {$processNumber}",
-                'context'         => json_encode(['internal_copies' => array_values($internalCopies)]),
+                // LF-1146: o histórico tem de dizer QUAL simulação de seguro
+                // seguiu — a carregada pela GC ou a gerada por nós. Sem isto,
+                // dois envios do mesmo processo liam-se exatamente da mesma
+                // maneira e ninguém sabia que valor chegou ao cliente.
+                'context'         => json_encode([
+                    'internal_copies'           => array_values($internalCopies),
+                    'insurance_attachment'      => $insuranceSource,
+                    'insurance_attachment_name' => $insuranceName,
+                ]),
                 'sent_at'         => now(),
                 'created_at'      => now(),
                 'updated_at'      => now(),
@@ -7111,7 +7380,11 @@ class ProcessManagementController extends Controller
             }
         }
 
-        return redirect()->back()->with('success', 'Relatório enviado ao cliente.');
+        return redirect()->back()->with('success', match ($insuranceSource) {
+            'uploaded'  => 'Relatório enviado ao cliente — com a simulação de seguro carregada por ti.',
+            'generated' => 'Relatório enviado ao cliente — com a simulação de seguro gerada pelo sistema.',
+            default     => 'Relatório enviado ao cliente.',
+        });
     }
 
     /**
