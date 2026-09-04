@@ -7586,6 +7586,10 @@ class ProcessManagementController extends Controller
                 // free "multiopções" scenario (LF-303) or a map filled before.
                 'scenarios.*.type' => ['nullable', 'string', \Illuminate\Validation\Rule::in(\App\Support\SimulationScenarioType::keys())],
                 'scenarios.*.loan_amount' => 'nullable|string',
+                // LF-1150: IMT + Imposto do Selo são um valor DO CENÁRIO — não
+                // dependem do banco. Vem ao nível do cenário e é aplicado a
+                // todas as colunas que não tenham valor próprio.
+                'scenarios.*.impostos_escritura_comum' => 'nullable|string',
                 'scenarios.*.banks' => 'present|array',
                 'scenarios.*.banks.*.name' => 'required|string',
                 'scenarios.*.banks.*.expenses' => 'required|array',
@@ -7630,9 +7634,28 @@ class ProcessManagementController extends Controller
             FundingSimulationMap::where('proposal_id', $proposal->id)->delete();
 
             foreach ($scenarios as $scenarioIndex => $scenario) {
+                // LF-1150 — o valor COMUM dos impostos da escritura deste
+                // cenário. `null` (chave ausente) = payload legado, anterior a
+                // esta funcionalidade: nesse caso cada coluna vale o que trouxer,
+                // exatamente como antes.
+                $hasShared = array_key_exists('impostos_escritura_comum', $scenario);
+                $sharedTax = $hasShared ? trim((string) ($scenario['impostos_escritura_comum'] ?? '')) : null;
+
                 foreach (($scenario['banks'] ?? []) as $bankData) {
                     $expenses = $bankData['expenses'] ?? [];
                     $rates = $bankData['rates'] ?? [];
+                    // Esta coluna segue o valor comum ou tem valor próprio?
+                    $taxIsOwn = filter_var($expenses['impostosEscrituraProprio'] ?? false, FILTER_VALIDATE_BOOLEAN);
+                    $ownTax = $expenses['impostosEscritura'] ?? null;
+                    // O valor EFETIVO da coluna, materializado por linha para que
+                    // o PDF, a página do cliente e o FineReportWriter continuem a
+                    // ler `impostos_escritura` sem saberem desta regra. Um valor
+                    // comum em branco nunca apaga o que a coluna traz — é assim
+                    // que um mapa gravado antes do LF-1150 sobrevive à primeira
+                    // gravação seguinte (nenhuma reescrita de dados).
+                    $effectiveTax = ($taxIsOwn || $sharedTax === null || $sharedTax === '')
+                        ? $ownTax
+                        : $sharedTax;
                     FundingSimulationMap::create([
                         'proposal_id' => $proposal->id,
                         'scenario_index' => $scenarioIndex,
@@ -7654,8 +7677,12 @@ class ProcessManagementController extends Controller
                         'multirriscos' => $expenses['multirriscos'] ?? null,
                         'outras_obrigacoes' => $expenses['outrasObrigacoes'] ?? null,
                         'custos_operacao' => $expenses['custosOperacao'] ?? null,
-                        // IMT + Imposto do Selo — linha própria, nunca somados ao DPA.
-                        'impostos_escritura' => $expenses['impostosEscritura'] ?? null,
+                        // IMT + Imposto do Selo — linha própria, nunca somados ao
+                        // DPA, e (LF-1150) iguais em todas as colunas do cenário
+                        // salvo quando a coluna declara valor próprio.
+                        'impostos_escritura' => $effectiveTax,
+                        'impostos_escritura_comum' => $hasShared ? ($sharedTax === '' ? null : $sharedTax) : null,
+                        'impostos_escritura_proprio' => $taxIsOwn,
                         'despesas_totais' => $expenses['despesasTotais'] ?? null,
                         'spread' => $rates['spread'] ?? null,
                         'euribor' => $rates['euribor'] ?? null,
