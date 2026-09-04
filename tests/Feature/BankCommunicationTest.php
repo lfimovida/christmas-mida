@@ -77,7 +77,10 @@ class BankCommunicationTest extends TestCase
 
         $details = FundingProposal::create([
             'proposal_id'       => $proposal->id,
-            'financing_type'    => 'Crédito Pessoal',
+            // LF-1142: tipo sem banco exclusivo. O «Crédito Pessoal» passou a ser o
+            // produto exclusivo do Novo Banco (App\Support\BankEligibility) e este
+            // teste exercita envios/escolhas noutros bancos.
+            'financing_type'    => 'Nova Aquisição',
             'requested_capital' => 100000,
         ]);
 
@@ -95,7 +98,7 @@ class BankCommunicationTest extends TestCase
     /** A submitted slot document with a real file behind it. */
     private function makeDocument(Proposal $proposal): Document
     {
-        $req = FundingRequiredDocument::where('financing_type', 'Crédito Pessoal')
+        $req = FundingRequiredDocument::where('financing_type', 'Nova Aquisição')
             ->where('title', 'Recibos de vencimento')->firstOrFail();
 
         $proposal->loadProposalDetails();

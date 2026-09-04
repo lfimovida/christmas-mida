@@ -9,11 +9,29 @@
         $uploadUrl     = $data['upload_url'] ?? '#';
         $documents     = (!empty($data['documents']) && is_array($data['documents'])) ? $data['documents'] : [];
 
+        // Texto por omissão: o que se escreve a um tipo que não está no mapa —
+        // os processos antigos com tipo em texto livre («Transferência BBVA»,
+        // «Construção - Linha de Crédito»). Deixou de ser o Crédito Pessoal
+        // (LF-1142): esse passou a ter texto próprio do Novo Banco, e herdá-lo
+        // por omissão poria o nome de um banco no email de quem não o escolheu.
+        $fallback = [
+            'pill'  => 'Análise de Crédito',
+            'intro' => 'Para avançarmos com a análise e simulações do teu financiamento, solicitamos o envio dos seguintes documentos.',
+        ];
+
         // Pill e intro variam por tipo de financiamento (texto retirado do XD).
         $byType = [
             'Crédito Pessoal' => [
+                // O pill é o TIPO DE SERVIÇO, não o nome do produto — o produto
+                // já vai no cabeçalho, logo acima.
                 'pill'  => 'Análise de Crédito',
-                'intro' => 'Para avançarmos com a análise e simulações do teu financiamento, solicitamos o envio dos seguintes documentos.',
+                // Só este tipo precisa de cabeçalho próprio: é vendido através
+                // de um único banco, e a aplicação escreve-o em todo o lado como
+                // «Crédito Pessoal (Novo Banco)» (ver resources/js/lib/
+                // financingTypes.js). Sem isto o email era a única superfície a
+                // dizê-lo de outra maneira.
+                'heading' => 'Crédito Pessoal (Novo Banco)',
+                'intro' => 'Para avançarmos com a análise do teu crédito pessoal junto do Novo Banco, solicitamos o envio dos seguintes documentos.',
             ],
             'Financiamento a 100%' => [
                 'pill'  => 'Análise de Crédito',
@@ -27,28 +45,20 @@
                 'pill'  => 'Análise de Crédito',
                 'intro' => 'Para avançarmos com a análise do teu crédito habitação para a aquisição do imóvel, solicitamos o envio dos seguintes documentos.',
             ],
+            // Produto empresarial (LF-1142), sem banco exclusivo — por isso não
+            // leva cabeçalho próprio: escreve-se como está guardado.
             'Crédito ao Consumo' => [
-                // O pill é o TIPO DE SERVIÇO, não o nome do produto — o produto
-                // já vai no cabeçalho, logo acima. Repeti-lo aqui fazia o email
-                // dizer duas vezes a mesma coisa, ao contrário de todos os
-                // outros tipos.
                 'pill'  => 'Análise de Crédito',
-                // Só este tipo precisa de cabeçalho próprio: é vendido através
-                // de um único banco, e a aplicação escreve-o em todo o lado como
-                // «Crédito ao Consumo (Novo Banco)» (ver resources/js/lib/
-                // financingTypes.js). Sem isto o email era a única superfície a
-                // dizê-lo de outra maneira.
-                'heading' => 'Crédito ao Consumo (Novo Banco)',
-                'intro' => 'Para avançarmos com a análise do teu crédito ao consumo junto do Novo Banco, solicitamos o envio dos seguintes documentos.',
+                'intro' => 'Para avançarmos com a análise do teu crédito ao consumo, solicitamos o envio dos seguintes documentos.',
             ],
         ];
-        $cfg       = $byType[$financingType] ?? $byType['Crédito Pessoal'];
+        $cfg       = $byType[$financingType] ?? $fallback;
         $pillLabel = $cfg['pill'];
         // Sem 'heading' o tipo escreve-se como está guardado — o que vale para
         // todos os tipos menos um, e mantém legíveis os processos antigos com
         // texto livre («Transferência BBVA», «Construção - Linha de Crédito»).
         //
-        // Lido do tipo EXATO, nunca do $cfg: o $cfg cai no Crédito Pessoal
+        // Lido do tipo EXATO, nunca do $cfg: o $cfg cai no texto por omissão
         // quando o tipo não está no mapa, e um cabeçalho herdado por essa via
         // poria o nome do produto errado no email de um processo antigo.
         $headingType = $byType[$financingType]['heading'] ?? $financingType;
