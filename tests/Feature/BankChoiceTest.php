@@ -91,7 +91,10 @@ class BankChoiceTest extends TestCase
 
         $details = FundingProposal::create([
             'proposal_id'       => $proposal->id,
-            'financing_type'    => 'Crédito Pessoal',
+            // LF-1142: tipo sem banco exclusivo. O «Crédito Pessoal» passou a ser o
+            // produto exclusivo do Novo Banco (App\Support\BankEligibility) e este
+            // teste exercita envios/escolhas noutros bancos.
+            'financing_type'    => 'Nova Aquisição',
             'requested_capital' => 100000,
         ]);
 
