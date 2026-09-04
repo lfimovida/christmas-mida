@@ -1,0 +1,64 @@
+// Review of #263/#268 (04/09) — source contract for the simulators' results slot.
+//
+// `simulatorResultsSlot.test.mjs` proves the pure rule, but reverting
+// SimulatorHealth.jsx to the main branch left every JS test green: nothing
+// checked that the components actually USE the rule. There is no DOM test
+// harness in this repo (no jsdom / react-test-renderer), so this test reads the
+// component sources and asserts the wiring that the pure test cannot see:
+//
+//   1. the old `window.scrollTo({ top: document.body.scrollHeight })` is gone
+//      (it scrolled 2.3 s past the results and made the footer jump);
+//   2. the slot is resolved by `resultsSlotState(...)` and renders the
+//      skeleton, the error panel and the result from that single value;
+//   3. `setLoading(true)` runs in exactly one place, after the validations;
+//   4. every failure branch (`!response.ok` / catch) marks the slot as failed,
+//      and a new submit clears the flag right before `setLoading(true)`.
+//
+//   node --test tests/js/simulatorResultsSlotWiring.test.mjs
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const root = join(dirname(fileURLToPath(import.meta.url)), '..', '..');
+const dir = join(root, 'resources/js/Components/Simulator');
+
+// Simulators converted to the slot. #268 adds VH / VP / Acidentes Pessoais.
+const CONVERTED = [
+    'SimulatorHealth.jsx',
+    'SimulatorHealthRVS.jsx',
+];
+
+for (const file of CONVERTED) {
+    const src = readFileSync(join(dir, file), 'utf8');
+
+    test(`${file}: no scroll to the bottom of the page`, () => {
+        assert.doesNotMatch(src, /document\.body\.scrollHeight/);
+    });
+
+    test(`${file}: the slot is driven by resultsSlotState and renders all three states from it`, () => {
+        assert.match(src, /resultsSlotState\(\{\s*loading,\s*failed:\s*simulationFailed,\s*isResult,\s*resultData\s*\}\)/);
+        assert.match(src, /resultsSlot === "loading" && <SimulatorResultSkeleton/);
+        assert.match(src, /resultsSlot === "error" && <SimulatorResultError/);
+        assert.match(src, /resultsSlot === "results" &&/);
+        assert.equal((src.match(/scrollIntoView\(/g) || []).length, 1, 'exactly one scrollIntoView');
+    });
+
+    test(`${file}: a new submit clears the failure flag and only then turns loading on`, () => {
+        assert.match(src, /setSimulationFailed\(false\);\s*\n\s*setLoading\(true\);/);
+        assert.equal((src.match(/setLoading\(true\)/g) || []).length, 1, 'loading is switched on in exactly one place');
+    });
+
+    test(`${file}: every failure branch marks the slot as failed`, () => {
+        // Each `setLoading(false)` that is followed by an error toast (the
+        // `!response.ok` branch and the `catch`) must also flag the failure.
+        const starts = [...src.matchAll(/setLoading\(false\);/g)].map((m) => m.index);
+        const failing = starts.filter((i) => /type:\s*'error'/.test(src.slice(i, i + 500)));
+        assert.ok(failing.length >= 2, `expected the !ok and catch branches, found ${failing.length}`);
+        for (const i of failing) {
+            const branch = src.slice(i, i + 800);
+            assert.match(branch, /setSimulationFailed\(true\)/, `branch without setSimulationFailed(true):\n${branch}`);
+        }
+    });
+}

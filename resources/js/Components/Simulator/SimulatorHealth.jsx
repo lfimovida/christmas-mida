@@ -12,6 +12,7 @@ import InputError from "../InputError";
 import SimulatorHealthResult from "./SimulatorHealthResult";
 import Loader from "../Loader";
 import SimulatorResultSkeleton from "./SimulatorResultSkeleton";
+import SimulatorResultError from "./SimulatorResultError";
 import { resultsSlotState } from "@/lib/simulatorResultsSlot";
 import MonetaryInput from "../MonetaryInput";
 import { handleToast } from "@/Components/toast";
@@ -22,12 +23,13 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
     const [loading, setLoading] = useState(false);
     const [isResult, setIsResult] = useState(false);
     const [resultData, setResultData] = useState(null);
+    const [simulationFailed, setSimulationFailed] = useState(false);
 
     // LF-100172 — results slot. While the API runs the slot holds a skeleton of
     // the result's size and the page scrolls ONCE to its top (on the click);
     // the cards then swap into the same place, so nothing moves afterwards.
     const resultsRef = useRef(null);
-    const resultsSlot = resultsSlotState({ loading, isResult, resultData });
+    const resultsSlot = resultsSlotState({ loading, failed: simulationFailed, isResult, resultData });
     useEffect(() => {
         if (resultsSlot === "loading" && resultsRef.current) {
             resultsRef.current.scrollIntoView({ behavior: "smooth", block: "start" });
@@ -355,6 +357,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                 if (!isValid) {
                                     setIsResult(false);
                                 } else {
+                                    setSimulationFailed(false);
                                     setLoading(true);
                                     console.log(formData);
 
@@ -404,6 +407,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                                 description: errorMessage
                                             });
                                             setIsResult(false);
+                                            setSimulationFailed(true);
                                             return;
                                         }
 
@@ -449,6 +453,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                                             description: error.message
                                         });
                                         setIsResult(false);
+                                        setSimulationFailed(true);
                                     }
 
                                     setLoading(false);
@@ -462,6 +467,7 @@ export default function SimulatorHealth({ familyRelationships, isPublic = false 
                 </div>
                 <div ref={resultsRef}>
                 {resultsSlot === "loading" && <SimulatorResultSkeleton />}
+                {resultsSlot === "error" && <SimulatorResultError />}
                 {resultsSlot === "results" && <SimulatorHealthResult data={resultData} simulationToken={resultData.simulation_token} isPublic={isPublic} onNewSimulation={() => {
                     // Restore original URL for Google Analytics tracking (public simulator only)
                     if (isPublic) {
