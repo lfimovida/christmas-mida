@@ -17,12 +17,17 @@ use Spatie\Permission\Models\Role;
 use Tests\TestCase;
 
 /**
- * LF-267 — "Crédito ao Consumo" is sold exclusively through Novo Banco.
+ * LF-267 + LF-1142 — "Crédito Pessoal" is sold exclusively through Novo Banco.
  *
  * Before this rule existed the labels said so everywhere and nothing enforced
- * it, with the effect INVERTED: a consumer-credit process could be sent to any
- * of the six contacted banks, and could not be sent to Novo Banco, which was
- * not a registered bank at all.
+ * it, with the effect INVERTED: the process could be sent to any of the six
+ * contacted banks, and could not be sent to Novo Banco, which was not a
+ * registered bank at all.
+ *
+ * LF-1142 then moved the rule to the right product: #209 had hung it on
+ * «Crédito ao Consumo», which is the EMPRESARIAL product and reaches every
+ * bank. Every case below is therefore mirrored — «Crédito Pessoal» is the
+ * restricted one, «Crédito ao Consumo» is the control.
  *
  * The restriction lives on the server on purpose. sendDocumentsToBanks trusts
  * the posted recipients and dispatchBankDocuments() updateOrCreates a
@@ -30,7 +35,7 @@ use Tests\TestCase;
  * would be bypassed by a direct POST and would register a phantom bank on the
  * way. Every test here therefore posts to the endpoint rather than driving UI.
  */
-class ConsumerCreditBankRestrictionTest extends TestCase
+class NovoBancoExclusiveProductTest extends TestCase
 {
     use RefreshDatabase;
 
@@ -113,12 +118,12 @@ class ConsumerCreditBankRestrictionTest extends TestCase
     {
         foreach (['Novo Banco', 'NOVOBANCO', 'novobanco', 'NB'] as $spelling) {
             $this->assertTrue(
-                BankEligibility::allows('Crédito ao Consumo', $spelling),
+                BankEligibility::allows('Crédito Pessoal', $spelling),
                 "«{$spelling}» devia ser reconhecido como Novo Banco."
             );
         }
 
-        $this->assertFalse(BankEligibility::allows('Crédito ao Consumo', 'CGD'));
+        $this->assertFalse(BankEligibility::allows('Crédito Pessoal', 'CGD'));
     }
 
     public function test_an_unrestricted_product_allows_every_bank(): void
@@ -126,16 +131,16 @@ class ConsumerCreditBankRestrictionTest extends TestCase
         // The guard must never become a whitelist for the other products, or
         // landing a new financing type would silently block its sends.
         foreach (['CGD', 'BPI', 'Novo Banco'] as $bank) {
-            $this->assertTrue(BankEligibility::allows('Crédito Pessoal', $bank));
+            $this->assertTrue(BankEligibility::allows('Crédito ao Consumo', $bank));
             $this->assertTrue(BankEligibility::allows(null, $bank));
         }
     }
 
     // ---- Sending documents to banks ----
 
-    public function test_a_consumer_credit_process_cannot_be_sent_to_another_bank(): void
+    public function test_a_personal_credit_process_cannot_be_sent_to_another_bank(): void
     {
-        $proposal = $this->makeProcess('Crédito ao Consumo');
+        $proposal = $this->makeProcess('Crédito Pessoal');
 
         $this->actingAs($this->creditManager)
             ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
@@ -151,7 +156,7 @@ class ConsumerCreditBankRestrictionTest extends TestCase
         // bank_contacts row from whatever bank_name arrives, so a refusal that
         // happened after that write would quietly add a bank to the registry
         // for every typo or probe. The guard has to run first.
-        $proposal = $this->makeProcess('Crédito ao Consumo');
+        $proposal = $this->makeProcess('Crédito Pessoal');
 
         $this->actingAs($this->creditManager)
             ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
@@ -166,9 +171,9 @@ class ConsumerCreditBankRestrictionTest extends TestCase
         );
     }
 
-    public function test_a_consumer_credit_process_can_be_sent_to_novo_banco(): void
+    public function test_a_personal_credit_process_can_be_sent_to_novo_banco(): void
     {
-        $proposal = $this->makeProcess('Crédito ao Consumo');
+        $proposal = $this->makeProcess('Crédito Pessoal');
 
         $this->actingAs($this->creditManager)
             ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
@@ -181,7 +186,7 @@ class ConsumerCreditBankRestrictionTest extends TestCase
     public function test_another_product_is_unaffected(): void
     {
         // The regression guard: the rule must not leak onto the other products.
-        $proposal = $this->makeProcess('Crédito Pessoal');
+        $proposal = $this->makeProcess('Crédito ao Consumo');
 
         $this->actingAs($this->creditManager)
             ->post(route('process.send-documents-to-banks', ['id' => $proposal->id]), [
@@ -193,7 +198,7 @@ class ConsumerCreditBankRestrictionTest extends TestCase
 
     public function test_a_scheduled_send_obeys_the_same_rule(): void
     {
-        $proposal = $this->makeProcess('Crédito ao Consumo');
+        $proposal = $this->makeProcess('Crédito Pessoal');
 
         $this->actingAs($this->creditManager)
             ->post(route('process.schedule-bank-send', ['id' => $proposal->id]), [
@@ -219,7 +224,7 @@ class ConsumerCreditBankRestrictionTest extends TestCase
      */
     public function test_every_bank_list_on_the_detail_page_is_narrowed(): void
     {
-        $proposal = $this->makeProcess('Crédito ao Consumo');
+        $proposal = $this->makeProcess('Crédito Pessoal');
 
         $props = $this->actingAs($this->creditManager)
             ->get(route('process.detail', ['processId' => $proposal->id]))
@@ -236,7 +241,7 @@ class ConsumerCreditBankRestrictionTest extends TestCase
 
     public function test_another_product_still_sees_every_bank_on_the_detail_page(): void
     {
-        $proposal = $this->makeProcess('Crédito Pessoal');
+        $proposal = $this->makeProcess('Crédito ao Consumo');
 
         $props = $this->actingAs($this->creditManager)
             ->get(route('process.detail', ['processId' => $proposal->id]))
@@ -252,10 +257,18 @@ class ConsumerCreditBankRestrictionTest extends TestCase
 
     public function test_the_client_cannot_choose_another_bank(): void
     {
-        $proposal = $this->makeProcess('Crédito ao Consumo', 'Simulação de Bancos Enviada');
+        $proposal = $this->makeProcess('Crédito Pessoal', 'Simulação de Bancos Enviada');
 
         // The map columns are free text: this is a map filled in before the rule
         // existed, offering a bank this product may not use.
+        //
+        // Colunas COMPARÁVEIS de propósito (prestação + seguro de vida +
+        // multirriscos + duração). Desde o #207 um cenário só é publicável se
+        // pelo menos uma coluna produzir um total comparável, e um cenário não
+        // publicável não «resolve» — a página do cliente devolve «Esta simulação
+        // já não está disponível» antes sequer de chegar à regra do banco, o que
+        // fazia este teste passar pela razão errada na primeira metade e falhar
+        // na segunda (falha já presente em main).
         foreach (['NOVOBANCO', 'CGD'] as $bank) {
             FundingSimulationMap::create([
                 'proposal_id'    => $proposal->id,
@@ -264,6 +277,8 @@ class ConsumerCreditBankRestrictionTest extends TestCase
                 'bank_name'      => $bank,
                 'prestacao'      => '250,00€',
                 'duracao'        => '5',
+                'seguro_vida'    => '40,00€',
+                'multirriscos'   => '20,00€',
             ]);
         }
 

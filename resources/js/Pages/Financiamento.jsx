@@ -228,9 +228,11 @@ export default function FinanciamentoPage({ flash, creditDisclosure = {}, credit
                                                 <option key={t.value} value={t.value}>{t.label}</option>
                                             ))}
                                         </select>
-                                        {data.financing_type === "Crédito ao Consumo" && (
+                                        {/* LF-1142: a exclusividade do Novo Banco é do CRÉDITO PESSOAL.
+                                            O #209 tinha-a no «Crédito ao Consumo», que é o produto empresarial. */}
+                                        {data.financing_type === "Crédito Pessoal" && (
                                             <p className="mt-2 text-xs text-neutral-600 leading-relaxed">
-                                                O crédito ao consumo é disponibilizado exclusivamente através do <span className="font-semibold">Novo Banco</span>.
+                                                O crédito pessoal é disponibilizado exclusivamente através do <span className="font-semibold">Novo Banco</span>.
                                             </p>
                                         )}
                                         <InputError message={errors.financing_type} />

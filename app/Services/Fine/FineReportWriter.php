@@ -705,8 +705,10 @@ PROMPT;
     {
         $fonte = $this->sanitize($bank['seguro_vida_fonte'] ?? '', 40);
 
+        // LF-1145: o valor é o prémio ESTIMADO do 1.º ano (a Real Vida recalcula
+        // todos os anos) — o relatório ao cliente tem de o dizer.
         return $fonte === self::SEGURO_VIDA_OURS
-            ? 'Seguro de vida (nosso — Real Vida, mensal)'
+            ? 'Seguro de vida (nosso — Real Vida, mensal, estimado — prémio do 1.º ano)'
             : 'Seguro de vida (proveniência não confirmada, mensal)';
     }
 
