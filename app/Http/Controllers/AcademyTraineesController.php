@@ -269,6 +269,19 @@ class AcademyTraineesController extends Controller
         })->values()->all();
     }
 
+    /**
+     * "O Meu Progresso" (Área do Formando) — progresso por formação/módulo:
+     * vídeos vistos (academy_video_progress) + resultados dos testes
+     * (quiz attempts avaliados).
+     *
+     * Cálculo do progresso:
+     * - vídeos: % = vídeos concluídos / total de vídeos do módulo;
+     * - testes: por quiz do módulo, conta a melhor tentativa avaliada (score
+     *   0-100); a componente do módulo é a média dessas melhores notas;
+     * - % do módulo = média das componentes existentes (só vídeos, só testes,
+     *   ou média das duas quando ambas existem);
+     * - % global da formação = média dos módulos com conteúdo.
+     */
     public function myProgress()
     {
         $user = Auth::user();
@@ -276,14 +289,7 @@ class AcademyTraineesController extends Controller
             ->with([
                 'candidate',
                 'enrollments.academyClass',
-                'enrollments.evaluations.module',
                 'quizAttempts.quiz.module',
-                'quizAttempts.quiz.sections' => function($query) {
-                    $query->orderBy('ordem');
-                },
-                'quizAttempts.quiz.questions.section' => function($query) {
-                    $query->orderBy('ordem');
-                }
             ])
             ->first();
 
@@ -291,8 +297,89 @@ class AcademyTraineesController extends Controller
             return redirect()->route('homepage')->with('error', 'Não é formando.');
         }
 
+        $tipo = \App\Models\AcademyModule::tipoForCargo($trainee->candidate?->cargo_pretendido);
+
+        $query = \App\Models\AcademyModule::where('is_active', true)->with(['videos', 'quizzes']);
+        if ($tipo) {
+            $query->where('tipo', $tipo);
+        }
+        $modules = $query->orderBy('ordem')->get();
+
+        $progress = \App\Models\AcademyVideoProgress::where('user_id', $user->id)
+            ->get()
+            ->keyBy('video_id');
+
+        $attempts = $trainee->quizAttempts;
+
+        $modulesPayload = $modules->map(function ($module) use ($progress, $attempts) {
+            $totalVideos = $module->videos->count();
+            $doneVideos = $module->videos
+                ->filter(fn ($v) => $progress->get($v->id)?->completed_at !== null)
+                ->count();
+            $videoPct = $totalVideos > 0 ? round($doneVideos / $totalVideos * 100) : null;
+
+            // Melhor tentativa avaliada por quiz deste módulo.
+            $moduleAttempts = $attempts->filter(fn ($a) => $a->quiz?->module_id === $module->id);
+            $bestByQuiz = $moduleAttempts
+                ->where('status', 'graded')
+                ->filter(fn ($a) => $a->score !== null)
+                ->groupBy('quiz_id')
+                ->map(fn ($group) => $group->max(fn ($a) => (float) $a->score));
+            $quizPct = $bestByQuiz->isNotEmpty() ? round($bestByQuiz->avg()) : null;
+
+            $components = array_values(array_filter([$videoPct, $quizPct], fn ($v) => $v !== null));
+            $modulePct = count($components) > 0 ? (int) round(array_sum($components) / count($components)) : null;
+
+            return [
+                'id' => $module->id,
+                'nome' => $module->nome,
+                'descricao' => $module->descricao,
+                'total_videos' => $totalVideos,
+                'completed_videos' => $doneVideos,
+                'video_pct' => $videoPct,
+                'quiz_pct' => $quizPct,
+                'quizzes_avaliados' => $bestByQuiz->count(),
+                'pct' => $modulePct,
+                'is_completed' => $modulePct === 100,
+            ];
+        })->values();
+
+        $withContent = $modulesPayload->filter(fn ($m) => $m['pct'] !== null);
+        $overallPct = $withContent->isNotEmpty() ? (int) round($withContent->avg('pct')) : 0;
+
+        $cargo = trim((string) $trainee->candidate?->cargo_pretendido);
+
+        // Testes realizados (para a secção "Testes de Avaliação Realizados").
+        $attemptsPayload = $attempts
+            ->sortByDesc('started_at')
+            ->map(fn ($a) => [
+                'id' => $a->id,
+                'quiz_titulo' => $a->quiz?->titulo,
+                'module_nome' => $a->quiz?->module?->nome,
+                'status' => $a->status,
+                'score' => $a->score !== null ? (float) $a->score : null,
+                'completed_at' => $a->completed_at?->toISOString(),
+            ])->values();
+
         return Inertia::render('Academy/Trainee/Progress', [
-            'trainee' => $trainee,
+            'formacao' => [
+                'titulo' => $cargo !== '' ? "Formação de {$cargo}" : 'A Minha Formação',
+                'perfil' => $cargo !== '' ? $cargo : null,
+                'overall_pct' => $overallPct,
+            ],
+            'modules' => $modulesPayload,
+            'attempts' => $attemptsPayload,
+            'enrollments' => $trainee->enrollments->map(fn ($e) => [
+                'id' => $e->id,
+                'turma' => $e->academyClass?->nome,
+                'attendance_count' => $e->attendance_count,
+                'absences_count' => $e->absences_count,
+            ])->values(),
+            'traineeInfo' => [
+                'nome' => $trainee->candidate?->nome_completo ?? $user->name,
+                'registration_date' => $trainee->registration_date?->toDateString(),
+                'status' => $trainee->status,
+            ],
         ]);
     }
 
