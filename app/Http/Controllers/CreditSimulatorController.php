@@ -423,10 +423,17 @@ class CreditSimulatorController extends Controller
             $emailSent = $this->sendSimulationEmail($lead, $simulator, $insurer, $state);
         }
 
+        // Revisão #286 — o que fica em sessão é o que ESTA pessoa pediu NESTA
+        // sessão (acumulado entre os seus próprios pedidos), nunca o que a
+        // lead já tinha acumulado de submissões anteriores. A lead é
+        // partilhada por quem tenha o mesmo telefone ou email: se a página
+        // mostrasse «registámos o seu pedido para receber por email» a quem só
+        // pediu uma chamada, qualquer pessoa com um número alheio ficava a
+        // saber que esse número já era uma lead nossa (e o que tinha pedido).
         $state['lead_id'] = $lead->id;
         $state['contact'] = [
-            'request_email' => (bool) $lead->creditSimulation?->request_email,
-            'request_call' => (bool) $lead->creditSimulation?->request_call,
+            'request_email' => $requestEmail || (bool) ($state['contact']['request_email'] ?? false),
+            'request_call' => $requestCall || (bool) ($state['contact']['request_call'] ?? false),
             // O que se conseguiu de facto — para a página dizer a verdade.
             'email_sent' => $emailSent || (bool) ($state['contact']['email_sent'] ?? false),
         ];

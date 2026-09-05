@@ -305,7 +305,15 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                     <TextInput title="Nome" value={editForm.data.name} onChange={(e) => editForm.setData("name", e.target.value)} className="px-4 py-2" errorMessage={editForm.errors.name} />
                                     <TextInput title="Telefone" optional value={editForm.data.phone} onChange={(e) => editForm.setData("phone", e.target.value)} className="px-4 py-2" errorMessage={editForm.errors.phone} />
                                     <TextInput title="Email" optional type="email" value={editForm.data.email} onChange={(e) => editForm.setData("email", e.target.value)} className="px-4 py-2" errorMessage={editForm.errors.email} />
-                                    <SelectInput title="Origem" options={sources} value={editForm.data.source} onChange={(e) => editForm.setData("source", e.target.value)} errorMessage={editForm.errors.source} />
+                                    {/* Revisão #286 — a origem de uma lead do simulador é um facto, não se edita. */}
+                                    {lead.source === "simulador_credito" ? (
+                                        <div className="text-sm">
+                                            <div className="font-semibold text-gray-700">Origem</div>
+                                            <div className="text-gray-500">Simulador de Crédito (não editável)</div>
+                                        </div>
+                                    ) : (
+                                        <SelectInput title="Origem" options={sources} value={editForm.data.source} onChange={(e) => editForm.setData("source", e.target.value)} errorMessage={editForm.errors.source} />
+                                    )}
                                     <SelectInput title="Interesse" options={interests} value={editForm.data.interest} onChange={(e) => editForm.setData("interest", e.target.value)} errorMessage={editForm.errors.interest} />
                                     <SelectInput title="Estado" options={statuses} value={editForm.data.status} onChange={(e) => editForm.setData("status", e.target.value)} errorMessage={editForm.errors.status} />
                                     <TextAreaInput title="Notas" optional value={editForm.data.notes} onChange={(e) => editForm.setData("notes", e.target.value)} />

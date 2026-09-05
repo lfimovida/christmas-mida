@@ -43,6 +43,19 @@ class Lead extends Model
     public const SOURCE_CREDIT_SIMULATOR = 'simulador_credito';
 
     /**
+     * Revisão #286 — as origens que se podem ESCOLHER ao criar ou editar uma
+     * lead à mão. «Simulador de Crédito» não é uma delas: é um facto (a
+     * pessoa passou pelo simulador público e a simulação está em
+     * lead_credit_simulations), só o fluxo público e a migração a atribuem.
+     * Sem isto, quem tinha uma lead do simulador atribuída podia mudar-lhe a
+     * origem para «Pessoais» e tirá-la do separador da direção (e do dedupe:
+     * a simulação seguinte da mesma pessoa virava um segundo cartão); e uma
+     * lead pessoal marcada à mão como «Simulador» entrava na regra de
+     * reabertura sem nunca ter tido simulação.
+     */
+    public const MANUAL_SOURCES = ['pessoal', 'centro_lf', 'microsite'];
+
+    /**
      * Legacy → new source map so historic rows and any caller still passing the
      * Phase-1 origins resolve to the XD taxonomy instead of falling back to a
      * default. Kept in sync with the taxonomy migration's data backfill.

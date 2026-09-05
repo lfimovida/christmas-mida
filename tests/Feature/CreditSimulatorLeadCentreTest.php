@@ -928,4 +928,162 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->assertSame(1, Lead::creditSimulatorRetentionDue()->count());
         $this->assertDatabaseHas('leads', ['id' => $lead->id]);
     }
+
+    // ------------------------------------------- revisão adversarial (#286)
+
+    /**
+     * Revisão #286 — uma lead PESSOAL de um consultor com o mesmo telefone é
+     * outro cartão: a submissão pública nunca a reaproveita nem a reabre
+     * (senão qualquer pessoa com o número de um cliente tirava a lead ao
+     * consultor). É a prova da regra «só leads de origem simulador» do
+     * existingLeadFor() — sem ela, a reabertura despia a lead do consultor.
+     */
+    public function test_a_personal_lead_with_the_same_contact_is_never_merged_or_reopened(): void
+    {
+        Notification::fake();
+        $consultant = $this->userWithRole('Consultant');
+        $personal = Lead::create(['source' => 'pessoal', 'name' => 'Cliente do Consultor', 'phone' => '912345678', 'interest' => 'seguro', 'owner_id' => $consultant->id]);
+        $personal->forceFill(['status' => 'perdido', 'assigned_consultant_id' => $consultant->id])->save();
+
+        $this->simulate();
+        $this->requestContact(['client_email' => '', 'client_phone' => '+351 912 345 678'])->assertSessionHasNoErrors();
+
+        $this->assertSame(2, Lead::count());
+        $personal->refresh();
+        $this->assertSame('perdido', $personal->status);
+        $this->assertSame($consultant->id, $personal->assigned_consultant_id);
+        $this->assertSame('pessoal', $personal->source);
+        $this->assertNull($personal->creditSimulation);
+        $this->assertDatabaseMissing('lead_activities', ['lead_id' => $personal->id, 'event' => 'reopened']);
+
+        $simulator = Lead::where('source', Lead::SOURCE_CREDIT_SIMULATOR)->firstOrFail();
+        $this->assertSame('912345678', $simulator->phone_normalized);
+        $this->assertNull($simulator->assigned_consultant_id);
+    }
+
+    /**
+     * Revisão #286 — uma reabertura avisa SEMPRE, mesmo dentro da janela de
+     * dedupe (a GC marcou «perdido» há cinco minutos e a pessoa voltou a
+     * simular): aí o `$returning` é falso e é o `$reopened` que tem de
+     * disparar o aviso. O teste de reabertura existente data a lead dois
+     * meses atrás, por isso não distinguia as duas condições.
+     */
+    public function test_a_reopening_inside_the_dedupe_window_still_tells_the_team(): void
+    {
+        Notification::fake();
+        $ceo = $this->userWithRole('CEO');
+
+        $this->simulate();
+        $this->requestContact();
+        $lead = Lead::firstOrFail();
+        Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 1);
+
+        $this->actingAs($ceo)->patch(route('leads.move', $lead->id), ['status' => 'perdido'])->assertSessionHasNoErrors();
+        $this->assertSame('perdido', $lead->fresh()->status);
+
+        // Minutos depois, noutra sessão: a mesma pessoa volta.
+        $this->flushSession();
+        $this->simulate(['term_years' => 25]);
+        $this->requestContact()->assertSessionHasNoErrors();
+
+        $lead->refresh();
+        $this->assertSame(1, Lead::count());
+        $this->assertSame('novo', $lead->status);
+        Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 2);
+        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class, function ($notification) {
+            $data = $notification->logData();
+
+            return ($data['reopened'] ?? false) === true && $data['previous_status_label'] === 'Perdido';
+        });
+    }
+
+    /**
+     * Revisão #286 — a exportação de «Todas» respeita a estrutura de quem
+     * exporta: um SuperAdmin sem subordinados não leva a lead pessoal de um
+     * consultor de outra estrutura (leva as suas e as do simulador). O teste
+     * de âmbito existente usa a origem do simulador, onde o âmbito não
+     * distingue nada — sem este, tirar o applyScope() da exportação passava.
+     */
+    public function test_the_export_of_all_leads_respects_the_viewers_structure(): void
+    {
+        $superAdmin = $this->userWithRole('SuperAdmin');
+        $consultant = $this->userWithRole('Consultant');
+        Lead::create(['source' => 'pessoal', 'name' => 'Lead Alheia', 'phone' => '933333333', 'interest' => 'seguro', 'owner_id' => $consultant->id])
+            ->forceFill(['assigned_consultant_id' => $consultant->id])->save();
+        Lead::create(['source' => 'pessoal', 'name' => 'Lead Propria', 'phone' => '944444444', 'interest' => 'seguro', 'owner_id' => $superAdmin->id]);
+        $this->makeSimulatorLead(['name' => 'Ana Simulador', 'email' => 'ana@example.com', 'phone' => '911111111']);
+
+        $csv = $this->actingAs($superAdmin)->get(route('leads.export'))->assertOk()->streamedContent();
+
+        $this->assertCount(3, $this->csvLines($csv));
+        $this->assertStringContainsString('Lead Propria', $csv);
+        $this->assertStringContainsString('Ana Simulador', $csv);
+        $this->assertStringNotContainsString('Lead Alheia', $csv);
+    }
+
+    /**
+     * Revisão #286 — a página de resultados nunca revela o que uma lead JÁ
+     * TINHA pedido: quem submete só um telefone e pede uma chamada vê «vai
+     * ser contactado», não o «registámos o pedido de email» que outra sessão
+     * (ou outra pessoa com o mesmo número) tinha deixado. Sem isto o
+     * formulário público era um oráculo de «este número já é vosso cliente?».
+     */
+    public function test_the_results_page_never_reveals_what_an_existing_lead_had_asked_for(): void
+    {
+        $this->simulate();
+        $this->requestContact(['request_email' => true, 'request_call' => false])->assertSessionHasNoErrors();
+        $this->assertTrue(Lead::firstOrFail()->creditSimulation->request_email);
+
+        // Outra sessão, só com o telefone, só chamada.
+        $this->flushSession();
+        $this->simulate(['term_years' => 25]);
+        $this->requestContact(['client_email' => '', 'request_email' => false, 'request_call' => true])->assertSessionHasNoErrors();
+
+        $this->assertSame(1, Lead::count());
+        $this->get(route('credit-simulator.public.results'))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('contactRequest.submitted', true)
+                ->where('contactRequest.requestCall', true)
+                ->where('contactRequest.requestEmail', false));
+    }
+
+    /**
+     * Revisão #286 — a origem «Simulador de Crédito» é um facto, não uma
+     * escolha: quem tem a lead atribuída não a muda para «Pessoais» (tirava-a
+     * do separador da direção e do dedupe — a simulação seguinte era um
+     * segundo cartão), e uma lead criada à mão não nasce com essa origem.
+     */
+    public function test_the_simulator_origin_cannot_be_edited_away_nor_chosen_by_hand(): void
+    {
+        Notification::fake();
+        $ceo = $this->userWithRole('CEO');
+        $consultant = $this->userWithRole('Consultant');
+        $lead = $this->makeSimulatorLead();
+        $this->actingAs($ceo)->patch(route('leads.assign', $lead->id), ['assigned_consultant_id' => $consultant->id])->assertSessionHasNoErrors();
+
+        $this->actingAs($consultant)
+            ->put(route('leads.update', $lead->id), [
+                'name' => 'Ana Silva', 'email' => 'ana@example.com', 'phone' => '911111111',
+                'source' => 'pessoal', 'interest' => 'financiamento', 'status' => 'contactado',
+            ])
+            ->assertSessionHasNoErrors();
+
+        $lead->refresh();
+        $this->assertSame(Lead::SOURCE_CREDIT_SIMULATOR, $lead->source);
+        $this->assertSame('contactado', $lead->status);
+
+        // A direção continua a vê-la no separador do simulador.
+        $this->actingAs($ceo)
+            ->get(route('leads.index', ['origin' => 'simulador']))
+            ->assertInertia(fn (AssertableInertia $page) => $page->has('leads', 1)->where('leads.0.id', $lead->id));
+
+        // Criar à mão com a origem do simulador não passa, e o seletor não a oferece.
+        $this->actingAs($ceo)
+            ->post(route('leads.store'), ['name' => 'Manual', 'phone' => '955555555', 'source' => Lead::SOURCE_CREDIT_SIMULATOR, 'interest' => 'financiamento'])
+            ->assertSessionHasErrors('source');
+        $this->actingAs($ceo)
+            ->get(route('leads.index'))
+            ->assertInertia(fn (AssertableInertia $page) => $page->where('sources', fn ($s) => ! collect($s)->contains('id', Lead::SOURCE_CREDIT_SIMULATOR)));
+    }
 }

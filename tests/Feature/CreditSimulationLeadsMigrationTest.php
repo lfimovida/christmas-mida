@@ -235,4 +235,43 @@ class CreditSimulationLeadsMigrationTest extends TestCase
 
         $this->assertSame(0, Lead::where('source', 'simulador_credito')->count());
     }
+
+    /**
+     * Revisão #286 — histórico de atribuições cujos utilizadores já foram
+     * apagados (as FKs antigas põem os ids a NULL, os nomes desnormalizados
+     * ficam): a lead migra para o centro (sem responsável → pool), a
+     * cronologia guarda o nome e a migração não rebenta.
+     */
+    public function test_assignment_history_survives_deleted_users(): void
+    {
+        $this->recreateLegacyTables();
+        $legacy = $this->insertLegacyLead([
+            'assigned_user_id' => null,
+            'assigned_by' => null,
+            'assigned_at' => '2026-09-01 09:30:00',
+        ]);
+        DB::table('credit_simulation_lead_assignments')->insert([
+            'lead_id' => $legacy,
+            'from_user_id' => null,
+            'from_user_name' => null,
+            'to_user_id' => null,
+            'to_user_name' => 'Consultor Apagado',
+            'assigned_by' => null,
+            'assigned_by_name' => 'Super GC Apagada',
+            'created_at' => '2026-09-01 09:30:00',
+        ]);
+
+        $this->migration()->up();
+
+        $lead = Lead::where('email', 'maria.antiga@example.com')->firstOrFail();
+        $this->assertNull($lead->assigned_consultant_id);
+        $this->assertSame('pool', $lead->pool_state);
+        $this->assertDatabaseHas('lead_activities', [
+            'lead_id' => $lead->id,
+            'event' => 'assigned',
+            'author_id' => null,
+            'note' => 'Atribuída por Super GC Apagada.',
+        ]);
+        $this->assertFalse(Schema::hasTable('credit_simulation_leads'));
+    }
 }

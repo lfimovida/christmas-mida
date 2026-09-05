@@ -526,7 +526,9 @@ class LeadController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'nullable|email|max:255',
             'phone' => 'nullable|string|max:32',
-            'source' => 'required|in:' . implode(',', Lead::SOURCES),
+            // Revisão #286 — a origem «Simulador de Crédito» não se escolhe à
+            // mão (ver Lead::MANUAL_SOURCES).
+            'source' => 'required|in:' . implode(',', Lead::MANUAL_SOURCES),
             'interest' => 'required|in:' . implode(',', Lead::INTERESTS),
             'status' => 'nullable|in:' . implode(',', Lead::STATUSES),
             'assigned_consultant_id' => 'nullable|exists:users,id',
@@ -594,13 +596,22 @@ class LeadController extends Controller
             'name' => 'required|string|max:255',
             'email' => 'nullable|email|max:255',
             'phone' => 'nullable|string|max:32',
-            'source' => 'required|in:' . implode(',', Lead::SOURCES),
+            // Revisão #286 — a origem de uma lead do simulador é um facto, não
+            // se edita (o formulário mostra-a como texto); nas outras leads só
+            // se escolhe entre as origens manuais (ver Lead::MANUAL_SOURCES).
+            'source' => $lead->isFromCreditSimulator()
+                ? 'sometimes'
+                : 'required|in:' . implode(',', Lead::MANUAL_SOURCES),
             'interest' => 'required|in:' . implode(',', Lead::INTERESTS),
             'status' => 'required|in:' . implode(',', Lead::STATUSES),
             'priority_flag' => 'nullable|boolean',
             'rating' => 'nullable|integer|min:0|max:3',
             'notes' => 'nullable|string',
         ]);
+
+        if ($lead->isFromCreditSimulator()) {
+            unset($validated['source']);
+        }
 
         $previousStatus = $lead->status;
         $lead->fill($validated);
@@ -1446,9 +1457,10 @@ class LeadController extends Controller
         return array_map(fn ($s) => ['id' => $s, 'name' => Lead::statusLabel($s)], Lead::STATUSES);
     }
 
+    /** As origens que se escolhem ao criar/editar uma lead à mão (ver Lead::MANUAL_SOURCES). */
     private function sourceOptions(): array
     {
-        return array_map(fn ($s) => ['id' => $s, 'name' => $this->sourceLabel($s)], Lead::SOURCES);
+        return array_map(fn ($s) => ['id' => $s, 'name' => $this->sourceLabel($s)], Lead::MANUAL_SOURCES);
     }
 
     private function interestOptions(): array
