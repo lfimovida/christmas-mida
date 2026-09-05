@@ -6585,13 +6585,38 @@ class ProcessManagementController extends Controller
      */
     public static function purgeFines(Proposal|int $proposal): void
     {
+        $proposalId = $proposal instanceof Proposal ? $proposal->id : $proposal;
+        $directory  = self::finesDirectory($proposal);
+
         foreach ([self::FINE_DISK, 'public'] as $disk) {
             try {
-                Storage::disk($disk)->deleteDirectory(self::finesDirectory($proposal));
-            } catch (\Throwable $e) {
-                Log::warning('Falha ao expurgar as FINEs do processo', [
-                    'proposal_id' => $proposal instanceof Proposal ? $proposal->id : $proposal,
+                // Os discos locais estão configurados com `throw => false`
+                // (config/filesystems.php), por isso um deleteDirectory que
+                // falha NÃO lança: devolve `false`. Sem olhar para o valor de
+                // retorno, um expurgo falhado era MUDO — a linha da FINE ficava
+                // carimbada com purged_at, a FINE saía do detalhe e do Mapa, e o
+                // PDF com o nome, o NIF e as taxas do cliente continuava no
+                // disco sem uma única linha de log. Numa erradicação RGPD,
+                // falhar em silêncio é pior do que falhar.
+                $deleted = Storage::disk($disk)->deleteDirectory($directory);
+
+                if ($deleted && Storage::disk($disk)->directoryMissing($directory)) {
+                    continue;
+                }
+
+                Log::error('Expurgo RGPD: as FINEs do processo NÃO saíram do disco', [
+                    'proposal_id' => $proposalId,
                     'disk'        => $disk,
+                    'directory'   => $directory,
+                ]);
+            } catch (\Throwable $e) {
+                // Continua alcançável: um symlink dentro da pasta faz o
+                // Flysystem lançar SymbolicLinkEncountered, que não é o
+                // UnableToDeleteDirectory que o `throw => false` engole.
+                Log::error('Falha ao expurgar as FINEs do processo', [
+                    'proposal_id' => $proposalId,
+                    'disk'        => $disk,
+                    'directory'   => $directory,
                     'error'       => $e->getMessage(),
                 ]);
             }

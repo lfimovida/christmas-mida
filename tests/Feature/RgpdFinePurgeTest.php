@@ -306,6 +306,136 @@ class RgpdFinePurgeTest extends TestCase
         $this->assertNotNull($fine->path);
         $this->assertSame(1, BankSendDraft::where('proposal_id', $proposal->id)->count());
         $this->assertNull($consent->fresh()->rejected_at);
+
+        // E o PREÇO desta ordem, escrito para quem decidir mudá-la: os bytes
+        // foram apagados dentro da transação e não voltam com o rollback. A
+        // FINE volta a aparecer no detalhe, com o nome original e um link — e
+        // esse link já não tem ficheiro. Tem de dar 404, nunca 500.
+        Storage::disk('private')->assertMissing($fine->path);
+
+        $staff = User::factory()->create();
+        $staff->assignRole('CEO');
+        $this->actingAs($staff)
+            ->get(route('process.fines.view', ['id' => $proposal->id, 'fineId' => $fine->id]))
+            ->assertNotFound();
+    }
+
+    /**
+     * O raio de ação do "apagar por diretoria" — a afirmação mais forte deste
+     * PR e a mais arriscada. `fines/{proposal_id}` é um PREFIXO do nome da
+     * pasta de outro processo (o 7 e o 79), é um SUFIXO da de um terceiro (o 7
+     * e o 97), e a raiz `fines/` também tem ficheiros à solta: o
+     * `fines:move-to-private` põe lá os órfãos em quarentena. Apagar por
+     * diretoria não pode virar apagar por prefixo, nem levar a raiz.
+     */
+    public function test_the_directory_delete_takes_this_process_and_nothing_next_door(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $fine = $this->plantSubmittedFine($proposal);
+        Storage::disk('public')->put($fine->path, '%PDF-1.4 cópia legada');
+
+        $neighbours = [
+            // A pasta de um processo cujo id COMEÇA pelo id deste.
+            "fines/{$proposal->id}9/fine-do-vizinho.pdf",
+            // E de um cujo id TERMINA no id deste.
+            "fines/9{$proposal->id}/fine-do-outro.pdf",
+            // Um ficheiro na raiz de fines/, fora de qualquer processo.
+            'fines/orfa-em-quarentena.pdf',
+        ];
+        foreach ($neighbours as $path) {
+            Storage::disk('private')->put($path, '%PDF-1.4 de outro processo');
+            Storage::disk('public')->put($path, '%PDF-1.4 de outro processo');
+        }
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        foreach (['private', 'public'] as $disk) {
+            Storage::disk($disk)->assertMissing($fine->path);
+            foreach ($neighbours as $path) {
+                Storage::disk($disk)->assertExists($path);
+            }
+        }
+    }
+
+    /**
+     * O Mapa de Simulações — e com ele a página de escolha do banco que o
+     * cliente recebe por link — não pode continuar a oferecer uma FINE
+     * expurgada: o ficheiro já não existe e o nome do documento é "Removido".
+     *
+     * Sem este teste o `whereNull('purged_at')` do SimulationMapService era
+     * mutação livre: apagá-lo deixava 66 testes verdes.
+     */
+    public function test_the_simulation_map_stops_offering_a_purged_fine(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $fine = $this->plantSubmittedFine($proposal);
+
+        $scenario = ['type' => 'variavel_6m', 'banks' => [['bank_name' => 'BPI']]];
+
+        $this->assertSame(
+            ['BPI' => $fine->id],
+            \App\Services\SimulationMapService::finesForScenario($proposal, $scenario),
+            'antes do expurgo é esta a FINE que o cliente vê na coluna do BPI',
+        );
+
+        RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST'));
+
+        $this->assertSame(
+            [],
+            \App\Services\SimulationMapService::finesForScenario($proposal->fresh(), $scenario),
+            'uma FINE expurgada não pode continuar a ser oferecida ao cliente',
+        );
+    }
+
+    /**
+     * Um expurgo que FALHA a apagar os bytes não pode ser mudo.
+     *
+     * Os discos locais estão configurados com `throw => false`
+     * (config/filesystems.php), por isso um `deleteDirectory` que falha não
+     * lança — devolve `false`. Sem olhar para o valor de retorno, a linha ficava
+     * carimbada com `purged_at`, a FINE saía da listagem, e o PDF com o nome, o
+     * NIF e as taxas do cliente continuava no disco sem uma linha de log.
+     */
+    public function test_a_disk_that_refuses_to_delete_the_directory_is_logged_as_an_error(): void
+    {
+        [$proposal] = $this->makeConsentedProcess();
+        $this->plantSubmittedFine($proposal);
+
+        $refuses = \Mockery::mock(\Illuminate\Contracts\Filesystem\Filesystem::class)->shouldIgnoreMissing();
+        $refuses->shouldReceive('deleteDirectory')->andReturn(false);
+        Storage::set('private', $refuses);
+
+        \Illuminate\Support\Facades\Log::spy();
+
+        \App\Http\Controllers\ProcessManagementController::purgeFines($proposal);
+
+        \Illuminate\Support\Facades\Log::shouldHaveReceived('error')
+            ->withArgs(fn ($message, $context = []) => str_contains((string) $message, 'FINEs')
+                && ($context['disk'] ?? null) === 'private'
+                && ($context['proposal_id'] ?? null) === $proposal->id)
+            ->once();
+    }
+
+    /**
+     * Estado parcial: uma linha de FINE cujo ficheiro já desapareceu (apagado à
+     * mão no disco, ou uma linha que sobreviveu a um `deleteFine` interrompido)
+     * não pode partir a retirada — a pasta é apagada exista ela ou não, e a
+     * linha é carimbada na mesma.
+     */
+    public function test_a_fine_row_whose_file_is_already_gone_still_gets_purged(): void
+    {
+        [$proposal, $consent] = $this->makeConsentedProcess();
+        $fine = $this->plantSubmittedFine($proposal);
+        Storage::disk('private')->delete($fine->path);
+
+        $this->assertSame(
+            RgpdConsentWithdrawalService::RESULT_OK,
+            RgpdConsentWithdrawalService::withdraw($consent, '245678913', Request::create('/', 'POST')),
+        );
+
+        $fine->refresh();
+        $this->assertNotNull($fine->purged_at);
+        $this->assertNull($fine->path);
     }
 
     /** Um processo sem FINEs nem rascunho não pode partir a retirada. */
