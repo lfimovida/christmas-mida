@@ -29,6 +29,10 @@ const EVENT_LABEL = {
     note: "Nota",
     contacted: "Contacto registado",
     converted: "Conversão em proposta",
+    // LF-1137 — cada simulação no Simulador de Crédito é uma entrada própria;
+    // uma lead fechada que volta a simular é reaberta (André, 05/09).
+    simulation: "Simulação de crédito",
+    reopened: "Lead reaberta",
 };
 
 function formatDateTime(iso) {
@@ -459,7 +463,39 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                                 Devolvida ao centro de leads{entry.meta?.attempts ? ` após ${entry.meta.attempts} tentativas` : ""}
                                             </p>
                                         )}
-                                        {entry.note && <p className="text-sm text-gray-700 whitespace-pre-wrap">{entry.note}</p>}
+                                        {entry.event === "simulation" && entry.meta && (
+                                            <dl className="mt-1 grid grid-cols-2 gap-x-3 gap-y-0.5 text-xs text-gray-600">
+                                                {entry.meta.submission && (
+                                                    <div className="col-span-2 text-[11px] uppercase tracking-wide text-gray-400">
+                                                        {entry.meta.submission}ª simulação
+                                                        {entry.meta.reopened ? " · reabriu a lead" : ""}
+                                                    </div>
+                                                )}
+                                                <dt className="text-gray-400">Montante</dt>
+                                                <dd className="text-right">{formatMoney(entry.meta.loan_amount)}</dd>
+                                                <dt className="text-gray-400">Valor de aquisição</dt>
+                                                <dd className="text-right">{formatMoney(entry.meta.acquisition_value)}</dd>
+                                                <dt className="text-gray-400">Prazo</dt>
+                                                <dd className="text-right">{entry.meta.term_years ? `${entry.meta.term_years} anos` : "—"}</dd>
+                                                <dt className="text-gray-400">Nascimento 1.º titular</dt>
+                                                <dd className="text-right">{formatDate(entry.meta.birth_date_1)}</dd>
+                                                {entry.meta.birth_date_2 && (
+                                                    <>
+                                                        <dt className="text-gray-400">Nascimento 2.º titular</dt>
+                                                        <dd className="text-right">{formatDate(entry.meta.birth_date_2)}</dd>
+                                                    </>
+                                                )}
+                                                <dt className="text-gray-400">Pedido</dt>
+                                                <dd className="text-right">{entry.meta.request_label || "—"}</dd>
+                                            </dl>
+                                        )}
+                                        {entry.event === "reopened" && entry.meta && (
+                                            <p className="text-xs text-gray-600">
+                                                Estava «{entry.meta.from_status_label || entry.meta.from_status}» → <strong>Novo</strong>
+                                                {entry.meta.previous_assignee_name ? ` · responsável anterior: ${entry.meta.previous_assignee_name}` : " · sem responsável"}
+                                            </p>
+                                        )}
+                                        {entry.event === "simulation" ? null : entry.note && <p className="text-sm text-gray-700 whitespace-pre-wrap">{entry.note}</p>}
                                         {entry.author && <p className="text-[11px] text-gray-400 mt-0.5">por {entry.author}</p>}
                                     </li>
                                 ))}

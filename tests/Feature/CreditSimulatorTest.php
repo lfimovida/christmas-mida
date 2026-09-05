@@ -230,7 +230,7 @@ class CreditSimulatorTest extends TestCase
             ->assertRedirect(route('credit-simulator.public.results'));
 
         // LF-1137 — a pessoa é uma lead do Centro de Leads (origem «Simulador
-        // de Crédito», no centro para qualquer consultor apanhar) …
+        // de Crédito», no centro; só a direção a vê e atribui — André, 05/09) …
         $this->assertDatabaseHas('leads', [
             'source' => 'simulador_credito',
             'name' => 'Maria Exemplo',

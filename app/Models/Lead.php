@@ -14,6 +14,18 @@ class Lead extends Model
     /** Pipeline stages, in display order. */
     public const STATUSES = ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido'];
 
+    /** O estado em que toda a lead nasce — e a que uma lead reaberta volta. */
+    public const INITIAL_STATUS = 'novo';
+
+    /**
+     * Estados FECHADOS do pipeline: a lead deixou de ser trabalhada (ganha ou
+     * perdida). É o mesmo par que o teto de leads ativas já descontava
+     * (activePoolLeadCount); a LF-1137 (decisão do André, 05/09) usa-o para
+     * saber se uma pessoa que volta a simular reabre a lead ou só lhe
+     * acrescenta a simulação.
+     */
+    public const CLOSED_STATUSES = ['ganho', 'perdido'];
+
     /**
      * Origem da lead (XD taxonomy). The physical `source` column now carries one
      * of these three TRUE origins; "Resgatadas" is a state (resgatada_at set),
@@ -186,7 +198,9 @@ class Lead extends Model
 
     public function activities()
     {
-        return $this->hasMany(LeadActivity::class)->latest();
+        // Desempate pelo id: uma reabertura escreve várias entradas no mesmo
+        // segundo e a cronologia tem de as mostrar pela ordem em que aconteceram.
+        return $this->hasMany(LeadActivity::class)->latest()->orderByDesc('id');
     }
 
     public function proposal()
@@ -400,6 +414,12 @@ class Lead extends Model
         return $this->resgatada_at !== null;
     }
 
+    /** A lead está fechada (ganha ou perdida)? Ver CLOSED_STATUSES. */
+    public function isClosed(): bool
+    {
+        return in_array($this->status, self::CLOSED_STATUSES, true);
+    }
+
     /** Query scope: leads currently sitting in the pool, ready to be taken. */
     public function scopeAvailableInPool($query)
     {
@@ -453,7 +473,7 @@ class Lead extends Model
         return static::query()
             ->where('assigned_consultant_id', $userId)
             ->where('pool_state', 'distributed')
-            ->whereNotIn('status', ['ganho', 'perdido'])
+            ->whereNotIn('status', self::CLOSED_STATUSES)
             ->count();
     }
 
@@ -483,7 +503,7 @@ class Lead extends Model
                 $activeCount = static::query()
                     ->where('assigned_consultant_id', $consultantId)
                     ->where('pool_state', 'distributed')
-                    ->whereNotIn('status', ['ganho', 'perdido'])
+                    ->whereNotIn('status', self::CLOSED_STATUSES)
                     ->lockForUpdate()
                     ->count();
 
@@ -573,5 +593,66 @@ class Lead extends Model
             'from_id' => $previous,
             'attempts' => (int) $this->attempt_count,
         ]);
+    }
+
+    /**
+     * LF-1137 (decisão do André, 05/09) — REABRIR uma lead fechada: volta ao
+     * princípio. Estado → novo, responsável retirado (a direção volta a
+     * distribuir), contador de tentativas a zero e de volta ao centro
+     * (pool_state = pool), para que a lead conte como por distribuir e deixe
+     * de pesar no teto de leads ativas de quem a tinha.
+     *
+     * NADA se apaga: a cronologia fica inteira e ganha duas entradas — a
+     * mudança de estado (no formato de sempre) e um «reopened» com quem a
+     * tinha e porquê. `$reason` diz o motivo em português (o único hoje é
+     * «voltou a simular no Simulador de Crédito»). Devolve o que foi
+     * alterado, para quem chama poder avisar a equipa.
+     */
+    public function reopen(?int $authorId, string $reason, array $meta = []): array
+    {
+        $fromStatus = $this->status;
+        $previousAssignee = $this->assigned_consultant_id;
+        $previousAssigneeName = $previousAssignee ? User::find($previousAssignee)?->name : null;
+
+        $this->status = self::INITIAL_STATUS;
+        $this->assigned_consultant_id = null;
+        $this->pool_state = 'pool';
+        $this->distributed_at = null;
+        $this->resgatada_at = null;
+        $this->attempt_count = 0;
+        $this->contact_outcome = null;
+        $this->first_attempt_at = null;
+        $this->save();
+
+        $this->logActivity('status_changed', $authorId, sprintf(
+            'Estado: %s → %s',
+            self::statusLabel($fromStatus),
+            self::statusLabel(self::INITIAL_STATUS)
+        ), [
+            'from' => $fromStatus,
+            'to' => self::INITIAL_STATUS,
+            'from_label' => self::statusLabel($fromStatus),
+            'to_label' => self::statusLabel(self::INITIAL_STATUS),
+        ]);
+
+        $note = 'Lead reaberta: ' . $reason . '.';
+        if ($previousAssignee !== null) {
+            $note .= ' A atribuição a ' . ($previousAssigneeName ?? ('#' . $previousAssignee)) . ' foi retirada — fica no centro para a direção voltar a distribuir.';
+        } else {
+            $note .= ' Fica no centro para a direção distribuir.';
+        }
+
+        $this->logActivity('reopened', $authorId, $note, $meta + [
+            'from_status' => $fromStatus,
+            'from_status_label' => self::statusLabel($fromStatus),
+            'previous_assignee_id' => $previousAssignee,
+            'previous_assignee_name' => $previousAssigneeName,
+        ]);
+
+        return [
+            'from_status' => $fromStatus,
+            'previous_assignee_id' => $previousAssignee,
+            'previous_assignee_name' => $previousAssigneeName,
+        ];
     }
 }

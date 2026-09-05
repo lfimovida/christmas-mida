@@ -14,6 +14,7 @@ use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Str;
 use Inertia\Inertia;
 
@@ -309,7 +310,13 @@ class CreditSimulatorController extends Controller
         // de saber, porque pode já estar arrumada como perdida.
         $returning = $lead !== null && ! $this->withinDedupeWindow($lead);
 
-        DB::transaction(function () use (&$lead, $isNew, $name, $email, $phone, $simulationAttributes) {
+        // LF-1137 (decisão do André, 05/09) — se a lead estava FECHADA (ganha
+        // ou perdida) e a pessoa volta a simular, a lead volta ao princípio:
+        // estado novo, sem responsável, no centro para a direção distribuir.
+        // Nada se apaga — a cronologia fica inteira. Aberta, só se acrescenta.
+        $reopened = null;
+
+        DB::transaction(function () use (&$lead, &$reopened, $isNew, $name, $email, $phone, $simulationAttributes) {
             if ($isNew) {
                 $lead = new Lead([
                     'source' => Lead::SOURCE_CREDIT_SIMULATOR,
@@ -334,9 +341,16 @@ class CreditSimulatorController extends Controller
 
                 $lead->logActivity('created', null, 'Lead captada automaticamente (Simulador de Crédito).', [
                     'source' => Lead::SOURCE_CREDIT_SIMULATOR,
-                ] + $this->simulationSummary($simulationAttributes));
+                ]);
+                $this->logSimulation($lead, $simulationAttributes, 1, false);
 
                 return;
+            }
+
+            if ($lead->isClosed()) {
+                $reopened = $lead->reopen(null, 'voltou a simular no Simulador de Crédito', [
+                    'source' => Lead::SOURCE_CREDIT_SIMULATOR,
+                ]);
             }
 
             // Enriquecer, não substituir por vazio: quem pediu a chamada só
@@ -355,6 +369,10 @@ class CreditSimulatorController extends Controller
             }
             $lead->save();
 
+            // O que a pessoa pediu NESTA submissão fica na cronologia; na
+            // simulação (a mais recente) os pedidos acumulam-se.
+            $submitted = $simulationAttributes;
+
             $simulation = $lead->creditSimulation;
             if ($simulation) {
                 // Os pedidos acumulam-se (pedir a chamada depois do email não
@@ -365,16 +383,16 @@ class CreditSimulatorController extends Controller
                     'submission_count' => (int) $simulation->submission_count + 1,
                     'last_submitted_at' => now(),
                 ])->save();
+                $submissionNumber = (int) $simulation->submission_count;
             } else {
                 $lead->creditSimulation()->create($simulationAttributes + [
                     'submission_count' => 1,
                     'last_submitted_at' => now(),
                 ]);
+                $submissionNumber = 1;
             }
 
-            $lead->logActivity('note', null, 'Nova simulação no Simulador de Crédito: ' . $this->simulationNote($simulationAttributes), [
-                'source' => Lead::SOURCE_CREDIT_SIMULATOR,
-            ] + $this->simulationSummary($simulationAttributes));
+            $this->logSimulation($lead, $submitted, $submissionNumber, $reopened !== null);
         });
 
         $lead->load('creditSimulation');
@@ -384,8 +402,8 @@ class CreditSimulatorController extends Controller
         // a simulação: mandar outro email por cada carregar do botão treinava
         // a equipa a ignorá-los. Gated pelas Definições de Email e best
         // effort: um email que falha nunca parte a submissão pública.
-        if ($isNew || $returning) {
-            $this->notifyNewLead($lead, $returning);
+        if ($isNew || $returning || $reopened !== null) {
+            $this->notifyNewLead($lead, $returning, $reopened);
         }
 
         // Só se regista uma ALTERAÇÃO de estado (ver a nota longa em
@@ -419,17 +437,39 @@ class CreditSimulatorController extends Controller
     }
 
     /**
+     * LF-1137 — CADA simulação é uma entrada própria na cronologia da lead
+     * (evento `simulation`): montante, valor de aquisição, prazo, datas de
+     * nascimento, o que a pessoa pediu nessa submissão e o número da
+     * submissão. `lead_credit_simulations` guarda só a mais recente; o
+     * histórico inteiro está aqui e sobrevive a reaberturas.
+     */
+    private function logSimulation(Lead $lead, array $attributes, int $submissionNumber, bool $reopened): void
+    {
+        $lead->logActivity('simulation', null, ($submissionNumber === 1 ? 'Simulação' : 'Nova simulação') . ' no Simulador de Crédito: ' . $this->simulationNote($attributes), [
+            'source' => Lead::SOURCE_CREDIT_SIMULATOR,
+            'submission' => $submissionNumber,
+            'reopened' => $reopened,
+        ] + $this->simulationSummary($attributes));
+    }
+
+    /**
      * O resumo da simulação que fica na cronologia da lead — os números que
      * o gestor precisa de ver sem abrir o detalhe.
      */
     private function simulationSummary(array $attributes): array
     {
+        $date = fn ($value) => $value ? Carbon::parse($value)->format('Y-m-d') : null;
+
         return [
             'loan_amount' => (float) $attributes['loan_amount'],
             'acquisition_value' => isset($attributes['acquisition_value']) ? (float) $attributes['acquisition_value'] : null,
             'term_years' => (int) $attributes['term_years'],
+            'birth_date_1' => $date($attributes['birth_date_1'] ?? null),
+            'birth_date_2' => $date($attributes['birth_date_2'] ?? null),
             'request_email' => (bool) $attributes['request_email'],
             'request_call' => (bool) $attributes['request_call'],
+            'request_label' => LeadCreditSimulation::requestLabelFor((bool) $attributes['request_email'], (bool) $attributes['request_call']),
+            'marketing_consent' => (bool) ($attributes['marketing_consent'] ?? false),
         ];
     }
 
@@ -824,7 +864,7 @@ class CreditSimulatorController extends Controller
      * registada e engolida — a pessoa do outro lado tem de ver os resultados
      * dela, aconteça o que acontecer ao email.
      */
-    private function notifyNewLead(Lead $lead, bool $returning = false): void
+    private function notifyNewLead(Lead $lead, bool $returning = false, ?array $reopened = null): void
     {
         $simulation = $lead->creditSimulation;
 
@@ -844,6 +884,11 @@ class CreditSimulatorController extends Controller
                 'request_call' => (bool) $simulation?->request_call,
                 // LF-1137 — a pessoa já tinha lead e voltou a simular.
                 'returning' => $returning,
+                // LF-1137 (André, 05/09) — a lead estava fechada e foi
+                // reaberta: volta ao início, sem responsável, para distribuir.
+                'reopened' => $reopened !== null,
+                'previous_status_label' => $reopened ? Lead::statusLabel($reopened['from_status']) : null,
+                'previous_assignee_name' => $reopened['previous_assignee_name'] ?? null,
                 'detail_url' => route('leads.show', $lead->id),
             ], $lead);
         } catch (\Exception $e) {
