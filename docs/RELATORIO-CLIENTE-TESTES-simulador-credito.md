@@ -139,7 +139,11 @@ nunca contactos de clientes reais):
 
 **O que NÃO deve acontecer:** nenhuma lead sem pelo menos um contacto; nenhuma lead sem as duas caixas
 obrigatórias; nenhum email ao cliente sem ele ter pedido **«Receber a simulação por email»**; a página de
-resultados nunca desaparece por causa do formulário. **Em aberto (decisão L&F):** o que o cliente recebe é um
+resultados nunca desaparece por causa do formulário. **Limite a conhecer:** o mesmo endereço recebe no máximo
+**3 emails da simulação por hora** (proteção contra o uso do simulador para inundar a caixa de correio de
+terceiros); a partir daí o pedido fica registado na mesma e a página diz *«Registámos o seu pedido para receber a
+simulação por email.»* em vez de *«Enviámos…»* — se no teste repetires o passo 8 mais de três vezes, é isto que vais
+ver, e não é um erro. **Em aberto (decisão L&F):** o que o cliente recebe é um
 email com os cenários, não um PDF anexo; e quando deixa só telefone o consentimento de marketing fica apenas
 registado na lead.
 
@@ -147,7 +151,7 @@ registado na lead.
 
 ## 4. Leads do Simulador (LF-1131) — o que muda com este fluxo
 
-A listagem, o detalhe, a exportação CSV e o apagamento continuam iguais ao guião de 02/09. Três diferenças a
+A listagem, o detalhe, a exportação CSV e o apagamento continuam iguais ao guião de 02/09. Quatro diferenças a
 confirmar:
 
 1. Uma lead pode **não ter nome** nem um dos contactos (**Nome** «—», **Email** ou **Telefone** vazio) — porque só é
@@ -157,6 +161,9 @@ confirmar:
    dois) — é o que a GC precisa de saber para o follow-up.
 3. O aviso interno **«Nova Lead do Simulador de Crédito»** diz o que a pessoa pediu (**«Pediu: …»**), em vez de
    apenas «deixou os contactos».
+4. A exportação CSV (**«Exportar CSV»**) ganhou a última coluna **«Pedido»** — **«Chamada»**, **«Email»** ou
+   **«Email + Chamada»** — para a GC trabalhar a lista de quem está à espera de contacto sem abrir lead a lead.
+   Nas leads anteriores a esta versão a coluna vem vazia.
 
 **Regras a confirmar no teste:** (a) ver resultados nunca cria lead; (b) uma lead só nasce com contacto +
 consentimentos; (c) o mesmo contacto, dentro de 30 minutos, não gera leads repetidas; (d) o email ao cliente só sai
