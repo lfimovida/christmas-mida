@@ -186,6 +186,11 @@ export default function Index({ auth, questionSet, submissions, users, allQuesti
                                         {questionSet ? 'Editar Perguntas' : 'Criar Perguntas'}
                                     </SecondaryButton>
                                 </Link>
+                                {questionSet && (
+                                    <Link href={route('post-training-followup.record.create')}>
+                                        <PrimaryButton>Registar Acompanhamento</PrimaryButton>
+                                    </Link>
+                                )}
                             </div>
                         )}
                     </div>

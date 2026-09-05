@@ -43,9 +43,10 @@ class FinanciamentoController extends Controller
         $validated = $request->validate([
             'requested_capital' => 'required|numeric|min:0',
             'financing_type' => ['required', 'string', \Illuminate\Validation\Rule::in([
+                // «Crédito Pessoal» é o produto do Novo Banco (LF-1142) e
+                // «Crédito ao Consumo» o produto empresarial; a exclusividade
+                // vive em App\Support\BankEligibility, não aqui.
                 'Financiamento a 100%', 'Nova Aquisição', 'Transferência', 'Crédito Pessoal',
-                // Consumer credit (LF-267). Offered exclusively through Novo Banco;
-                // stored as a distinct financing type so the process routes to it.
                 'Crédito ao Consumo',
             ])],
             'client_name' => 'required|string|max:255',
