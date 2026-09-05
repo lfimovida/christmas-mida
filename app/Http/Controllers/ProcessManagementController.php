@@ -3938,6 +3938,11 @@ class ProcessManagementController extends Controller
                     ->values();
             })(),
             'bankFines' => \App\Models\BankFine::where('proposal_id', $proposal->id)
+                // Uma FINE expurgada (LF-100183) já não tem ficheiro nem nome:
+                // listá-la seria uma linha "Removido" com um link para bytes
+                // que já não existem. A linha fica na base de dados para a
+                // auditoria, fora da lista de trabalho.
+                ->whereNull('purged_at')
                 ->orderBy('created_at')
                 ->get(['id', 'bank_contact_id', 'bank_name', 'scenario_type', 'original_name', 'path', 'created_at'])
                 ->map(fn ($f) => [

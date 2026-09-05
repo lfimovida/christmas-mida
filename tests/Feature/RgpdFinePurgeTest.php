@@ -113,6 +113,15 @@ class RgpdFinePurgeTest extends TestCase
 
         // E o banco continua lá: a extração diz de que banco era a FINE.
         $this->assertSame('BPI', $extraction->bank_name);
+
+        // A linha fica para a auditoria, mas sai da lista de trabalho: o
+        // detalhe do processo não pode continuar a mostrar a FINE (com um link
+        // para bytes que já não existem) depois do expurgo.
+        $staff = User::factory()->create();
+        $staff->assignRole('CEO');
+        $this->actingAs($staff)
+            ->get("/processos/detalhe/{$proposal->id}")
+            ->assertInertia(fn ($page) => $page->where('bankFines', []));
     }
 
     public function test_withdrawal_deletes_the_gcs_draft_note_to_the_banks(): void
