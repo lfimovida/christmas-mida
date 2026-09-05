@@ -559,7 +559,7 @@ Route::middleware('auth')->group(function () {
             ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.banks-daily-reminder');
         Route::post('/{id}/cancelar-envio-agendado', [\App\Http\Controllers\ProcessManagementController::class, 'cancelScheduledBankSend'])
-            ->middleware('authz:assertBankManagerProcessScope')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.cancel-scheduled-bank-send');
         Route::post('/{id}/escolha-banco/reabrir', [\App\Http\Controllers\ProcessManagementController::class, 'reopenBankChoice'])
             ->middleware('authz:assertBankManagerProcessScope')
@@ -571,8 +571,20 @@ Route::middleware('auth')->group(function () {
             ->name('process.update-bank-manager');
 
         // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
+        //
+        // Revisão adversarial do LF-100159 (06/09) — `authz:` com DUAS guardas.
+        // Estas ações têm duas: o portão de CARGO (`checkBankManagerAccess()`)
+        // e o âmbito POR PROCESSO (`assertBankManagerProcessScope()`). Declarar
+        // só a segunda deixava a primeira invisível à verificação estática:
+        // apagá-la abria a ação a qualquer perfil interno — o `checkAccess()`
+        // do controlador deixa passar Consultor(a) e até Formando(a) — e a
+        // suite ficava verde. É a forma exata do LF-100158. Onde o portão de
+        // cargo está escrito à mão dentro do método (o bloco `enviar-aos-bancos`
+        // acima) não há nome para declarar: essas ficam presas pelo
+        // comportamento, em
+        // WriteRouteRoleEnforcementTest::test_the_bank_endpoints_are_all_denied_to_a_consultant.
         Route::post('/{id}/fines', [\App\Http\Controllers\ProcessManagementController::class, 'uploadFine'])
-            ->middleware('authz:assertBankManagerProcessScope')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.fines.upload');
         // Authenticated FINE stream (LF-100074). FINEs are on the private disk,
         // so this route — not a /storage URL — is how an internal user opens one.
@@ -580,17 +592,17 @@ Route::middleware('auth')->group(function () {
             ->whereNumber('fineId')
             ->name('process.fines.view');
         Route::delete('/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteFine'])
-            ->middleware('authz:assertBankManagerProcessScope')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.fines.delete');
         // Associar/corrigir o banco de uma FINE já submetida (LF-1092): sem
         // banco, a FINE nunca aparece na página de escolha do cliente. O id do
         // processo faz parte da rota para a FINE ficar sempre no seu processo
         // (process.fines.delete tem a mesma lacuna — corrigida no PR #191).
         Route::patch('/{id}/fines/{fineId}/banco', [\App\Http\Controllers\ProcessManagementController::class, 'assignFineBank'])
-            ->middleware('authz:assertBankManagerProcessScope')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.fines.assign-bank');
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
-            ->middleware('authz:assertBankManagerProcessScope')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.client-report.save');
 
         // LF-1146 — simulação de seguro emitida pela Real Vida, carregada pela
@@ -598,19 +610,19 @@ Route::middleware('auth')->group(function () {
         // Uma por processo, disco PRIVADO: a leitura é esta rota autenticada,
         // nunca um /storage/… público.
         Route::post('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'uploadClientReportInsurance'])
-            ->middleware('authz:assertBankManagerProcessScope')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.client-report.insurance.upload');
         Route::get('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'viewClientReportInsurance'])
             ->name('process.client-report.insurance.view');
         Route::delete('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'deleteClientReportInsurance'])
-            ->middleware('authz:assertBankManagerProcessScope')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.client-report.insurance.delete');
 
         // LF-100091 — Mida escreve o relatório: gera um rascunho (coluna ai_draft,
         // nunca por cima do body) a partir do mapa de simulações aprovado. Não
         // envia nada; o "Enviar" da GC continua a ser o portão humano.
         Route::post('/{id}/relatorio-cliente/rascunho-ia', [\App\Http\Controllers\ProcessManagementController::class, 'generateClientReportDraft'])
-            ->middleware('authz:assertBankManagerProcessScope')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.client-report.ai-draft');
 
         Route::patch('/{id}/funding-details', [\App\Http\Controllers\ProcessManagementController::class, 'updateFundingDetails'])
@@ -634,12 +646,12 @@ Route::middleware('auth')->group(function () {
         // FINE auto-analysis (Phase 1) — upload a FINE PDF for a bank row and get
         // back a prefill suggestion. Feature-flag gated (404 when disabled).
         Route::post('/{id}/analyze-fine', [\App\Http\Controllers\ProcessManagementController::class, 'analyzeFine'])
-            ->middleware('authz:assertBankManagerProcessScope')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.analyze-fine');
         // Explicit SUBMIT of an analysed FINE (#187 review, HIGH-1). Analysing only
         // previews; this is the confirm step that publishes the FINE as a BankFine.
         Route::post('/{id}/analyze-fine/submit', [\App\Http\Controllers\ProcessManagementController::class, 'submitAnalysedFine'])
-            ->middleware('authz:assertBankManagerProcessScope')
+            ->middleware('authz:checkBankManagerAccess,assertBankManagerProcessScope')
             ->name('process.fines.submit-analysed');
 
         // Seguro de vida do mapa: SEMPRE simulado por nós (Real Vida), nunca o

@@ -73,7 +73,6 @@ class WriteRouteAuthorizationTest extends TestCase
         // propósito: um passo novo do assistente tem de ser acrescentado aqui
         // por decisão de alguém, não herdado por um wildcard.
         'POST proposta/sector-de-negocio-post' => 'Passo do assistente; escreve no rascunho da própria sessão.',
-        'POST proposta/selecionar-criador' => 'Passo do assistente; escreve no rascunho da própria sessão.',
         'POST proposta/restaurar-rascunho' => 'Retoma um rascunho do próprio utilizador para a sessão.',
         'POST proposta/upload-cc' => 'CC carregado para o rascunho em sessão (disco privado), ainda sem proposta.',
         'DELETE proposta/delete-cc' => 'Remove o CC do rascunho em sessão, ainda sem proposta.',
@@ -140,7 +139,11 @@ class WriteRouteAuthorizationTest extends TestCase
                     continue;
                 }
 
-                if (!str_contains($body, $guard)) {
+                // `{$guard}(` e não `{$guard}`: a declaração tem de corresponder
+                // a uma CHAMADA. Uma menção solta — um `use`, um nome de
+                // variável — não é autorização nenhuma. (Os comentários já
+                // saíram em methodBody(); ver lá o porquê.)
+                if (!str_contains($body, $guard . '(')) {
                     $broken[] = "{$key}: a rota declara authz:{$guard} mas {$route->getActionName()} não invoca essa guarda.";
                 }
             }
@@ -306,7 +309,16 @@ class WriteRouteAuthorizationTest extends TestCase
         return $guards;
     }
 
-    /** O código-fonte do método do controlador encaminhado, ou null. */
+    /**
+     * O código-fonte do método do controlador encaminhado, SEM comentários, ou
+     * null.
+     *
+     * Os comentários saem de propósito (revisão adversarial 06/09). Sem isto, o
+     * modo de falha mais provável do mecanismo passava despercebido: comentar
+     * a guarda e deixar a linha lá — `// TODO: repor assertBankManagerProcessScope($proposal)`
+     * — mantinha a declaração satisfeita por um texto que não corre. Uma
+     * marca que uma linha comentada satisfaz é decoração; esta não pode ser.
+     */
     private function methodBody(RoutingRoute $route): ?string
     {
         $uses = $route->getAction('uses');
@@ -332,6 +344,27 @@ class WriteRouteAuthorizationTest extends TestCase
         $start = $reflection->getStartLine() - 1;
         $length = $reflection->getEndLine() - $start;
 
-        return implode('', array_slice($lines, $start, $length));
+        return $this->withoutComments(implode('', array_slice($lines, $start, $length)));
+    }
+
+    /** Remove comentários (`//`, `/* *\/`, docblocks) de um excerto de PHP. */
+    private function withoutComments(string $source): string
+    {
+        $out = '';
+
+        foreach (token_get_all('<?php ' . $source) as $token) {
+            if (is_array($token)) {
+                if (in_array($token[0], [T_COMMENT, T_DOC_COMMENT], true)) {
+                    continue;
+                }
+                $out .= $token[1];
+
+                continue;
+            }
+
+            $out .= $token;
+        }
+
+        return $out;
     }
 }

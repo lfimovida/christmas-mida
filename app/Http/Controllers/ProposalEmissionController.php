@@ -96,7 +96,9 @@ class ProposalEmissionController extends Controller
         $validated = $request->validate([
             'creator_id' => 'required|integer|exists:users,id',
         ]);
-        
+
+        $this->assertCanIssueAs((int) $validated['creator_id']);
+
         // Store creator_id in session
         session()->put('proposal.creator_id', $validated['creator_id']);
         session()->save(); // Ensure session is saved
@@ -123,6 +125,43 @@ class ProposalEmissionController extends Controller
         
         // Redirect to business sector selection
         return redirect()->route('proposal.business-sector');
+    }
+
+    /**
+     * Quem pode emitir uma proposta EM NOME DE outra pessoa.
+     *
+     * Revisão adversarial do LF-100159 (06/09) — a mesma forma do LF-100158,
+     * dois passos irmãos que escrevem a MESMA chave e só um a proteger:
+     * `businessSectorPost()` só aceita `creator_id` a um cargo de coordenação,
+     * mas `selectCreatorPost()` aceitava-o de qualquer utilizador autenticado,
+     * para qualquer id que existisse em `users`. A chave
+     * `proposal.creator_id` é lida por
+     * FundingProposalEmissionController::emitPost e
+     * InsuranceProposalEmissionController ao criar a proposta
+     * (`$proposalDB->creator_id = session()->get('proposal.creator_id', …)`),
+     * ou seja decide a AUTORIA da proposta — e com ela a comissão.
+     *
+     * Deny-by-default, na forma de StaffController::assertCanManageRoleFor:
+     * cada ramo que autoriza faz `return`, a função acaba em `abort()`.
+     *
+     * hasAnyRole() e não `getRoleNames()->first()`: quem acumule o cargo de
+     * coordenação não pode perder a permissão por causa da ordem de seed
+     * (LF-100140). O ramo "sou eu próprio" mantém o passo utilizável por
+     * qualquer perfil que o alcance sem alargar nada.
+     */
+    private function assertCanIssueAs(int $creatorId): void
+    {
+        $user = Auth::user();
+
+        if ($user && (int) $user->id === $creatorId) {
+            return;
+        }
+
+        if ($user?->hasAnyRole(['Coordinator', 'NationalCoordinator', 'NorthCoordinator', 'SouthCoordinator'])) {
+            return;
+        }
+
+        abort(403, 'Não tem permissão para emitir uma proposta em nome de outra pessoa.');
     }
 
     public function businessSectorPost(Request $request)

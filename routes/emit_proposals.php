@@ -12,7 +12,12 @@ Route::middleware(['auth', 'proposal'])->group(function () {
 
         Route::get('/sector-de-negocio', [ProposalEmissionController::class, 'businessSector'])->name('proposal.business-sector');
 
-        Route::post('/selecionar-criador', [ProposalEmissionController::class, 'selectCreatorPost'])->name('proposal.select-creator-post');
+        // Revisão adversarial do LF-100159 — este passo NÃO é "o rascunho da
+        // própria sessão": escreve `proposal.creator_id`, a chave que os dois
+        // controladores de emissão copiam para `proposals.creator_id`. Decide
+        // a autoria da proposta (e a comissão), por isso saiu da lista de
+        // exceções e passa a declarar a guarda que a decide.
+        Route::post('/selecionar-criador', [ProposalEmissionController::class, 'selectCreatorPost'])->middleware('authz:assertCanIssueAs')->name('proposal.select-creator-post');
 
         Route::post('/sector-de-negocio-post', [ProposalEmissionController::class, 'businessSectorPost'])->name('proposal.business-sector-post');
 

@@ -11,6 +11,7 @@ use App\Models\Proposal;
 use App\Models\ProposalStatus;
 use App\Models\User;
 use Database\Seeders\RolesSeeder;
+use Illuminate\Foundation\Http\Middleware\ValidateCsrfToken;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Storage;
 use Illuminate\Testing\TestResponse;
@@ -308,6 +309,146 @@ class WriteRouteRoleEnforcementTest extends TestCase
         );
     }
 
+    /**
+     * O simulador continua fora de produção — e o 404 do ambiente tem de vir
+     * DEPOIS de o cargo passar, senão o portão novo teria substituído o antigo
+     * em vez de o somar. Por isso este teste usa a Super Gestor(a) de Crédito:
+     * um cargo que o `role:` da rota deixa passar.
+     */
+    public function test_the_reminder_simulator_stays_a_404_in_production_even_for_the_credit_manager(): void
+    {
+        $proposal = $this->makeCreditProposal();
+
+        // Fora de `testing` o CSRF volta a valer e o pedido morreria em 419
+        // antes de chegar ao portão de ambiente, que é o que se quer medir.
+        $this->withoutMiddleware(ValidateCsrfToken::class);
+        $this->app['env'] = 'production';
+
+        try {
+            $this->actingAs($this->userWithRole('CreditManager'))
+                ->postJson("/processos/{$proposal->id}/dev/simulate-reminder-day", [
+                    'window' => 'rgpd',
+                    'day' => 10,
+                ])
+                ->assertStatus(404);
+        } finally {
+            $this->app['env'] = 'testing';
+        }
+    }
+
+    /**
+     * Revisão adversarial 06/09 — a metade que a marca não vê.
+     *
+     * As rotas dos bancos mutuantes têm DUAS guardas: um portão de cargo
+     * (`checkBankManagerAccess()`, ou o mesmo `in_array` escrito à mão dentro
+     * do método) e o âmbito por processo (`assertBankManagerProcessScope`). A
+     * declaração `authz:` da rota nomeia agora as duas onde o portão de cargo
+     * é um método com nome — mas em nove destas ações ele está escrito à mão no
+     * corpo do método, e nesse caso NENHUMA verificação estática o vê
+     * desaparecer: apagá-lo deixava a suite verde e abria a ação a qualquer
+     * Consultor(a), que é exatamente a forma do LF-100158.
+     *
+     * Este teste fecha essa metade pelo comportamento: um Consultor(a) — que
+     * passa o `checkAccess()` largo do controlador — tem de ser recusado em
+     * todas elas.
+     *
+     * Ficam de fora `analyze-fine`, `analyze-fine/submit` e
+     * `relatorio-cliente/rascunho-ia`: abrem com um 404 de feature flag ANTES
+     * do portão de cargo, por isso a resposta não distinguiria as duas coisas.
+     * Essas três chamam `checkBankManagerAccess()` e estão declaradas com ela.
+     */
+    public function test_the_bank_endpoints_are_all_denied_to_a_consultant(): void
+    {
+        $proposal = $this->makeCreditProposal($this->userWithRole('CreditTeamManager'));
+        $fine = $this->makeFine($proposal);
+        $consultant = $this->userWithRole('Consultant');
+
+        $endpoints = [
+            ['post', "/processos/{$proposal->id}/enviar-aos-bancos"],
+            ['post', "/processos/{$proposal->id}/enviar-aos-bancos/agendar"],
+            ['post', "/processos/{$proposal->id}/enviar-aos-bancos/rascunho"],
+            ['post', "/processos/{$proposal->id}/bancos-responderam"],
+            ['post', "/processos/{$proposal->id}/banco-respondeu"],
+            ['post', "/processos/{$proposal->id}/banco-lembretes"],
+            ['post', "/processos/{$proposal->id}/lembrete-diario-bancos"],
+            ['post', "/processos/{$proposal->id}/escolha-banco/reabrir"],
+            ['patch', "/processos/{$proposal->id}/gestor-banco"],
+            ['post', "/processos/{$proposal->id}/fines"],
+            ['patch', "/processos/{$proposal->id}/fines/{$fine->id}/banco"],
+            ['delete', "/processos/fines/{$fine->id}"],
+            ['post', "/processos/{$proposal->id}/cancelar-envio-agendado"],
+            ['post', "/processos/{$proposal->id}/relatorio-cliente"],
+            ['post', "/processos/{$proposal->id}/relatorio-cliente/simulacao-seguro"],
+            ['delete', "/processos/{$proposal->id}/relatorio-cliente/simulacao-seguro"],
+        ];
+
+        $allowed = [];
+
+        foreach ($endpoints as [$verb, $uri]) {
+            $method = $verb . 'Json';
+            $status = $this->actingAs($consultant)->{$method}($uri, [])->status();
+
+            if ($status !== 403) {
+                $allowed[] = strtoupper($verb) . ' ' . $uri . ' → ' . $status;
+            }
+        }
+
+        $this->assertSame([], $allowed, implode("\n", array_merge(
+            ['Um Consultor(a) NÃO pode passar o portão de cargo dos bancos mutuantes:', ''],
+            $allowed,
+            [
+                '',
+                'O portão é `checkBankManagerAccess()` ou o `in_array` equivalente no corpo do',
+                'método. Se desapareceu, a ação ficou aberta a qualquer perfil interno.',
+            ]
+        )));
+    }
+
+    /**
+     * Revisão adversarial 06/09 — a entrada errada da lista de exceções.
+     *
+     * `POST /proposta/selecionar-criador` estava listado como "escreve no
+     * rascunho da própria sessão". Escreve `proposal.creator_id`, que os dois
+     * controladores de emissão copiam para `proposals.creator_id`: decide a
+     * AUTORIA da proposta, e com ela a comissão. Qualquer autenticado podia
+     * apontá-la a qualquer id de `users`. O passo irmão que escreve a mesma
+     * chave — `businessSectorPost` — já só a aceitava de um cargo de
+     * coordenação: a mesma assimetria create/store do LF-100158.
+     */
+    public function test_a_consultant_cannot_issue_a_proposal_in_someone_elses_name(): void
+    {
+        $someoneElse = $this->userWithRole('Consultant');
+
+        $this->actingAs($this->userWithRole('Consultant'))
+            ->withSession($this->startedWizardSession())
+            ->postJson('/proposta/selecionar-criador', ['creator_id' => $someoneElse->id])
+            ->assertStatus(403);
+
+        $this->assertNull(session('proposal.creator_id'));
+    }
+
+    public function test_a_consultant_may_still_name_themselves_as_the_creator(): void
+    {
+        $consultant = $this->userWithRole('Consultant');
+
+        $this->assertNotDenied(
+            $this->actingAs($consultant)
+                ->withSession($this->startedWizardSession())
+                ->post('/proposta/selecionar-criador', ['creator_id' => $consultant->id])
+        );
+    }
+
+    public function test_a_coordinator_may_still_issue_in_someone_elses_name(): void
+    {
+        $someoneElse = $this->userWithRole('Consultant');
+
+        $this->assertNotDenied(
+            $this->actingAs($this->userWithRole('Coordinator'))
+                ->withSession($this->startedWizardSession())
+                ->post('/proposta/selecionar-criador', ['creator_id' => $someoneElse->id])
+        );
+    }
+
     // ——— helpers ———
 
     /**
@@ -344,6 +485,19 @@ class WriteRouteRoleEnforcementTest extends TestCase
                 'O cargo certo foi redirecionado para a homepage pelo RoleMiddleware.'
             );
         }
+    }
+
+    /**
+     * O grupo `proposal` (EnsureProposalSessionExists) exige um assistente já
+     * começado; sem isto o pedido morre num redirecionamento antes de chegar à
+     * guarda. Começar um assistente é um GET ao alcance de qualquer perfil
+     * interno, por isso isto não é uma barreira — é só o estado normal.
+     *
+     * @return array<string, mixed>
+     */
+    private function startedWizardSession(): array
+    {
+        return ['proposal' => ['steps' => [], 'current_route' => 'proposal.business-sector', 'previous_route' => null]];
     }
 
     private function userWithRole(string $role): User
