@@ -10,7 +10,7 @@ import MidaModel from "./MidaModel";
  * scene environment. This is what removes the flat "CG" look from skin and
  * hair — direct lights alone cannot give soft fill and specular occlusion.
  */
-function StudioEnvironment({ intensity = 0.55 }) {
+function StudioEnvironment({ intensity = 0.32 }) {
     const { gl, scene } = useThree();
     useEffect(() => {
         const pmrem = new THREE.PMREMGenerator(gl);
@@ -41,7 +41,7 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
                 alpha: true,
                 antialias: true,
                 toneMapping: THREE.ACESFilmicToneMapping,
-                toneMappingExposure: 1.05,
+                toneMappingExposure: 0.92,
                 outputColorSpace: THREE.SRGBColorSpace,
             }}
             dpr={[1, 2]}
@@ -52,13 +52,13 @@ const MidaAvatarScene = forwardRef(function MidaAvatarScene({ state = "idle", re
             onCreated={({ camera }) => camera.lookAt(0, -0.02, 0)}
         >
             <StudioEnvironment />
-            <ambientLight intensity={0.25} />
+            <ambientLight intensity={0.18} />
             {/* Warm key light, front-top-right. */}
-            <directionalLight position={[0.6, 0.8, 1]} intensity={1.6} color="#fff1d6" />
+            <directionalLight position={[0.6, 0.8, 1]} intensity={0.85} color="#fff1d6" />
             {/* Soft fill from the front-left, cooler. */}
-            <directionalLight position={[-0.7, 0.2, 0.9]} intensity={0.5} color="#e8f0ff" />
+            <directionalLight position={[-0.7, 0.2, 0.9]} intensity={0.3} color="#e8f0ff" />
             {/* Cool rim light, behind-left. */}
-            <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.8} color="#bcd8ff" />
+            <directionalLight position={[-0.8, 0.3, -0.6]} intensity={0.45} color="#bcd8ff" />
             <MidaModel ref={ref} state={state} reducedMotion={reducedMotion} />
         </Canvas>
     );
