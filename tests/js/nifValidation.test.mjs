@@ -13,6 +13,9 @@ test("sem NIF, o campo opcional não bloqueia a simulação", () => {
     assert.equal(validateNIF(null, true, true), null);
     // por omissão o helper trata o NIF como opcional
     assert.equal(validateNIF(""), null);
+    // só espaços é o mesmo que vazio (revisão 05/09)
+    assert.equal(validateNIF("   ", false, true), null);
+    assert.equal(validateNIF("   ", false, false), "O NIF é obrigatório.");
 });
 
 test("sem NIF, só quando é obrigatório é que dá erro", () => {

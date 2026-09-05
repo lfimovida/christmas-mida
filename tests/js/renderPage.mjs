@@ -21,11 +21,19 @@ const root = resolve(here, '..', '..');
 // hrefs, por isso um href inerte chega para renderizar.
 globalThis.route = (name, params) => `/__route__/${name}`;
 
+// As páginas de convidado (GuestLayout → GuestFooter) leem auth e
+// creditIntermediary das props partilhadas; sem eles o rodapé rebenta antes
+// de a página chegar a renderizar.
 const INERTIA_STUB = `
 export const router = { post() {}, get() {}, visit() {} };
-export const usePage = () => ({ props: { errors: {} } });
-export const Link = () => null;
+export const usePage = () => ({ props: {
+    errors: {},
+    auth: { user: null },
+    creditIntermediary: { entity: 'Entidade', nif: '000000000', group: 'Grupo', bdpRegistrationNumber: '0', address: 'Morada', lendersSentence: '', lenders: [] },
+} });
+export const Link = ({ children }) => children ?? null;
 export const Head = () => null;
+export const useForm = (data) => ({ data, setData() {}, post() {}, get() {}, processing: false, errors: {} });
 `;
 
 /**
@@ -50,6 +58,9 @@ export async function loadPage(pagePath) {
         platform: 'node',
         jsx: 'automatic',
         logLevel: 'silent',
+        // Dependências CommonJS (react-to-print, …) fazem require('react') em
+        // runtime; num bundle ESM isso só existe se o criarmos.
+        banner: { js: "import { createRequire as __createRequire } from 'node:module'; const require = __createRequire(import.meta.url);" },
         // import.meta.env é do Vite; fora dele não existe.
         define: { 'import.meta.env': '{}' },
         // React fica externo para a página e o renderizador partilharem a mesma
@@ -60,7 +71,7 @@ export async function loadPage(pagePath) {
             '@': join(root, 'resources/js'),
             '@inertiajs/react': stub,
         },
-        loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl' },
+        loader: { '.jsx': 'jsx', '.js': 'jsx', '.png': 'dataurl', '.svg': 'dataurl', '.jpg': 'dataurl', '.webp': 'dataurl' },
     });
 
     const mod = await import(pathToFileURL(out).href);
