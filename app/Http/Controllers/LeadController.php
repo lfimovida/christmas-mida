@@ -504,9 +504,10 @@ class LeadController extends Controller
             ->filter(fn (Lead $other) => $this->canViewLead($other, $user, $scopeIds))
             ->values();
         $personLeads = $otherLeads->concat([$lead]);
+        $visiblePersonLeads = $visibleOtherLeads->concat([$lead]);
 
         return Inertia::render('Leads/Show', [
-            'person' => $person ? $this->transformPerson($person, $personLeads) : null,
+            'person' => $person ? $this->transformPerson($person, $personLeads, $visiblePersonLeads) : null,
             'personLeads' => $visibleOtherLeads->map(fn (Lead $other) => [
                 'id' => $other->id,
                 'reference' => $other->reference(),
@@ -1401,8 +1402,11 @@ class LeadController extends Controller
 
             $lead->delete();
 
-            if ($personId !== null && ! Lead::where('person_id', $personId)->exists()) {
-                LeadPerson::whereKey($personId)->delete();
+            // Revisão v2 do #286 — e o que fica na pessoa é só o que as leads
+            // restantes lhe trouxeram (um email que só esta lead tinha sai);
+            // sem leads, a pessoa desaparece.
+            if ($personId !== null) {
+                LeadPerson::find($personId)?->refreshFromLeads();
             }
         });
 
@@ -1462,25 +1466,46 @@ class LeadController extends Controller
      * nome) e QUAL das leads dela trouxe cada contacto (a mais antiga que o
      * tem — barato, porque as leads da pessoa já vêm carregadas para a
      * lista «Outras leads desta pessoa»).
+     *
+     * Revisão v2 do #286 — só se mostra o que vem de uma lead que quem está
+     * a ver PODE ABRIR ($visibleLeads: a lead atual + as de «Outras leads»
+     * com link). Um contacto que só existe em leads fora do âmbito de quem
+     * vê fica de fora e conta em `hidden_contacts`: senão um telefone
+     * partilhado (casal, escritório) dava a um consultor o email e o nome
+     * do cliente de OUTRA estrutura — que o Centro de Leads lhe esconde. A
+     * direção vê tudo, porque abre tudo.
      */
-    private function transformPerson(LeadPerson $person, $leads): array
+    private function transformPerson(LeadPerson $person, $leads, $visibleLeads): array
     {
-        $byAge = $leads->sortBy([['created_at', 'asc'], ['id', 'asc']]);
+        $byAge = $visibleLeads->sortBy([['created_at', 'asc'], ['id', 'asc']]);
         $emailFrom = $person->email !== null
             ? $byAge->first(fn (Lead $l) => $l->email !== null && mb_strtolower($l->email) === $person->email)
             : null;
         $phoneFrom = $person->phone_normalized !== null
             ? $byAge->first(fn (Lead $l) => $l->phone_normalized === $person->phone_normalized)
             : null;
+        $nameVisible = $person->name !== null
+            && $byAge->contains(fn (Lead $l) => mb_strtolower(trim((string) $l->name)) === mb_strtolower($person->name));
+
+        $hidden = (int) ($person->email !== null && $emailFrom === null)
+            + (int) ($person->phone_normalized !== null && $phoneFrom === null);
+
+        $shown = new LeadPerson([
+            'name' => $nameVisible ? $person->name : null,
+            'email' => $emailFrom ? $person->email : null,
+            'phone' => $phoneFrom ? $person->phone : null,
+        ]);
+        $shown->id = $person->id;
 
         return [
             'id' => $person->id,
-            'name' => $person->name,
-            'display_name' => $person->displayName(),
-            'email' => $person->email,
-            'phone' => $person->phone,
+            'name' => $shown->name,
+            'display_name' => $shown->displayName(),
+            'email' => $shown->email,
+            'phone' => $shown->phone,
             'email_from' => $emailFrom?->reference(),
             'phone_from' => $phoneFrom?->reference(),
+            'hidden_contacts' => $hidden,
             'leads_count' => $leads->count(),
         ];
     }

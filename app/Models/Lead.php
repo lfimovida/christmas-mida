@@ -54,6 +54,13 @@ class Lead extends Model
     public const MANUAL_SOURCES = ['pessoal', 'centro_lf', 'microsite'];
 
     /**
+     * O nome com que uma captura pública SEM nome fica registada
+     * (LeadCaptureService). É um marcador da lead, não um nome: a pessoa
+     * (LeadPerson) ignora-o — revisão v2 do #286.
+     */
+    public const PLACEHOLDER_NAME = 'Sem nome';
+
+    /**
      * Legacy → new source map so historic rows and any caller still passing the
      * Phase-1 origins resolve to the XD taxonomy instead of falling back to a
      * default. Kept in sync with the taxonomy migration's data backfill.

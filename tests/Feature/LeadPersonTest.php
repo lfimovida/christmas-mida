@@ -489,4 +489,206 @@ class LeadPersonTest extends TestCase
         $this->assertSame($bruno->id, $later->person_id);
         $this->assertSame(2, LeadPerson::count());
     }
+
+    // ------------------------------------------------ revisão v2 (05/09)
+
+    /**
+     * Revisão v2 do #286 — o LeadCaptureService grava «Sem nome» numa
+     * captura pública sem nome. Isso é um marcador da LEAD: a pessoa não
+     * pode nascer batizada «Sem nome» (o nome só se acrescenta quando falta,
+     * por isso ficava assim para sempre — e a migração fazia o mesmo).
+     */
+    public function test_a_public_capture_without_a_name_never_brands_the_person_sem_nome(): void
+    {
+        $captured = LeadCaptureService::capture([
+            'source' => 'microsite',
+            'interest' => 'seguro',
+            'name' => '',
+            'email' => 'maria@example.com',
+            'phone' => '912345678',
+            'owner_id' => null,
+        ]);
+        $this->assertSame(Lead::PLACEHOLDER_NAME, $captured->name, 'a lead mantém o marcador de sempre');
+        $person = LeadPerson::findOrFail($captured->person_id);
+        $this->assertNull($person->name, 'a pessoa não é «Sem nome»');
+        $this->assertSame('maria@example.com', $person->displayName());
+
+        // A pessoa volta pelo simulador, agora com nome: fica com ele.
+        $this->simulate();
+        $this->requestContact(['client_name' => 'Maria Exemplo'])->assertSessionHasNoErrors();
+        $this->assertSame(1, LeadPerson::count());
+        $this->assertSame('Maria Exemplo', $person->fresh()->name);
+
+        // Idem no backfill: uma lead antiga «Sem nome» não dá nome à pessoa; a seguinte com nome dá.
+        $this->insertLegacyLead(['email' => 'b@example.com', 'phone' => '922222222', 'name' => 'Sem nome']);
+        $this->insertLegacyLead(['email' => 'b@example.com', 'phone' => null, 'name' => 'Bruno']);
+        $this->migration()->backfill();
+        $bruno = LeadPerson::where('email', 'b@example.com')->firstOrFail();
+        $this->assertSame('Bruno', $bruno->name);
+    }
+
+    /**
+     * Revisão v2 do #286 — o bloco «Pessoa» só mostra os contactos que vêm
+     * de leads que quem vê pode ABRIR. Um telefone partilhado (casal,
+     * escritório) junta duas pessoas reais numa só: sem isto, a consultora
+     * de uma estrutura via o email e o nome do cliente de OUTRA estrutura
+     * (a lead do Rui), que o Centro de Leads lhe esconde. O que fica de fora
+     * conta em `hidden_contacts`; a direção vê tudo.
+     */
+    public function test_the_person_card_only_shows_contacts_carried_by_leads_the_viewer_can_open(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $rui = $this->userWithRole('Consultant');
+        $mara = $this->userWithRole('Consultant');
+
+        $ruis = Lead::create(['source' => 'pessoal', 'name' => 'João Silva', 'email' => 'joao@example.com', 'phone' => '912 345 678', 'interest' => 'seguro', 'owner_id' => $rui->id, 'assigned_consultant_id' => $rui->id]);
+        $maras = $this->makeSimulatorLead(['name' => null, 'email' => null, 'phone' => '+351912345678']);
+        $this->actingAs($ceo)->patch(route('leads.assign', $maras->id), ['assigned_consultant_id' => $mara->id])->assertSessionHasNoErrors();
+
+        $this->assertSame(1, LeadPerson::count());
+        $person = LeadPerson::firstOrFail();
+        $this->assertSame('joao@example.com', $person->email);
+        $this->assertSame('João Silva', $person->name);
+
+        // A Mara só pode abrir a sua: vê o telefone (que a sua lead tem), nem o email nem o nome do cliente do Rui.
+        $this->actingAs($mara)
+            ->get(route('leads.show', $maras->id))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('person.id', $person->id)
+                ->where('person.name', null)
+                ->where('person.email', null)
+                ->where('person.email_from', null)
+                ->where('person.phone', '+351912345678')
+                ->where('person.phone_from', $maras->reference())
+                ->where('person.display_name', '+351912345678')
+                ->where('person.hidden_contacts', 1)
+                ->where('person.leads_count', 2)
+                ->where('personLeadsTotal', 1)
+                ->has('personLeads', 0));
+
+        // O Rui, a partir da sua, vê os seus três dados (a lead dele trouxe-os todos).
+        $this->actingAs($rui)
+            ->get(route('leads.show', $ruis->id))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('person.name', 'João Silva')
+                ->where('person.email', 'joao@example.com')
+                ->where('person.email_from', $ruis->reference())
+                ->where('person.phone_from', $ruis->reference())
+                ->where('person.hidden_contacts', 0));
+
+        // A direção abre tudo: vê tudo, com a origem de cada contacto.
+        $this->actingAs($ceo)
+            ->get(route('leads.show', $maras->id))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('person.name', 'João Silva')
+                ->where('person.email', 'joao@example.com')
+                ->where('person.email_from', $ruis->reference())
+                ->where('person.phone_from', $ruis->reference())
+                ->where('person.hidden_contacts', 0)
+                ->has('personLeads', 1));
+    }
+
+    /**
+     * Revisão v2 do #286 — RGPD: apagar uma lead tira da pessoa o que só
+     * essa lead lhe tinha trazido. Sem isto o email da lead apagada ficava
+     * vivo em lead_people enquanto a pessoa tivesse outra lead (só com
+     * telefone) — um apagamento a fingir.
+     */
+    public function test_deleting_a_lead_strips_from_the_person_the_contacts_only_that_lead_supplied(): void
+    {
+        $ceo = $this->userWithRole('CEO');
+        $withEmail = $this->makeSimulatorLead(['name' => 'Ana Silva', 'email' => 'ana@example.com', 'phone' => '911111111']);
+        $phoneOnly = $this->makeSimulatorLead(['name' => 'A. Silva', 'email' => null, 'phone' => '+351 911 111 111']);
+
+        $person = LeadPerson::firstOrFail();
+        $this->assertSame(1, LeadPerson::count());
+        $this->assertSame('ana@example.com', $person->email);
+        $this->assertSame('Ana Silva', $person->name);
+
+        $this->actingAs($ceo)->delete(route('leads.destroy', $withEmail->id), ['reason' => 'Pedido RGPD'])->assertRedirect();
+
+        $person->refresh();
+        $this->assertNull($person->email, 'o email só existia na lead apagada');
+        $this->assertSame('911111111', $person->phone_normalized, 'o telefone continua na outra lead');
+        $this->assertSame('A. Silva', $person->name, 'o nome passa a ser o da lead que resta');
+        $this->assertSame(0, LeadPerson::where('email', 'ana@example.com')->count());
+        $this->assertSame($person->id, $phoneOnly->fresh()->person_id);
+
+        // O email apagado não volta a ligar ninguém a esta pessoa: uma lead só com ele é uma pessoa NOVA.
+        $again = $this->makeSimulatorLead(['name' => null, 'email' => 'ana@example.com', 'phone' => null]);
+        $this->assertNotSame($person->id, $again->person_id);
+        $this->assertSame(2, LeadPerson::count());
+        $this->assertNull($person->fresh()->email);
+    }
+
+    /**
+     * Revisão v2 do #286 — duas primeiras submissões da mesma pessoa em
+     * simultâneo: a segunda não vê a pessoa da primeira e tenta criar outra.
+     * O índice único recusa, e resolveFor() devolve a que já existe. A
+     * corrida simula-se inserindo a «outra» pessoa mesmo antes do INSERT.
+     */
+    public function test_two_simultaneous_first_submissions_end_up_with_one_person(): void
+    {
+        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasIndex('lead_people', ['email'], 'unique'));
+        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasIndex('lead_people', ['phone_normalized'], 'unique'));
+
+        $raced = false;
+        LeadPerson::creating(function (LeadPerson $person) use (&$raced) {
+            if ($person->email === 'race@example.com' && ! $raced) {
+                $raced = true;
+                DB::table('lead_people')->insert([
+                    'name' => 'Primeira', 'email' => 'race@example.com', 'phone' => '+351933333333',
+                    'phone_normalized' => '933333333', 'created_at' => now(), 'updated_at' => now(),
+                ]);
+            }
+        });
+
+        $person = LeadPerson::resolveFor('race@example.com', '933333333', 'Segunda');
+
+        $this->assertTrue($raced);
+        $this->assertSame(1, LeadPerson::count());
+        $this->assertSame('Primeira', $person->name);
+        $this->assertSame('race@example.com', $person->email);
+
+        // Pelo telefone, idem — e uma inserção direta duplicada é recusada pela base.
+        $this->expectException(\Illuminate\Database\QueryException::class);
+        DB::table('lead_people')->insert(['phone_normalized' => '933333333', 'created_at' => now(), 'updated_at' => now()]);
+    }
+
+    /**
+     * Revisão v2 do #286 — a migração do índice único funde primeiro o que
+     * já estivesse duplicado (só possível pela corrida que o índice passa a
+     * impedir): as leads passam para a pessoa mais antiga e a outra sai.
+     */
+    public function test_the_unique_index_migration_collapses_duplicated_people_first(): void
+    {
+        $migration = require database_path('migrations/2026_09_05_120100_add_unique_contacts_to_lead_people.php');
+        $migration->down();
+        $this->assertFalse(\Illuminate\Support\Facades\Schema::hasIndex('lead_people', ['email'], 'unique'));
+
+        $keep = DB::table('lead_people')->insertGetId(['name' => 'Ana', 'email' => 'ana@example.com', 'phone' => '+351911111111', 'phone_normalized' => '911111111', 'created_at' => now(), 'updated_at' => now()]);
+        $dupe = DB::table('lead_people')->insertGetId(['name' => 'Ana 2', 'email' => 'ana@example.com', 'phone' => null, 'phone_normalized' => null, 'created_at' => now(), 'updated_at' => now()]);
+        $other = DB::table('lead_people')->insertGetId(['name' => 'Bruno', 'email' => 'bruno@example.com', 'phone' => null, 'phone_normalized' => null, 'created_at' => now(), 'updated_at' => now()]);
+        $leadOfDupe = $this->insertLegacyLead(['email' => 'ana@example.com', 'phone' => null, 'person_id' => $dupe]);
+        $leadOfOther = $this->insertLegacyLead(['email' => 'bruno@example.com', 'phone' => null, 'person_id' => $other]);
+
+        Log::spy();
+        $migration->up();
+
+        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasIndex('lead_people', ['email'], 'unique'));
+        $this->assertTrue(\Illuminate\Support\Facades\Schema::hasIndex('lead_people', ['phone_normalized'], 'unique'));
+        $this->assertSame(2, LeadPerson::count());
+        $this->assertDatabaseHas('lead_people', ['id' => $keep, 'email' => 'ana@example.com']);
+        $this->assertDatabaseMissing('lead_people', ['id' => $dupe]);
+        $this->assertSame($keep, (int) DB::table('leads')->where('id', $leadOfDupe)->value('person_id'));
+        $this->assertSame($other, (int) DB::table('leads')->where('id', $leadOfOther)->value('person_id'));
+        Log::shouldHaveReceived('warning')->once()->withArgs(fn ($message, $context) => str_contains($message, 'duplicadas') && $context['kept'] === $keep && $context['removed'] === [$dupe]);
+
+        // Idempotente: correr outra vez não muda nada.
+        $migration->up();
+        $this->assertSame(2, LeadPerson::count());
+    }
 }

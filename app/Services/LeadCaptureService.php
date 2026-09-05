@@ -32,7 +32,7 @@ class LeadCaptureService
             // Accept legacy origins too and normalise into the XD taxonomy.
             $source = Lead::normaliseSource($data['source'] ?? null);
             $interest = in_array($data['interest'] ?? null, Lead::INTERESTS, true) ? $data['interest'] : 'seguro';
-            $name = trim((string) ($data['name'] ?? '')) ?: 'Sem nome';
+            $name = trim((string) ($data['name'] ?? '')) ?: Lead::PLACEHOLDER_NAME;
             $email = ! empty($data['email']) ? Str::lower(trim($data['email'])) : null;
             $phone = ! empty($data['phone']) ? trim($data['phone']) : null;
 

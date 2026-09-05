@@ -92,7 +92,8 @@ return new class extends Migration
     {
         $email = $this->normaliseEmail($row->email ?? null);
         $phoneKey = ($row->phone_normalized ?? null) ?: Lead::normalisePhone($row->phone ?? null);
-        $name = trim((string) ($row->name ?? ''));
+        // «Sem nome» é o marcador das capturas públicas, não um nome (revisão v2 do #286).
+        $name = (string) \App\Models\LeadPerson::cleanName($row->name ?? null);
 
         if ($email === null && $phoneKey === null) {
             $stats['skipped']++;

@@ -122,9 +122,14 @@ function PersonCard({ person }) {
             </div>
             <dl className="mt-3 text-sm flex flex-col gap-2">
                 <Row label="Nome" value={person.name || "— (não indicado)"} />
-                <Row label="Email" value={person.email ? `${person.email}${person.email_from ? ` (via ${person.email_from})` : ""}` : "—"} />
+                <Row label="Email" value={<span className="break-all">{person.email ? `${person.email}${person.email_from ? ` (via ${person.email_from})` : ""}` : "—"}</span>} />
                 <Row label="Telefone" value={person.phone ? `${person.phone}${person.phone_from ? ` (via ${person.phone_from})` : ""}` : "—"} />
             </dl>
+            {person.hidden_contacts > 0 && (
+                <p className="mt-2 text-[11px] text-gray-400">
+                    {person.hidden_contacts === 1 ? "1 contacto" : `${person.hidden_contacts} contactos`} noutra lead fora do seu âmbito (não mostrado).
+                </p>
+            )}
             <p className="mt-3 text-[11px] text-gray-400">
                 A pessoa junta os contactos de todas as leads dela (encontrada por email ou telefone); cada lead guarda os
                 contactos que foram indicados nessa lead.

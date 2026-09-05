@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
@@ -24,7 +25,10 @@ use Illuminate\Support\Str;
  *  - quando o email casa com uma pessoa e o telefone com outra, fica a do
  *    email e regista-se um aviso — nunca se fundem pessoas às cegas;
  *  - os contactos de CADA lead ficam como foram submetidos nessa lead: a
- *    pessoa não os reescreve, nem a lead reescreve a pessoa.
+ *    pessoa não os reescreve, nem a lead reescreve a pessoa;
+ *  - duas pessoas nunca partilham um email nem um telefone (índices únicos,
+ *    revisão v2 do #286): duas primeiras submissões em simultâneo dão UMA
+ *    pessoa — a segunda encontra a que a primeira acabou de criar.
  *
  * Toda a lead nova de qualquer origem nasce ligada a uma pessoa
  * (Lead::booted → creating), desde que tenha pelo menos um contacto; uma
@@ -44,8 +48,7 @@ class LeadPerson extends Model
 
     public function setNameAttribute($value): void
     {
-        $name = is_string($value) ? trim($value) : null;
-        $this->attributes['name'] = $name !== null && $name !== '' ? $name : null;
+        $this->attributes['name'] = self::cleanName(is_string($value) ? $value : null);
     }
 
     /** Pelo mutator: phone (E.164) + phone_normalized (chave de dedupe), como na Lead. */
@@ -67,6 +70,24 @@ class LeadPerson extends Model
         return $email !== '' ? $email : null;
     }
 
+    /**
+     * Um nome que valha a pena guardar — ou null. O «Sem nome» com que o
+     * LeadCaptureService preenche uma captura pública sem nome é um
+     * marcador da LEAD, não o nome da pessoa: sem isto, a primeira captura
+     * anónima batizava a pessoa de «Sem nome» para sempre (o nome só se
+     * acrescenta quando falta). Revisão v2 do #286.
+     */
+    public static function cleanName(?string $name): ?string
+    {
+        $name = $name !== null ? trim($name) : '';
+
+        if ($name === '' || Str::lower($name) === Str::lower(Lead::PLACEHOLDER_NAME)) {
+            return null;
+        }
+
+        return $name;
+    }
+
     /** O que mostrar: nome, senão o email, senão o telefone. */
     public function displayName(): string
     {
@@ -78,6 +99,10 @@ class LeadPerson extends Model
      * pessoa nova. Um contacto que a pessoa ainda não tinha é acrescentado
      * (ver addContacts); nada é reescrito. Devolve null quando não há
      * contacto nenhum por onde a encontrar.
+     *
+     * Corrida (duas primeiras submissões da mesma pessoa ao mesmo tempo): o
+     * índice único rejeita a segunda criação e volta-se a procurar — a
+     * pessoa que a primeira submissão acabou de criar é a que se devolve.
      */
     public static function resolveFor(?string $email, ?string $phone, ?string $name = null): ?self
     {
@@ -91,11 +116,19 @@ class LeadPerson extends Model
         $person = self::matchByContacts($email, $phoneKey);
 
         if ($person === null) {
-            return static::create([
-                'name' => $name,
-                'email' => $email,
-                'phone' => $phoneKey !== null ? $phone : null,
-            ]);
+            try {
+                return static::create([
+                    'name' => $name,
+                    'email' => $email,
+                    'phone' => $phoneKey !== null ? $phone : null,
+                ]);
+            } catch (QueryException $e) {
+                $person = self::matchByContacts($email, $phoneKey);
+                if ($person === null) {
+                    throw $e;
+                }
+                Log::info('LF-1137: pessoa criada em simultâneo por outra submissão — reaproveitada.', ['person_id' => $person->id]);
+            }
         }
 
         $person->addContacts($email, $phone, $name);
@@ -148,8 +181,8 @@ class LeadPerson extends Model
             $dirty = true;
         }
 
-        $name = $name !== null ? trim($name) : '';
-        if ($this->name === null && $name !== '') {
+        $name = self::cleanName($name);
+        if ($this->name === null && $name !== null) {
             $this->name = $name;
             $dirty = true;
         }
@@ -159,5 +192,41 @@ class LeadPerson extends Model
         }
 
         return $dirty;
+    }
+
+    /**
+     * RGPD (revisão v2 do #286) — depois de apagar uma lead, a pessoa só
+     * pode ficar com o que as leads que RESTAM lhe trouxeram: um email que
+     * só existia na lead apagada sai da pessoa (senão o apagamento deixava o
+     * contacto vivo em lead_people). Sem leads, a pessoa desaparece. O nome
+     * segue a mesma regra (o das leads restantes, a mais antiga primeiro).
+     */
+    public function refreshFromLeads(): void
+    {
+        $leads = $this->leads()->orderBy('created_at')->orderBy('id')->get();
+
+        if ($leads->isEmpty()) {
+            $this->delete();
+
+            return;
+        }
+
+        $emails = $leads->map(fn (Lead $l) => self::normaliseEmail($l->email))->filter()->values();
+        $phones = $leads->map(fn (Lead $l) => $l->phone_normalized)->filter()->values();
+        $names = $leads->map(fn (Lead $l) => self::cleanName($l->name))->filter()->values();
+
+        if ($this->email !== null && ! $emails->contains($this->email)) {
+            $this->email = null;
+        }
+        if ($this->phone_normalized !== null && ! $phones->contains($this->phone_normalized)) {
+            $this->phone = null;
+        }
+        if ($this->name !== null && ! $names->contains(fn ($n) => Str::lower($n) === Str::lower($this->name))) {
+            $this->name = $names->first();
+        }
+
+        if ($this->isDirty()) {
+            $this->save();
+        }
     }
 }

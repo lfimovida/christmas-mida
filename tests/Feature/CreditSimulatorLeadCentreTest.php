@@ -1011,6 +1011,50 @@ class CreditSimulatorLeadCentreTest extends TestCase
     }
 
     /**
+     * Revisão v2 do #286 — uma lead pessoal ABERTA de um consultor com o
+     * mesmo telefone: a submissão pública nunca lhe acrescenta a simulação
+     * (é a prova do filtro «só leads do simulador» nas leads da pessoa —
+     * sem ele a simulação anónima caía no cartão do consultor e não havia
+     * lead do simulador). E não é «pessoa já conhecida»: isso é só para
+     * leads do simulador anteriores.
+     */
+    public function test_an_open_personal_lead_with_the_same_contact_is_never_touched_by_a_public_simulation(): void
+    {
+        Notification::fake();
+        $ceo = $this->userWithRole('CEO');
+        $consultant = $this->userWithRole('Consultant');
+        $personal = Lead::create(['source' => 'pessoal', 'name' => 'Cliente do Consultor', 'phone' => '912345678', 'interest' => 'seguro', 'owner_id' => $consultant->id, 'assigned_consultant_id' => $consultant->id]);
+        $personal->forceFill(['status' => 'contactado'])->save();
+        $personal->logActivity('note', $consultant->id, 'Reunião marcada.');
+        $activitiesBefore = LeadActivity::where('lead_id', $personal->id)->pluck('id')->all();
+
+        $this->simulate();
+        $this->requestContact(['client_email' => '', 'client_phone' => '+351 912 345 678'])->assertSessionHasNoErrors();
+
+        $this->assertSame(2, Lead::count());
+        $personal->refresh();
+        $this->assertSame('contactado', $personal->status);
+        $this->assertSame($consultant->id, $personal->assigned_consultant_id);
+        $this->assertNull($personal->creditSimulation);
+        $this->assertEqualsCanonicalizing($activitiesBefore, LeadActivity::where('lead_id', $personal->id)->pluck('id')->all());
+
+        $simulator = Lead::where('source', Lead::SOURCE_CREDIT_SIMULATOR)->with('creditSimulation')->firstOrFail();
+        $this->assertSame($personal->person_id, $simulator->person_id);
+        $this->assertSame(1, $simulator->creditSimulation->submission_count);
+        $created = LeadActivity::where('lead_id', $simulator->id)->where('event', 'created')->firstOrFail();
+        $this->assertStringNotContainsString('Pessoa já conhecida', $created->note);
+        $this->assertArrayNotHasKey('known_person', $created->meta ?? []);
+
+        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class, function ($notification) use ($simulator) {
+            $data = $notification->logData();
+
+            return ($data['known_person'] ?? null) === false
+                && ($data['returning'] ?? null) === false
+                && $data['detail_url'] === route('leads.show', $simulator->id);
+        });
+    }
+
+    /**
      * Revisão #286 / decisão da tarde — uma lead fechada há MINUTOS (a GC
      * marcou «perdido» e a pessoa voltou a simular dentro da janela de
      * dedupe): a janela não manda — é lead NOVA na mesma, e a equipa é
