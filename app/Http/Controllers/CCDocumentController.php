@@ -894,6 +894,12 @@ class CCDocumentController extends Controller
      * Passa a fechar por omissão com abort(404), como
      * ProcessManagementController::checkAccess(): a um cargo sem nada que fazer
      * aqui não se confirma sequer que o recurso existe.
+     *
+     * LF-100123: o abort(404) do fim é a decisão, não um resto. Quem lhe mexer
+     * corre tests/Feature/CcDocumentAccessMatrixTest — a matriz cobre os QUATRO
+     * chamadores (upload, delete, view, download), nos dois setores, e inclui o
+     * utilizador sem cargo nenhum (getRoleNames()->first() === null, que não é
+     * apanhado por nenhum in_array()/=== acima). Removê-lo faz cair 40 casos.
      */
     private function checkProposalAccess(Proposal $proposal): void
     {
