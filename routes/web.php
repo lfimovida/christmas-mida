@@ -251,9 +251,9 @@ Route::middleware('auth')->group(function () {
     Route::prefix('meu-acompanhamento-pos-formacao')->name('my-post-training-followup.')->group(function () {
         Route::get('/', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'index'])->name('index');
         Route::get('/{id}', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'show'])->name('show');
-        Route::post('/{id}/submeter', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'submit'])->name('submit');
-        Route::put('/{id}/atualizar', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'update'])->name('update');
-        Route::post('/{id}/nota', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'addNote'])->name('note.add');
+        Route::post('/{id}/submeter', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'submit'])->middleware('authz:checkAccess')->name('submit');
+        Route::put('/{id}/atualizar', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'update'])->middleware('authz:checkAccess')->name('update');
+        Route::post('/{id}/nota', [\App\Http\Controllers\PostTrainingFollowupUserController::class, 'addNote'])->middleware('authz:checkAccess')->name('note.add');
     });
 
     // API routes that need session auth (moved from api.php)
@@ -268,9 +268,9 @@ Route::middleware('auth')->group(function () {
             Route::get('/conversations', [\App\Http\Controllers\MidaController::class, 'index'])->name('conversations');
             Route::post('/conversations', [\App\Http\Controllers\MidaController::class, 'store'])->name('conversations.store');
             Route::get('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'show'])->name('conversations.show');
-            Route::post('/conversations/{id}/messages', [\App\Http\Controllers\MidaController::class, 'sendMessage'])->name('conversations.messages');
-            Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->name('conversations.title');
-            Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->name('conversations.destroy');
+            Route::post('/conversations/{id}/messages', [\App\Http\Controllers\MidaController::class, 'sendMessage'])->middleware('authz:ownedConversation')->name('conversations.messages');
+            Route::put('/conversations/{id}/title', [\App\Http\Controllers\MidaController::class, 'updateTitle'])->middleware('authz:ownedConversation')->name('conversations.title');
+            Route::delete('/conversations/{id}', [\App\Http\Controllers\MidaController::class, 'destroy'])->middleware('authz:ownedConversation')->name('conversations.destroy');
         });
     });
 
@@ -318,16 +318,16 @@ Route::middleware('auth')->group(function () {
         Route::get('/relatorio', [\App\Http\Controllers\LeadController::class, 'report'])->name('leads.report');
         Route::post('/', [\App\Http\Controllers\LeadController::class, 'store'])->name('leads.store');
         Route::get('/{id}', [\App\Http\Controllers\LeadController::class, 'show'])->whereNumber('id')->name('leads.show');
-        Route::put('/{id}', [\App\Http\Controllers\LeadController::class, 'update'])->whereNumber('id')->name('leads.update');
-        Route::patch('/{id}/mover', [\App\Http\Controllers\LeadController::class, 'move'])->whereNumber('id')->name('leads.move');
-        Route::patch('/{id}/atribuir', [\App\Http\Controllers\LeadController::class, 'assign'])->whereNumber('id')->name('leads.assign');
-        Route::patch('/{id}/sinalizar', [\App\Http\Controllers\LeadController::class, 'updateFlags'])->whereNumber('id')->name('leads.flags');
-        Route::post('/{id}/apanhar', [\App\Http\Controllers\LeadController::class, 'claim'])->whereNumber('id')->name('leads.claim');
-        Route::post('/{id}/distribuir', [\App\Http\Controllers\LeadController::class, 'distribute'])->whereNumber('id')->name('leads.distribute');
-        Route::post('/{id}/tentativa', [\App\Http\Controllers\LeadController::class, 'recordAttempt'])->whereNumber('id')->name('leads.attempt');
-        Route::post('/{id}/resgatar', [\App\Http\Controllers\LeadController::class, 'rescue'])->whereNumber('id')->name('leads.rescue');
-        Route::post('/{id}/nota', [\App\Http\Controllers\LeadController::class, 'addNote'])->whereNumber('id')->name('leads.note');
-        Route::post('/{id}/converter', [\App\Http\Controllers\LeadController::class, 'convertToProposal'])->whereNumber('id')->name('leads.convert');
+        Route::put('/{id}', [\App\Http\Controllers\LeadController::class, 'update'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.update');
+        Route::patch('/{id}/mover', [\App\Http\Controllers\LeadController::class, 'move'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.move');
+        Route::patch('/{id}/atribuir', [\App\Http\Controllers\LeadController::class, 'assign'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.assign');
+        Route::patch('/{id}/sinalizar', [\App\Http\Controllers\LeadController::class, 'updateFlags'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.flags');
+        Route::post('/{id}/apanhar', [\App\Http\Controllers\LeadController::class, 'claim'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.claim');
+        Route::post('/{id}/distribuir', [\App\Http\Controllers\LeadController::class, 'distribute'])->middleware('authz:canDistribute')->whereNumber('id')->name('leads.distribute');
+        Route::post('/{id}/tentativa', [\App\Http\Controllers\LeadController::class, 'recordAttempt'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.attempt');
+        Route::post('/{id}/resgatar', [\App\Http\Controllers\LeadController::class, 'rescue'])->middleware('authz:findScopedLead')->whereNumber('id')->name('leads.rescue');
+        Route::post('/{id}/nota', [\App\Http\Controllers\LeadController::class, 'addNote'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.note');
+        Route::post('/{id}/converter', [\App\Http\Controllers\LeadController::class, 'convertToProposal'])->middleware('authz:findOwnedLead')->whereNumber('id')->name('leads.convert');
     });
 
     // Commission generation is a company-wide financial close — restricted to
@@ -399,7 +399,14 @@ Route::middleware('auth')->group(function () {
 
     Route::group(['prefix' => 'processos'], function () {
         Route::get('/criar', [\App\Http\Controllers\ProcessManagementController::class, 'create'])->name('process.create');
-        Route::post('/criar', [\App\Http\Controllers\ProcessManagementController::class, 'store'])->name('process.store');
+        // LF-100159 — `role:` espelha a lista do controlador. Não há registo
+        // ainda (é uma criação), por isso a verificação é puramente de cargo.
+        // O controlador continua a repeti-la (defesa em profundidade) e é lá
+        // que fica o `getRoleNames()->first()` a corrigir no LF-100140 — o que
+        // torna a verificação interna MAIS restrita, nunca mais permissiva.
+        Route::post('/criar', [\App\Http\Controllers\ProcessManagementController::class, 'store'])
+            ->middleware('role:CreditManager|CEO|OperationsDirector|Coordinator|NationalCoordinator|JuniorDistrictDirector|TeamDirector|CreditTeamManager')
+            ->name('process.store');
 
         Route::get('/prioridade/{priority}', [\App\Http\Controllers\ProcessManagementController::class, 'showByPriority'])
             ->name('process.priority');
@@ -437,102 +444,135 @@ Route::middleware('auth')->group(function () {
 
         // API endpoints for drag-and-drop
         Route::patch('/{id}/priority', [\App\Http\Controllers\ProcessManagementController::class, 'updatePriority'])
+            ->middleware('authz:canEditProposal')
             ->name('process.update-priority');
 
         Route::patch('/{id}/stage', [\App\Http\Controllers\ProcessManagementController::class, 'updateStage'])
+            ->middleware('authz:canEditProposal')
             ->name('process.update-stage');
 
         Route::patch('/{id}/stage-detail', [\App\Http\Controllers\ProcessManagementController::class, 'updateStageFromDetail'])
+            ->middleware('authz:canEditProposal')
             ->name('process.update-stage-detail');
 
         // Detail page updates
         Route::patch('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'updateAccountHolder'])
+            ->middleware('authz:canEditProposal')
             ->name('process.update-holder');
 
         // Add a 2.º titular to a process already running (LF-100084)
         Route::post('/{proposalId}/holder', [\App\Http\Controllers\ProcessManagementController::class, 'addAccountHolder'])
+            ->middleware('authz:canAddAccountHolder')
             ->name('process.add-holder');
 
         // Undo that addition — only for a titular carrying added_at
         Route::delete('/{proposalId}/holder/{holderId}', [\App\Http\Controllers\ProcessManagementController::class, 'removeAccountHolder'])
+            ->middleware('authz:canAddAccountHolder')
             ->name('process.remove-holder');
 
-        // DEV-ONLY reminder-day simulator (404s in production; see controller)
+        // DEV-ONLY reminder-day simulator (404s in production; see controller).
+        // LF-100159 — o portão de ambiente era a autorização toda: fora de
+        // produção qualquer autenticado corria o pipeline real de expiração
+        // contra QUALQUER processo por id. Passa a exigir os cargos da gestão
+        // de crédito aqui e o âmbito por processo no controlador.
         Route::post('/{proposalId}/dev/simulate-reminder-day', [\App\Http\Controllers\DevReminderDebugController::class, 'simulateReminderDay'])
+            ->middleware(['role:CreditManager|CreditTeamManager|CEO', 'authz:assertCanSimulateFor'])
             ->name('process.dev.simulate-reminder-day');
 
         // Per-holder RGPD resend (button on the detail page)
         Route::post('/{proposalId}/holder/{holderId}/rgpd/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendRgpdForHolder'])
+            ->middleware('authz:canEditProposal')
             ->name('process.holder.rgpd-resend');
 
         // Resend the docs-request email (used when the auto-dispatch failed)
         Route::post('/{proposalId}/docs-request/resend', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRequest'])
+            ->middleware('authz:canEditProposal')
             ->name('process.docs-request.resend');
 
         // Resend the docs-request email after the financing_type was corrected,
         // so the client gets the document list matching the new type.
         Route::post('/{proposalId}/docs-request/resend-type-change', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsForTypeChange'])
+            ->middleware('authz:canEditProposal')
             ->name('process.docs-request.resend-type-change');
 
         // Fecho do ciclo de validação: aprova ou devolve ao cliente conforme o
         // estado por documento, e é o único ponto que notifica o cliente.
         Route::post('/{proposalId}/docs/finalizar', [\App\Http\Controllers\ProcessManagementController::class, 'finalizeDocsValidation'])
+            ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.finalize');
         // Reenviar o email da última devolução, sem mexer no estado do processo.
         Route::post('/{proposalId}/docs/reenviar-devolucao', [\App\Http\Controllers\ProcessManagementController::class, 'resendDocsRejection'])
+            ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.resend-rejection');
         // Lembrete manual dos documentos ainda em falta — o mesmo email que o
         // cron envia, disparado pela equipa (1 por processo por dia).
         Route::post('/{proposalId}/docs/lembrete', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocsReminder'])
+            ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.reminder');
         // Painel "Documentos Submetidos pelo Cliente" — ações por seleção (estado por documento).
         Route::post('/{proposalId}/docs/approve-selected', [\App\Http\Controllers\ProcessManagementController::class, 'approveSelectedDocs'])
+            ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.approve-selected');
         Route::post('/{proposalId}/docs/reject-selected', [\App\Http\Controllers\ProcessManagementController::class, 'rejectSelectedDocs'])
+            ->middleware('authz:canManageDocsValidation')
             ->name('process.docs.reject-selected');
         Route::get('/{proposalId}/docs/download-selected', [\App\Http\Controllers\ProcessManagementController::class, 'downloadSelectedDocs'])
             ->name('process.docs.download-selected');
 
         // CC Document routes for existing proposals
-        Route::post('/{proposalId}/cc-documents', [\App\Http\Controllers\CCDocumentController::class, 'uploadForExistingProposal'])->name('proposals.cc-documents.upload');
-        Route::delete('/cc-documents/{documentId}', [\App\Http\Controllers\CCDocumentController::class, 'delete'])->name('proposals.cc-documents.delete');
+        Route::post('/{proposalId}/cc-documents', [\App\Http\Controllers\CCDocumentController::class, 'uploadForExistingProposal'])->middleware('authz:checkProposalAccess')->name('proposals.cc-documents.upload');
+        Route::delete('/cc-documents/{documentId}', [\App\Http\Controllers\CCDocumentController::class, 'delete'])->middleware('authz:checkProposalAccess')->name('proposals.cc-documents.delete');
 
         Route::post('/{proposalId}/documents', [\App\Http\Controllers\ProcessManagementController::class, 'uploadDocument'])
+            ->middleware('authz:canEditProposal')
             ->name('process.upload-document');
 
 
 
         Route::delete('/documents/{documentId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteDocument'])
+            ->middleware('authz:canEditProposal')
             ->name('process.delete-document');
 
         Route::post('/{id}/notes', [\App\Http\Controllers\ProcessManagementController::class, 'addProcessNote'])
+            ->middleware('authz:canEditProposal')
             ->name('process.add-note');
 
         Route::post('/{id}/enviar-aos-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'sendDocumentsToBanks'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.send-documents-to-banks');
         Route::post('/{id}/enviar-aos-bancos/agendar', [\App\Http\Controllers\ProcessManagementController::class, 'scheduleBankSend'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.schedule-bank-send');
         Route::post('/{id}/enviar-aos-bancos/rascunho', [\App\Http\Controllers\ProcessManagementController::class, 'saveBankSendDraft'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.bank-send-draft');
         Route::post('/{id}/bancos-responderam', [\App\Http\Controllers\ProcessManagementController::class, 'markBanksResponded'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.mark-banks-responded');
         Route::post('/{id}/banco-respondeu', [\App\Http\Controllers\ProcessManagementController::class, 'markBankResponded'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.bank-responded');
         Route::post('/{id}/banco-lembretes', [\App\Http\Controllers\ProcessManagementController::class, 'muteBankReminders'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.bank-reminders-mute');
         Route::post('/{id}/lembrete-diario-bancos', [\App\Http\Controllers\ProcessManagementController::class, 'setBanksDailyReminder'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.banks-daily-reminder');
         Route::post('/{id}/cancelar-envio-agendado', [\App\Http\Controllers\ProcessManagementController::class, 'cancelScheduledBankSend'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.cancel-scheduled-bank-send');
         Route::post('/{id}/escolha-banco/reabrir', [\App\Http\Controllers\ProcessManagementController::class, 'reopenBankChoice'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.bank-choice.reopen');
 
         // Dados do Gestor Responsável por banco, POR PROCESSO (secção do mapa).
         Route::patch('/{id}/gestor-banco', [\App\Http\Controllers\ProcessManagementController::class, 'updateBankManager'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.update-bank-manager');
 
         // Bancos Mutuantes (Fase 3): FINES por banco + relatório ao cliente.
         Route::post('/{id}/fines', [\App\Http\Controllers\ProcessManagementController::class, 'uploadFine'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.fines.upload');
         // Authenticated FINE stream (LF-100074). FINEs are on the private disk,
         // so this route — not a /storage URL — is how an internal user opens one.
@@ -540,14 +580,17 @@ Route::middleware('auth')->group(function () {
             ->whereNumber('fineId')
             ->name('process.fines.view');
         Route::delete('/fines/{fineId}', [\App\Http\Controllers\ProcessManagementController::class, 'deleteFine'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.fines.delete');
         // Associar/corrigir o banco de uma FINE já submetida (LF-1092): sem
         // banco, a FINE nunca aparece na página de escolha do cliente. O id do
         // processo faz parte da rota para a FINE ficar sempre no seu processo
         // (process.fines.delete tem a mesma lacuna — corrigida no PR #191).
         Route::patch('/{id}/fines/{fineId}/banco', [\App\Http\Controllers\ProcessManagementController::class, 'assignFineBank'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.fines.assign-bank');
         Route::post('/{id}/relatorio-cliente', [\App\Http\Controllers\ProcessManagementController::class, 'saveClientReport'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.client-report.save');
 
         // LF-1146 — simulação de seguro emitida pela Real Vida, carregada pela
@@ -555,22 +598,27 @@ Route::middleware('auth')->group(function () {
         // Uma por processo, disco PRIVADO: a leitura é esta rota autenticada,
         // nunca um /storage/… público.
         Route::post('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'uploadClientReportInsurance'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.client-report.insurance.upload');
         Route::get('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'viewClientReportInsurance'])
             ->name('process.client-report.insurance.view');
         Route::delete('/{id}/relatorio-cliente/simulacao-seguro', [\App\Http\Controllers\ProcessManagementController::class, 'deleteClientReportInsurance'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.client-report.insurance.delete');
 
         // LF-100091 — Mida escreve o relatório: gera um rascunho (coluna ai_draft,
         // nunca por cima do body) a partir do mapa de simulações aprovado. Não
         // envia nada; o "Enviar" da GC continua a ser o portão humano.
         Route::post('/{id}/relatorio-cliente/rascunho-ia', [\App\Http\Controllers\ProcessManagementController::class, 'generateClientReportDraft'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.client-report.ai-draft');
 
         Route::patch('/{id}/funding-details', [\App\Http\Controllers\ProcessManagementController::class, 'updateFundingDetails'])
+            ->middleware('authz:canEditProposal')
             ->name('process.update-funding-details');
 
         Route::patch('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
+            ->middleware('authz:canEditProposal')
             ->name('process.update-simulation-map');
 
         // POST alias for the on-unload beacon (HIGH-3): the last-second flush of
@@ -580,23 +628,28 @@ Route::middleware('auth')->group(function () {
         // sends X-XSRF-TOKEN from the cookie, but the alias stays — the flush
         // still POSTs here and the URL is baked into the shipped ziggy routes.
         Route::post('/{id}/simulation-map', [\App\Http\Controllers\ProcessManagementController::class, 'updateSimulationMap'])
+            ->middleware('authz:canEditProposal')
             ->name('process.update-simulation-map.beacon');
 
         // FINE auto-analysis (Phase 1) — upload a FINE PDF for a bank row and get
         // back a prefill suggestion. Feature-flag gated (404 when disabled).
         Route::post('/{id}/analyze-fine', [\App\Http\Controllers\ProcessManagementController::class, 'analyzeFine'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.analyze-fine');
         // Explicit SUBMIT of an analysed FINE (#187 review, HIGH-1). Analysing only
         // previews; this is the confirm step that publishes the FINE as a BankFine.
         Route::post('/{id}/analyze-fine/submit', [\App\Http\Controllers\ProcessManagementController::class, 'submitAnalysedFine'])
+            ->middleware('authz:assertBankManagerProcessScope')
             ->name('process.fines.submit-analysed');
 
         // Seguro de vida do mapa: SEMPRE simulado por nós (Real Vida), nunca o
         // valor da FINE do banco (Excel linha 340).
         Route::post('/{id}/simular-seguro-vida', [\App\Http\Controllers\ProcessManagementController::class, 'quoteLifeInsurance'])
+            ->middleware('authz:canEditProposal')
             ->name('process.simulate-life-insurance');
 
         Route::patch('/{id}/pending-side', [\App\Http\Controllers\ProcessManagementController::class, 'updatePendingSide'])
+            ->middleware('authz:canEditProposal')
             ->name('process.update-pending-side');
 
         Route::patch('/{id}/atribuir', [\App\Http\Controllers\ProcessManagementController::class, 'updateAssignment'])
@@ -623,7 +676,11 @@ Route::middleware('auth')->group(function () {
             ->middleware('role:CreditManager,CEO,Coordinator,NationalCoordinator,JuniorDistrictDirector,TeamDirector')
             ->name('process.assignable-users');
 
+        // LF-100159 — apagar um processo de crédito é decisão de cargo fixo, sem
+        // componente por registo: o controlador exige CEO ou Super Gestor(a) de
+        // Crédito e nada mais. Sobe para a rota; a verificação fica no método.
         Route::delete('/{id}', [\App\Http\Controllers\ProcessManagementController::class, 'delete'])
+            ->middleware('role:CEO|CreditManager')
             ->name('process.delete');
     });
 
@@ -680,15 +737,25 @@ Route::middleware('auth')->group(function () {
 
     // Commission Receipt Routes
     Route::prefix('api/commissions')->group(function () {
+        // Carregar/ver/descarregar/apagar o recibo depende do REGISTO
+        // (canAccessCommission: a própria comissão, a da equipa, ou CEO/DF), por
+        // isso não cabe num `role:` — LF-100159 declara-o com `authz:`.
         // Use explicit parameter name to avoid model binding for mock commission IDs
-        Route::post('/{commissionId}/receipt', [\App\Http\Controllers\CommissionReceiptController::class, 'upload'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
+        Route::post('/{commissionId}/receipt', [\App\Http\Controllers\CommissionReceiptController::class, 'upload'])->middleware('authz:canAccessCommission')->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
         Route::get('/{commissionId}/receipt/view', [\App\Http\Controllers\CommissionReceiptController::class, 'view'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
         Route::get('/{commissionId}/receipt/download', [\App\Http\Controllers\CommissionReceiptController::class, 'download'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
-        Route::delete('/{commissionId}/receipt', [\App\Http\Controllers\CommissionReceiptController::class, 'delete'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
-        Route::post('/bulk-mark-paid', [\App\Http\Controllers\CommissionReceiptController::class, 'bulkMarkPaid']);
-        Route::post('/{commissionId}/mark-paid', [\App\Http\Controllers\CommissionReceiptController::class, 'markPaid'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
-        Route::post('/{commissionId}/mark-unpaid', [\App\Http\Controllers\CommissionReceiptController::class, 'markUnpaid'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
-        Route::get('/export-receipts', [\App\Http\Controllers\CommissionReceiptController::class, 'exportReceipts']);
+        Route::delete('/{commissionId}/receipt', [\App\Http\Controllers\CommissionReceiptController::class, 'delete'])->middleware('authz:canAccessCommission')->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
+
+        // Marcar como paga/não paga e exportar recibos são decisões da direção
+        // financeira, sem componente por registo: `hasAnyRole(['FinancialDirector',
+        // 'CEO'])` nos quatro métodos. LF-100159 sobe-o para a rota; a
+        // verificação do controlador mantém-se como defesa em profundidade.
+        Route::middleware('role:CEO|FinancialDirector')->group(function () {
+            Route::post('/bulk-mark-paid', [\App\Http\Controllers\CommissionReceiptController::class, 'bulkMarkPaid']);
+            Route::post('/{commissionId}/mark-paid', [\App\Http\Controllers\CommissionReceiptController::class, 'markPaid'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
+            Route::post('/{commissionId}/mark-unpaid', [\App\Http\Controllers\CommissionReceiptController::class, 'markUnpaid'])->where('commissionId', '[0-9]+|mock_commission_\d+_\d+');
+            Route::get('/export-receipts', [\App\Http\Controllers\CommissionReceiptController::class, 'exportReceipts']);
+        });
     });
 
     // Salary Payment Routes (Financial and CEO)
@@ -816,7 +883,9 @@ Route::middleware('auth')->group(function () {
     });
 
     // General settings routes (CEO only)
-    Route::group(['prefix' => 'admin/definicoes-gerais'], function () {
+    // LF-100159 — `role:` espelha o `checkAccess()` do controlador (hasRole
+    // ['CEO','SuperAdmin']), que se mantém como defesa em profundidade.
+    Route::group(['prefix' => 'admin/definicoes-gerais', 'middleware' => ['role:CEO|SuperAdmin']], function () {
         Route::get('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'index'])->name('admin.general-settings.index');
         Route::put('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
         Route::post('/', [\App\Http\Controllers\Admin\GeneralSettingsController::class, 'update'])->name('admin.general-settings.update');
@@ -873,23 +942,40 @@ Route::middleware('auth')->group(function () {
 
     // Organograma (hierarchy visualization)
     Route::get('/organograma', [\App\Http\Controllers\OrganogramaController::class, 'index'])->name('organograma.index');
-    // Reassign a user's supervisor via drag & drop (CEO/SuperAdmin only — checked in controller)
-    Route::patch('/organograma/{user}/supervisor', [\App\Http\Controllers\OrganogramaController::class, 'updateSupervisor'])->name('organograma.update-supervisor');
+    // Reassign a user's supervisor via drag & drop.
+    // LF-100159 — o middleware espelha OrganogramaController::EDIT_ROLES. A
+    // verificação do controlador fica, e é MAIS restrita do que este portão:
+    // usa `getRoleNames()->first()`, por isso recusa quem tenha o cargo numa
+    // posição que não a primeira. O efeito é a interseção dos dois — este
+    // middleware não alarga nada. O `first()` é o padrão do LF-100140 e é lá
+    // que deve ser corrigido, não aqui.
+    Route::patch('/organograma/{user}/supervisor', [\App\Http\Controllers\OrganogramaController::class, 'updateSupervisor'])
+        ->middleware('role:CEO|OperationsDirector|NationalCoordinator|AdministrativeCoordinator|FinancialDirector')
+        ->name('organograma.update-supervisor');
 
-    // Commission adjustments (CEO and FinancialDirector - access checked in controller)
-    Route::post('/web-api/commission/{id}/adjustments', [\App\Http\Controllers\CommissionController::class, 'addAdjustment']);
-    Route::put('/web-api/commission/{id}/adjustments/{adjustmentId}', [\App\Http\Controllers\CommissionController::class, 'updateAdjustment']);
-    Route::delete('/web-api/commission/{id}/adjustments/{adjustmentId}', [\App\Http\Controllers\CommissionController::class, 'deleteAdjustment']);
+    // Ajustes de comissões, exclusão/reposição de apólices e publicação do mês.
+    // LF-100159 — cada um destes métodos abre com o MESMO `hasAnyRole(['CEO',
+    // 'FinancialDirector'])`; o middleware sobe essa verificação para a rota,
+    // sem a alargar nem a apertar. A verificação continua no controlador como
+    // defesa em profundidade (padrão do #256), e as regras que dependem do
+    // registo — não mexer numa comissão já paga — ficam onde estão, porque o
+    // middleware não vê a comissão.
+    Route::middleware('role:CEO|FinancialDirector')->group(function () {
+        Route::post('/web-api/commission/{id}/adjustments', [\App\Http\Controllers\CommissionController::class, 'addAdjustment']);
+        Route::put('/web-api/commission/{id}/adjustments/{adjustmentId}', [\App\Http\Controllers\CommissionController::class, 'updateAdjustment']);
+        Route::delete('/web-api/commission/{id}/adjustments/{adjustmentId}', [\App\Http\Controllers\CommissionController::class, 'deleteAdjustment']);
 
-    // Commission policy soft-delete and month publishing (CEO/FD - access checked in controller)
-    Route::post('/web-api/commission-policy/{id}/exclude', [\App\Http\Controllers\CommissionController::class, 'excludeCommissionPolicy']);
-    Route::post('/web-api/commission-policy/{id}/restore', [\App\Http\Controllers\CommissionController::class, 'restoreCommissionPolicy']);
-    Route::get('/web-api/commission-months', [\App\Http\Controllers\CommissionController::class, 'listCommissionMonths']);
-    Route::get('/web-api/commission-list', [\App\Http\Controllers\CommissionController::class, 'listCommissionsForMonth']);
-    Route::post('/web-api/commission-publish/{year}/{month}', [\App\Http\Controllers\CommissionController::class, 'toggleCommissionMonthPublish']);
+        Route::post('/web-api/commission-policy/{id}/exclude', [\App\Http\Controllers\CommissionController::class, 'excludeCommissionPolicy']);
+        Route::post('/web-api/commission-policy/{id}/restore', [\App\Http\Controllers\CommissionController::class, 'restoreCommissionPolicy']);
+        Route::get('/web-api/commission-months', [\App\Http\Controllers\CommissionController::class, 'listCommissionMonths']);
+        Route::get('/web-api/commission-list', [\App\Http\Controllers\CommissionController::class, 'listCommissionsForMonth']);
+        Route::post('/web-api/commission-publish/{year}/{month}', [\App\Http\Controllers\CommissionController::class, 'toggleCommissionMonthPublish']);
+    });
 
     // Commission settings routes (CEO and FinancialDirector - access checked in controller)
-    Route::group(['prefix' => 'admin/definicoes-comissoes'], function () {
+    // LF-100159 — `role:` espelha o `checkAccess()` do controlador
+    // (hasAnyRole ['CEO','SuperAdmin','FinancialDirector']), que se mantém.
+    Route::group(['prefix' => 'admin/definicoes-comissoes', 'middleware' => ['role:CEO|SuperAdmin|FinancialDirector']], function () {
         Route::get('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'index'])->name('admin.commission-settings.index');
         Route::post('/', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'update'])->name('admin.commission-settings.update');
         Route::post('/excecao-gc', [\App\Http\Controllers\Admin\CommissionSettingsController::class, 'storeCreditGcException'])->name('admin.commission-settings.credit-gc-exception');
@@ -908,7 +994,9 @@ Route::middleware('auth')->group(function () {
     });
 
     // Homepage content routes (CEO and MarketingDirector)
-    Route::group(['prefix' => 'admin/conteudo-homepage'], function () {
+    // LF-100159 — `role:` espelha o `checkAccess()` do controlador
+    // (hasRole ['CEO','SuperAdmin','MarketingDirector']), que se mantém.
+    Route::group(['prefix' => 'admin/conteudo-homepage', 'middleware' => ['role:CEO|SuperAdmin|MarketingDirector']], function () {
         Route::get('/', [\App\Http\Controllers\Admin\HomepageContentController::class, 'index'])->name('admin.homepage-content.index');
         Route::put('/', [\App\Http\Controllers\Admin\HomepageContentController::class, 'update'])->name('admin.homepage-content.update');
         Route::post('/', [\App\Http\Controllers\Admin\HomepageContentController::class, 'update'])->name('admin.homepage-content.update');

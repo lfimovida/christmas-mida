@@ -101,6 +101,11 @@ return Application::configure(basePath: dirname(__DIR__))
             'staff.access' => \App\Http\Middleware\StaffManagementAccess::class,
             'insurance.access' => \App\Http\Middleware\CanAccessInsurance::class,
             'role' => \App\Http\Middleware\RoleMiddleware::class,
+            // LF-100159 — declara que a autorização desta rota vive no
+            // controlador porque depende do recurso. Não autoriza nada; torna a
+            // superfície de escrita auditável em `route:list` e é verificada
+            // estaticamente por Tests\Feature\WriteRouteAuthorizationTest.
+            'authz' => \App\Http\Middleware\AuthorizedInController::class,
         ]);
     })
 

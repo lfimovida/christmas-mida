@@ -29,8 +29,17 @@ Route::middleware(['auth'])->group(function () {
 
         Route::get('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'reviewFundingProposal'])->name('proposal.review-funding-specific');
 
-        Route::post('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'reviewFundingProposalPost'])->name('proposal.review-funding-specific-post');
+        // LF-100159 — estas duas SÃO verificações de cargo, mas NÃO foram
+        // subidas para a rota de propósito: o controlador decide com
+        // `getRoleNames()->first()`, que é MAIS restrito do que um `role:`
+        // (recusa quem tenha o cargo em segundo lugar). Trocá-lo por `role:`
+        // alargaria o acesso — POST admite CreditManager/AdministrativeCoordinator,
+        // DELETE só o CEO — e isso é uma decisão do LF-100140, não deste PR.
+        // Ficam declaradas com `authz:` para aparecerem no `route:list`; a
+        // declaração é fraca (só garante que a leitura do cargo não desaparece
+        // do método) e desaparece quando o LF-100140 as normalizar.
+        Route::post('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'reviewFundingProposalPost'])->middleware('authz:getRoleNames')->name('proposal.review-funding-specific-post');
 
-        Route::delete('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'deleteFundingProposal'])->name('proposal.delete-funding');
+        Route::delete('/revisao/proposta/financiamentos/{id}', [ProposalsController::class, 'deleteFundingProposal'])->middleware('authz:getRoleNames')->name('proposal.delete-funding');
     });
 });

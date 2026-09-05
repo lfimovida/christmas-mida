@@ -6631,6 +6631,13 @@ class ProcessManagementController extends Controller
 
         $proposal = Proposal::where('business_sector_id', 2)->findOrFail($id);
 
+        // LF-100159 — em falta até aqui. checkBankManagerAccess() só verifica o
+        // CARGO; sem este assert uma Gestor(a) de Crédito passava o portão e
+        // reassociava o banco (ou o cenário) de uma FINE de um processo que não
+        // é seu. As duas ações vizinhas — uploadFine e deleteFine — já o faziam;
+        // esta era a única do bloco que não o fazia.
+        $this->assertBankManagerProcessScope($proposal);
+
         // Scoped to the process in the URL: a fine id from another process is a
         // 404, not a silent cross-process edit.
         $fine = \App\Models\BankFine::where('id', $fineId)
