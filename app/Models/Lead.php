@@ -14,15 +14,13 @@ class Lead extends Model
     /** Pipeline stages, in display order. */
     public const STATUSES = ['novo', 'contactado', 'qualificado', 'proposta', 'ganho', 'perdido'];
 
-    /** O estado em que toda a lead nasce — e a que uma lead reaberta volta. */
-    public const INITIAL_STATUS = 'novo';
-
     /**
      * Estados FECHADOS do pipeline: a lead deixou de ser trabalhada (ganha ou
      * perdida). É o mesmo par que o teto de leads ativas já descontava
-     * (activePoolLeadCount); a LF-1137 (decisão do André, 05/09) usa-o para
-     * saber se uma pessoa que volta a simular reabre a lead ou só lhe
-     * acrescenta a simulação.
+     * (activePoolLeadCount); a LF-1137 (decisão do André, 05/09, tarde) usa-o
+     * para saber se uma pessoa que volta a simular acrescenta a simulação à
+     * lead aberta que tem ou ganha uma lead NOVA (as fechadas ficam como
+     * estão — ver LeadPerson).
      */
     public const CLOSED_STATUSES = ['ganho', 'perdido'];
 
@@ -192,7 +190,30 @@ class Lead extends Model
         $this->attributes['phone_normalized'] = self::normalisePhone($value);
     }
 
+    /**
+     * LF-1137 (decisão do André, 05/09, tarde) — toda a lead nova, de
+     * qualquer origem (simulador, captura pública, criação manual), nasce
+     * ligada à sua PESSOA (LeadPerson): encontrada por email OU telefone, ou
+     * criada agora. Quem já traz `person_id` (o simulador, que precisa da
+     * pessoa antes de decidir se acrescenta ou cria) não é tocado. Uma lead
+     * sem contacto nenhum fica sem pessoa.
+     */
+    protected static function booted(): void
+    {
+        static::creating(function (Lead $lead) {
+            if ($lead->person_id === null) {
+                $lead->person_id = LeadPerson::resolveFor($lead->email, $lead->phone, $lead->name)?->id;
+            }
+        });
+    }
+
     // Relationships -------------------------------------------------------
+
+    /** LF-1137 — a pessoa por trás desta lead (ver LeadPerson). */
+    public function person()
+    {
+        return $this->belongsTo(LeadPerson::class, 'person_id');
+    }
 
     public function owner()
     {
@@ -433,6 +454,34 @@ class Lead extends Model
         return in_array($this->status, self::CLOSED_STATUSES, true);
     }
 
+    /**
+     * Quando é que a lead foi fechada: a data da última mudança de estado na
+     * cronologia (a que a levou a ganha/perdida). Null numa lead aberta; sem
+     * entrada na cronologia (fecho feito fora do ecrã) vale o updated_at.
+     */
+    public function closedAt(): ?\Illuminate\Support\Carbon
+    {
+        if (! $this->isClosed()) {
+            return null;
+        }
+
+        $change = $this->activities()->where('event', 'status_changed')->first();
+
+        return $change?->created_at ?? $this->updated_at;
+    }
+
+    /** Query scope: leads fechadas (ganhas ou perdidas). */
+    public function scopeClosed($query)
+    {
+        return $query->whereIn('status', self::CLOSED_STATUSES);
+    }
+
+    /** Query scope: leads ainda a ser trabalhadas. */
+    public function scopeOpen($query)
+    {
+        return $query->whereNotIn('status', self::CLOSED_STATUSES);
+    }
+
     /** Query scope: leads currently sitting in the pool, ready to be taken. */
     public function scopeAvailableInPool($query)
     {
@@ -606,66 +655,5 @@ class Lead extends Model
             'from_id' => $previous,
             'attempts' => (int) $this->attempt_count,
         ]);
-    }
-
-    /**
-     * LF-1137 (decisão do André, 05/09) — REABRIR uma lead fechada: volta ao
-     * princípio. Estado → novo, responsável retirado (a direção volta a
-     * distribuir), contador de tentativas a zero e de volta ao centro
-     * (pool_state = pool), para que a lead conte como por distribuir e deixe
-     * de pesar no teto de leads ativas de quem a tinha.
-     *
-     * NADA se apaga: a cronologia fica inteira e ganha duas entradas — a
-     * mudança de estado (no formato de sempre) e um «reopened» com quem a
-     * tinha e porquê. `$reason` diz o motivo em português (o único hoje é
-     * «voltou a simular no Simulador de Crédito»). Devolve o que foi
-     * alterado, para quem chama poder avisar a equipa.
-     */
-    public function reopen(?int $authorId, string $reason, array $meta = []): array
-    {
-        $fromStatus = $this->status;
-        $previousAssignee = $this->assigned_consultant_id;
-        $previousAssigneeName = $previousAssignee ? User::find($previousAssignee)?->name : null;
-
-        $this->status = self::INITIAL_STATUS;
-        $this->assigned_consultant_id = null;
-        $this->pool_state = 'pool';
-        $this->distributed_at = null;
-        $this->resgatada_at = null;
-        $this->attempt_count = 0;
-        $this->contact_outcome = null;
-        $this->first_attempt_at = null;
-        $this->save();
-
-        $this->logActivity('status_changed', $authorId, sprintf(
-            'Estado: %s → %s',
-            self::statusLabel($fromStatus),
-            self::statusLabel(self::INITIAL_STATUS)
-        ), [
-            'from' => $fromStatus,
-            'to' => self::INITIAL_STATUS,
-            'from_label' => self::statusLabel($fromStatus),
-            'to_label' => self::statusLabel(self::INITIAL_STATUS),
-        ]);
-
-        $note = 'Lead reaberta: ' . $reason . '.';
-        if ($previousAssignee !== null) {
-            $note .= ' A atribuição a ' . ($previousAssigneeName ?? ('#' . $previousAssignee)) . ' foi retirada — fica no centro para a direção voltar a distribuir.';
-        } else {
-            $note .= ' Fica no centro para a direção distribuir.';
-        }
-
-        $this->logActivity('reopened', $authorId, $note, $meta + [
-            'from_status' => $fromStatus,
-            'from_status_label' => self::statusLabel($fromStatus),
-            'previous_assignee_id' => $previousAssignee,
-            'previous_assignee_name' => $previousAssigneeName,
-        ]);
-
-        return [
-            'from_status' => $fromStatus,
-            'previous_assignee_id' => $previousAssignee,
-            'previous_assignee_name' => $previousAssigneeName,
-        ];
     }
 }

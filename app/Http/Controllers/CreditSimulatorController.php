@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Models\GeneralSetting;
 use App\Models\Lead;
 use App\Models\LeadCreditSimulation;
+use App\Models\LeadPerson;
 use App\Services\CreditSimulatorService;
 use App\Services\CreditSimulatorSettings;
 use App\Services\Insurance\RealVidaHabitacaoSimulator;
@@ -289,35 +290,52 @@ class CreditSimulatorController extends Controller
             'birth_date_2' => $inputs['birth_date_2'] ?? null,
         ];
 
-        // Dedupe (M-7 / LF-1137): uma pessoa que simula duas vezes é UMA lead.
-        // Quem pede primeiro o email e depois a chamada, ou volta atrás para
-        // corrigir o prazo, reaproveita a lead (mesmo email OU mesmo telefone
-        // — ver existingLeadFor) e atualiza-a com a simulação mais recente, em
-        // vez de encher o Centro de Leads de cartões iguais.
-        $lead = $this->existingLeadFor($email, $phone);
+        // LF-1137 (decisão do André, 05/09, tarde) — «leads separadas, ligadas
+        // a uma pessoa». A PESSOA (LeadPerson) encontra-se por email OU
+        // telefone (o dedupe do #267) e só ganha contactos, nunca os perde.
+        // As leads são cartões próprios ligados à pessoa:
+        //  - se a pessoa tem uma lead do simulador ABERTA, a simulação
+        //    junta-se a essa (como sempre: pedidos acumulam-se, cronologia
+        //    cresce, estado e responsável ficam);
+        //  - se todas as leads do simulador dela estão FECHADAS (ganha ou
+        //    perdida), ou não há nenhuma, nasce uma lead NOVA ligada à mesma
+        //    pessoa. A antiga — e o consultor que a ganhou — não se toca; o
+        //    histórico está a um clique no detalhe («Outras leads desta
+        //    pessoa»). Isto substitui a «reabertura» de leads fechadas.
+        $person = LeadPerson::resolveFor($email, $phone, $name);
+        $previousLeads = $person
+            ? $person->leads()
+                ->where('source', Lead::SOURCE_CREDIT_SIMULATOR)
+                ->with(['creditSimulation', 'assignedConsultant:id,name'])
+                ->orderByDesc('id')
+                ->get()
+            : collect();
+        $lead = $previousLeads->first(fn (Lead $candidate) => ! $candidate->isClosed());
         $isNew = $lead === null;
+        // A lead mais recente (fechada) da pessoa, quando a de agora é nova:
+        // é o que o aviso interno e a cronologia contam à equipa.
+        $latestClosed = $isNew ? $previousLeads->first() : null;
 
-        // O estado de consentimento ANTES desta submissão — `null` = não havia
-        // lead, ou a lead ainda não tinha ESTE email: o registo canónico é por
-        // endereço, por isso um email que entra agora começa do zero.
+        // O estado de consentimento ANTES desta submissão — `null` = a pessoa
+        // ainda não tinha lead do simulador com ESTE email: o registo canónico
+        // é por endereço, por isso um email que entra agora começa do zero.
         $effectiveEmail = $email ?? $lead?->email;
-        $previousConsent = ($lead && $lead->email !== null && $lead->email === $effectiveEmail)
-            ? (bool) ($lead->creditSimulation?->marketing_consent ?? false)
+        $consentSource = $effectiveEmail === null ? null : (
+            ($lead && $lead->email === $effectiveEmail)
+                ? $lead
+                : $previousLeads->first(fn (Lead $candidate) => $candidate->email === $effectiveEmail)
+        );
+        $previousConsent = $consentSource
+            ? (bool) ($consentSource->creditSimulation?->marketing_consent ?? false)
             : null;
 
         // Dentro da janela de dedupe é a mesma pessoa a corrigir a simulação;
         // fora dela é alguém que VOLTOU — a lead é a mesma, mas a equipa tem
-        // de saber, porque pode já estar arrumada como perdida.
+        // de saber.
         $returning = $lead !== null && ! $this->withinDedupeWindow($lead);
 
-        // LF-1137 (decisão do André, 05/09) — se a lead estava FECHADA (ganha
-        // ou perdida) e a pessoa volta a simular, a lead volta ao princípio:
-        // estado novo, sem responsável, no centro para a direção distribuir.
-        // Nada se apaga — a cronologia fica inteira. Aberta, só se acrescenta.
-        $reopened = null;
-
-        DB::transaction(function () use (&$lead, &$reopened, $isNew, $name, $email, $phone, $simulationAttributes) {
-            if ($isNew) {
+        DB::transaction(function () use (&$lead, $person, $previousLeads, $latestClosed, $name, $email, $phone, $simulationAttributes) {
+            if ($lead === null) {
                 $lead = new Lead([
                     'source' => Lead::SOURCE_CREDIT_SIMULATOR,
                     'name' => $name,
@@ -325,11 +343,10 @@ class CreditSimulatorController extends Controller
                     'interest' => 'financiamento',
                     'status' => 'novo',
                 ]);
-                // Sem responsável → no centro, para qualquer consultor a
-                // apanhar: a regra de todas as capturas públicas
-                // (LeadCaptureService). Sem isto ficava visível só aos papéis
-                // de empresa, que não é quem trabalha leads.
+                // Sem responsável → no centro (pool): só a direção a vê e é a
+                // direção que a atribui (decisão do André, 05/09).
                 $lead->pool_state = 'pool';
+                $lead->person_id = $person?->id;
                 // Pelo mutator: phone (E.164) + phone_normalized (dedupe).
                 $lead->phone = $phone;
                 $lead->save();
@@ -339,35 +356,40 @@ class CreditSimulatorController extends Controller
                     'last_submitted_at' => now(),
                 ]);
 
-                $lead->logActivity('created', null, 'Lead captada automaticamente (Simulador de Crédito).', [
-                    'source' => Lead::SOURCE_CREDIT_SIMULATOR,
-                ]);
-                $this->logSimulation($lead, $simulationAttributes, 1, false);
+                $note = 'Lead captada automaticamente (Simulador de Crédito).';
+                $meta = ['source' => Lead::SOURCE_CREDIT_SIMULATOR];
+                if ($latestClosed !== null) {
+                    $note .= ' ' . $this->knownPersonNote($previousLeads, $latestClosed);
+                    $meta += $this->knownPersonMeta($previousLeads, $latestClosed);
+                }
+                $lead->logActivity('created', null, $note, $meta);
+                $this->logSimulation($lead, $simulationAttributes, 1);
 
                 return;
             }
 
-            if ($lead->isClosed()) {
-                $reopened = $lead->reopen(null, 'voltou a simular no Simulador de Crédito', [
-                    'source' => Lead::SOURCE_CREDIT_SIMULATOR,
-                ]);
-            }
-
-            // Enriquecer, não substituir por vazio: quem pediu a chamada só
-            // com o telefone e volta para pedir o email com telefone + email é
-            // uma pessoa — a lead fica com os dois contactos. Um contacto dado
-            // agora ganha ao antigo (é a correção mais recente); um contacto
-            // em falta agora não apaga o que já lá estava. Idem para o nome.
-            if ($email !== null) {
+            // Lead aberta: acrescenta-se. Nos contactos só se preenche o que
+            // FALTA — quem pediu a chamada só com o telefone e volta com
+            // telefone + email fica com os dois; um contacto diferente do que
+            // a lead já tem não a reescreve (uma submissão pública com um
+            // número alheio não pode trocar o email de uma lead em curso) —
+            // fica anotado na entrada da simulação, para a equipa ver.
+            $dirty = false;
+            if ($lead->email === null && $email !== null) {
                 $lead->email = $email;
+                $dirty = true;
             }
-            if ($phone !== null) {
+            if ($lead->phone_normalized === null && $phone !== null) {
                 $lead->phone = $phone;
+                $dirty = true;
             }
-            if ($name !== null) {
+            if (trim((string) $lead->name) === '' && $name !== null) {
                 $lead->name = $name;
+                $dirty = true;
             }
-            $lead->save();
+            if ($dirty) {
+                $lead->save();
+            }
 
             // O que a pessoa pediu NESTA submissão fica na cronologia; na
             // simulação (a mais recente) os pedidos acumulam-se.
@@ -392,7 +414,7 @@ class CreditSimulatorController extends Controller
                 $submissionNumber = 1;
             }
 
-            $this->logSimulation($lead, $submitted, $submissionNumber, $reopened !== null);
+            $this->logSimulation($lead, $submitted, $submissionNumber, $this->differingContacts($lead, $email, $phone));
         });
 
         $lead->load('creditSimulation');
@@ -402,8 +424,8 @@ class CreditSimulatorController extends Controller
         // a simulação: mandar outro email por cada carregar do botão treinava
         // a equipa a ignorá-los. Gated pelas Definições de Email e best
         // effort: um email que falha nunca parte a submissão pública.
-        if ($isNew || $returning || $reopened !== null) {
-            $this->notifyNewLead($lead, $returning, $reopened);
+        if ($isNew || $returning) {
+            $this->notifyNewLead($lead, $returning, $previousLeads, $latestClosed);
         }
 
         // Só se regista uma ALTERAÇÃO de estado (ver a nota longa em
@@ -418,9 +440,12 @@ class CreditSimulatorController extends Controller
             ]);
         }
 
+        // A simulação vai para o endereço indicado NESTA submissão (a lead
+        // aberta pode ter outro email, que não é reescrito — ver acima); o
+        // teto de 3/hora é por endereço.
         $emailSent = false;
         if ($requestEmail && $email !== null) {
-            $emailSent = $this->sendSimulationEmail($lead, $simulator, $insurer, $state);
+            $emailSent = $this->sendSimulationEmail($lead, $email, $name, $simulator, $insurer, $state);
         }
 
         // Revisão #286 — o que fica em sessão é o que ESTA pessoa pediu NESTA
@@ -448,15 +473,72 @@ class CreditSimulatorController extends Controller
      * (evento `simulation`): montante, valor de aquisição, prazo, datas de
      * nascimento, o que a pessoa pediu nessa submissão e o número da
      * submissão. `lead_credit_simulations` guarda só a mais recente; o
-     * histórico inteiro está aqui e sobrevive a reaberturas.
+     * histórico inteiro está aqui. `$differingContacts` (só numa lead aberta)
+     * são os contactos desta submissão que NÃO são os da lead — ficam na
+     * entrada, porque a lead não os reescreve.
      */
-    private function logSimulation(Lead $lead, array $attributes, int $submissionNumber, bool $reopened): void
+    private function logSimulation(Lead $lead, array $attributes, int $submissionNumber, array $differingContacts = []): void
     {
-        $lead->logActivity('simulation', null, ($submissionNumber === 1 ? 'Simulação' : 'Nova simulação') . ' no Simulador de Crédito: ' . $this->simulationNote($attributes), [
+        $note = ($submissionNumber === 1 ? 'Simulação' : 'Nova simulação') . ' no Simulador de Crédito: ' . $this->simulationNote($attributes);
+        if ($differingContacts) {
+            $note .= ' Contacto indicado nesta submissão: ' . implode(' · ', $differingContacts) . ' (a lead mantém os contactos que já tinha).';
+        }
+
+        $lead->logActivity('simulation', null, $note, [
             'source' => Lead::SOURCE_CREDIT_SIMULATOR,
             'submission' => $submissionNumber,
-            'reopened' => $reopened,
+            'submitted_contacts' => $differingContacts ?: null,
         ] + $this->simulationSummary($attributes));
+    }
+
+    /** Os contactos desta submissão que a lead aberta NÃO tem (ver logSimulation). */
+    private function differingContacts(Lead $lead, ?string $email, ?string $phone): array
+    {
+        $differing = [];
+        if ($email !== null && $lead->email !== null && $lead->email !== $email) {
+            $differing[] = $email;
+        }
+        $phoneKey = Lead::normalisePhone($phone);
+        if ($phoneKey !== null && $lead->phone_normalized !== null && $lead->phone_normalized !== $phoneKey) {
+            $differing[] = Lead::normaliseE164($phone) ?? $phone;
+        }
+
+        return $differing;
+    }
+
+    /**
+     * «Pessoa já conhecida» — o que se escreve na cronologia da lead NOVA de
+     * uma pessoa que já tinha leads do simulador, todas fechadas: quantas, e
+     * a última (referência, estado, responsável). Essas leads não se tocam.
+     */
+    private function knownPersonNote($previousLeads, Lead $latestClosed): string
+    {
+        $count = $previousLeads->count();
+        $note = sprintf(
+            'Pessoa já conhecida: %s no Simulador de Crédito — a última, %s, está em «%s»',
+            $count === 1 ? '1 lead anterior' : $count . ' leads anteriores',
+            $latestClosed->reference(),
+            Lead::statusLabel($latestClosed->status)
+        );
+        if ($latestClosed->assignedConsultant) {
+            $note .= ', responsável ' . $latestClosed->assignedConsultant->name;
+        }
+
+        return $note . '. Essas leads ficam como estão; esta é uma lead nova.';
+    }
+
+    private function knownPersonMeta($previousLeads, Lead $latestClosed): array
+    {
+        return [
+            'known_person' => true,
+            'previous_leads_count' => $previousLeads->count(),
+            'previous_lead_id' => $latestClosed->id,
+            'previous_lead_reference' => $latestClosed->reference(),
+            'previous_status' => $latestClosed->status,
+            'previous_status_label' => Lead::statusLabel($latestClosed->status),
+            'previous_assignee_id' => $latestClosed->assigned_consultant_id,
+            'previous_assignee_name' => $latestClosed->assignedConsultant?->name,
+        ];
     }
 
     /**
@@ -604,9 +686,9 @@ class CreditSimulatorController extends Controller
      * Os números são os da página de resultados (mesma sessão, mesmas
      * cotações): não há um segundo cálculo com outros pressupostos.
      */
-    private function sendSimulationEmail(Lead $lead, CreditSimulatorService $simulator, RealVidaHabitacaoSimulator $insurer, array &$state): bool
+    private function sendSimulationEmail(Lead $lead, string $email, ?string $name, CreditSimulatorService $simulator, RealVidaHabitacaoSimulator $insurer, array &$state): bool
     {
-        $bucket = 'cs-sim-email:'.mb_strtolower(trim((string) $lead->email));
+        $bucket = 'cs-sim-email:'.mb_strtolower(trim($email));
 
         if (RateLimiter::tooManyAttempts($bucket, self::SIMULATION_EMAILS_PER_ADDRESS)) {
             Log::notice('Simulador de crédito: teto de emails da simulação atingido para este endereço — pedido registado, email não enviado.', [
@@ -627,7 +709,7 @@ class CreditSimulatorController extends Controller
             $inputs = $state['inputs'];
 
             return \App\Services\EmailNotificationService::send('credit_simulation_sent', [
-                'client_name' => $lead->name,
+                'client_name' => $name ?? $lead->name,
                 'loan_amount' => $inputs['loan_amount'],
                 'acquisition_value' => $inputs['acquisition_value'] ?? null,
                 'term_years' => $inputs['term_years'],
@@ -636,7 +718,7 @@ class CreditSimulatorController extends Controller
                 'imt_confirmed' => (bool) ($display['imtConfirmed'] ?? false),
                 'taeg_enabled' => (bool) ($display['taegEnabled'] ?? false),
                 'financing_url' => route('financiamento'),
-            ], $lead, $lead->email);
+            ], $lead, $email);
         } catch (\Throwable $e) {
             Log::warning('Simulador de crédito: falha ao enviar a simulação por email', [
                 'lead_id' => $lead->id,
@@ -804,52 +886,14 @@ class CreditSimulatorController extends Controller
     }
 
     /**
-     * A lead do simulador da MESMA pessoa, se já existir.
-     *
-     * LF-1137 (reunião de 03/09): «uma pessoa que simula duas vezes é UMA
-     * lead» — sem janela: a lead do Centro de Leads é a pessoa, não a
-     * submissão. A regra de correspondência é a do #267 (correção pós-Chrome,
-     * 05/09): email (não nulo) igual OU telefone (não nulo) igual depois de
-     * normalizar — `phone_normalized` é a chave do Centro de Leads
-     * (Lead::normalisePhone: só dígitos, sem `00`/`+351`), por isso «900 000
-     * 000» e «+351900000000» são o mesmo telefone. Nulos nunca casam com
-     * nada: duas pessoas sem nenhum contacto em comum continuam a ser duas
-     * leads.
-     *
-     * Só leads de origem «Simulador de Crédito»: uma lead pessoal de um
-     * consultor com o mesmo telefone é outro cartão, de outro dono — a mesma
-     * regra owner-scoped do LeadCaptureService. A janela de dedupe
-     * (credit_simulator.lead_dedupe_minutes) deixou de decidir SE se reaproveita
-     * a lead e passou a decidir se a submissão é da mesma sessão (silenciosa)
-     * ou de alguém que VOLTOU (aviso interno de novo) — ver withinDedupeWindow.
-     */
-    private function existingLeadFor(?string $email, ?string $phone): ?Lead
-    {
-        $phoneKey = Lead::normalisePhone($phone);
-        if ($email === null && $phoneKey === null) {
-            return null;
-        }
-
-        return Lead::query()
-            ->where('source', Lead::SOURCE_CREDIT_SIMULATOR)
-            ->where(function ($q) use ($email, $phoneKey) {
-                if ($email !== null) {
-                    $q->orWhere('email', $email);
-                }
-                if ($phoneKey !== null) {
-                    $q->orWhere('phone_normalized', $phoneKey);
-                }
-            })
-            ->with('creditSimulation')
-            ->latest('id')
-            ->first();
-    }
-
-    /**
      * A última submissão desta lead foi há menos tempo do que a janela de
      * dedupe? Dentro dela é a mesma pessoa a corrigir a simulação (sem novo
      * aviso); fora dela é alguém que voltou. Com a janela a 0 tudo conta como
      * regresso.
+     *
+     * (A correspondência pessoa ↔ contactos — email OU telefone normalizado,
+     * a regra do #267 — vive agora em LeadPerson::resolveFor; a janela só
+     * decide se a equipa é reavisada.)
      */
     private function withinDedupeWindow(Lead $lead): bool
     {
@@ -871,7 +915,7 @@ class CreditSimulatorController extends Controller
      * registada e engolida — a pessoa do outro lado tem de ver os resultados
      * dela, aconteça o que acontecer ao email.
      */
-    private function notifyNewLead(Lead $lead, bool $returning = false, ?array $reopened = null): void
+    private function notifyNewLead(Lead $lead, bool $returning = false, $previousLeads = null, ?Lead $latestClosed = null): void
     {
         $simulation = $lead->creditSimulation;
 
@@ -889,13 +933,17 @@ class CreditSimulatorController extends Controller
                 // o contacto" e "está à espera de uma chamada".
                 'request_email' => (bool) $simulation?->request_email,
                 'request_call' => (bool) $simulation?->request_call,
-                // LF-1137 — a pessoa já tinha lead e voltou a simular.
+                // LF-1137 — a pessoa já tinha esta lead aberta e voltou a
+                // simular (fora da janela de dedupe).
                 'returning' => $returning,
-                // LF-1137 (André, 05/09) — a lead estava fechada e foi
-                // reaberta: volta ao início, sem responsável, para distribuir.
-                'reopened' => $reopened !== null,
-                'previous_status_label' => $reopened ? Lead::statusLabel($reopened['from_status']) : null,
-                'previous_assignee_name' => $reopened['previous_assignee_name'] ?? null,
+                // LF-1137 (André, 05/09, tarde) — pessoa já conhecida: tinha
+                // leads do simulador, todas fechadas; esta é uma lead NOVA
+                // ligada à mesma pessoa. As antigas ficam como estão.
+                'known_person' => $latestClosed !== null,
+                'previous_leads_count' => $latestClosed !== null ? $previousLeads->count() : 0,
+                'previous_lead_reference' => $latestClosed?->reference(),
+                'previous_status_label' => $latestClosed ? Lead::statusLabel($latestClosed->status) : null,
+                'previous_assignee_name' => $latestClosed?->assignedConsultant?->name,
                 'detail_url' => route('leads.show', $lead->id),
             ], $lead);
         } catch (\Exception $e) {

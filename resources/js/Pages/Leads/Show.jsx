@@ -29,10 +29,11 @@ const EVENT_LABEL = {
     note: "Nota",
     contacted: "Contacto registado",
     converted: "Conversão em proposta",
-    // LF-1137 — cada simulação no Simulador de Crédito é uma entrada própria;
-    // uma lead fechada que volta a simular é reaberta (André, 05/09).
+    // LF-1137 — cada simulação no Simulador de Crédito é uma entrada própria.
+    // Uma pessoa que volta a simular com a lead fechada ganha uma lead NOVA
+    // ligada à mesma pessoa (André, 05/09, tarde) — ver «Outras leads desta
+    // pessoa».
     simulation: "Simulação de crédito",
-    reopened: "Lead reaberta",
 };
 
 function formatDateTime(iso) {
@@ -105,7 +106,77 @@ function CreditSimulationCard({ lead }) {
     );
 }
 
-export default function Show({ auth, lead, statuses, sources, interests, outcomes = [], assignableUsers, pool, can = {} }) {
+// LF-1137 (André, 05/09, tarde) — a PESSOA por trás da lead: o que ela tem
+// (email, telefone) e qual das leads dela trouxe cada contacto. Uma lead é um
+// cartão; a pessoa liga os cartões.
+function PersonCard({ person }) {
+    if (!person) return null;
+
+    return (
+        <div className="bg-white rounded-2xl border border-gray-100 p-5">
+            <div className="flex items-center justify-between">
+                <span className="font-bold text-primary uppercase text-sm">Pessoa</span>
+                <span className="text-xs text-gray-500">
+                    {person.leads_count === 1 ? "1 lead" : `${person.leads_count} leads`}
+                </span>
+            </div>
+            <dl className="mt-3 text-sm flex flex-col gap-2">
+                <Row label="Nome" value={person.name || "— (não indicado)"} />
+                <Row label="Email" value={person.email ? `${person.email}${person.email_from ? ` (via ${person.email_from})` : ""}` : "—"} />
+                <Row label="Telefone" value={person.phone ? `${person.phone}${person.phone_from ? ` (via ${person.phone_from})` : ""}` : "—"} />
+            </dl>
+            <p className="mt-3 text-[11px] text-gray-400">
+                A pessoa junta os contactos de todas as leads dela (encontrada por email ou telefone); cada lead guarda os
+                contactos que foram indicados nessa lead.
+            </p>
+        </div>
+    );
+}
+
+// LF-1137 (André, 05/09, tarde) — as outras leads da mesma pessoa, da mais
+// recente para a mais antiga. Só se liga o que quem vê pode abrir; o total
+// diz sempre quantas há.
+function PersonLeadsCard({ person, leads, total }) {
+    if (!person || total === 0) return null;
+    const hidden = total - leads.length;
+
+    return (
+        <div className="bg-white rounded-2xl border border-gray-100 p-5">
+            <div className="flex items-center justify-between">
+                <span className="font-bold text-primary uppercase text-sm">Outras leads desta pessoa</span>
+                <span className="text-xs text-gray-500">{total === 1 ? "1 lead" : `${total} leads`}</span>
+            </div>
+            <ul className="mt-3 flex flex-col gap-2">
+                {leads.map((other) => (
+                    <li key={other.id} className="text-sm border border-gray-100 rounded-xl px-3 py-2">
+                        <div className="flex items-center justify-between gap-2">
+                            <Link href={route("leads.show", other.id)} className="font-semibold text-primary hover:underline">
+                                {other.reference}
+                            </Link>
+                            <span className={`text-[11px] font-semibold rounded-full px-2 py-0.5 ${STATUS_COLORS[other.status] || "bg-gray-100 text-gray-700"}`}>
+                                {other.status_label}
+                            </span>
+                        </div>
+                        <div className="mt-0.5 text-xs text-gray-500">
+                            {other.origin_label} · {other.assigned_consultant?.name ? `responsável ${other.assigned_consultant.name}` : "sem responsável"}
+                        </div>
+                        <div className="text-[11px] text-gray-400">
+                            Criada {formatDate(other.created_at)}
+                            {other.is_closed ? ` · fechada ${formatDate(other.closed_at)}` : ""}
+                        </div>
+                    </li>
+                ))}
+            </ul>
+            {hidden > 0 && (
+                <p className="mt-2 text-[11px] text-gray-400">
+                    {hidden === 1 ? "1 lead fora do seu âmbito" : `${hidden} leads fora do seu âmbito`} (sem acesso ao detalhe).
+                </p>
+            )}
+        </div>
+    );
+}
+
+export default function Show({ auth, lead, statuses, sources, interests, outcomes = [], assignableUsers, pool, can = {}, person = null, personLeads = [], personLeadsTotal = 0 }) {
     const { flash = {} } = usePage().props;
     const [editing, setEditing] = useState(false);
     const [confirmingDelete, setConfirmingDelete] = useState(false);
@@ -324,6 +395,9 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
 
                         <CreditSimulationCard lead={lead} />
 
+                        <PersonCard person={person} />
+                        <PersonLeadsCard person={person} leads={personLeads} total={personLeadsTotal} />
+
                         {/* Assign */}
                         <div className="bg-white rounded-2xl border border-gray-100 p-5">
                             <span className="font-bold text-primary uppercase text-sm">Atribuição</span>
@@ -476,7 +550,6 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                                 {entry.meta.submission && (
                                                     <div className="col-span-2 text-[11px] uppercase tracking-wide text-gray-400">
                                                         {entry.meta.submission}ª simulação
-                                                        {entry.meta.reopened ? " · reabriu a lead" : ""}
                                                     </div>
                                                 )}
                                                 <dt className="text-gray-400">Montante</dt>
@@ -495,13 +568,13 @@ export default function Show({ auth, lead, statuses, sources, interests, outcome
                                                 )}
                                                 <dt className="text-gray-400">Pedido</dt>
                                                 <dd className="text-right">{entry.meta.request_label || "—"}</dd>
+                                                {Array.isArray(entry.meta.submitted_contacts) && entry.meta.submitted_contacts.length > 0 && (
+                                                    <>
+                                                        <dt className="text-gray-400">Contacto indicado</dt>
+                                                        <dd className="text-right">{entry.meta.submitted_contacts.join(" · ")} (a lead mantém os seus)</dd>
+                                                    </>
+                                                )}
                                             </dl>
-                                        )}
-                                        {entry.event === "reopened" && entry.meta && (
-                                            <p className="text-xs text-gray-600">
-                                                Estava «{entry.meta.from_status_label || entry.meta.from_status}» → <strong>Novo</strong>
-                                                {entry.meta.previous_assignee_name ? ` · responsável anterior: ${entry.meta.previous_assignee_name}` : " · sem responsável"}
-                                            </p>
                                         )}
                                         {entry.event === "simulation" ? null : entry.note && <p className="text-sm text-gray-700 whitespace-pre-wrap">{entry.note}</p>}
                                         {entry.author && <p className="text-[11px] text-gray-400 mt-0.5">por {entry.author}</p>}

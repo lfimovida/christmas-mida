@@ -7,6 +7,7 @@ use App\Models\Lead;
 use App\Models\LeadActivity;
 use App\Models\LeadCreditSimulation;
 use App\Models\LeadDeletion;
+use App\Models\LeadPerson;
 use App\Models\MarketingConsent;
 use App\Models\User;
 use App\Notifications\CreditSimulationLeadAssignedNotification;
@@ -33,9 +34,11 @@ use Tests\TestCase;
  *
  * Decisões do André (05/09): (1) sem responsável, uma lead do simulador só a
  * direção a vê e é a direção que a atribui — até lá não está no centro de
- * ninguém nem se apanha; (2) uma pessoa que volta a simular com a lead
- * fechada reabre-a (estado novo, sem responsável) e a cronologia guarda todas
- * as simulações e o percurso anterior.
+ * ninguém nem se apanha; (2) (tarde) «leads separadas, ligadas a uma pessoa»:
+ * uma pessoa que volta a simular com a lead ABERTA acrescenta-lhe a
+ * simulação; com todas as leads dela FECHADAS ganha uma lead NOVA ligada à
+ * mesma pessoa (LeadPerson) — a antiga, e o consultor que a tinha, não se
+ * tocam. Não há reabertura.
  */
 class CreditSimulatorLeadCentreTest extends TestCase
 {
@@ -262,7 +265,8 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->assertSame(2, $entries[1]->meta['submission']);
         $this->assertSame('Chamada', $entries[1]->meta['request_label']);
         $this->assertSame('1990-05-10', $entries[1]->meta['birth_date_1']);
-        $this->assertFalse($entries[1]->meta['reopened']);
+        $this->assertNull($entries[1]->meta['submitted_contacts']);
+        $this->assertSame(1, LeadPerson::count());
     }
 
     // ------------------------------------------ visibilidade (André, 05/09)
@@ -394,15 +398,19 @@ class CreditSimulatorLeadCentreTest extends TestCase
     // ------------------------------------------- reabertura (André, 05/09)
 
     /**
-     * Lead fechada + nova simulação = volta ao princípio: estado novo, sem
-     * responsável, no centro para a direção distribuir. A cronologia guarda
-     * tudo — as simulações anteriores, a nota do consultor, o fecho — e ganha
-     * a mudança de estado, a reabertura e a nova simulação. A equipa é avisada
-     * e o aviso diz que foi reaberta.
+     * Decisão do André (05/09, tarde): «leads separadas, ligadas a uma
+     * pessoa». Lead fechada (ganha OU perdida) + nova simulação = lead NOVA
+     * ligada à mesma pessoa. A antiga não se toca — estado, responsável,
+     * simulação, cronologia, tudo igual (uma lead ganha fica ganha, com quem
+     * a ganhou). A nova nasce em «Novo», no centro, só para a direção, com
+     * os contactos submetidos agora. A cronologia e o aviso interno dizem
+     * «pessoa já conhecida» (quantas leads, a última, o estado, o
+     * responsável) — nunca «reaberta». O detalhe de cada uma lista a outra
+     * em «Outras leads desta pessoa», respeitando o âmbito de quem vê.
      *
      * @dataProvider closedStatuses
      */
-    public function test_a_new_simulation_on_a_closed_lead_reopens_it_and_keeps_the_history(string $closedStatus): void
+    public function test_a_new_simulation_on_a_closed_lead_creates_a_separate_lead_for_the_same_person(string $closedStatus): void
     {
         Notification::fake();
         $ceo = $this->userWithRole('CEO');
@@ -410,96 +418,134 @@ class CreditSimulatorLeadCentreTest extends TestCase
 
         $this->simulate();
         $this->requestContact(['request_email' => true, 'request_call' => false]);
-        $lead = Lead::firstOrFail();
+        $old = Lead::firstOrFail();
         Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 1);
 
-        $this->actingAs($ceo)->patch(route('leads.assign', $lead->id), ['assigned_consultant_id' => $consultant->id])->assertSessionHasNoErrors();
-        $this->actingAs($consultant)->post(route('leads.note', $lead->id), ['note' => 'Não quer avançar este ano.'])->assertSessionHasNoErrors();
-        $this->actingAs($consultant)->patch(route('leads.move', $lead->id), ['status' => $closedStatus])->assertSessionHasNoErrors();
+        $this->actingAs($ceo)->patch(route('leads.assign', $old->id), ['assigned_consultant_id' => $consultant->id])->assertSessionHasNoErrors();
+        $this->actingAs($consultant)->post(route('leads.note', $old->id), ['note' => 'Não quer avançar este ano.'])->assertSessionHasNoErrors();
+        $this->actingAs($consultant)->patch(route('leads.move', $old->id), ['status' => $closedStatus])->assertSessionHasNoErrors();
 
-        $lead->refresh();
-        $this->assertSame($closedStatus, $lead->status);
-        $this->assertSame($consultant->id, $lead->assigned_consultant_id);
-        $before = LeadActivity::where('lead_id', $lead->id)->pluck('id')->all();
-        $this->assertNotEmpty($before);
+        $old->refresh();
+        $activitiesBefore = LeadActivity::where('lead_id', $old->id)->pluck('id')->all();
+        $snapshotKeys = ['status', 'assigned_consultant_id', 'pool_state', 'email', 'phone', 'name', 'person_id', 'attempt_count'];
+        $oldSnapshot = $old->only($snapshotKeys);
+        $this->assertSame($closedStatus, $oldSnapshot['status']);
+        $this->assertNotNull($oldSnapshot['person_id']);
 
-        // Dois meses depois, a mesma pessoa volta a simular (pelo telefone, escrito de outra forma).
+        // Dois meses depois, a mesma pessoa volta a simular (pelo telefone, escrito de outra forma, sem email).
         Lead::query()->update(['updated_at' => now()->subMonths(2)]);
         LeadCreditSimulation::query()->update(['last_submitted_at' => now()->subMonths(2)]);
+        $this->flushSession();
         $this->simulate(['loan_amount' => 150000, 'term_years' => 20]);
         $this->requestContact(['client_email' => '', 'client_phone' => '+351 912 345 678', 'request_email' => false, 'request_call' => true])
             ->assertSessionHasNoErrors();
 
-        $this->assertSame(1, Lead::count());
-        $lead->refresh()->load('creditSimulation');
+        // Duas leads, UMA pessoa.
+        $this->assertSame(2, Lead::count());
+        $this->assertSame(1, LeadPerson::count());
+        $new = Lead::where('id', '!=', $old->id)->with('creditSimulation')->firstOrFail();
+        $this->assertSame($old->person_id, $new->person_id);
 
-        // Volta ao princípio.
-        $this->assertSame('novo', $lead->status);
-        $this->assertNull($lead->assigned_consultant_id);
-        $this->assertSame('pool', $lead->pool_state);
-        $this->assertSame(0, $lead->attempt_count);
-        $this->assertNull($lead->resgatada_at);
+        // A antiga NÃO se toca: nem o estado, nem o consultor, nem a simulação, nem a cronologia.
+        $old->refresh()->load('creditSimulation');
+        $this->assertSame($oldSnapshot, $old->only($snapshotKeys));
+        $this->assertSame($consultant->id, $old->assigned_consultant_id);
+        $this->assertSame(1, $old->creditSimulation->submission_count);
+        $this->assertSame(30, $old->creditSimulation->term_years);
+        $this->assertTrue($old->creditSimulation->request_email);
+        $this->assertFalse($old->creditSimulation->request_call);
+        $this->assertEqualsCanonicalizing($activitiesBefore, LeadActivity::where('lead_id', $old->id)->pluck('id')->all());
 
-        // A simulação guardada é a mais recente; a contagem continua.
-        $this->assertSame(150000.0, (float) $lead->creditSimulation->loan_amount);
-        $this->assertSame(20, $lead->creditSimulation->term_years);
-        $this->assertSame(2, $lead->creditSimulation->submission_count);
-        $this->assertTrue($lead->creditSimulation->request_email);
-        $this->assertTrue($lead->creditSimulation->request_call);
+        // A nova: novo, no centro, sem responsável, com a sua própria simulação e só os contactos de agora.
+        $this->assertSame('novo', $new->status);
+        $this->assertNull($new->assigned_consultant_id);
+        $this->assertSame('pool', $new->pool_state);
+        $this->assertSame(Lead::SOURCE_CREDIT_SIMULATOR, $new->source);
+        $this->assertNull($new->email);
+        $this->assertSame('912345678', $new->phone_normalized);
+        $this->assertSame(150000.0, (float) $new->creditSimulation->loan_amount);
+        $this->assertSame(20, $new->creditSimulation->term_years);
+        $this->assertSame(1, $new->creditSimulation->submission_count);
+        $this->assertFalse($new->creditSimulation->request_email);
+        $this->assertTrue($new->creditSimulation->request_call);
 
-        // Nada da cronologia anterior se perdeu.
-        foreach ($before as $id) {
-            $this->assertDatabaseHas('lead_activities', ['id' => $id, 'lead_id' => $lead->id]);
-        }
-        $this->assertDatabaseHas('lead_activities', ['lead_id' => $lead->id, 'event' => 'note', 'note' => 'Não quer avançar este ano.']);
+        // A pessoa mantém o email da primeira lead (nada se perdeu).
+        $person = LeadPerson::firstOrFail();
+        $this->assertSame('maria@example.com', $person->email);
+        $this->assertSame('912345678', $person->phone_normalized);
 
-        // Cada simulação é uma entrada própria.
-        $simulations = LeadActivity::where('lead_id', $lead->id)->where('event', 'simulation')->orderBy('id')->get();
-        $this->assertCount(2, $simulations);
-        $this->assertSame(180000.0, (float) $simulations[0]->meta['loan_amount']);
-        $this->assertSame(30, $simulations[0]->meta['term_years']);
-        $this->assertSame('Email', $simulations[0]->meta['request_label']);
-        $this->assertSame(150000.0, (float) $simulations[1]->meta['loan_amount']);
-        $this->assertSame(20, $simulations[1]->meta['term_years']);
-        $this->assertSame('Chamada', $simulations[1]->meta['request_label']);
-        $this->assertSame(2, $simulations[1]->meta['submission']);
-        $this->assertTrue($simulations[1]->meta['reopened']);
+        // A cronologia da nova diz que a pessoa já era conhecida — e o quê.
+        $created = LeadActivity::where('lead_id', $new->id)->where('event', 'created')->firstOrFail();
+        $this->assertStringContainsString('Pessoa já conhecida', $created->note);
+        $this->assertStringContainsString($old->reference(), $created->note);
+        $this->assertStringContainsString(Lead::statusLabel($closedStatus), $created->note);
+        $this->assertStringContainsString($consultant->name, $created->note);
+        $this->assertStringNotContainsString('reaberta', $created->note);
+        $this->assertTrue($created->meta['known_person']);
+        $this->assertSame(1, $created->meta['previous_leads_count']);
+        $this->assertSame($old->id, $created->meta['previous_lead_id']);
+        $this->assertSame($closedStatus, $created->meta['previous_status']);
+        $this->assertSame($consultant->id, $created->meta['previous_assignee_id']);
+        $this->assertSame(1, LeadActivity::where('lead_id', $new->id)->where('event', 'simulation')->count());
+        $this->assertDatabaseMissing('lead_activities', ['event' => 'reopened']);
 
-        // … e a reabertura fica escrita: mudança de estado + quem a tinha.
-        $reopened = LeadActivity::where('lead_id', $lead->id)->where('event', 'reopened')->firstOrFail();
-        $this->assertSame($closedStatus, $reopened->meta['from_status']);
-        $this->assertSame($consultant->id, $reopened->meta['previous_assignee_id']);
-        $this->assertSame($consultant->name, $reopened->meta['previous_assignee_name']);
-        $this->assertStringContainsString('reaberta', $reopened->note);
-        $this->assertDatabaseHas('lead_activities', [
-            'lead_id' => $lead->id,
-            'event' => 'status_changed',
-            'note' => 'Estado: ' . Lead::statusLabel($closedStatus) . ' → Novo',
-        ]);
-
-        // A equipa é avisada e o aviso diz que foi reaberta.
+        // A equipa é avisada, e o aviso diz «pessoa já conhecida», nunca «reaberta».
         Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 2);
-        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class, function ($notification) use ($consultant, $closedStatus) {
+        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class, function ($notification) use ($old, $new, $consultant, $closedStatus) {
             $data = $notification->logData();
 
-            return ($data['reopened'] ?? false) === true
+            return ($data['known_person'] ?? false) === true
+                && ! array_key_exists('reopened', $data)
+                && $data['previous_leads_count'] === 1
+                && $data['previous_lead_reference'] === $old->reference()
                 && $data['previous_status_label'] === Lead::statusLabel($closedStatus)
-                && $data['previous_assignee_name'] === $consultant->name;
+                && $data['previous_assignee_name'] === $consultant->name
+                && $data['detail_url'] === route('leads.show', $new->id);
         });
 
-        // Sem responsável outra vez: o consultor deixa de a ver; a direção vê a cronologia inteira.
-        $this->actingAs($consultant)->get(route('leads.show', $lead->id))->assertForbidden();
+        // A nova só existe para a direção; o consultor continua a ver a sua
+        // (fechada) — a outra é contada, mas sem link.
+        $this->actingAs($consultant)->get(route('leads.show', $new->id))->assertForbidden();
+        $this->actingAs($consultant)
+            ->get(route('leads.show', $old->id))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->where('lead.status', $closedStatus)
+                ->where('lead.assigned_consultant.id', $consultant->id)
+                ->where('personLeadsTotal', 1)
+                ->has('personLeads', 0)
+                ->where('person.email', 'maria@example.com')
+                ->where('person.phone', '+351912345678'));
+
+        // A direção vê a nova com a antiga listada (ref, estado, responsável, fecho) — e vice-versa.
         $this->actingAs($ceo)
-            ->get(route('leads.show', $lead->id))
+            ->get(route('leads.show', $new->id))
             ->assertOk()
             ->assertInertia(fn (AssertableInertia $page) => $page
                 ->where('lead.status', 'novo')
                 ->where('lead.assigned_consultant', null)
                 ->where('lead.in_pool', true)
-                ->where('lead.credit_simulation.submission_count', 2)
-                ->where('lead.timeline', fn ($timeline) => collect($timeline)->where('event', 'simulation')->count() === 2
-                    && collect($timeline)->contains('event', 'reopened')
-                    && collect($timeline)->contains('note', 'Não quer avançar este ano.')));
+                ->where('lead.credit_simulation.submission_count', 1)
+                ->where('personLeadsTotal', 1)
+                ->has('personLeads', 1)
+                ->where('personLeads.0.id', $old->id)
+                ->where('personLeads.0.reference', $old->reference())
+                ->where('personLeads.0.status', $closedStatus)
+                ->where('personLeads.0.is_closed', true)
+                ->where('personLeads.0.assigned_consultant.name', $consultant->name)
+                ->where('personLeads.0.closed_at', fn ($closedAt) => $closedAt !== null)
+                ->where('person.email_from', $old->reference())
+                ->where('person.phone_from', $old->reference())
+                ->where('person.leads_count', 2));
+        $this->actingAs($ceo)
+            ->get(route('leads.show', $old->id))
+            ->assertOk()
+            ->assertInertia(fn (AssertableInertia $page) => $page
+                ->has('personLeads', 1)
+                ->where('personLeads.0.id', $new->id)
+                ->where('personLeads.0.status', 'novo')
+                ->where('personLeads.0.is_closed', false)
+                ->where('personLeads.0.closed_at', null));
     }
 
     public static function closedStatuses(): array
@@ -534,15 +580,14 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->assertSame(2, $lead->creditSimulation->submission_count);
 
         $this->assertSame(2, LeadActivity::where('lead_id', $lead->id)->where('event', 'simulation')->count());
-        $this->assertDatabaseMissing('lead_activities', ['lead_id' => $lead->id, 'event' => 'reopened']);
-        $this->assertFalse(LeadActivity::where('lead_id', $lead->id)->where('event', 'simulation')->latest('id')->first()->meta['reopened']);
+        $this->assertSame(1, LeadPerson::count());
 
-        // Quem a tem continua a vê-la; o aviso de regresso NÃO diz «reaberta».
+        // Quem a tem continua a vê-la; o aviso de regresso NÃO diz «pessoa já conhecida» (é a mesma lead).
         $this->actingAs($consultant)->get(route('leads.show', $lead->id))->assertOk();
         Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class, function ($notification) {
             $data = $notification->logData();
 
-            return ($data['returning'] ?? false) === true && ($data['reopened'] ?? null) === false;
+            return ($data['returning'] ?? false) === true && ($data['known_person'] ?? null) === false;
         });
     }
 
@@ -954,46 +999,55 @@ class CreditSimulatorLeadCentreTest extends TestCase
         $this->assertSame($consultant->id, $personal->assigned_consultant_id);
         $this->assertSame('pessoal', $personal->source);
         $this->assertNull($personal->creditSimulation);
-        $this->assertDatabaseMissing('lead_activities', ['lead_id' => $personal->id, 'event' => 'reopened']);
 
         $simulator = Lead::where('source', Lead::SOURCE_CREDIT_SIMULATOR)->firstOrFail();
         $this->assertSame('912345678', $simulator->phone_normalized);
         $this->assertNull($simulator->assigned_consultant_id);
+
+        // … mas é a MESMA pessoa: as duas leads ficam ligadas, cada uma no seu cartão.
+        $this->assertSame(1, LeadPerson::count());
+        $this->assertNotNull($personal->person_id);
+        $this->assertSame($personal->person_id, $simulator->person_id);
     }
 
     /**
-     * Revisão #286 — uma reabertura avisa SEMPRE, mesmo dentro da janela de
-     * dedupe (a GC marcou «perdido» há cinco minutos e a pessoa voltou a
-     * simular): aí o `$returning` é falso e é o `$reopened` que tem de
-     * disparar o aviso. O teste de reabertura existente data a lead dois
-     * meses atrás, por isso não distinguia as duas condições.
+     * Revisão #286 / decisão da tarde — uma lead fechada há MINUTOS (a GC
+     * marcou «perdido» e a pessoa voltou a simular dentro da janela de
+     * dedupe): a janela não manda — é lead NOVA na mesma, e a equipa é
+     * avisada («pessoa já conhecida»). A janela só decide o re-aviso numa
+     * lead ABERTA.
      */
-    public function test_a_reopening_inside_the_dedupe_window_still_tells_the_team(): void
+    public function test_a_closed_lead_inside_the_dedupe_window_still_gets_a_separate_lead_and_the_team_is_told(): void
     {
         Notification::fake();
         $ceo = $this->userWithRole('CEO');
 
         $this->simulate();
         $this->requestContact();
-        $lead = Lead::firstOrFail();
+        $old = Lead::firstOrFail();
         Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 1);
 
-        $this->actingAs($ceo)->patch(route('leads.move', $lead->id), ['status' => 'perdido'])->assertSessionHasNoErrors();
-        $this->assertSame('perdido', $lead->fresh()->status);
+        $this->actingAs($ceo)->patch(route('leads.move', $old->id), ['status' => 'perdido'])->assertSessionHasNoErrors();
+        $this->assertSame('perdido', $old->fresh()->status);
 
         // Minutos depois, noutra sessão: a mesma pessoa volta.
         $this->flushSession();
         $this->simulate(['term_years' => 25]);
         $this->requestContact()->assertSessionHasNoErrors();
 
-        $lead->refresh();
-        $this->assertSame(1, Lead::count());
-        $this->assertSame('novo', $lead->status);
+        $this->assertSame(2, Lead::count());
+        $this->assertSame(1, LeadPerson::count());
+        $this->assertSame('perdido', $old->fresh()->status);
+        $new = Lead::where('id', '!=', $old->id)->firstOrFail();
+        $this->assertSame('novo', $new->status);
+        $this->assertSame($old->person_id, $new->person_id);
         Notification::assertSentToTimes($ceo, NewCreditSimulationLeadNotification::class, 2);
-        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class, function ($notification) {
+        Notification::assertSentTo($ceo, NewCreditSimulationLeadNotification::class, function ($notification) use ($new) {
             $data = $notification->logData();
 
-            return ($data['reopened'] ?? false) === true && $data['previous_status_label'] === 'Perdido';
+            return ($data['known_person'] ?? false) === true
+                && $data['previous_status_label'] === 'Perdido'
+                && $data['detail_url'] === route('leads.show', $new->id);
         });
     }
 

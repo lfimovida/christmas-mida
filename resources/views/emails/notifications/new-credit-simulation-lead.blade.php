@@ -1,7 +1,7 @@
 @extends('emails.layouts.gold-email')
 
 @section('title', 'Nova Lead do Simulador de Crédito')
-@section('preheader', !empty($data['reopened']) ? 'Uma lead fechada foi reaberta: a pessoa voltou a simular e deixou contacto.' : 'Alguém simulou um crédito no site e deixou contacto.')
+@section('preheader', !empty($data['known_person']) ? 'Uma pessoa já conhecida voltou a simular e deixou contacto — lead nova.' : 'Alguém simulou um crédito no site e deixou contacto.')
 
 @section('content')
     {{-- ============ TÍTULO ============ --}}
@@ -26,12 +26,14 @@
                 <tr>
                     <td align="center" style="padding: 26px 28px;">
                         <p style="margin: 0; color: #000000; font-size: 14px; line-height: 1.6;">
-                            @if(!empty($data['reopened']))
-                                Uma pessoa cuja lead já estava fechada no Centro de Leads
-                                (estado «{{ $data['previous_status_label'] ?? 'Perdido' }}»@if(!empty($data['previous_assignee_name'])), responsável {{ $data['previous_assignee_name'] }}@endif)
-                                voltou a fazer uma simulação de crédito no site e pediu para ser contactada e/ou para receber a simulação por email.
-                                <strong>A lead foi reaberta</strong>: voltou ao estado «Novo», sem responsável, e está no centro para a direção
-                                a distribuir de novo. A cronologia guarda todas as simulações e o percurso anterior.
+                            @if(!empty($data['known_person']))
+                                <strong>Pessoa já conhecida</strong>: tinha
+                                {{ (int) ($data['previous_leads_count'] ?? 1) === 1 ? '1 lead anterior' : (int) $data['previous_leads_count'] . ' leads anteriores' }}
+                                do Simulador de Crédito no Centro de Leads — a última{{ !empty($data['previous_lead_reference']) ? ', ' . $data['previous_lead_reference'] . ',' : '' }}
+                                está em «{{ $data['previous_status_label'] ?? 'Fechada' }}»{{ !empty($data['previous_assignee_name']) ? ', responsável ' . $data['previous_assignee_name'] : '' }}.
+                                Voltou a fazer uma simulação de crédito no site e pediu para ser contactada e/ou para receber a simulação por email.
+                                <strong>Esta é uma lead nova</strong>, ligada à mesma pessoa, no centro para a direção distribuir; as leads anteriores
+                                ficam como estão (e estão a um clique no detalhe, em «Outras leads desta pessoa»).
                             @elseif(!empty($data['returning']))
                                 Uma pessoa que já tinha uma lead no Centro de Leads voltou a fazer uma simulação
                                 de crédito no site e pediu para ser contactada e/ou para receber a simulação por email.

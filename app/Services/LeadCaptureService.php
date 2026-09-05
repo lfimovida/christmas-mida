@@ -82,6 +82,11 @@ class LeadCaptureService
                 if ($dirty) {
                     $existing->save();
                 }
+                // LF-1137 — a pessoa por trás da lead ganha o contacto que
+                // ainda não tinha (nunca perde o que já tem).
+                if ($existing->person) {
+                    $existing->person->addContacts($email, $phone, $data['name'] ?? null);
+                }
                 // Keep the fresh submission's content: the message would be
                 // lost otherwise because the card's own notes are not touched.
                 $touchNote = 'Novo contacto via ' . self::sourceLabel($source) . '.';

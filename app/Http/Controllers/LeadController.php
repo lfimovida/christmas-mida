@@ -7,6 +7,7 @@ use App\Models\FundingProposal;
 use App\Models\Lead;
 use App\Models\LeadCreditSimulation;
 use App\Models\LeadDeletion;
+use App\Models\LeadPerson;
 use App\Models\MarketingConsent;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
@@ -267,30 +268,36 @@ class LeadController extends Controller
     private function findScopedLead(int $id, User $user, string $role): Lead
     {
         $lead = Lead::findOrFail($id);
-        $scopeIds = $this->scopeIds($user, $role);
 
+        if (! $this->canViewLead($lead, $user, $this->scopeIds($user, $role))) {
+            abort(403, 'Esta lead não pertence à sua estrutura.');
+        }
+
+        return $lead;
+    }
+
+    /**
+     * Pode este utilizador abrir esta lead? A regra de findScopedLead() —
+     * a mesma do applyScope() — num predicado, para a usar também na lista
+     * «Outras leads desta pessoa» do detalhe (LF-1137): só se liga o que a
+     * pessoa a ver pode abrir.
+     */
+    private function canViewLead(Lead $lead, User $user, ?array $scopeIds): bool
+    {
         if ($scopeIds === null
             || in_array($lead->owner_id, $scopeIds, true)
             || in_array($lead->assigned_consultant_id, $scopeIds, true)) {
-            return $lead;
+            return true;
         }
 
         // LF-1137 — uma lead do simulador fora da estrutura: só a direção a
         // vê (com ou sem responsável). O centro / «sem dono» não a abre a mais
         // ninguém — é a mesma regra do applyScope().
         if ($lead->isFromCreditSimulator()) {
-            if (! $this->managesSimulatorLeads($user)) {
-                abort(403, 'Esta lead não pertence à sua estrutura.');
-            }
-
-            return $lead;
+            return $this->managesSimulatorLeads($user);
         }
 
-        if (! $lead->isAvailableInPool() && ! $lead->isUnowned()) {
-            abort(403, 'Esta lead não pertence à sua estrutura.');
-        }
-
-        return $lead;
+        return $lead->isAvailableInPool() || $lead->isUnowned();
     }
 
     /**
@@ -475,11 +482,44 @@ class LeadController extends Controller
             'activities.author:id,name',
             'proposal:id,number',
             'creditSimulation',
+            'person',
         ]);
 
         $scopeIds = $this->scopeIds($user, $role);
 
+        // LF-1137 (decisão do André, 05/09, tarde) — as OUTRAS leads da mesma
+        // pessoa, da mais recente para a mais antiga. Só se liga o que quem
+        // está a ver pode abrir (a regra de findScopedLead); o total conta
+        // sempre, para se saber que há mais.
+        $person = $lead->person;
+        $otherLeads = $person
+            ? $person->leads()
+                ->where('id', '!=', $lead->id)
+                ->with('assignedConsultant:id,name')
+                ->orderByDesc('created_at')
+                ->orderByDesc('id')
+                ->get()
+            : collect();
+        $visibleOtherLeads = $otherLeads
+            ->filter(fn (Lead $other) => $this->canViewLead($other, $user, $scopeIds))
+            ->values();
+        $personLeads = $otherLeads->concat([$lead]);
+
         return Inertia::render('Leads/Show', [
+            'person' => $person ? $this->transformPerson($person, $personLeads) : null,
+            'personLeads' => $visibleOtherLeads->map(fn (Lead $other) => [
+                'id' => $other->id,
+                'reference' => $other->reference(),
+                'origin_label' => $this->originLabel($other->origin()),
+                'source_label' => $this->sourceLabel($other->source),
+                'status' => $other->status,
+                'status_label' => Lead::statusLabel($other->status),
+                'is_closed' => $other->isClosed(),
+                'assigned_consultant' => $other->assignedConsultant?->only(['id', 'name']),
+                'created_at' => $other->created_at?->toIso8601String(),
+                'closed_at' => $other->closedAt()?->toIso8601String(),
+            ])->values(),
+            'personLeadsTotal' => $otherLeads->count(),
             'lead' => array_merge($this->transform($lead), [
                 'created_by' => $lead->createdBy?->only(['id', 'name']),
                 'proposal' => $lead->proposal ? $lead->proposal->only(['id', 'number']) : null,
@@ -1338,7 +1378,12 @@ class LeadController extends Controller
             'reason' => 'nullable|string|max:255',
         ]);
 
-        DB::transaction(function () use ($lead, $user, $validated) {
+        // LF-1137 — a pessoa só desaparece com a ÚLTIMA lead dela: enquanto
+        // outra lead a referir, os contactos da pessoa fazem parte dessa
+        // lead. Sem leads, uma pessoa é PII sem razão de ser.
+        $personId = $lead->person_id;
+
+        DB::transaction(function () use ($lead, $user, $validated, $personId) {
             LeadDeletion::create([
                 'lead_id' => $lead->id,
                 'lead_email_masked' => LeadDeletion::maskEmail($lead->email),
@@ -1355,6 +1400,10 @@ class LeadController extends Controller
             $this->purgeStaffNotifications($lead);
 
             $lead->delete();
+
+            if ($personId !== null && ! Lead::where('person_id', $personId)->exists()) {
+                LeadPerson::whereKey($personId)->delete();
+            }
         });
 
         Log::info('LF-1137: lead apagada (RGPD)', [
@@ -1407,6 +1456,34 @@ class LeadController extends Controller
     }
 
     // Transform / option helpers ------------------------------------------
+
+    /**
+     * LF-1137 — a pessoa por trás da lead: o que ela tem (email, telefone,
+     * nome) e QUAL das leads dela trouxe cada contacto (a mais antiga que o
+     * tem — barato, porque as leads da pessoa já vêm carregadas para a
+     * lista «Outras leads desta pessoa»).
+     */
+    private function transformPerson(LeadPerson $person, $leads): array
+    {
+        $byAge = $leads->sortBy([['created_at', 'asc'], ['id', 'asc']]);
+        $emailFrom = $person->email !== null
+            ? $byAge->first(fn (Lead $l) => $l->email !== null && mb_strtolower($l->email) === $person->email)
+            : null;
+        $phoneFrom = $person->phone_normalized !== null
+            ? $byAge->first(fn (Lead $l) => $l->phone_normalized === $person->phone_normalized)
+            : null;
+
+        return [
+            'id' => $person->id,
+            'name' => $person->name,
+            'display_name' => $person->displayName(),
+            'email' => $person->email,
+            'phone' => $person->phone,
+            'email_from' => $emailFrom?->reference(),
+            'phone_from' => $phoneFrom?->reference(),
+            'leads_count' => $leads->count(),
+        ];
+    }
 
     private function transform(Lead $lead): array
     {
