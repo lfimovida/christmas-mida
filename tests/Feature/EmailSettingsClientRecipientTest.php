@@ -4,12 +4,14 @@ namespace Tests\Feature;
 
 use App\Models\AccountHolder;
 use App\Models\BusinessSector;
+use App\Models\EmailNotificationSetting;
 use App\Models\EmailNotificationType;
 use App\Models\FundingProposal;
 use App\Models\Proposal;
 use App\Models\ProposalRgpdConsent;
 use App\Models\ProposalStatus;
 use App\Models\User;
+use App\Services\EmailNotificationService;
 use Database\Seeders\EmailNotificationTypesSeeder;
 use Database\Seeders\RolesSeeder;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -199,6 +201,51 @@ class EmailSettingsClientRecipientTest extends TestCase
         $this->assertNotSame('roles', $staff->setting->fresh()->recipient_type);
     }
 
+    public function test_bulk_update_saves_nothing_when_a_save_fails_half_way(): void
+    {
+        // Revisão adversarial: a validação era «tudo ou nada», a gravação não.
+        // Uma avaria a meio do ciclo (BD, evento de modelo) deixava as
+        // primeiras linhas gravadas e o ecrã a dizer «Erro ao guardar».
+        $staff = $this->type('funding_stage_changed');
+        $rgpd = $this->type('rgpd_consent_request');
+        $this->assertSame('mixed', $staff->setting->recipient_type, 'Pré-condição do seeder.');
+
+        EmailNotificationSetting::saving(function (EmailNotificationSetting $s) use ($rgpd) {
+            if ((int) $s->email_notification_type_id === (int) $rgpd->id) {
+                throw new \RuntimeException('avaria simulada a meio da gravação');
+            }
+        });
+
+        try {
+            $this->withoutExceptionHandling()
+                ->actingAs($this->ceo)
+                ->from(route('admin.email-settings.index'))
+                ->post(route('admin.email-settings.bulk-update'), [
+                    'settings' => [
+                        ['id' => $staff->id] + $this->staffOnlyPayload(),
+                        ['id' => $rgpd->id] + [
+                            'is_enabled'         => true,
+                            'recipient_type'     => 'mixed',
+                            'recipient_roles'    => ['CreditManager'],
+                            'recipient_emails'   => [],
+                            'user_related_field' => 'form_email',
+                            'include_supervisor' => false,
+                            'include_assigned'   => false,
+                        ],
+                    ],
+                ]);
+            $this->fail('A avaria simulada tinha de rebentar a gravação.');
+        } catch (\RuntimeException $e) {
+            $this->assertSame('avaria simulada a meio da gravação', $e->getMessage());
+        }
+
+        $this->assertSame(
+            'mixed',
+            $staff->setting->fresh()->recipient_type,
+            'A primeira linha do payload ficou gravada apesar de a gravação ter falhado — não é «tudo ou nada».'
+        );
+    }
+
     public function test_client_facing_type_still_accepts_internal_copies_via_mixed(): void
     {
         // A única forma legítima de juntar staff a um email do cliente: 'mixed'
@@ -290,5 +337,32 @@ class EmailSettingsClientRecipientTest extends TestCase
             $this->logLines('warning', "'rgpd_consent_request' is client-facing but its recipient configuration does not include the client"),
             'Uma configuração ignorada tem de deixar rasto no log.'
         );
+    }
+
+    public function test_runtime_net_survives_a_setting_hydrated_in_bulk(): void
+    {
+        // Revisão adversarial: fora de produção o AppServiceProvider proíbe
+        // lazy loading em modelos hidratados em lote. A rede de segurança lia
+        // $setting->notificationType preguiçosamente — numa linha vinda de um
+        // ->get() com mais de uma linha rebentava com LazyLoadingViolation,
+        // e como send() apanha tudo, o cliente ficava outra vez sem email.
+        $rgpd = $this->type('rgpd_consent_request');
+        $rgpd->setting->update([
+            'recipient_type'     => 'roles',
+            'recipient_roles'    => ['CreditManager'],
+            'recipient_emails'   => [],
+            'user_related_field' => null,
+        ]);
+
+        $settings = EmailNotificationSetting::whereIn('email_notification_type_id', [
+            $rgpd->id,
+            $this->type('funding_stage_changed')->id,
+        ])->get();
+        $this->assertCount(2, $settings);
+        $setting = $settings->firstWhere('email_notification_type_id', $rgpd->id);
+
+        $recipients = EmailNotificationService::getRecipients($setting, null, 'cliente@teste.pt');
+
+        $this->assertContains('cliente@teste.pt', $recipients);
     }
 }

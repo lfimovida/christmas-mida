@@ -269,7 +269,10 @@ class EmailNotificationService
         if ($dynamicEmail
             && filter_var($dynamicEmail, FILTER_VALIDATE_EMAIL)
             && !$setting->includesFormEmail()) {
-            $type = $setting->notificationType;
+            // loadMissing, não acesso preguiçoso: fora de produção o
+            // AppServiceProvider proíbe lazy loading em modelos hidratados em
+            // lote, e uma linha vinda de um ->get() rebentava aqui.
+            $type = $setting->loadMissing('notificationType')->notificationType;
             if ($type && $type->isClientFacing()) {
                 $recipients[] = $dynamicEmail;
                 Log::warning(

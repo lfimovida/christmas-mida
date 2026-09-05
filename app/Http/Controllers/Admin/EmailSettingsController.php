@@ -9,6 +9,7 @@ use App\Models\Role;
 use App\Models\User;
 use App\Services\EmailNotificationService;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
@@ -394,24 +395,30 @@ class EmailSettingsController extends Controller
             throw ValidationException::withMessages($errors);
         }
 
-        foreach ($validated['settings'] as $settingData) {
-            $notificationType = EmailNotificationType::findOrFail($settingData['id']);
-            $setting = $notificationType->setting;
+        // A validação acima já é «tudo ou nada»; a gravação também tem de ser,
+        // senão uma avaria a meio do ciclo (BD, evento de modelo) deixa as
+        // primeiras linhas gravadas e as restantes não — e o ecrã, que mostra
+        // «Erro ao guardar», fica a mentir sobre metade delas.
+        DB::transaction(function () use ($validated) {
+            foreach ($validated['settings'] as $settingData) {
+                $notificationType = EmailNotificationType::findOrFail($settingData['id']);
+                $setting = $notificationType->setting;
 
-            if (!$setting) {
-                $setting = new EmailNotificationSetting();
-                $setting->email_notification_type_id = $notificationType->id;
+                if (!$setting) {
+                    $setting = new EmailNotificationSetting();
+                    $setting->email_notification_type_id = $notificationType->id;
+                }
+
+                $setting->is_enabled = $settingData['is_enabled'];
+                $setting->recipient_type = $settingData['recipient_type'];
+                $setting->recipient_roles = $settingData['recipient_roles'] ?? null;
+                $setting->recipient_emails = $settingData['recipient_emails'] ?? null;
+                $setting->user_related_field = $settingData['user_related_field'] ?? null;
+                $setting->include_supervisor = $settingData['include_supervisor'] ?? false;
+                $setting->include_assigned = $settingData['include_assigned'] ?? false;
+                $setting->save();
             }
-
-            $setting->is_enabled = $settingData['is_enabled'];
-            $setting->recipient_type = $settingData['recipient_type'];
-            $setting->recipient_roles = $settingData['recipient_roles'] ?? null;
-            $setting->recipient_emails = $settingData['recipient_emails'] ?? null;
-            $setting->user_related_field = $settingData['user_related_field'] ?? null;
-            $setting->include_supervisor = $settingData['include_supervisor'] ?? false;
-            $setting->include_assigned = $settingData['include_assigned'] ?? false;
-            $setting->save();
-        }
+        });
 
         return redirect()->back()->with('success', 'Configurações atualizadas com sucesso.');
     }
