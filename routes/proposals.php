@@ -15,12 +15,12 @@ Route::middleware(['auth'])->group(function () {
 
             Route::get('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposal'])->name('proposal.review-insurance-specific');
 
-            Route::post('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposalPost'])->name('proposal.review-insurance-specific-post');
+            Route::post('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'reviewInsuranceProposalPost'])->middleware('authz:getRoleNames')->name('proposal.review-insurance-specific-post');
 
-            Route::delete('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'deleteInsuranceProposal'])->name('proposal.delete-insurance');
+            Route::delete('/revisao/proposta/seguros/{id}', [ProposalsController::class, 'deleteInsuranceProposal'])->middleware('authz:getRoleNames')->name('proposal.delete-insurance');
 
-            Route::post('/revisao/proposta/seguros/{id}/cancelar', [ProposalsController::class, 'cancelInsuranceProposal'])->name('proposal.cancel');
-            Route::post('/revisao/proposta/seguros/{id}/reativar', [ProposalsController::class, 'reactivateInsuranceProposal'])->name('proposal.reactivate');
+            Route::post('/revisao/proposta/seguros/{id}/cancelar', [ProposalsController::class, 'cancelInsuranceProposal'])->middleware('authz:getRoleNames')->name('proposal.cancel');
+            Route::post('/revisao/proposta/seguros/{id}/reativar', [ProposalsController::class, 'reactivateInsuranceProposal'])->middleware('authz:getRoleNames')->name('proposal.reactivate');
         });
 
         Route::patch('/propostas/{id}/atribuir', [ProposalsController::class, 'updateAssignment'])

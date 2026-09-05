@@ -370,11 +370,21 @@ Route::middleware('auth')->group(function () {
     // every existing user's access unchanged).
     Route::middleware('insurance.access')->group(function () {
         Route::get('/apolices', PolicyController::class)->name('policies');
-        Route::patch('/apolices/{id}', [PolicyController::class, 'update'])->name('policy.update');
-        Route::patch('/apolices/{id}/api', [PolicyController::class, 'updateApi'])->name('policy.update-api');
-        Route::delete('/apolices/{id}', [PolicyController::class, 'delete'])->name('policy.delete');
-        Route::post('/apolices/{id}/cancel', [PolicyController::class, 'cancel'])->name('policy.cancel');
-        Route::post('/apolices/{id}/reactivate', [PolicyController::class, 'reactivate'])->name('policy.reactivate');
+        // Revisão adversarial do LF-100159 (06/09) — estas seis rotas passavam
+        // pelo teste-guarda só por estarem atrás de `insurance.access`, que
+        // decide pela flag `can_access_insurance` (vê-se a área de seguros) e
+        // não por cargo nem por registo. A verificação a sério está no
+        // controlador e é de cargo (`in_array($user_role, ['CEO'])` no delete,
+        // ['AdministrativeCoordinator','CEO'] nas outras). Ficam declaradas com
+        // a mesma marca fraca dos dois métodos de financiamento — só garante
+        // que a leitura do cargo não desaparece do método — porque também
+        // decidem com `getRoleNames()->first()` e subi-las para `role:`
+        // alargaria o acesso. Normalização: LF-100140.
+        Route::patch('/apolices/{id}', [PolicyController::class, 'update'])->middleware('authz:getRoleNames')->name('policy.update');
+        Route::patch('/apolices/{id}/api', [PolicyController::class, 'updateApi'])->middleware('authz:getRoleNames')->name('policy.update-api');
+        Route::delete('/apolices/{id}', [PolicyController::class, 'delete'])->middleware('authz:getRoleNames')->name('policy.delete');
+        Route::post('/apolices/{id}/cancel', [PolicyController::class, 'cancel'])->middleware('authz:getRoleNames')->name('policy.cancel');
+        Route::post('/apolices/{id}/reactivate', [PolicyController::class, 'reactivate'])->middleware('authz:getRoleNames')->name('policy.reactivate');
     });
 
     // Documents routes (accessible to all authenticated users)
@@ -392,7 +402,7 @@ Route::middleware('auth')->group(function () {
     Route::middleware('insurance.access')->group(function () {
         Route::get('/simulacoes', [SimulateController::class, 'indexSimulations'])->name('simulations.index');
         Route::get('/simulacoes/{id}/ver', [SimulateController::class, 'viewSimulation'])->name('simulation.view');
-        Route::post('/simulacoes/{id}/atribuir', [SimulateController::class, 'assignSimulation'])->name('simulations.assign');
+        Route::post('/simulacoes/{id}/atribuir', [SimulateController::class, 'assignSimulation'])->middleware('authz:getRoleNames')->name('simulations.assign');
     });
 
     Route::get('/processos', [\App\Http\Controllers\ProcessManagementController::class, 'index'])->name('processes');

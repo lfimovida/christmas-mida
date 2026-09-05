@@ -64,6 +64,19 @@ class WriteRouteAuthorizationTest extends TestCase
         'POST web-api/mida/conversations' => 'Abrir uma conversa Mida para si próprio: user_id = Auth::id(), sem alvo externo.',
         'POST api/mock-mode/disable' => 'Desliga o modo simulado da PRÓPRIA sessão (Session::forget); não há alvo nem privilégio a ganhar.',
 
+        // Simuladores internos de seguros. Mesma decisão de produto do
+        // `simulador-credito/simular`: simular é o trabalho de quem tem acesso
+        // à área de seguros (`insurance.access`), não há alvo nem registo de
+        // outra pessoa — a resposta é o preço, e é gravada como simulação de
+        // quem a pediu. Entraram nesta lista na revisão adversarial de 06/09,
+        // quando `insurance.access` deixou de contar como camada de
+        // autorização (é uma entitlement, não um "quem pode").
+        'POST simular/vida-pleno' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
+        'POST simular/vida-habitacao' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
+        'POST simular/saude' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
+        'POST simular/saude-rvs' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
+        'POST simular/acidentes-pessoais' => 'Simulador interno; sem alvo, a simulação fica de quem a pede.',
+
         // --- assistente de emissão de propostas ---
         // Os passos do assistente escrevem no RASCUNHO que o utilizador tem na
         // sessão. O âmbito é a própria sessão (EnsureProposalSessionExists +
@@ -268,7 +281,18 @@ class WriteRouteAuthorizationTest extends TestCase
             if (str_starts_with($m, 'role:') || str_starts_with($m, 'can:') || str_starts_with($m, 'authz:')) {
                 return true;
             }
-            if (in_array($m, ['staff.access', 'insurance.access'], true)) {
+            // `staff.access` (StaffManagementAccess) decide por CARGO.
+            //
+            // `insurance.access` (CanAccessInsurance) NÃO: decide pela flag por
+            // utilizador `can_access_insurance`, que diz se a pessoa vê a área
+            // de seguros — a mesma resposta para toda a gente lá dentro. É uma
+            // ENTITLEMENT, como o `verified`, não um "quem pode fazer isto a
+            // este registo". Enquanto contava como camada, exemptava 15 rotas
+            // de escrita do exercício todo, incluindo `DELETE apolices/{id}`
+            // (só CEO) e `DELETE proposta/revisao/proposta/seguros/{id}` (idem)
+            // — exatamente as que o cartão existe para tornar visíveis.
+            // (Revisão adversarial 06/09.)
+            if ($m === 'staff.access') {
                 return true;
             }
             if (str_starts_with($m, \App\Http\Middleware\AuthorizedInController::class)) {
@@ -280,6 +304,10 @@ class WriteRouteAuthorizationTest extends TestCase
             // Os middlewares dedicados da aplicação: *ManagementAccess,
             // CanAccessInsurance, EmailSettingsAccess, …
             $class = strtok($m, ':');
+
+            if ($class === \App\Http\Middleware\CanAccessInsurance::class) {
+                return false;
+            }
 
             return str_starts_with((string) $class, 'App\\Http\\Middleware\\')
                 && str_contains(class_basename((string) $class), 'Access');
