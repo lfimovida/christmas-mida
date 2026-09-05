@@ -299,6 +299,10 @@ class AcademyConsultantContractService
             'signed_contract_mime' => $signedMime,
             'id_document_path' => $idPath,
             'id_document_mime' => $idMime,
+            // Uma entrega nova traz um BI/CC novo: a marca de eliminação da
+            // cópia anterior (LF-100185) deixa de valer para esta.
+            'id_document_purged_at' => null,
+            'id_document_purge_reason' => null,
             'submitted_at' => now(),
         ]);
 
@@ -371,6 +375,11 @@ class AcademyConsultantContractService
             ]);
         });
 
+        // LF-100185 — a conferência já foi feita: a cópia do BI/CC perdeu a
+        // finalidade e sai do disco na hora. Fica o registo de que existiu e de
+        // quem a conferiu (validated_by / validated_at + id_document_purged_at).
+        $this->purgeIdDocument($contract, AcademyConsultantContract::PURGE_VALIDATED);
+
         $this->notify('academy_contract_validated', [
             'trainee_name' => $trainee->user?->name ?? 'Formando',
             'trainee_user_id' => $trainee->user?->id,
@@ -396,6 +405,10 @@ class AcademyConsultantContractService
             'rejection_reason' => $reason,
         ]);
 
+        // LF-100185 — rejeitada a entrega, a cópia do BI/CC também sai: o
+        // formando volta a enviar as duas peças quando corrigir o que falta.
+        $this->purgeIdDocument($contract, AcademyConsultantContract::PURGE_REJECTED);
+
         $this->notify('academy_contract_rejected', [
             'trainee_name' => $contract->trainee?->user?->name ?? 'Formando',
             'trainee_user_id' => $contract->trainee?->user?->id,
@@ -403,6 +416,64 @@ class AcademyConsultantContractService
             'contract_url' => route('academy.trainee.contract'),
             'date' => now()->format('d/m/Y'),
         ], $contract, $contract->trainee?->user?->email);
+    }
+
+    // ------------------------------------------------------------------
+    // 4. Retenção da cópia do BI/CC (LF-100185)
+    // ------------------------------------------------------------------
+
+    /**
+     * Janela de retenção, em dias, para a cópia do BI/CC de uma entrega que
+     * ninguém decidiu. Um valor inválido (<= 0) cai no defeito de 30 dias em vez
+     * de significar "apagar tudo já".
+     */
+    public function idDocumentRetentionDays(): int
+    {
+        $days = (int) config('academy.contract_id_document_retention_days', 30);
+
+        return $days > 0 ? $days : 30;
+    }
+
+    /**
+     * Apaga do disco a cópia do BI/CC e deixa na linha a marca de que existiu:
+     * quando foi eliminada e porquê. Quem conferiu já está em validated_by /
+     * rejected_by. Idempotente — chamar duas vezes não estraga nada.
+     *
+     * O contrato assinado NÃO é tocado: esse tem finalidade contratual
+     * duradoura. Só o documento de identificação é que deixa de ter finalidade
+     * assim que a assinatura é conferida.
+     */
+    public function purgeIdDocument(AcademyConsultantContract $contract, string $reason): bool
+    {
+        if (!$contract->id_document_path) {
+            return false;
+        }
+
+        $this->deletePrivate($contract->id_document_path);
+
+        $contract->update([
+            'id_document_path' => null,
+            'id_document_purged_at' => now(),
+            'id_document_purge_reason' => $reason,
+        ]);
+
+        return true;
+    }
+
+    /**
+     * Entregas com BI/CC ainda no disco cuja janela de retenção já passou —
+     * contadas a partir da entrega (submitted_at). As decididas (validadas ou
+     * rejeitadas) já foram purgadas na hora; isto é a rede para quem entregou e
+     * nunca chegou a ser decidido.
+     */
+    public function contractsWithExpiredIdDocument(?Carbon $now = null)
+    {
+        $cutoff = ($now ?? now())->copy()->subDays($this->idDocumentRetentionDays());
+
+        return AcademyConsultantContract::whereNotNull('id_document_path')
+            ->whereNotNull('submitted_at')
+            ->where('submitted_at', '<=', $cutoff)
+            ->orderBy('id');
     }
 
     // ------------------------------------------------------------------
@@ -422,6 +493,15 @@ class AcademyConsultantContractService
             self::KIND_IDENTIFICACAO => [$contract->id_document_path, $contract->id_document_mime ?: 'application/octet-stream', 'identificacao'],
             default => [null, null, null],
         };
+
+        // LF-100185 — a cópia do BI/CC foi eliminada ao abrigo da regra de
+        // retenção: o pedido é legítimo mas o recurso deixou de existir de
+        // propósito (410 Gone), não é um 404 acidental.
+        if ($kind === self::KIND_IDENTIFICACAO && $contract->idDocumentPurged()) {
+            abort(410, 'A cópia do BI/CC foi eliminada em '
+                . $contract->id_document_purged_at->format('d/m/Y')
+                . ' — só era guardada para conferir a assinatura do contrato.');
+        }
 
         if (!$path || !Storage::disk(self::DISK)->exists($path)) {
             abort(404, 'Ficheiro não encontrado.');

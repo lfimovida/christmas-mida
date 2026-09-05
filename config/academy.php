@@ -55,4 +55,29 @@ return [
 
     'contract_passing_threshold' => (float) env('ACADEMY_CONTRACT_PASSING_THRESHOLD', 0.5),
 
+    /*
+    |--------------------------------------------------------------------------
+    | Academia → Consultor — retenção da cópia do BI/CC (LF-100185)
+    |--------------------------------------------------------------------------
+    |
+    | A cópia do documento de identificação que o formando entrega com o
+    | contrato assinado existe para UM fim: conferir a assinatura. Assim que a
+    | Academia decide (validar ou rejeitar), o ficheiro é apagado do disco
+    | privado na hora e fica só o registo de que foi conferido, por quem e
+    | quando (id_document_purged_at + validated_by/rejected_by).
+    |
+    | Quem entrega e nunca chega a ser decidido não pode ficar com o BI no
+    | disco para sempre: o comando agendado academy:purge-contract-id-documents
+    | apaga a cópia de qualquer entrega com mais de N dias sem decisão. N é
+    | este valor, em dias, contados a partir da entrega (submitted_at).
+    |
+    | Por defeito 30 dias — a proposta do cartão LF-100185 é 90; a L&F decide e
+    | ACADEMY_CONTRACT_ID_RETENTION_DAYS muda-o sem alterar código. Um valor
+    | <= 0 é ignorado (o comando recusa-se a correr com uma janela inválida em
+    | vez de apagar tudo).
+    |
+    */
+
+    'contract_id_document_retention_days' => (int) env('ACADEMY_CONTRACT_ID_RETENTION_DAYS', 30),
+
 ];

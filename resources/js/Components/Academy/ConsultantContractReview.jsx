@@ -36,6 +36,20 @@ const formatDate = (value) => {
     return isNaN(d) ? '-' : d.toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' });
 };
 
+const formatDay = (value) => {
+    if (!value) return '-';
+    const d = new Date(value);
+    return isNaN(d) ? '-' : d.toLocaleDateString('pt-PT', { dateStyle: 'short' });
+};
+
+// LF-100185 — porque é que já não há BI/CC para abrir.
+const PURGE_REASONS = {
+    validated: 'depois de a assinatura ter sido conferida',
+    rejected: 'depois de a entrega ter sido rejeitada',
+    expired: 'por ter passado a janela de retenção sem decisão',
+    user_deleted: 'por a conta do utilizador ter sido eliminada',
+};
+
 export default function ConsultantContractReview({ trainee, contract, nextAgentCode }) {
     const { errors } = usePage().props;
     const [mode, setMode] = useState(null); // null | 'validate' | 'reject'
@@ -127,14 +141,37 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                 ) : (
                     <span className="text-xs text-gray-500 self-center">Contrato assinado: ainda não entregue</span>
                 )}
-                {contract.has_id_document ? (
+                {contract.has_id_document && (
                     <a href={fileUrl('identificacao')} target="_blank" rel="noopener noreferrer">
                         <SecondaryButton type="button">Ver BI/CC</SecondaryButton>
                     </a>
-                ) : (
+                )}
+                {!contract.has_id_document && !contract.id_document_purged_at && (
                     <span className="text-xs text-gray-500 self-center">BI/CC: ainda não entregue</span>
                 )}
             </div>
+
+            {contract.id_document_purged_at && (
+                <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-700 mb-4">
+                    <p className="font-medium text-gray-900">
+                        Cópia do BI/CC eliminada em {formatDay(contract.id_document_purged_at)}
+                        {PURGE_REASONS[contract.id_document_purge_reason] ? ` — ${PURGE_REASONS[contract.id_document_purge_reason]}` : ''}.
+                    </p>
+                    {contract.validated_at && (
+                        <p className="mt-1">
+                            Documento conferido por {contract.validator?.name || 'a Academia'} em {formatDate(contract.validated_at)}.
+                        </p>
+                    )}
+                    {!contract.validated_at && contract.rejected_at && (
+                        <p className="mt-1">
+                            Entrega conferida e rejeitada por {contract.rejecter?.name || 'a Academia'} em {formatDate(contract.rejected_at)}.
+                        </p>
+                    )}
+                    <p className="mt-1 text-xs text-gray-500">
+                        O documento de identificação só é guardado para conferir a assinatura do contrato (RGPD, LF-100185). O contrato assinado mantém-se.
+                    </p>
+                </div>
+            )}
 
             {errors?.error && (
                 <div className="bg-red-50 border border-red-200 rounded-lg p-3 text-sm text-red-800 mb-4">{errors.error}</div>

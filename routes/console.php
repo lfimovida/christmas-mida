@@ -82,6 +82,20 @@ Schedule::command('academy:auto-send-tests')
     ->onOneServer()
     ->withoutOverlapping(10);
 
+// LF-100185 — retenção da cópia do BI/CC entregue com o contrato de consultor.
+// As entregas decididas (validadas ou rejeitadas) são purgadas na hora pelo
+// próprio fluxo; isto apanha as que ninguém decidiu, ao fim de
+// ACADEMY_CONTRACT_ID_RETENTION_DAYS dias (30 por defeito). Como o
+// academy:auto-send-tests, em produção esta entrada tem de ser espelhada num
+// cron direto do artisan (o schedule:run não dispara lá — proc_open desativado).
+// Antes da primeira corrida em produção: `php artisan
+// academy:purge-contract-id-documents --dry-run`.
+Schedule::command('academy:purge-contract-id-documents')
+    ->dailyAt('07:20')
+    ->timezone('Europe/Lisbon')
+    ->onOneServer()
+    ->withoutOverlapping();
+
 // O índice único em proposals.number é o que faz o token [LF-n] de um email a um
 // banco resolver para UM processo. A migração não o cria quando já há duplicados
 // — e não pode rebentar, porque a produção migra à mão e o contentor migra em

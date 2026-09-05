@@ -39,6 +39,26 @@ class AcademyCandidate extends Model
         'validade_cc' => 'date',
     ];
 
+    /**
+     * LF-100185 — apagar o candidato apaga os formandos pelo MODELO.
+     *
+     * A migração dos formandos tem onDelete('cascade') sobre o candidato: a
+     * base de dados apagaria a linha do formando (e, por cascata, a do
+     * contrato) sem correr um único evento de modelo, deixando o contrato
+     * assinado e a cópia do BI/CC no disco privado. Apagando aqui, a cadeia
+     * AcademyTrainee::deleting → AcademyConsultantContract::deleting limpa os
+     * ficheiros antes de a cascata chegar às linhas.
+     */
+    protected static function booted(): void
+    {
+        static::deleting(function (self $candidate) {
+            AcademyTrainee::where('candidate_id', $candidate->id)
+                ->get()
+                ->each
+                ->delete();
+        });
+    }
+
     public function trainee()
     {
         return $this->hasOne(AcademyTrainee::class, 'candidate_id');

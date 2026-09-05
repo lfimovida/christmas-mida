@@ -18,6 +18,12 @@ const formatDate = (value) => {
     return isNaN(d) ? '-' : d.toLocaleString('pt-PT', { dateStyle: 'short', timeStyle: 'short' });
 };
 
+const formatDay = (value) => {
+    if (!value) return '-';
+    const d = new Date(value);
+    return isNaN(d) ? '-' : d.toLocaleDateString('pt-PT', { dateStyle: 'short' });
+};
+
 const STATUS = {
     generated: { label: 'Minuta disponível — falta a sua entrega', color: 'bg-blue-100 text-blue-800' },
     submitted: { label: 'Entregue — aguarda validação da Academia', color: 'bg-yellow-100 text-yellow-800' },
@@ -175,6 +181,13 @@ export default function Contract({ auth, trainee, contract, limits }) {
                                         Assinatura validada em {formatDate(contract.validated_at)}{contract.validator?.name ? ` por ${contract.validator.name}` : ''}. Bem-vindo(a) à L&F.
                                     </div>
                                 )}
+
+                                {/* LF-100185 — a cópia do BI/CC não fica guardada depois de conferida. */}
+                                {contract.id_document_purged_at && (
+                                    <p className="mt-4 text-sm text-gray-600">
+                                        A cópia do seu BI/CC foi <strong>eliminada em {formatDay(contract.id_document_purged_at)}</strong>: só era guardada para conferir a assinatura do contrato. Fica registado que foi conferida, não o documento.
+                                    </p>
+                                )}
                             </div>
 
                             {/* Entrega */}
@@ -216,7 +229,8 @@ export default function Contract({ auth, trainee, contract, limits }) {
                                     </div>
 
                                     <p className="text-xs text-gray-500 mt-4">
-                                        A cópia do BI/CC serve apenas para conferir a assinatura do contrato e fica guardada em área privada da plataforma.
+                                        A cópia do BI/CC serve apenas para conferir a assinatura do contrato: fica em área privada da plataforma e é eliminada
+                                        assim que a Academia decidir (ou ao fim do prazo de retenção, se a entrega nunca chegar a ser decidida). O contrato assinado mantém-se.
                                     </p>
 
                                     <div className="mt-4 flex flex-wrap gap-2">

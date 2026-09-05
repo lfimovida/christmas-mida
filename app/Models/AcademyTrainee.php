@@ -95,6 +95,25 @@ class AcademyTrainee extends Model
     }
 
     /**
+     * LF-100185 — sair da Academia leva os ficheiros do contrato com ele.
+     *
+     * A linha do contrato desaparece por cascata da base de dados (o formando é
+     * apagado, ou o candidato acima dele), mas a cascata não corre eventos de
+     * modelo e os ficheiros — contrato assinado e, sobretudo, a cópia do BI/CC —
+     * ficavam no disco privado para sempre. Apagar aqui pelo modelo faz correr
+     * AcademyConsultantContract::deleting, que limpa o disco.
+     */
+    protected static function booted(): void
+    {
+        static::deleting(function (self $trainee) {
+            AcademyConsultantContract::where('trainee_id', $trainee->id)
+                ->get()
+                ->each
+                ->delete();
+        });
+    }
+
+    /**
      * Close the academy record when the user's role is changed away from Trainee
      * to a valid post-Trainee role (Consultant / TeamDirector / JuniorDistrictDirector).
      *

@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Storage;
 
 /**
  * LF-100170 — contrato de consultor de um formando: minuta gerada pelo sistema,
@@ -15,6 +16,12 @@ class AcademyConsultantContract extends Model
     public const STATUS_VALIDATED = 'validated';
     public const STATUS_REJECTED = 'rejected';
 
+    /** Motivos de eliminação da cópia do BI/CC (LF-100185). */
+    public const PURGE_VALIDATED = 'validated';
+    public const PURGE_REJECTED = 'rejected';
+    public const PURGE_EXPIRED = 'expired';
+    public const PURGE_USER_DELETED = 'user_deleted';
+
     protected $fillable = [
         'trainee_id',
         'triggered_by_attempt_id',
@@ -25,6 +32,8 @@ class AcademyConsultantContract extends Model
         'signed_contract_mime',
         'id_document_path',
         'id_document_mime',
+        'id_document_purged_at',
+        'id_document_purge_reason',
         'submitted_at',
         'validated_by',
         'validated_at',
@@ -36,6 +45,7 @@ class AcademyConsultantContract extends Model
 
     protected $casts = [
         'generated_at' => 'datetime',
+        'id_document_purged_at' => 'datetime',
         'submitted_at' => 'datetime',
         'validated_at' => 'datetime',
         'rejected_at' => 'datetime',
@@ -54,6 +64,35 @@ class AcademyConsultantContract extends Model
         'has_signed_contract',
         'has_id_document',
     ];
+
+    /**
+     * LF-100185 — apagar a LINHA tem de apagar os FICHEIROS.
+     *
+     * O cascadeOnDelete da migração limpa a linha quando o formando (ou o
+     * candidato acima dele) desaparece, mas deixava os PDFs e a cópia do BI/CC
+     * no disco privado sem nada que lhes aponte. O evento do modelo corre em
+     * qualquer caminho de código que apague o registo — incluindo a cascata,
+     * porque AcademyTrainee::deleting apaga o contrato pelo modelo antes de a
+     * base de dados o fazer por si.
+     */
+    protected static function booted(): void
+    {
+        static::deleting(function (self $contract) {
+            $contract->deleteStoredFiles();
+        });
+    }
+
+    /** Apaga do disco privado os três ficheiros do contrato (os que existirem). */
+    public function deleteStoredFiles(): void
+    {
+        $disk = Storage::disk('private');
+
+        foreach ([$this->contract_path, $this->signed_contract_path, $this->id_document_path] as $path) {
+            if ($path && $disk->exists($path)) {
+                $disk->delete($path);
+            }
+        }
+    }
 
     public function trainee()
     {
@@ -88,6 +127,12 @@ class AcademyConsultantContract extends Model
     public function getHasIdDocumentAttribute(): bool
     {
         return (bool) $this->id_document_path;
+    }
+
+    /** A cópia do BI/CC já foi eliminada ao abrigo da regra de retenção (LF-100185). */
+    public function idDocumentPurged(): bool
+    {
+        return $this->id_document_purged_at !== null;
     }
 
     /** O formando pode (re)entregar enquanto ninguém validou. */
