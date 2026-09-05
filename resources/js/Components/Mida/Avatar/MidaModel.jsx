@@ -5,7 +5,7 @@ import * as THREE from "three";
 
 // Bump MODEL_VERSION whenever public/mida/avatar/mida.glb changes so browsers
 // (and the CDN/proxy) do not keep serving the previous model.
-export const MODEL_VERSION = "2026-09-05-v35";
+export const MODEL_VERSION = "2026-09-05-v37";
 const MODEL_URL = `/mida/avatar/mida.glb?v=${MODEL_VERSION}`;
 
 // The mouth-open morph used for the wave-1 pseudo lip-sync. The MakeHuman/MPFB
