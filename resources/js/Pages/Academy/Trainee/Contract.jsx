@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout';
+import { needsNewDelivery, traineePurgeNotice } from '@/Utils/idDocumentPurge';
 import { Head, useForm, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
@@ -58,7 +59,11 @@ export default function Contract({ auth, trainee, contract, limits }) {
 
     const status = contract?.status;
     const acceptsSubmission = contract && ['generated', 'submitted', 'rejected'].includes(status);
-    const showForm = acceptsSubmission && (status !== 'submitted' || showReplace);
+    // LF-100185 — quando a cópia do BI/CC expirou sem decisão, a entrega deixou
+    // de ser validável: o formulário abre já (não escondido atrás do "Enganei-me
+    // — substituir a entrega"), porque a única saída é entregar de novo.
+    const mustDeliverAgain = needsNewDelivery(status, contract?.id_document_purge_reason);
+    const showForm = acceptsSubmission && (status !== 'submitted' || showReplace || mustDeliverAgain);
 
     const submit = (e) => {
         e.preventDefault();
@@ -159,8 +164,12 @@ export default function Contract({ auth, trainee, contract, limits }) {
 
                                 {status === 'submitted' && (
                                     <div className="mt-4 text-sm text-gray-700">
-                                        <p>Entrega recebida em <strong>{formatDate(contract.submitted_at)}</strong>. Aguarda a validação da assinatura pela Academia.</p>
-                                        {!showReplace && (
+                                        {mustDeliverAgain ? (
+                                            <p>Entrega recebida em <strong>{formatDate(contract.submitted_at)}</strong>, mas já não pode ser validada sem a cópia do BI/CC.</p>
+                                        ) : (
+                                            <p>Entrega recebida em <strong>{formatDate(contract.submitted_at)}</strong>. Aguarda a validação da assinatura pela Academia.</p>
+                                        )}
+                                        {!showReplace && !mustDeliverAgain && (
                                             <button type="button" onClick={() => setShowReplace(true)} className="mt-2 text-primary underline text-sm">
                                                 Enganei-me — substituir a entrega
                                             </button>
@@ -184,8 +193,8 @@ export default function Contract({ auth, trainee, contract, limits }) {
 
                                 {/* LF-100185 — a cópia do BI/CC não fica guardada depois de conferida. */}
                                 {contract.id_document_purged_at && (
-                                    <p className="mt-4 text-sm text-gray-600">
-                                        A cópia do seu BI/CC foi <strong>eliminada em {formatDay(contract.id_document_purged_at)}</strong>: só era guardada para conferir a assinatura do contrato. Fica registado que foi conferida, não o documento.
+                                    <p className={`mt-4 text-sm ${needsNewDelivery(status, contract.id_document_purge_reason) ? 'text-amber-800' : 'text-gray-600'}`}>
+                                        A cópia do seu BI/CC foi <strong>eliminada em {formatDay(contract.id_document_purged_at)}</strong>: {traineePurgeNotice(contract.id_document_purge_reason)}
                                     </p>
                                 )}
                             </div>

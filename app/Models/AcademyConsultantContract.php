@@ -20,6 +20,7 @@ class AcademyConsultantContract extends Model
     public const PURGE_VALIDATED = 'validated';
     public const PURGE_REJECTED = 'rejected';
     public const PURGE_EXPIRED = 'expired';
+    public const PURGE_CONVERTED = 'converted';
     public const PURGE_USER_DELETED = 'user_deleted';
 
     protected $fillable = [

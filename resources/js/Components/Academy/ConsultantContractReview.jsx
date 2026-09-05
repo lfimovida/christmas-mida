@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { router, usePage } from '@inertiajs/react';
 import PrimaryButton from '@/Components/PrimaryButton';
 import SecondaryButton from '@/Components/SecondaryButton';
+import { purgeReasonLabel, needsNewDelivery } from '@/Utils/idDocumentPurge';
 
 /**
  * LF-100170 — secção "Contrato de Consultor" na página do formando (Academia / CEO).
@@ -40,14 +41,6 @@ const formatDay = (value) => {
     if (!value) return '-';
     const d = new Date(value);
     return isNaN(d) ? '-' : d.toLocaleDateString('pt-PT', { dateStyle: 'short' });
-};
-
-// LF-100185 — porque é que já não há BI/CC para abrir.
-const PURGE_REASONS = {
-    validated: 'depois de a assinatura ter sido conferida',
-    rejected: 'depois de a entrega ter sido rejeitada',
-    expired: 'por ter passado a janela de retenção sem decisão',
-    user_deleted: 'por a conta do utilizador ter sido eliminada',
 };
 
 export default function ConsultantContractReview({ trainee, contract, nextAgentCode }) {
@@ -155,7 +148,7 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                 <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 text-sm text-gray-700 mb-4">
                     <p className="font-medium text-gray-900">
                         Cópia do BI/CC eliminada em {formatDay(contract.id_document_purged_at)}
-                        {PURGE_REASONS[contract.id_document_purge_reason] ? ` — ${PURGE_REASONS[contract.id_document_purge_reason]}` : ''}.
+                        {purgeReasonLabel(contract.id_document_purge_reason) ? ` — ${purgeReasonLabel(contract.id_document_purge_reason)}` : ''}.
                     </p>
                     {contract.validated_at && (
                         <p className="mt-1">
@@ -165,6 +158,11 @@ export default function ConsultantContractReview({ trainee, contract, nextAgentC
                     {!contract.validated_at && contract.rejected_at && (
                         <p className="mt-1">
                             Entrega conferida e rejeitada por {contract.rejecter?.name || 'a Academia'} em {formatDate(contract.rejected_at)}.
+                        </p>
+                    )}
+                    {needsNewDelivery(contract.status, contract.id_document_purge_reason) && (
+                        <p className="mt-1 font-medium text-amber-800">
+                            A entrega já não pode ser validada nem rejeitada sem a cópia do BI/CC: peça ao formando uma nova entrega.
                         </p>
                     )}
                     <p className="mt-1 text-xs text-gray-500">

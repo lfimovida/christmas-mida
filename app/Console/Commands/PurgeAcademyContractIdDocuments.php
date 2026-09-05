@@ -26,6 +26,24 @@ class PurgeAcademyContractIdDocuments extends Command
 
     public function handle(AcademyConsultantContractService $service): int
     {
+        // Uma janela inválida (ACADEMY_CONTRACT_ID_RETENTION_DAYS a 0, negativo,
+        // ou texto que o cast a int reduz a 0 — "noventa", "n/a", vazio) NÃO pode
+        // significar "corre na mesma com os 30 dias do defeito": quem pediu 90
+        // ficaria com uma purga três vezes mais agressiva do que julga ter
+        // configurado, sem um único aviso, e a apagar documentos de identificação.
+        // O comando recusa-se a correr e não apaga nada.
+        $configured = (int) config('academy.contract_id_document_retention_days', 30);
+
+        if ($configured <= 0) {
+            $this->error(
+                'Janela de retenção inválida (ACADEMY_CONTRACT_ID_RETENTION_DAYS = '
+                . var_export(config('academy.contract_id_document_retention_days'), true)
+                . '). Corrija a configuração — nada foi apagado.'
+            );
+
+            return self::FAILURE;
+        }
+
         $days = $service->idDocumentRetentionDays();
         $dryRun = (bool) $this->option('dry-run');
 

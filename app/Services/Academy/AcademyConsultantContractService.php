@@ -425,7 +425,9 @@ class AcademyConsultantContractService
     /**
      * Janela de retenção, em dias, para a cópia do BI/CC de uma entrega que
      * ninguém decidiu. Um valor inválido (<= 0) cai no defeito de 30 dias em vez
-     * de significar "apagar tudo já".
+     * de significar "apagar tudo já" — mas o comando agendado NÃO corre com uma
+     * janela inválida (recusa-se e não apaga nada), para que um env mal
+     * preenchido não passe por 30 dias sem ninguém dar por isso.
      */
     public function idDocumentRetentionDays(): int
     {
@@ -445,11 +447,30 @@ class AcademyConsultantContractService
      */
     public function purgeIdDocument(AcademyConsultantContract $contract, string $reason): bool
     {
-        if (!$contract->id_document_path) {
+        $path = $contract->id_document_path;
+
+        if (!$path) {
             return false;
         }
 
-        $this->deletePrivate($contract->id_document_path);
+        $this->deletePrivate($path);
+
+        // Só se dá a cópia por eliminada quando ela SAIU MESMO do disco. Marcar a
+        // linha sem o ficheiro ter desaparecido era o pior dos dois mundos: o
+        // ponteiro (id_document_path) desaparecia, o comando agendado — que
+        // procura por id_document_path não nulo — nunca mais lhe tocava, e o
+        // formando lia na sua área que a cópia tinha sido eliminada quando não
+        // tinha. Falhar aqui deixa tudo como estava; a purga volta a ser tentada
+        // na corrida seguinte.
+        if (Storage::disk(self::DISK)->exists($path)) {
+            Log::error('LF-100185 — a cópia do BI/CC não saiu do disco privado; a linha fica por purgar.', [
+                'contract_id' => $contract->id,
+                'trainee_id' => $contract->trainee_id,
+                'reason' => $reason,
+            ]);
+
+            return false;
+        }
 
         $contract->update([
             'id_document_path' => null,

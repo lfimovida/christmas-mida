@@ -8,6 +8,7 @@ use App\Models\AcademyClass;
 use App\Models\AcademyClassEnrollment;
 use App\Models\AcademyConsultantContract;
 use App\Models\User;
+use App\Services\Academy\AcademyConsultantContractService;
 use App\Services\Academy\AcademyTraineeConversionService;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -428,6 +429,20 @@ class AcademyTraineesController extends Controller
             );
         } catch (\RuntimeException $e) {
             return redirect()->back()->withErrors(['error' => $e->getMessage()]);
+        }
+
+        // LF-100185 — esta via manual também é uma decisão: o formando passou a
+        // consultor, a cópia do BI/CC perdeu a finalidade. O botão está escondido
+        // quando já há contrato, mas o endpoint continua a existir (e uma página
+        // aberta antes de o contrato ser gerado ainda o mostra) — sem isto a
+        // cópia ficava legível para a Academia até a janela de retenção passar.
+        $contract = AcademyConsultantContract::where('trainee_id', $trainee->id)
+            ->whereNotNull('id_document_path')
+            ->first();
+
+        if ($contract) {
+            app(AcademyConsultantContractService::class)
+                ->purgeIdDocument($contract, AcademyConsultantContract::PURGE_CONVERTED);
         }
 
         return redirect()->back()->with('success', 'Formação concluída com sucesso!');
