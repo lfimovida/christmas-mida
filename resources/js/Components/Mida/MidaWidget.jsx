@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { router } from "@inertiajs/react";
 import { FaMicrophone, FaMicrophoneSlash, FaVolumeUp, FaVolumeMute } from "react-icons/fa";
 import { IoSend } from "react-icons/io5";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetDescription } from "@/Components/ui/sheet";
@@ -8,24 +7,15 @@ import MidaMessage from "./MidaMessage";
 import { useMidaVoice } from "./useMidaVoice";
 import MidaAvatar from "./Avatar/MidaAvatar";
 
-// Mida lives behind "god mode": it only appears when the URL carries
-// ?mode=god (mirrors TheCalendar's god-mode gate). This keeps the agent hidden
-// during rollout/testing while still reachable to anyone who knows the param.
-const isGodMode = () =>
-    new URLSearchParams(window.location.search).get("mode") === "god";
-
 /**
  * Mida — floating AI-agent widget. Mounted once at the app root so it appears
  * on every page regardless of layout. `enabled` comes from the initial Inertia
- * page props (midaEnabled), which is false for guests and only changes on a
- * full reload (login/logout). Visibility additionally requires god mode
- * (?mode=god), tracked reactively across Inertia navigations — unless
- * `alwaysVisible` (midaAlwaysVisible page prop, MIDA_ALWAYS_VISIBLE env) is
- * on, in which case every logged-in user sees it regardless of the URL. Talks
- * to /web-api/mida via the pre-configured axios instance (session auth + CSRF).
+ * page props (midaEnabled = MIDA_ENABLED for a logged-in user) and only changes
+ * on a full reload (login/logout). The former ?mode=god URL gate was removed
+ * with the avatar release: when Mida is enabled she is visible to everyone.
+ * Talks to /web-api/mida via the pre-configured axios instance (session auth + CSRF).
  */
-export default function MidaWidget({ enabled = false, alwaysVisible = false }) {
-    const [god, setGod] = useState(isGodMode());
+export default function MidaWidget({ enabled = false }) {
     const [open, setOpen] = useState(false);
     const [conversationId, setConversationId] = useState(null);
     const [messages, setMessages] = useState([]);
@@ -40,24 +30,6 @@ export default function MidaWidget({ enabled = false, alwaysVisible = false }) {
         const el = scrollRef.current;
         if (el) el.scrollTop = el.scrollHeight;
     }, [messages, loading]);
-
-    // Re-evaluate god mode whenever the URL changes (Inertia visit or back/forward).
-    // When alwaysVisible is on, Mida ignores ?mode=god entirely — including not
-    // auto-closing the panel when the param disappears from the URL.
-    useEffect(() => {
-        if (alwaysVisible) return undefined;
-        const sync = () => {
-            const on = isGodMode();
-            setGod(on);
-            if (!on) setOpen(false);
-        };
-        const off = router.on("navigate", sync);
-        window.addEventListener("popstate", sync);
-        return () => {
-            off();
-            window.removeEventListener("popstate", sync);
-        };
-    }, [alwaysVisible]);
 
     const ensureConversation = useCallback(async () => {
         if (conversationId) return conversationId;
@@ -143,7 +115,7 @@ export default function MidaWidget({ enabled = false, alwaysVisible = false }) {
         }
     };
 
-    if (!enabled || (!alwaysVisible && !god)) return null;
+    if (!enabled) return null;
 
     return (
         <>

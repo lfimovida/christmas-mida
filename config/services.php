@@ -75,10 +75,6 @@ return [
         // his daughter Luana's help) and tells it when asked where she came
         // from. Flag-gated so it can be turned on/off per environment.
         'origin_story' => env('MIDA_ORIGIN_STORY', false),
-        // When on, the widget skips the ?mode=god gate and is visible to every
-        // logged-in user (still requires `enabled` above). Used to ungate Mida
-        // on staging without touching the god-mode gate used elsewhere.
-        'always_visible' => env('MIDA_ALWAYS_VISIBLE', false),
 
         'azure' => [
             'endpoint' => env('MIDA_AZURE_ENDPOINT'),
