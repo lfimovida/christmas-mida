@@ -1,0 +1,133 @@
+# Mida — mapa de capacidades
+
+O que a Mida consegue **ler**, **fazer** e **não sabe** em cada domínio da
+plataforma, e o que um utilizador de cada função lhe perguntaria de facto.
+
+Estado: wave 6 (Setembro 2026). Código: `app/Services/Mida/MidaToolRegistry.php`.
+
+---
+
+## 1. Domínios × capacidade
+
+Legenda: **Ler** = existe ferramenta de consulta · **Agir** = existe ferramenta de
+escrita (com protocolo dry-run) · **—** = a Mida não tem ferramenta; encaminha
+para o ecrã (o "mapa da plataforma" está no system prompt).
+
+| Domínio | Ler | Agir | Ferramentas |
+|---|---|---|---|
+| Perfil do utilizador | ✅ | — | `get_current_user` |
+| Processos de crédito (lista/detalhe) | ✅ | ✅ | `list_processes`, `get_process`, `add_process_note`, `update_process_priority`, `update_process_stage`, `assign_process` |
+| Pipeline de crédito (contagens) | ✅ | — | `get_process_pipeline_counts` |
+| Documentos de um processo | ✅ | — | `get_process_documents_status` |
+| FINE (Ficha de Informação Normalizada) | ✅ | — | `get_fine_summary` |
+| Apólices (registo interno) | ✅ | ✅ | `list_policies`, `get_policy`, `cancel_policy`, `reactivate_policy` |
+| Carteira Real Vida (cobrança / atraso / anulação) | ✅ | — | `get_policy_risk_counts`, `list_at_risk_policies`, `search_policy_holder` |
+| Comissões | ✅ | — | `get_commission_summary`, `list_commission_months`, `list_commission_policies` |
+| Carteira / desbloqueio (wallet) | ✅ | — | `get_wallet_status` |
+| Dívida de cancelados / fundo de retenção | ✅ | — | `get_debt_and_retention` |
+| Leads (CRM) | ✅ | ✅ | `list_leads`, `get_leads_pipeline_counts`, `add_lead_note` |
+| Equipa / estrutura | ✅ | — | `list_team_members` |
+| Produção (seguros + financiamento) | ✅ | — | `get_production_summary` |
+| Academia — progresso | ✅ | — | `get_academy_progress` |
+| Academia — calendário | ✅ | — | `list_upcoming_trainings` |
+| Notificações | ✅ | ✅ | `list_notifications`, `mark_notification_read` |
+| Condições dos produtos (IPC/CG Real Vida) | ✅ | — | `search_product_docs` |
+| Manual do utilizador | ✅ | — | `search_user_manual` |
+| Simuladores (VP / VH / Saúde / AP) | — | — | dependem de APIs externas da Real Vida com estado de sessão; encaminhar para `/simular` |
+| Ranking | — | — | a ordenação depende de rollups de estrutura por data (`RankingController::orgMaps`); replicar arriscaria números divergentes |
+| Clientes / titulares (PII) | parcial | — | só via `search_policy_holder` (nome, NIF, apólice do snapshot RVS). Não há pesquisa de titulares/pessoas — os dados de saúde, CC e morada nunca saem por ferramenta |
+| Propostas de seguro / emissão | — | — | fluxo de wizard com estado de sessão; encaminhar para `/propostas` |
+| Imobiliário | — | — | sem ferramenta |
+| Pagamentos / salários / vouchers | — | — | sem ferramenta |
+| Definições, staff, organograma (escrita) | — | — | deliberadamente fora: são acções administrativas |
+
+---
+
+## 2. Âmbito por função (quem vê o quê)
+
+As ferramentas replicam **exactamente** o âmbito dos controladores. Quando a regra
+era ambígua, escolheu-se o âmbito mais estreito (assinalado com ⚠).
+
+| Domínio | Vê tudo | Vê a estrutura | Só o próprio |
+|---|---|---|---|
+| Comissões, carteira, dívida | CEO, FinancialDirector | *ninguém* — não existe âmbito de equipa em comissões | todos os restantes, **e só meses publicados** |
+| Carteira Real Vida (RVS) | CEO, FinancialDirector | próprio + `getTeamMembers()` | consultores (requer `can_access_insurance`) |
+| Processos de crédito | CreditManager, CEO, OperationsDirector, FinancialDirector | funções de equipa | Consultant, AdministrativeCoordinator (criador ou responsável) |
+| FINE | CreditManager, CEO, OperationsDirector, FinancialDirector | — | ⚠ CreditTeamManager foi **excluída**: o âmbito dela na UI é por processo atribuído (`assertBankManagerProcessScope`) e não é reproduzível numa ferramenta |
+| Leads | CEO, AdministrativeCoordinator, Coordinator, NationalCoordinator, OperationsDirector, FinancialDirector, MarketingDirector, CreditManager | gestores: `getAllSubordinates()` + próprio | Consultant, Trainee, RealEstateAgent — mais o Centro de Leads (leads por atribuir são visíveis a todos, mas **não anotáveis**) |
+| Equipa | — | funções com estrutura (`TEAM_ROLES`) | as restantes não recebem a ferramenta |
+| Academia | — | — | só o próprio (formando ou formador). ⚠ os calendários de gestão da Academia têm gate próprio e não foram expostos |
+| Notificações | — | — | sempre só as próprias |
+
+---
+
+## 3. O que cada função perguntaria (e a ferramenta que responde)
+
+**Consultor**
+- "Quanto ganhei de comissões em Julho?" → `get_commission_summary`
+- "Quais as apólices que entraram nessa comissão?" → `list_commission_policies`
+- "Quanto falta para desbloquear a minha carteira?" → `get_wallet_status`
+- "Quantas apólices minhas estão em atraso?" → `get_policy_risk_counts`
+- "Mostra-me as piores, com mais de 90 dias" → `list_at_risk_policies` (`priority=very_high`)
+- "O cliente Maria Silva tem alguma apólice com problemas?" → `search_policy_holder`
+- "Que leads tenho por contactar?" → `list_leads` (`status=novo`)
+- "Regista que liguei ao João e ficou de pensar" → `add_lead_note` (dry-run → confirmação)
+- "Quanto produzi este mês?" → `get_production_summary`
+- "Quanto devo de cancelados?" → `get_debt_and_retention`
+
+**Diretor de Equipa / DDJ**
+- "Quem tenho na minha equipa e quem já desbloqueou a carteira?" → `list_team_members`
+- "Qual foi a produção da minha estrutura este ano?" → `get_production_summary` (`scope=team`)
+- "Como está a carteira em cobrança da equipa?" → `get_policy_risk_counts`
+- "Quanto ganhei em Maio?" → `get_commission_summary` *(as comissões dos membros da equipa **não** são acessíveis — a UI também não as mostra)*
+
+**Gestor(a) de Crédito / CreditManager**
+- "Como está o meu pipeline?" → `get_process_pipeline_counts`
+- "O que falta ao processo 1234?" → `get_process_documents_status`
+- "Resume-me as FINE do processo 1234" → `get_fine_summary`
+- "Marca o processo 1234 como Documentos em validação" → `update_process_stage` (dry-run)
+- "Passa o processo 1234 para a Ana" → `assign_process`
+
+**CEO / Diretor Financeiro**
+- "Como está a comissão do agente X em Abril?" → `get_commission_summary` (`user_id`)
+- "Que meses de comissão tem o agente X?" → `list_commission_months`
+- "Quantas apólices tem a empresa em processo de anulação?" → `get_policy_risk_counts`
+- "Qual a dívida de cancelados do agente X?" → `get_debt_and_retention`
+
+**Formando (Trainee)**
+- "Onde vou no meu percurso de formação?" → `get_academy_progress`
+- "Quando é a minha próxima sessão?" → `list_upcoming_trainings`
+
+**Coordenador Administrativo**
+- "Cancela a apólice 123456" → `cancel_policy` (dry-run)
+- "Que leads estão no Centro de Leads?" → `list_leads`
+
+---
+
+## 4. Regras transversais
+
+- **Nunca inventar números.** O system prompt (`MidaSystemPrompt::RULES`) proíbe
+  estimativas: todo o valor apresentado tem de vir do resultado de uma ferramenta
+  desta conversa.
+- **Dizer quando não vê.** Quando uma ferramenta recusa por âmbito de função, ou
+  devolve vazio por causa da publicação de comissões, a Mida explica o motivo em
+  vez de responder "não há nada".
+- **Escrita sempre com dry-run.** Ver `docs/mida/ADDING_TOOLS.md`.
+- **Saídas pequenas.** Cada ferramenta tem `limit` com tecto e devolve
+  `returned` + `total_matching`, para o modelo poder dizer honestamente quantos
+  registos existem sem receber a tabela inteira.
+
+## 5. Ambiguidades deixadas de fora de propósito
+
+1. **CreditTeamManager e a FINE** — o âmbito é por processo atribuído; a
+   ferramenta ficaria mais larga do que a UI. Excluída.
+2. **Ranking** — `RankingController` sobrepõe `supervisions` a `users.supervisor_id`
+   a uma data e esconde valores no sector de seguros; uma reimplementação
+   divergiria dos números do ecrã.
+3. **Pesquisa de clientes/pessoas** — não existe um modelo canónico de cliente
+   (`Policyholder` / `InsuredPerson` / `AccountHolder`) e as tabelas contêm dados
+   de saúde. Só se expõe o que o snapshot RVS já mostra ao utilizador.
+4. **Comissões de equipa** — nenhum ecrã as mostra a um Diretor de Equipa; a
+   ferramenta não abre essa porta.
+5. **`Policy::current_payment_status`** — guarda o *pior* estado histórico; as
+   contagens de risco usam o snapshot RVS, como o `AtRiskPolicyService`.
