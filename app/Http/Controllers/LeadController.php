@@ -1,0 +1,1103 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Models\AccountHolder;
+use App\Models\FundingProposal;
+use App\Models\Lead;
+use App\Models\Proposal;
+use App\Models\ProposalRgpdConsent;
+use App\Models\ProposalStatus;
+use App\Models\ProposalStatusHistory;
+use App\Models\User;
+use App\Services\EmailNotificationService;
+use App\Services\ProcessAssignmentService;
+use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
+use Illuminate\Support\Facades\Auth;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Str;
+use Inertia\Inertia;
+
+class LeadController extends Controller
+{
+    /**
+     * Roles that see every lead in the company, regardless of ownership.
+     * Mirrors DashboardController::leadsScopeIds so the two stay consistent.
+     */
+    private const COMPANY_WIDE_ROLES = [
+        'CEO',
+        'AdministrativeCoordinator',
+        'Coordinator',
+        'NationalCoordinator',
+        'OperationsDirector',
+        'FinancialDirector',
+        'MarketingDirector',
+        'CreditManager',
+    ];
+
+    /**
+     * Roles a lead may be assigned to — the commercial/registrable staff, minus
+     * the "Inactive" role (an archived collaborator is never a valid owner). Kept
+     * in sync with StaffController::REGISTRABLE_ROLE_NAMES so the "Atribuir a"
+     * dropdown lists exactly the people who can actually work a lead, not the
+     * full user table (which also holds clients and companies).
+     */
+    private const ASSIGNABLE_STAFF_ROLES = [
+        'JuniorDistrictDirector',
+        'TeamDirector',
+        'Consultant',
+        'Coordinator',
+        'CEO',
+        'OperationsDirector',
+        'NationalCoordinator',
+        'FinancialDirector',
+        'AdministrativeCoordinator',
+        'MarketingDirector',
+        'AcademyDirector',
+        'CreditManager',
+        'CreditTeamManager',
+        'NorthCoordinator',
+        'SouthCoordinator',
+        'Trainer',
+        'Trainee',
+        'RealEstateManager',
+        'RealEstateAgent',
+    ];
+
+    /** XD "Origem da Lead" sub-nav buckets (Todas + the four origins). */
+    private const ORIGINS = ['todas', 'pessoais', 'centro_lf', 'microsite', 'resgatadas'];
+
+    /**
+     * The user ids whose leads the viewer may see. Null means "no scoping"
+     * (company-wide). A consultant sees only leads they own or are assigned;
+     * a manager sees their whole structure plus themselves.
+     */
+    private function scopeIds(User $user, string $role): ?array
+    {
+        if (in_array($role, self::COMPANY_WIDE_ROLES, true)) {
+            return null;
+        }
+
+        if ($role === 'Consultant' || $role === 'Trainee' || $role === 'RealEstateAgent') {
+            return [$user->id];
+        }
+
+        return $user->getAllSubordinates()
+            ->pluck('id')
+            ->push($user->id)
+            ->unique()
+            ->values()
+            ->all();
+    }
+
+    /**
+     * Apply the visibility scope to a Lead query. Besides the viewer's own /
+     * structure leads, everyone also sees leads sitting in the central pool
+     * (unassigned pool/resgatada) — that is the Centro de Leads da L&F everyone
+     * can pick from — AND any lead that belongs to nobody at all.
+     *
+     * That last clause is the guarantee (Ricardo, 26/08): **a lead nobody owns
+     * is visible to every user**. Leads captured from the public site arrive
+     * with no owner and no assignee, so without it they were visible only to
+     * the company-wide roles and never reached the people who work them. It
+     * also means no lead can ever fall out of every board — releasing an
+     * assignment leaves the lead visible instead of stranding it.
+     */
+    private function applyScope($query, ?array $scopeIds)
+    {
+        if ($scopeIds === null) {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($scopeIds) {
+            $q->whereIn('owner_id', $scopeIds)
+                ->orWhereIn('assigned_consultant_id', $scopeIds)
+                ->orWhere(fn ($p) => $p->availableInPool())
+                ->orWhere(fn ($p) => $p->unowned());
+        });
+    }
+
+    /**
+     * Ownership-only scope for the analytics/KPI view: owned OR assigned, with
+     * NO pool availability. This is exactly DashboardController::leads()'s scope,
+     * so the /leads/relatorio KPIs and the dashboard Leads tab count the same
+     * totals for a scoped user — unclaimed pool leads (which belong to nobody)
+     * must not inflate a consultant's personal totals or conversion rate.
+     */
+    private function applyOwnedScope($query, ?array $scopeIds)
+    {
+        if ($scopeIds === null) {
+            return $query;
+        }
+
+        return $query->where(function ($q) use ($scopeIds) {
+            $q->whereIn('owner_id', $scopeIds)
+                ->orWhereIn('assigned_consultant_id', $scopeIds);
+        });
+    }
+
+    /**
+     * Users the viewer may assign leads to: assignable STAFF only (Consultant +
+     * manager roles, active — i.e. not the "Inactive" role), scoped to the
+     * viewer's structure. Company-wide roles see all active staff; everyone else
+     * sees the active staff inside their own scope (self + subordinates).
+     */
+    private function assignableUsers(User $user, ?array $scopeIds)
+    {
+        $query = User::role(self::ASSIGNABLE_STAFF_ROLES)->orderBy('name');
+
+        if ($scopeIds !== null) {
+            $query->whereIn('id', $scopeIds);
+        }
+
+        return $query->get(['id', 'name']);
+    }
+
+    /** The set of user ids the viewer may legitimately assign a lead to. */
+    private function assignableUserIds(User $user, ?array $scopeIds): array
+    {
+        return $this->assignableUsers($user, $scopeIds)->pluck('id')->all();
+    }
+
+    /**
+     * Guard an incoming assignee id: it must be one the viewer may actually
+     * assign to. Returns a validated int or null. Aborts 422 on a bad id so a
+     * consultant cannot hand a lead to someone outside their structure.
+     */
+    private function validateAssignee($value, User $user, ?array $scopeIds): ?int
+    {
+        if (empty($value)) {
+            return null;
+        }
+
+        $id = (int) $value;
+        if (! in_array($id, $this->assignableUserIds($user, $scopeIds), true)) {
+            abort(422, 'Só pode atribuir a lead a um colaborador da sua estrutura.');
+        }
+
+        return $id;
+    }
+
+    private function currentRole(User $user): string
+    {
+        return $user->getRoleNames()->first() ?? '';
+    }
+
+    /**
+     * Log a status change with a human-readable description (finding: timeline
+     * entries were empty). Note reads e.g. "Estado: Novo → Contactado".
+     */
+    private function logStatusChange(Lead $lead, User $user, string $from, string $to): void
+    {
+        $lead->logActivity('status_changed', $user->id, sprintf(
+            'Estado: %s → %s',
+            Lead::statusLabel($from),
+            Lead::statusLabel($to)
+        ), [
+            'from' => $from,
+            'to' => $to,
+            'from_label' => Lead::statusLabel($from),
+            'to_label' => Lead::statusLabel($to),
+        ]);
+    }
+
+    /** Load a lead and 403 if it is outside the viewer's scope. */
+    private function findScopedLead(int $id, User $user, string $role): Lead
+    {
+        $lead = Lead::findOrFail($id);
+        $scopeIds = $this->scopeIds($user, $role);
+
+        if ($scopeIds !== null
+            && ! in_array($lead->owner_id, $scopeIds, true)
+            && ! in_array($lead->assigned_consultant_id, $scopeIds, true)
+            && ! $lead->isAvailableInPool()
+            && ! $lead->isUnowned()) {
+            abort(403, 'Esta lead não pertence à sua estrutura.');
+        }
+
+        return $lead;
+    }
+
+    /**
+     * Load a lead for a MUTATION and 403 unless the viewer actually owns it
+     * (owner or assigned consultant, or a company-wide role). Unlike
+     * findScopedLead(), pool availability does NOT grant access here: a lead
+     * sitting unclaimed in the pool may be viewed and claimed, but not edited,
+     * moved, flagged, annotated or converted until it is actually taken —
+     * otherwise a consultant could drag someone else's pool lead to "ganho" or
+     * convert it into their own process without ever claiming it.
+     */
+    private function findOwnedLead(int $id, User $user, string $role): Lead
+    {
+        $lead = Lead::findOrFail($id);
+        $scopeIds = $this->scopeIds($user, $role);
+
+        if ($scopeIds !== null
+            && ! in_array($lead->owner_id, $scopeIds, true)
+            && ! in_array($lead->assigned_consultant_id, $scopeIds, true)) {
+            abort(403, 'Esta lead não pertence à sua estrutura.');
+        }
+
+        return $lead;
+    }
+
+    /** Whether this user may distribute pool leads to other consultants. */
+    private function canDistribute(string $role): bool
+    {
+        return in_array($role, self::COMPANY_WIDE_ROLES, true);
+    }
+
+    /** Constrain a lead query to one XD origin bucket. */
+    private function applyOrigin($query, string $origin)
+    {
+        return match ($origin) {
+            'pessoais' => $query->where('source', 'pessoal')->whereNull('resgatada_at'),
+            'centro_lf' => $query->where('source', 'centro_lf')->whereNull('resgatada_at'),
+            'microsite' => $query->where('source', 'microsite')->whereNull('resgatada_at'),
+            'resgatadas' => $query->whereNotNull('resgatada_at'),
+            default => $query,
+        };
+    }
+
+    /** Scope-aware count of leads per origin bucket for the sub-nav badges. */
+    private function originCounts(?array $scopeIds): array
+    {
+        $counts = ['todas' => 0, 'pessoais' => 0, 'centro_lf' => 0, 'microsite' => 0, 'resgatadas' => 0];
+
+        foreach (array_keys($counts) as $origin) {
+            $q = $this->applyScope(Lead::query(), $scopeIds);
+            $this->applyOrigin($q, $origin);
+            $counts[$origin] = (int) $q->count();
+        }
+
+        return $counts;
+    }
+
+    private function originLabel(string $origin): string
+    {
+        return match ($origin) {
+            'todas' => 'Todas as Leads',
+            'pessoais' => 'Leads Pessoais',
+            'centro_lf' => 'Centro de Leads da L&F',
+            'microsite' => 'Leads da Microsite',
+            'resgatadas' => 'Leads Resgatadas',
+            default => Str::ucfirst($origin),
+        };
+    }
+
+    private function originOptions(array $counts): array
+    {
+        return array_map(fn ($o) => [
+            'id' => $o,
+            'name' => $this->originLabel($o),
+            'count' => $counts[$o] ?? 0,
+        ], self::ORIGINS);
+    }
+
+    // Index: Kanban board + list ------------------------------------------
+
+    public function index(Request $request)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $scopeIds = $this->scopeIds($user, $role);
+
+        $origin = in_array($request->get('origin'), self::ORIGINS, true) ? $request->get('origin') : 'todas';
+
+        $filters = [
+            'interest' => $request->get('interest'),
+            'source' => $request->get('source'),
+            'origin' => $origin,
+            'search' => $request->get('search'),
+            'view' => in_array($request->get('view'), ['board', 'list'], true) ? $request->get('view') : 'board',
+        ];
+
+        // Per-origin counts for the "ORIGEM DA LEAD" sub-nav (scope-aware).
+        $originCounts = $this->originCounts($scopeIds);
+
+        $query = Lead::query()
+            ->with(['assignedConsultant:id,name', 'owner:id,name'])
+            ->latest('updated_at');
+
+        $query = $this->applyScope($query, $scopeIds);
+        $this->applyOrigin($query, $origin);
+
+        if ($filters['interest']) {
+            $query->where('interest', $filters['interest']);
+        }
+        if ($filters['source']) {
+            $query->where('source', $filters['source']);
+        }
+        if ($filters['search']) {
+            $term = trim($filters['search']);
+            $query->where(function ($q) use ($term) {
+                $q->where('name', 'like', "%{$term}%")
+                    ->orWhere('email', 'like', "%{$term}%")
+                    ->orWhere('phone', 'like', "%{$term}%")
+                    ->orWhere('phone_normalized', 'like', '%' . Lead::normalisePhone($term) . '%');
+            });
+        }
+
+        $leads = $query->get()->map(fn (Lead $lead) => $this->transform($lead));
+
+        // Group into pipeline columns for the board.
+        $columns = collect(Lead::STATUSES)->map(fn ($status) => [
+            'status' => $status,
+            'label' => Lead::statusLabel($status),
+            'leads' => $leads->where('status', $status)->values(),
+        ])->values();
+
+        return Inertia::render('Leads/Index', [
+            'columns' => $columns,
+            'leads' => $leads->values(),
+            'statuses' => $this->statusOptions(),
+            'sources' => $this->sourceOptions(),
+            'interests' => $this->interestOptions(),
+            'origins' => $this->originOptions($originCounts),
+            'assignableUsers' => $this->assignableUsers($user, $scopeIds),
+            'filters' => $filters,
+            'pool' => [
+                'max_active' => Lead::MAX_ACTIVE_POOL_LEADS,
+                'active_count' => Lead::activePoolLeadCount($user->id),
+                'at_max' => ! Lead::canHoldMorePoolLeads($user->id),
+            ],
+            'can' => [
+                'seeAll' => $scopeIds === null,
+                'assign' => true,
+                'distribute' => $this->canDistribute($role),
+            ],
+        ]);
+    }
+
+    // Show: detail + timeline ---------------------------------------------
+
+    public function show($id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $lead = $this->findScopedLead((int) $id, $user, $role);
+
+        $lead->load([
+            'assignedConsultant:id,name',
+            'owner:id,name',
+            'createdBy:id,name',
+            'activities.author:id,name',
+            'proposal:id,number',
+        ]);
+
+        $scopeIds = $this->scopeIds($user, $role);
+
+        return Inertia::render('Leads/Show', [
+            'lead' => array_merge($this->transform($lead), [
+                'created_by' => $lead->createdBy?->only(['id', 'name']),
+                'proposal' => $lead->proposal ? $lead->proposal->only(['id', 'number']) : null,
+                'timeline' => $lead->activities->map(fn ($a) => [
+                    'id' => $a->id,
+                    'event' => $a->event,
+                    'note' => $a->note,
+                    'meta' => $a->meta,
+                    'author' => $a->author?->name,
+                    'created_at' => $a->created_at?->toIso8601String(),
+                ])->values(),
+            ]),
+            'statuses' => $this->statusOptions(),
+            'sources' => $this->sourceOptions(),
+            'interests' => $this->interestOptions(),
+            'outcomes' => $this->outcomeOptions(),
+            'assignableUsers' => $this->assignableUsers($user, $scopeIds),
+            'pool' => [
+                'max_active' => Lead::MAX_ACTIVE_POOL_LEADS,
+                'active_count' => Lead::activePoolLeadCount($user->id),
+                'at_max' => ! Lead::canHoldMorePoolLeads($user->id),
+            ],
+            'can' => [
+                'seeAll' => $scopeIds === null,
+                'distribute' => $this->canDistribute($role),
+            ],
+        ]);
+    }
+
+    // Store: manual creation ----------------------------------------------
+
+    public function store(Request $request)
+    {
+        $user = Auth::user();
+
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => 'nullable|email|max:255',
+            'phone' => 'nullable|string|max:32',
+            'source' => 'required|in:' . implode(',', Lead::SOURCES),
+            'interest' => 'required|in:' . implode(',', Lead::INTERESTS),
+            'status' => 'nullable|in:' . implode(',', Lead::STATUSES),
+            'assigned_consultant_id' => 'nullable|exists:users,id',
+            'priority_flag' => 'nullable|boolean',
+            'rating' => 'nullable|integer|min:0|max:3',
+            'notes' => 'nullable|string',
+        ], [], [
+            'name' => 'nome',
+            'email' => 'email',
+            'phone' => 'telefone',
+        ]);
+
+        if (empty($validated['email']) && empty($validated['phone'])) {
+            return back()->withErrors(['phone' => 'Indique pelo menos um contacto (telefone ou email).']);
+        }
+
+        // The assignee must be a valid staff member inside the creator's scope.
+        $scopeIds = $this->scopeIds($user, $this->currentRole($user));
+        $validated['assigned_consultant_id'] = $this->validateAssignee(
+            $validated['assigned_consultant_id'] ?? null,
+            $user,
+            $scopeIds
+        );
+
+        $lead = new Lead($validated);
+        $lead->status = $validated['status'] ?? 'novo';
+        $lead->owner_id = $user->id;
+        $lead->created_by_id = $user->id;
+        // A consultant creating their own lead is implicitly assigned to it.
+        if (empty($lead->assigned_consultant_id) && $this->currentRole($user) === 'Consultant') {
+            $lead->assigned_consultant_id = $user->id;
+        }
+        // A Centro de Leads da L&F lead with no owner drops into the pool for
+        // distribution; a distributed one starts as "distributed".
+        if ($lead->source === 'centro_lf') {
+            $lead->pool_state = $lead->assigned_consultant_id ? 'distributed' : 'pool';
+            if ($lead->assigned_consultant_id) {
+                $lead->distributed_at = now();
+            }
+        }
+        $lead->save();
+
+        $lead->logActivity('created', $user->id, 'Lead criada manualmente.');
+        if ($lead->assigned_consultant_id) {
+            $lead->logActivity('assigned', $user->id, null, [
+                'to_id' => $lead->assigned_consultant_id,
+                'to' => $lead->assignedConsultant?->name,
+            ]);
+        }
+
+        return redirect()->route('leads.show', $lead->id)->with('success', 'Lead criada com sucesso.');
+    }
+
+    // Update: edit fields + move stage ------------------------------------
+
+    public function update(Request $request, $id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $lead = $this->findOwnedLead((int) $id, $user, $role);
+
+        $request->merge(['email' => $request->email ? Str::lower($request->email) : null]);
+
+        $validated = $request->validate([
+            'name' => 'required|string|max:255',
+            'email' => 'nullable|email|max:255',
+            'phone' => 'nullable|string|max:32',
+            'source' => 'required|in:' . implode(',', Lead::SOURCES),
+            'interest' => 'required|in:' . implode(',', Lead::INTERESTS),
+            'status' => 'required|in:' . implode(',', Lead::STATUSES),
+            'priority_flag' => 'nullable|boolean',
+            'rating' => 'nullable|integer|min:0|max:3',
+            'notes' => 'nullable|string',
+        ]);
+
+        $previousStatus = $lead->status;
+        $lead->fill($validated);
+
+        // Reaching "contactado" (or beyond from novo) stamps the contact time.
+        if ($previousStatus === 'novo' && $validated['status'] !== 'novo' && ! $lead->last_contacted_at) {
+            $lead->last_contacted_at = now();
+        }
+
+        $lead->save();
+
+        if ($previousStatus !== $lead->status) {
+            $this->logStatusChange($lead, $user, $previousStatus, $lead->status);
+        }
+
+        return back()->with('success', 'Lead atualizada.');
+    }
+
+    /**
+     * Move a lead to a new pipeline stage. Dedicated endpoint for the Kanban
+     * drag/select so the board can PATCH just the status without re-sending the
+     * whole record.
+     */
+    public function move(Request $request, $id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $lead = $this->findOwnedLead((int) $id, $user, $role);
+
+        $validated = $request->validate([
+            'status' => 'required|in:' . implode(',', Lead::STATUSES),
+        ]);
+
+        $previousStatus = $lead->status;
+        if ($previousStatus === $validated['status']) {
+            return back();
+        }
+
+        $lead->status = $validated['status'];
+        if ($previousStatus === 'novo' && ! $lead->last_contacted_at) {
+            $lead->last_contacted_at = now();
+        }
+        $lead->save();
+
+        $this->logStatusChange($lead, $user, $previousStatus, $lead->status);
+
+        return back()->with('success', 'Lead movida para ' . Lead::statusLabel($lead->status) . '.');
+    }
+
+    // Assign ---------------------------------------------------------------
+
+    public function assign(Request $request, $id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $lead = $this->findScopedLead((int) $id, $user, $role);
+
+        $request->validate([
+            'assigned_consultant_id' => 'nullable|exists:users,id',
+        ]);
+
+        $scopeIds = $this->scopeIds($user, $role);
+        $assigneeId = $this->validateAssignee($request->input('assigned_consultant_id'), $user, $scopeIds);
+
+        // Taking / handing over a lead that is still sitting in the central pool
+        // must go through the cap-checked pool transition (enforces the 5-active
+        // limit and sets pool_state='distributed'). Otherwise the generic
+        // "Atribuir a" dropdown becomes a way to grab pool leads without the cap.
+        if ($assigneeId && $lead->isAvailableInPool()) {
+            try {
+                $lead->distributeTo($assigneeId, $user->id);
+            } catch (\DomainException $e) {
+                abort(422, 'O consultor já atingiu o máximo de ' . Lead::MAX_ACTIVE_POOL_LEADS . ' leads ativas.');
+            }
+
+            return back()->with('success', 'Atribuição atualizada.');
+        }
+
+        $previous = $lead->assigned_consultant_id;
+        $lead->assigned_consultant_id = $assigneeId;
+        $lead->save();
+
+        if ($previous !== $lead->assigned_consultant_id) {
+            $lead->load('assignedConsultant:id,name');
+            $lead->logActivity('assigned', $user->id, null, [
+                'from_id' => $previous,
+                'to_id' => $lead->assigned_consultant_id,
+                'to' => $lead->assignedConsultant?->name,
+            ]);
+        }
+
+        return back()->with('success', 'Atribuição atualizada.');
+    }
+
+    // Centro de Leads da L&F: pool distribution ---------------------------
+
+    /**
+     * "Apanhar" — the acting consultant takes a pool lead for themselves. Capped
+     * at MAX_ACTIVE_POOL_LEADS active pool leads (XD "Máximo de leads").
+     */
+    public function claim(Request $request, $id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $lead = $this->findScopedLead((int) $id, $user, $role);
+
+        if (! $lead->isAvailableInPool()) {
+            return back()->withErrors(['pool' => 'Esta lead já não está disponível no centro.']);
+        }
+
+        try {
+            $lead->distributeTo($user->id, $user->id);
+        } catch (\DomainException $e) {
+            abort(422, 'Máximo de leads ativas atingido (' . Lead::MAX_ACTIVE_POOL_LEADS . '). Conclua ou liberte uma lead antes de apanhar outra.');
+        }
+
+        return back()->with('success', 'Lead apanhada. Faça a 1ª tentativa de contacto.');
+    }
+
+    /**
+     * Director/CEO distributes a pool lead to a consultant in their structure.
+     * The cap is enforced for the target; a bad target id 422s.
+     */
+    public function distribute(Request $request, $id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+
+        if (! $this->canDistribute($role)) {
+            abort(403, 'Não tem permissão para distribuir leads.');
+        }
+
+        $lead = $this->findScopedLead((int) $id, $user, $role);
+
+        $request->validate(['assigned_consultant_id' => 'required|exists:users,id']);
+        $scopeIds = $this->scopeIds($user, $role);
+        $targetId = $this->validateAssignee($request->input('assigned_consultant_id'), $user, $scopeIds);
+
+        if (! $lead->isAvailableInPool() && $lead->pool_state !== 'distributed') {
+            return back()->withErrors(['pool' => 'Esta lead não está no centro para distribuição.']);
+        }
+
+        try {
+            $lead->distributeTo($targetId, $user->id);
+        } catch (\DomainException $e) {
+            abort(422, 'O consultor já atingiu o máximo de ' . Lead::MAX_ACTIVE_POOL_LEADS . ' leads ativas.');
+        }
+
+        return back()->with('success', 'Lead distribuída.');
+    }
+
+    /**
+     * Record a contact attempt (XD "1ª tentativa" / "não atendeu"). A "não
+     * atendeu" that reaches the attempt cap auto-recovers the lead (resgatada).
+     */
+    public function recordAttempt(Request $request, $id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $lead = $this->findScopedLead((int) $id, $user, $role);
+
+        $validated = $request->validate([
+            'outcome' => 'required|in:' . implode(',', Lead::CONTACT_OUTCOMES),
+            'note' => 'nullable|string|max:5000',
+        ]);
+
+        $rescued = $lead->recordAttempt($validated['outcome'], $user->id, $validated['note'] ?? null);
+
+        return back()->with('success', $rescued
+            ? 'Tentativa registada. Sem resposta — lead resgatada e devolvida ao centro.'
+            : 'Tentativa de contacto registada.');
+    }
+
+    /**
+     * "Resgatar" — recover an unattended lead back to the pool for
+     * redistribution. The assigned consultant or a distributor may do it.
+     */
+    public function rescue(Request $request, $id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $lead = $this->findScopedLead((int) $id, $user, $role);
+
+        $isOwnerOfWork = $lead->assigned_consultant_id === $user->id;
+        if (! $this->canDistribute($role) && ! $isOwnerOfWork) {
+            abort(403, 'Não tem permissão para resgatar esta lead.');
+        }
+
+        // Only a lead that actually came out of the pool may be recovered to it.
+        // Keyed on `pool_state`, NOT on `source`: `source` is editable on the
+        // detail screen, so the old check let a consultant switch "Origem" to
+        // Pessoais and keep the lead beyond the reach of "Resgatar" for good. A
+        // lead that never entered the pool has pool_state 'none', so a personal
+        // lead still cannot leak into the central pool this way.
+        $isPoolLead = in_array($lead->pool_state, ['distributed', 'resgatada'], true);
+        if (! $isPoolLead) {
+            return back()->withErrors(['pool' => 'Só pode resgatar leads que saíram do centro de leads.']);
+        }
+
+        if ($lead->assigned_consultant_id === null) {
+            return back()->withErrors(['pool' => 'Esta lead já está no centro.']);
+        }
+
+        $lead->resgatar($user->id, $request->input('note'));
+
+        return back()->with('success', 'Lead resgatada e devolvida ao centro de leads.');
+    }
+
+    /** Quick toggle of the priority flag / star rating from the card or detail. */
+    public function updateFlags(Request $request, $id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $lead = $this->findOwnedLead((int) $id, $user, $role);
+
+        $validated = $request->validate([
+            'priority_flag' => 'nullable|boolean',
+            'rating' => 'nullable|integer|min:0|max:3',
+        ]);
+
+        if ($request->has('priority_flag')) {
+            $lead->priority_flag = $request->boolean('priority_flag');
+        }
+        if ($request->has('rating')) {
+            $lead->rating = (int) $validated['rating'];
+        }
+        $lead->save();
+
+        return back()->with('success', 'Lead atualizada.');
+    }
+
+    // Add a free-text note to the timeline --------------------------------
+
+    public function addNote(Request $request, $id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $lead = $this->findOwnedLead((int) $id, $user, $role);
+
+        $validated = $request->validate([
+            'note' => 'required|string|max:5000',
+            'contacted' => 'nullable|boolean',
+        ]);
+
+        $lead->logActivity(
+            $request->boolean('contacted') ? 'contacted' : 'note',
+            $user->id,
+            $validated['note']
+        );
+
+        if ($request->boolean('contacted')) {
+            $lead->last_contacted_at = now();
+            $lead->save();
+        }
+
+        return back()->with('success', 'Nota adicionada.');
+    }
+
+    /**
+     * "Converter em proposta" — real conversion (Phase 2).
+     *
+     * Credit interests (financiamento / imobiliário → business sector 2) get a
+     * real Proposal DRAFT created and linked to the lead (leads.proposal_id),
+     * prefilled with the lead's contact data (a first AccountHolder), the lead
+     * moves to "proposta" and the user lands on the credit process detail to
+     * finish it. Insurance (seguro → sector 1) is a session-driven emission
+     * wizard that builds its own proposal, so there we hand off to the simulator
+     * with the lead data pre-filled rather than persist a hollow shell. Both
+     * paths are idempotent: a lead already carrying a proposal just reopens it.
+     */
+    public function convertToProposal(Request $request, $id)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $lead = $this->findOwnedLead((int) $id, $user, $role);
+
+        // Already converted → reopen the existing proposal instead of duplicating.
+        if ($lead->proposal_id) {
+            return redirect()->route('process.detail', $lead->proposal_id)
+                ->with('success', 'Esta lead já tem uma proposta associada.');
+        }
+
+        // Only an active lead can be converted: a `perdido` lead must not be
+        // resurrected into "proposta", and a `ganho` lead with no linked proposal
+        // must not spawn a duplicate one.
+        if (in_array($lead->status, ['perdido', 'ganho'], true)) {
+            return back()->withErrors(['convert' => 'Só pode converter uma lead ativa (não perdida nem ganha).']);
+        }
+
+        if (! $lead->phone && ! $lead->email) {
+            return back()->withErrors(['convert' => 'A lead precisa de pelo menos um contacto (telefone ou email) para gerar uma proposta.']);
+        }
+
+        // Insurance: hand off to the emission wizard (it creates its own proposal).
+        if ($lead->interest === 'seguro') {
+            // Idempotent: the insurance proposal is built later by the simulator,
+            // so there is no proposal_id to key on yet — guard on the conversion
+            // event instead so re-clicking just re-hands-off to the simulator
+            // without a duplicate stage move / timeline entry.
+            if (! $lead->activities()->where('event', 'converted')->exists()) {
+                $this->moveToProposta($lead, $user);
+                $lead->logActivity('converted', $user->id, 'Conversão em proposta de seguro — encaminhado para o simulador.');
+            }
+
+            session()->flash('lead_prefill', [
+                'lead_id' => $lead->id,
+                'name' => $lead->name,
+                'email' => $lead->email,
+                'phone' => $lead->phone,
+                'interest' => $lead->interest,
+            ]);
+
+            return redirect()->route('simulate')
+                ->with('success', 'Lead pronta para conversão. Complete a simulação para gerar a proposta de seguro.');
+        }
+
+        // Credit (financiamento / imobiliário) → real funding proposal draft.
+        try {
+            $proposal = DB::transaction(function () use ($lead, $user) {
+                // The responsible follows the lead: whoever the lead was assigned
+                // to, else its owner, else the acting user.
+                $responsibleId = $lead->assigned_consultant_id ?: ($lead->owner_id ?: $user->id);
+                $responsible = User::find($responsibleId) ?: $user;
+
+                $status = ProposalStatus::where('business_sector_id', 2)
+                    ->where('slug', 'funding-pending-validation')
+                    ->first();
+                if (! $status) {
+                    throw new \RuntimeException('Estado de proposta de financiamento não encontrado.');
+                }
+
+                $proposal = new Proposal();
+                $proposal->business_sector_id = 2; // Financiamentos
+                $proposal->creator_id = $responsible->id;
+                $proposal->assigned_id = $responsible->id;
+                $proposal->credit_manager_id = ProcessAssignmentService::creditManagerOnCreate($responsible);
+                $proposal->proposal_status_id = $status->id;
+                $proposal->stage = 'Novo';
+                $proposal->priority = 'media';
+                $proposal->pending_side = 'Cliente';
+                $proposal->save();
+
+                $proposal->proposalStatusHistory()->save(ProposalStatusHistory::make([
+                    'proposal_status_id' => $proposal->proposal_status_id,
+                    'user_id' => $user->id,
+                    'description' => 'Processo criado a partir da lead #' . $lead->id,
+                ]));
+
+                $funding = new FundingProposal();
+                $funding->requested_capital = 0; // column is NOT NULL; filled in the detail flow
+                $funding->loan_capital = 0;
+                $funding->notes = $lead->notes;
+                $proposal->proposalDetails()->save($funding);
+
+                $holder = new AccountHolder();
+                $holder->name = $lead->name;
+                $holder->email = $lead->email;
+                $holder->phone_number = $lead->phone;
+                $holder->first_holder = true;
+                $funding->accountHolders()->save($holder);
+
+                return $proposal;
+            });
+        } catch (\Throwable $e) {
+            Log::error('Lead convert-to-proposal failed for lead ' . $lead->id . ': ' . $e->getMessage());
+
+            return back()->withErrors(['convert' => 'Não foi possível gerar a proposta. Tente novamente.']);
+        }
+
+        $this->moveToProposta($lead, $user);
+        $lead->proposal_id = $proposal->id;
+        $lead->save();
+        $lead->logActivity('converted', $user->id, 'Convertida em proposta ' . ($proposal->number ?: ('#' . $proposal->id)) . '.', [
+            'proposal_id' => $proposal->id,
+            'proposal_number' => $proposal->number,
+        ]);
+
+        // Mirror the staff funding-create post-commit flow (ProcessManagementController
+        // / FundingProposalEmissionController): audit a defaulted GC, alert the
+        // triage queue when the process landed unassigned, and dispatch the RGPD
+        // consent requests (which also advances the stage to "RGPD enviado").
+        // Without this, lead-converted credit processes never trigger RGPD and are
+        // invisible to GC triage. All best-effort — a failure must not lose the
+        // process that is already committed.
+        try {
+            ProcessAssignmentService::recordDefaultGcAssignment($proposal, $lead->name);
+        } catch (\Throwable $e) {
+            Log::warning('Lead convert: failed to record default-GC assignment for proposal ' . $proposal->id . ': ' . $e->getMessage());
+        }
+
+        if (! $proposal->credit_manager_id) {
+            try {
+                EmailNotificationService::send('gc_process_unassigned', [
+                    'proposal_id' => $proposal->id,
+                    'proposal_number' => $proposal->number,
+                    'client_name' => $lead->name,
+                    'submitted_by_name' => $user->name,
+                    'detail_url' => url("/processos/detalhe/{$proposal->id}"),
+                ], $proposal->fresh(), null, $user->id);
+            } catch (\Throwable $e) {
+                Log::warning('Lead convert: failed to send gc_process_unassigned for proposal ' . $proposal->id . ': ' . $e->getMessage());
+            }
+        }
+
+        try {
+            ProposalRgpdConsent::dispatchForProposal($proposal);
+        } catch (\Throwable $e) {
+            Log::warning('Lead convert: failed to dispatch RGPD consent for proposal ' . $proposal->id . ': ' . $e->getMessage());
+        }
+
+        return redirect()->route('process.detail', $proposal->id)
+            ->with('success', 'Proposta ' . ($proposal->number ?: ('#' . $proposal->id)) . ' criada a partir da lead.');
+    }
+
+    /** Move a lead into "proposta" (idempotent) and log the change. */
+    private function moveToProposta(Lead $lead, User $user): void
+    {
+        if ($lead->status === 'proposta' || $lead->status === 'ganho') {
+            return;
+        }
+        $previous = $lead->status;
+        $lead->status = 'proposta';
+        if ($previous === 'novo' && ! $lead->last_contacted_at) {
+            $lead->last_contacted_at = now();
+        }
+        $lead->save();
+        $this->logStatusChange($lead, $user, $previous, 'proposta');
+    }
+
+    // Report: funnel + analytics -----------------------------------------
+
+    /**
+     * CRM funnel/analytics, scoped exactly like the board: a consultant sees
+     * their own + structure, managers see their structure, company-wide roles
+     * see everything. Counts per stage, conversion rate, breakdown by consultant
+     * and by period (this month / last 30 days).
+     */
+    public function report(Request $request)
+    {
+        $user = Auth::user();
+        $role = $this->currentRole($user);
+        $scopeIds = $this->scopeIds($user, $role);
+
+        // Owner/assigned scope (NOT applyScope) so these KPIs match the dashboard
+        // Leads tab exactly — see applyOwnedScope().
+        $scoped = fn () => $this->applyOwnedScope(Lead::query(), $scopeIds);
+
+        // Per-stage counts (full pipeline, always all six columns).
+        $rawStage = $scoped()->selectRaw('status, count(*) as c')->groupBy('status')->pluck('c', 'status');
+        $stageCounts = collect(Lead::STATUSES)->map(fn ($s) => [
+            'status' => $s,
+            'label' => Lead::statusLabel($s),
+            'count' => (int) ($rawStage[$s] ?? 0),
+        ])->values();
+
+        // KPI buckets — same disjoint definitions as the dashboard Leads tab
+        // (DashboardController::leads()): Novas = `novo` without a first contact
+        // attempt; Em Tratamento = contactado/qualificado/proposta plus `novo`
+        // that already has an attempt; Convertidas = ganho. They always sum with
+        // Perdidas to Total.
+        $total = (int) $scoped()->count();
+        $novas = (int) $scoped()->where('status', 'novo')
+            ->whereNull('first_attempt_at')
+            ->where('attempt_count', 0)
+            ->count();
+        $tratamento = (int) $scoped()->where(function ($q) {
+            $q->whereIn('status', ['contactado', 'qualificado', 'proposta'])
+                ->orWhere(fn ($w) => $w->where('status', 'novo')
+                    ->where(fn ($x) => $x->whereNotNull('first_attempt_at')->orWhere('attempt_count', '>', 0)));
+        })->count();
+        $ganho = (int) $scoped()->where('status', 'ganho')->count();
+        $perdido = (int) $scoped()->where('status', 'perdido')->count();
+        $conversionRate = $total > 0 ? round($ganho / $total * 100, 1) : 0.0;
+
+        $monthStart = Carbon::now()->startOfMonth();
+        $last30 = Carbon::now()->subDays(30);
+
+        $period = [
+            'this_month' => [
+                'label' => 'Este mês',
+                'total' => (int) $scoped()->where('created_at', '>=', $monthStart)->count(),
+                'ganho' => (int) $scoped()->where('created_at', '>=', $monthStart)->where('status', 'ganho')->count(),
+            ],
+            'last_30' => [
+                'label' => 'Últimos 30 dias',
+                'total' => (int) $scoped()->where('created_at', '>=', $last30)->count(),
+                'ganho' => (int) $scoped()->where('created_at', '>=', $last30)->where('status', 'ganho')->count(),
+            ],
+        ];
+
+        // Breakdown by consultant (assignee). Unassigned bucketed under id 0.
+        $rows = $scoped()
+            ->selectRaw("coalesce(assigned_consultant_id, 0) as uid, count(*) as total, sum(case when status = 'ganho' then 1 else 0 end) as ganho")
+            ->groupBy('uid')
+            ->get();
+
+        $names = User::whereIn('id', $rows->pluck('uid')->filter()->all())->pluck('name', 'id');
+        $byConsultant = $rows->map(fn ($r) => [
+            'id' => (int) $r->uid,
+            'name' => $r->uid ? ($names[$r->uid] ?? ('#' . $r->uid)) : 'Sem atribuição',
+            'total' => (int) $r->total,
+            'ganho' => (int) $r->ganho,
+            'rate' => $r->total > 0 ? round($r->ganho / $r->total * 100, 1) : 0.0,
+        ])->sortByDesc('total')->values();
+
+        return Inertia::render('Leads/Report', [
+            'stageCounts' => $stageCounts,
+            'summary' => [
+                'total' => $total,
+                'novas' => $novas,
+                'tratamento' => $tratamento,
+                'ganho' => $ganho,
+                'perdido' => $perdido,
+                'conversion_rate' => $conversionRate,
+            ],
+            'period' => $period,
+            'byConsultant' => $byConsultant,
+            'can' => ['seeAll' => $scopeIds === null],
+        ]);
+    }
+
+    // Transform / option helpers ------------------------------------------
+
+    private function transform(Lead $lead): array
+    {
+        return [
+            'id' => $lead->id,
+            'name' => $lead->name,
+            'email' => $lead->email,
+            'phone' => $lead->phone,
+            'source' => $lead->source,
+            'source_label' => $this->sourceLabel($lead->source),
+            'interest' => $lead->interest,
+            'interest_label' => $this->interestLabel($lead->interest),
+            'status' => $lead->status,
+            'status_label' => Lead::statusLabel($lead->status),
+            'origin' => $lead->origin(),
+            'origin_label' => $this->originLabel($lead->origin()),
+            'reference' => $lead->reference(),
+            'pool_state' => $lead->pool_state,
+            'pool_state_label' => Lead::poolStateLabel($lead->pool_state),
+            'in_pool' => $lead->isAvailableInPool(),
+            'is_resgatada' => $lead->isResgatada(),
+            'priority_flag' => (bool) $lead->priority_flag,
+            'rating' => (int) $lead->rating,
+            'attempt_count' => (int) $lead->attempt_count,
+            'contact_outcome' => $lead->contact_outcome,
+            'contact_outcome_label' => Lead::contactOutcomeLabel($lead->contact_outcome),
+            'first_attempt_at' => $lead->first_attempt_at?->toIso8601String(),
+            'resgatada_at' => $lead->resgatada_at?->toIso8601String(),
+            'notes' => $lead->notes,
+            'assigned_consultant_id' => $lead->assigned_consultant_id,
+            'assigned_consultant' => $lead->assignedConsultant?->only(['id', 'name']),
+            'owner' => $lead->owner?->only(['id', 'name']),
+            'last_contacted_at' => $lead->last_contacted_at?->toIso8601String(),
+            'created_at' => $lead->created_at?->toIso8601String(),
+            'updated_at' => $lead->updated_at?->toIso8601String(),
+        ];
+    }
+
+    private function statusOptions(): array
+    {
+        return array_map(fn ($s) => ['id' => $s, 'name' => Lead::statusLabel($s)], Lead::STATUSES);
+    }
+
+    private function sourceOptions(): array
+    {
+        return array_map(fn ($s) => ['id' => $s, 'name' => $this->sourceLabel($s)], Lead::SOURCES);
+    }
+
+    private function interestOptions(): array
+    {
+        return array_map(fn ($s) => ['id' => $s, 'name' => $this->interestLabel($s)], Lead::INTERESTS);
+    }
+
+    private function outcomeOptions(): array
+    {
+        return array_map(fn ($o) => ['id' => $o, 'name' => Lead::contactOutcomeLabel($o)], Lead::CONTACT_OUTCOMES);
+    }
+
+    private function sourceLabel(string $source): string
+    {
+        return Lead::sourceLabel($source);
+    }
+
+    private function interestLabel(string $interest): string
+    {
+        return match ($interest) {
+            'seguro' => 'Seguro',
+            'financiamento' => 'Financiamento',
+            'imobiliario' => 'Imobiliário',
+            default => Str::ucfirst($interest),
+        };
+    }
+}

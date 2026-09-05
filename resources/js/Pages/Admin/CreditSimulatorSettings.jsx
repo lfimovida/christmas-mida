@@ -1,0 +1,645 @@
+import { Head, Link, useForm, usePage } from "@inertiajs/react";
+import { useEffect, useRef, useState } from "react";
+import axios from "axios";
+import AuthenticatedLayout from "@/Layouts/AuthenticatedLayout";
+import PrimaryButton from "@/Components/PrimaryButton";
+import SecondaryButton from "@/Components/SecondaryButton";
+import CheckboxInput from "@/Components/CheckboxInput";
+import TextAreaInput from "@/Components/TextAreaInput";
+import InputError from "@/Components/InputError";
+import { handleToast } from "@/Components/toast";
+import { Plus, Trash2 } from "lucide-react";
+
+// LF-264 (A1/A2/A3) — os valores regulatórios do simulador de crédito,
+// editáveis sem deploy: escalões de IMT, taxas de Imposto do Selo, e a
+// apresentação da TAEG e do custo total.
+//
+// A TAEG NÃO se escreve aqui: é calculada no servidor a partir dos fluxos do
+// crédito. O que se configura é mostrá-la ou não, o exemplo representativo, e
+// que encargos entram no cálculo.
+
+const INPUT = "w-full rounded-lg border-gray-300 text-sm focus:border-primary focus:ring-primary";
+
+const TAEG_CHARGES = [
+    {
+        key: "seguro_vida",
+        label: "Seguro de vida",
+        hint: "Prémio mensal cotado. Entra quando o seguro é exigido para conceder o crédito.",
+    },
+    {
+        key: "custos_contratuais",
+        label: "Custos contratuais",
+        hint: "Comissões bancárias (avaliação, dossier, formalização).",
+    },
+    {
+        key: "dpa",
+        label: "DPA / escritura",
+        hint: "Custos notariais. O DL 74-A/2017 exclui-os do custo total do crédito — desligado por defeito.",
+    },
+    {
+        key: "imposto_selo_credito",
+        label: "Imposto do Selo do crédito",
+        hint: "Verba 17.1, sobre o capital mutuado. É um encargo do crédito.",
+    },
+    {
+        key: "impostos_aquisicao",
+        label: "IMT e Selo da aquisição",
+        hint: "Custo da compra do imóvel, pago com ou sem crédito — desligado por defeito.",
+    },
+];
+
+const numberOrNull = (v) => (v === "" || v === null || v === undefined ? null : v);
+
+const eur = (v) =>
+    typeof v === "number" && isFinite(v)
+        ? `${v.toLocaleString("pt-PT", { minimumFractionDigits: 2, maximumFractionDigits: 2 })} €`
+        : "—";
+
+// Os valores FISCAIS (escalões + Selo). São estes — e só estes — que a
+// confirmação da L&F atesta, por isso é a mudança destes que a faz cair (H-A).
+const fiscalSnapshot = (brackets, selo) =>
+    JSON.stringify([
+        (brackets || []).map((b) => [numberOrNull(b.limit), b.rate, numberOrNull(b.abate)]),
+        [selo?.aquisicao_pct, selo?.credito_pct_ate_5_anos, selo?.credito_pct_5_ou_mais_anos],
+    ]);
+
+export default function CreditSimulatorSettings({
+    auth,
+    settings = {},
+    defaults = {},
+    meta = {},
+    version = "",
+    previewValues = [],
+}) {
+    const { flash } = usePage().props;
+
+    const { data, setData, post, transform, processing, errors } = useForm({
+        // H-B — a versão que esta página carregou. Se outra pessoa gravar
+        // entretanto, o servidor recusa esta submissão em vez de a deixar
+        // reverter o trabalho dela em silêncio.
+        version,
+        imt_hpp_continente: (settings.imt_hpp_continente || []).map((b) => ({
+            limit: b.limit ?? "",
+            rate: b.rate ?? "",
+            abate: b.abate ?? "",
+        })),
+        imt_confirmed: !!settings.imt_confirmed,
+        imt_confirmed_at: settings.imt_confirmed_at ?? "",
+        selo: {
+            aquisicao_pct: settings.selo?.aquisicao_pct ?? "",
+            credito_pct_ate_5_anos: settings.selo?.credito_pct_ate_5_anos ?? "",
+            credito_pct_5_ou_mais_anos: settings.selo?.credito_pct_5_ou_mais_anos ?? "",
+        },
+        taeg_enabled: !!settings.taeg_enabled,
+        taeg_charges: { ...(settings.taeg_charges || {}) },
+        taeg_exemplo_representativo: settings.taeg_exemplo_representativo ?? "",
+        show_total_cost_public: !!settings.show_total_cost_public,
+        simulador_publico_ativo: settings.simulador_publico_ativo !== false,
+    });
+
+    useEffect(() => {
+        if (flash?.success) handleToast({ message: flash.success, type: "success" });
+        if (flash?.error) handleToast({ message: flash.error, type: "error" });
+    }, [flash]);
+
+    // ------------------------------------------------------------------- H-A
+    // A confirmação da L&F está presa aos valores confirmados. Enquanto o
+    // formulário está a ser editado avisamos ANTES de guardar; depois de
+    // guardar, o servidor devolve `flash.warning` a dizer que a removeu.
+    const loadedFiscal = useRef(fiscalSnapshot(settings.imt_hpp_continente, settings.selo));
+    const wasConfirmed = useRef(!!settings.imt_confirmed);
+    const currentFiscal = fiscalSnapshot(data.imt_hpp_continente, data.selo);
+    const fiscalChanged = currentFiscal !== loadedFiscal.current;
+    const confirmationWillDrop = fiscalChanged && wasConfirmed.current && data.imt_confirmed;
+
+    // ------------------------------------------------------------------- M-B
+    // Pré-visualização: o IMT que a tabela PROPOSTA daria, ao lado do que a
+    // tabela em vigor dá. É o que torna uma tabela errada visível a quem não
+    // sabe ler escalões — o cálculo é o do servidor, o mesmo que serve o
+    // cliente, não uma segunda cópia do algoritmo aqui.
+    const [preview, setPreview] = useState({ state: "idle", rows: [], message: null });
+    const previewRequest = useRef(0);
+
+    useEffect(() => {
+        if (!fiscalChanged) {
+            setPreview({ state: "idle", rows: [], message: null });
+            return undefined;
+        }
+
+        const ticket = ++previewRequest.current;
+        setPreview((p) => ({ ...p, state: "loading" }));
+
+        const timer = setTimeout(() => {
+            axios
+                .post(route("admin.credit-simulator-settings.preview"), {
+                    imt_hpp_continente: data.imt_hpp_continente.map((b) => ({
+                        limit: numberOrNull(b.limit),
+                        rate: b.rate,
+                        abate: numberOrNull(b.abate),
+                    })),
+                })
+                .then((response) => {
+                    if (ticket !== previewRequest.current) return;
+                    if (response.data?.ok) {
+                        setPreview({ state: "ready", rows: response.data.rows || [], message: null });
+                    } else {
+                        const first = Object.values(response.data?.errors || {})[0];
+                        setPreview({
+                            state: "invalid",
+                            rows: [],
+                            message: Array.isArray(first) ? first[0] : first || "A tabela proposta não é válida.",
+                        });
+                    }
+                })
+                .catch((error) => {
+                    if (ticket !== previewRequest.current) return;
+                    const bag = error.response?.data?.errors || {};
+                    const first = Object.values(bag)[0];
+                    setPreview({
+                        state: "invalid",
+                        rows: [],
+                        message: Array.isArray(first)
+                            ? first[0]
+                            : first || "Não foi possível pré-visualizar esta tabela.",
+                    });
+                });
+        }, 500);
+
+        return () => clearTimeout(timer);
+    }, [currentFiscal, fiscalChanged]);
+
+    const setBracket = (index, key, value) =>
+        setData(
+            "imt_hpp_continente",
+            data.imt_hpp_continente.map((row, i) => (i === index ? { ...row, [key]: value } : row))
+        );
+
+    const addBracket = () =>
+        setData("imt_hpp_continente", [...data.imt_hpp_continente, { limit: "", rate: "", abate: "" }]);
+
+    const removeBracket = (index) =>
+        setData(
+            "imt_hpp_continente",
+            data.imt_hpp_continente.filter((_, i) => i !== index)
+        );
+
+    const restoreDefaults = () => {
+        setData({
+            ...data,
+            imt_hpp_continente: (defaults.imt_hpp_continente || []).map((b) => ({
+                limit: b.limit ?? "",
+                rate: b.rate ?? "",
+                abate: b.abate ?? "",
+            })),
+            selo: { ...(defaults.selo || {}) },
+        });
+    };
+
+    const submit = (e) => {
+        e.preventDefault();
+        // Campos vazios significam "sem limite" / "taxa única", e o servidor
+        // espera null — não "". A transformação é feita aqui, no envio, para
+        // que o formulário continue a mostrar campos vazios.
+        transform((payload) => ({
+            ...payload,
+            imt_hpp_continente: payload.imt_hpp_continente.map((b) => ({
+                limit: numberOrNull(b.limit),
+                rate: b.rate,
+                abate: numberOrNull(b.abate),
+            })),
+            imt_confirmed_at: payload.imt_confirmed ? payload.imt_confirmed_at || null : null,
+        }));
+        post(route("admin.credit-simulator-settings.update"), {
+            preserveScroll: true,
+            onError: () => handleToast({ message: "Verifique os valores assinalados.", type: "error" }),
+        });
+    };
+
+    const bracketError = (index, field) => errors[`imt_hpp_continente.${index}.${field}`];
+
+    return (
+        <>
+            <Head title="Simulador de Crédito — Valores" />
+            <AuthenticatedLayout user={auth.user} news={false}>
+                <div className="py-6 sm:py-12">
+                    <div className="max-w-5xl mx-auto px-4 sm:px-6 lg:px-8">
+                        <div className="bg-white rounded-lg shadow-sm p-6">
+                            <div className="flex flex-wrap items-start justify-between gap-3 mb-2">
+                                <h2 className="text-2xl font-bold text-primary">Simulador de Crédito — Valores</h2>
+                                <Link
+                                    href={route("admin.credit-simulator-settings.history")}
+                                    className="shrink-0 text-sm text-primary font-semibold underline underline-offset-2 hover:opacity-70"
+                                >
+                                    Ver Histórico
+                                </Link>
+                            </div>
+                            <p className="text-sm text-gray-600 mb-2">
+                                Os valores usados pelo simulador público e pelo simulador interno. Alterar aqui muda o
+                                que os clientes veem imediatamente, sem deploy.
+                            </p>
+                            <p className="text-sm text-gray-500 mb-6">
+                                {meta?.updated_at ? (
+                                    <>
+                                        Última atualização: <span className="font-semibold">{meta.updated_at}</span>
+                                        {meta.updated_by ? (
+                                            <>
+                                                {" "}por <span className="font-semibold">{meta.updated_by}</span>
+                                            </>
+                                        ) : null}
+                                        .
+                                    </>
+                                ) : (
+                                    <>Ainda nunca foram editados — estão em uso os valores de origem.</>
+                                )}
+                            </p>
+
+                            {/* H-A — "guardado, MAS a confirmação foi removida". */}
+                            {flash?.warning && (
+                                <div className="mb-6 p-4 rounded-lg bg-amber-50 border border-amber-300 text-sm text-amber-900 leading-relaxed">
+                                    {flash.warning}
+                                </div>
+                            )}
+
+                            {/* H-B — submissão recusada por estar desatualizada. */}
+                            {errors.version && (
+                                <div className="mb-6 p-4 rounded-lg bg-red-50 border border-red-300 text-sm text-red-800 leading-relaxed">
+                                    {errors.version}{" "}
+                                    <Link
+                                        href={route("admin.credit-simulator-settings.index")}
+                                        className="font-semibold underline underline-offset-2"
+                                    >
+                                        Recarregar agora
+                                    </Link>
+                                    .
+                                </div>
+                            )}
+
+                            <form onSubmit={submit} className="space-y-8">
+                                {/* ------------------------------------------------ IMT */}
+                                <section className="border-b border-gray-200 pb-8">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">
+                                        IMT — habitação própria e permanente (Continente)
+                                    </h3>
+                                    <p className="text-sm text-gray-600 mb-4">
+                                        Um escalão por linha, com limites crescentes. O último escalão fica{" "}
+                                        <strong>sem limite</strong> (aplica-se a tudo acima do anterior). Deixe a
+                                        parcela a abater vazia nos escalões de taxa única.
+                                    </p>
+
+                                    <div className="overflow-x-auto">
+                                        <table className="w-full min-w-[560px] text-sm">
+                                            <thead>
+                                                <tr className="text-left text-primary uppercase text-xs">
+                                                    <th className="pb-2 pr-3">Limite superior (€)</th>
+                                                    <th className="pb-2 pr-3">Taxa (%)</th>
+                                                    <th className="pb-2 pr-3">Parcela a abater (€)</th>
+                                                    <th className="pb-2 w-10"></th>
+                                                </tr>
+                                            </thead>
+                                            <tbody>
+                                                {data.imt_hpp_continente.map((row, i) => {
+                                                    const isLast = i === data.imt_hpp_continente.length - 1;
+                                                    return (
+                                                        <tr key={i} className="align-top">
+                                                            <td className="py-1 pr-3">
+                                                                <input
+                                                                    type="number"
+                                                                    step="0.01"
+                                                                    min="0"
+                                                                    className={INPUT}
+                                                                    placeholder={isLast ? "sem limite" : ""}
+                                                                    value={row.limit}
+                                                                    onChange={(e) => setBracket(i, "limit", e.target.value)}
+                                                                />
+                                                                <InputError message={bracketError(i, "limit")} className="mt-1" />
+                                                            </td>
+                                                            <td className="py-1 pr-3">
+                                                                <input
+                                                                    type="number"
+                                                                    step="0.01"
+                                                                    min="0"
+                                                                    className={INPUT}
+                                                                    value={row.rate}
+                                                                    onChange={(e) => setBracket(i, "rate", e.target.value)}
+                                                                />
+                                                                <InputError message={bracketError(i, "rate")} className="mt-1" />
+                                                            </td>
+                                                            <td className="py-1 pr-3">
+                                                                <input
+                                                                    type="number"
+                                                                    step="0.01"
+                                                                    min="0"
+                                                                    className={INPUT}
+                                                                    placeholder="taxa única"
+                                                                    value={row.abate}
+                                                                    onChange={(e) => setBracket(i, "abate", e.target.value)}
+                                                                />
+                                                                <InputError message={bracketError(i, "abate")} className="mt-1" />
+                                                            </td>
+                                                            <td className="py-1">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => removeBracket(i)}
+                                                                    title="Remover escalão"
+                                                                    className="p-2 text-red-600 hover:bg-red-50 rounded-lg"
+                                                                >
+                                                                    <Trash2 className="w-4 h-4" />
+                                                                </button>
+                                                            </td>
+                                                        </tr>
+                                                    );
+                                                })}
+                                            </tbody>
+                                        </table>
+                                    </div>
+                                    <InputError message={errors.imt_hpp_continente} className="mt-2" />
+
+                                    <div className="flex flex-wrap gap-3 mt-4">
+                                        <SecondaryButton type="button" onClick={addBracket}>
+                                            <Plus className="w-4 h-4 mr-1" /> Adicionar escalão
+                                        </SecondaryButton>
+                                        <SecondaryButton type="button" onClick={restoreDefaults}>
+                                            Repor tabela e Selo de origem
+                                        </SecondaryButton>
+                                    </div>
+
+                                    {/* ------------------------------------ M-B: antes/depois */}
+                                    <div className="mt-6 border border-gray-200 rounded-lg p-4">
+                                        <p className="text-xs uppercase font-bold text-primary mb-1">
+                                            Impacto da tabela proposta
+                                        </p>
+                                        <p className="text-sm text-gray-600 mb-3">
+                                            O IMT que estes escalões produziriam, ao lado do que a tabela em vigor
+                                            produz hoje. É a forma de ver se a tabela está certa sem ter de a ler
+                                            escalão a escalão — confira estes números contra a tabela oficial antes de
+                                            guardar. Além dos valores de referência, é acrescentada uma linha dentro de
+                                            cada escalão que alterou, para que nenhuma alteração fique invisível.
+                                        </p>
+
+                                        {preview.state === "idle" && (
+                                            <p className="text-sm text-gray-500">
+                                                Ainda não alterou a tabela nem as taxas de Selo — não há nada a
+                                                comparar.
+                                            </p>
+                                        )}
+                                        {preview.state === "loading" && (
+                                            <p className="text-sm text-gray-500">A calcular…</p>
+                                        )}
+                                        {preview.state === "invalid" && (
+                                            <p className="text-sm text-red-700">{preview.message}</p>
+                                        )}
+                                        {preview.state === "ready" && (
+                                            <div className="overflow-x-auto">
+                                                <table className="w-full min-w-[520px] text-sm">
+                                                    <thead>
+                                                        <tr className="text-left text-primary uppercase text-xs">
+                                                            <th className="pb-2 pr-3">Valor de aquisição</th>
+                                                            <th className="pb-2 pr-3">IMT hoje</th>
+                                                            <th className="pb-2 pr-3">IMT com esta tabela</th>
+                                                            <th className="pb-2">Diferença</th>
+                                                        </tr>
+                                                    </thead>
+                                                    <tbody className="divide-y divide-gray-100">
+                                                        {preview.rows.map((row) => (
+                                                            <tr key={row.acquisition_value}>
+                                                                <td className="py-2 pr-3 font-medium text-gray-800">
+                                                                    {eur(row.acquisition_value)}
+                                                                    {row.label && (
+                                                                        <span className="block font-normal text-xs text-gray-500">
+                                                                            {row.label}
+                                                                        </span>
+                                                                    )}
+                                                                </td>
+                                                                <td className="py-2 pr-3 text-gray-600 font-mono text-xs">
+                                                                    {eur(row.before)}
+                                                                </td>
+                                                                <td className="py-2 pr-3 text-gray-900 font-mono text-xs font-bold">
+                                                                    {eur(row.after)}
+                                                                </td>
+                                                                <td
+                                                                    className={`py-2 font-mono text-xs font-bold ${
+                                                                        row.delta > 0
+                                                                            ? "text-red-600"
+                                                                            : row.delta < 0
+                                                                              ? "text-green-700"
+                                                                              : "text-gray-400"
+                                                                    }`}
+                                                                >
+                                                                    {row.delta === 0
+                                                                        ? "sem alteração"
+                                                                        : `${row.delta > 0 ? "+" : "−"}${eur(Math.abs(row.delta))}`}
+                                                                </td>
+                                                            </tr>
+                                                        ))}
+                                                    </tbody>
+                                                </table>
+                                                {/* "sem alteração" em todas as linhas é ambíguo: tanto pode ser
+                                                    uma alteração que não mexe no IMT (as taxas de Selo, por
+                                                    exemplo) como um engano de quem edita. Diz-se qual é. */}
+                                                {preview.rows.every((row) => row.delta === 0) && (
+                                                    <p className="text-sm text-gray-600 mt-3 leading-relaxed">
+                                                        Nenhum destes valores de aquisição muda de IMT. Se alterou
+                                                        apenas as taxas de Imposto do Selo é o esperado — esta tabela
+                                                        compara só o IMT. Se alterou escalões, reveja-os: uma alteração
+                                                        aos escalões aparece sempre aqui, na linha do escalão alterado.
+                                                    </p>
+                                                )}
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    <div className="mt-6 bg-secondary rounded-lg p-4 space-y-3">
+                                        {/* H-A — avisar ANTES de guardar. */}
+                                        {confirmationWillDrop && (
+                                            <div className="p-3 rounded-lg bg-amber-50 border border-amber-300 text-sm text-amber-900 leading-relaxed">
+                                                Alterou a tabela de IMT ou as taxas de Selo. Ao guardar, a{" "}
+                                                <strong>confirmação da L&F será removida</strong> — a página de
+                                                resultados volta a avisar que os valores são estimativas, porque a L&F
+                                                não viu estes valores novos. Depois de os validar, volte aqui e confirme
+                                                a tabela outra vez.
+                                            </div>
+                                        )}
+                                        <CheckboxInput
+                                            name="imt_confirmed"
+                                            labelName="Tabela confirmada pela L&F"
+                                            checked={data.imt_confirmed}
+                                            onChange={(e) => setData("imt_confirmed", e.target.checked)}
+                                        />
+                                        <p className="text-sm text-gray-600">
+                                            Enquanto não estiver confirmada, os resultados mostram o aviso destacado de
+                                            que o IMT e o Selo são estimativas. Confirmada, esse aviso desaparece e fica
+                                            só a ressalva dos regimes não contemplados.
+                                        </p>
+                                        {data.imt_confirmed && (
+                                            <div className="max-w-xs">
+                                                <label className="block text-xs uppercase font-bold text-primary mb-1">
+                                                    Confirmada em
+                                                </label>
+                                                <input
+                                                    type="date"
+                                                    className={INPUT}
+                                                    value={data.imt_confirmed_at || ""}
+                                                    onChange={(e) => setData("imt_confirmed_at", e.target.value)}
+                                                />
+                                                <InputError message={errors.imt_confirmed_at} className="mt-1" />
+                                            </div>
+                                        )}
+                                    </div>
+                                </section>
+
+                                {/* ----------------------------------------------- Selo */}
+                                <section className="border-b border-gray-200 pb-8">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Imposto do Selo</h3>
+                                    <p className="text-sm text-gray-600 mb-4">
+                                        Verba 1.1 sobre o valor de aquisição, e verba 17.1 sobre o capital mutuado nos
+                                        dois regimes de prazo.
+                                    </p>
+                                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+                                        {[
+                                            ["aquisicao_pct", "Aquisição (verba 1.1) %"],
+                                            ["credito_pct_ate_5_anos", "Crédito, prazo < 5 anos (17.1.2) %"],
+                                            ["credito_pct_5_ou_mais_anos", "Crédito, prazo ≥ 5 anos (17.1.3) %"],
+                                        ].map(([key, label]) => (
+                                            <div key={key}>
+                                                <label className="block text-xs uppercase font-bold text-primary mb-1">
+                                                    {label}
+                                                </label>
+                                                <input
+                                                    type="number"
+                                                    step="0.01"
+                                                    min="0"
+                                                    className={INPUT}
+                                                    value={data.selo[key]}
+                                                    onChange={(e) =>
+                                                        setData("selo", { ...data.selo, [key]: e.target.value })
+                                                    }
+                                                />
+                                                <InputError message={errors[`selo.${key}`]} className="mt-1" />
+                                            </div>
+                                        ))}
+                                    </div>
+                                </section>
+
+                                {/* ----------------------------------------------- TAEG */}
+                                <section className="border-b border-gray-200 pb-8">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">TAEG</h3>
+                                    <p className="text-sm text-gray-600 mb-4">
+                                        A TAEG é <strong>calculada</strong> a partir dos fluxos do crédito (taxa interna
+                                        de rendibilidade) — não há aqui um campo para a escrever. Configura-se o que
+                                        entra no cálculo e como é apresentada.
+                                    </p>
+
+                                    <div className="space-y-4">
+                                        <CheckboxInput
+                                            name="taeg_enabled"
+                                            labelName="Mostrar a TAEG nos resultados"
+                                            checked={data.taeg_enabled}
+                                            onChange={(e) => setData("taeg_enabled", e.target.checked)}
+                                        />
+
+                                        <div className="bg-secondary rounded-lg p-4 space-y-3">
+                                            <p className="text-xs uppercase font-bold text-primary">
+                                                Encargos incluídos no cálculo
+                                            </p>
+                                            <p className="text-sm text-gray-600">
+                                                O capital e os juros entram sempre — são o próprio crédito.
+                                            </p>
+                                            {TAEG_CHARGES.map((charge) => (
+                                                <div key={charge.key}>
+                                                    <CheckboxInput
+                                                        name={`taeg_charges.${charge.key}`}
+                                                        labelName={charge.label}
+                                                        checked={!!data.taeg_charges[charge.key]}
+                                                        onChange={(e) =>
+                                                            setData("taeg_charges", {
+                                                                ...data.taeg_charges,
+                                                                [charge.key]: e.target.checked,
+                                                            })
+                                                        }
+                                                    />
+                                                    <p className="text-xs text-gray-500 ml-6">{charge.hint}</p>
+                                                    <InputError
+                                                        message={errors[`taeg_charges.${charge.key}`]}
+                                                        className="mt-1"
+                                                    />
+                                                </div>
+                                            ))}
+                                        </div>
+
+                                        <div>
+                                            <TextAreaInput
+                                                title="Exemplo representativo"
+                                                optional
+                                                rows={4}
+                                                value={data.taeg_exemplo_representativo}
+                                                onChange={(e) =>
+                                                    setData("taeg_exemplo_representativo", e.target.value)
+                                                }
+                                                errorMessage={errors.taeg_exemplo_representativo}
+                                            />
+                                            <p className="text-xs text-gray-500 mt-1">
+                                                Texto livre mostrado junto aos resultados. Em branco, não aparece nada —
+                                                um exemplo errado é pior do que exemplo nenhum.
+                                            </p>
+                                        </div>
+                                    </div>
+                                </section>
+
+                                {/* ---------------------------------------- custo total */}
+                                <section>
+                                    <h3 className="text-lg font-semibold text-primary mb-1">
+                                        Custo total da operação (página pública)
+                                    </h3>
+                                    <CheckboxInput
+                                        name="show_total_cost_public"
+                                        labelName='Mostrar a vista "Até fim do empréstimo" na página pública'
+                                        checked={data.show_total_cost_public}
+                                        onChange={(e) => setData("show_total_cost_public", e.target.checked)}
+                                    />
+                                    <p className="text-sm text-gray-600 mt-2">
+                                        É a vista que traz a linha "Custo total da operação". O simulador interno
+                                        mostra-a sempre — esta opção só afeta a página pública.
+                                    </p>
+                                </section>
+
+                                {/* ------------------------------- interruptor público */}
+                                <section className="border-t border-gray-200 pt-8">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">
+                                        Simulador público (/simular-credito)
+                                    </h3>
+                                    <CheckboxInput
+                                        name="simulador_publico_ativo"
+                                        labelName="Simulador público ativo"
+                                        checked={data.simulador_publico_ativo}
+                                        onChange={(e) => setData("simulador_publico_ativo", e.target.checked)}
+                                    />
+                                    <p className="text-sm text-gray-600 mt-2">
+                                        Desligue para pôr a página pública em pausa sem precisar de um deploy — por
+                                        exemplo se o simulador do seguro de vida estiver a responder mal, ou se houver
+                                        dúvidas sobre um valor que está a sair para clientes. Enquanto estiver
+                                        desligado, quem abrir <span className="font-mono text-xs">/simular-credito</span>{" "}
+                                        vê uma página a explicar que o simulador está temporariamente indisponível, com
+                                        o caminho para a equipa, e <strong>não é capturado nenhum lead</strong>. O
+                                        simulador interno continua a funcionar normalmente.
+                                    </p>
+                                    {!data.simulador_publico_ativo && (
+                                        <p className="mt-3 p-3 rounded-lg bg-amber-50 border border-amber-300 text-sm text-amber-900">
+                                            Com esta opção desligada, a página pública do simulador deixa de aceitar
+                                            simulações e de recolher contactos assim que guardar.
+                                        </p>
+                                    )}
+                                </section>
+
+                                <div className="flex justify-end">
+                                    <PrimaryButton type="submit" disabled={processing}>
+                                        {processing ? "A guardar..." : "Guardar"}
+                                    </PrimaryButton>
+                                </div>
+                            </form>
+                        </div>
+                    </div>
+                </div>
+            </AuthenticatedLayout>
+        </>
+    );
+}

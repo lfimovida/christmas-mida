@@ -106,6 +106,25 @@ class GeneralSetting extends Model
     }
 
     /**
+     * LF-1145 — what the Mapa de Simulações asks Real Vida for when it quotes
+     * OUR life insurance: the optional covers and whether the insured capital
+     * follows the loan. Defaults = the "Solução Recomendada … com Doenças
+     * Graves" of Real Vida's simulator, which is what the GCs' manual quotes to
+     * clients carry (GC 202: 30,34 €, GC 234: 7,22 € — reproduced to the cent).
+     * Editable in Admin → Configurações Gerais, no deploy needed.
+     *
+     * @return array{itp60: bool, doencas_graves: bool, update_capital: bool}
+     */
+    public static function lifeQuoteOptions(): array
+    {
+        return [
+            'itp60' => (bool) self::getValue('life_quote_itp60', true),
+            'doencas_graves' => (bool) self::getValue('life_quote_doencas_graves', true),
+            'update_capital' => (bool) self::getValue('life_quote_update_capital', true),
+        ];
+    }
+
+    /**
      * Which source drives commission generation:
      *   - 'xls'    : the 5 xls importers (legacy).
      *   - 'pdf'    : the RVS PDF importer (cobrados + anulados ignored).

@@ -29,8 +29,9 @@ use RuntimeException;
  *   fixa (montante simulado, prestação mensal, prazo, estrutura de taxa POR
  *   EXTENSO); custos de escritura por banco + nota IMT/Selo; Seguro de Vida
  *   sempre o da L&F/Real Vida (um valor mensal, nunca o do banco); em
- *   transferência, comparação com a situação atual (poupança mensal calculada
- *   AQUI, não pelo modelo) + custos do processo (certidão permanente ~15€,
+ *   transferência, comparação com a situação atual (a DIFERENÇA DE PRESTAÇÃO,
+ *   calculada AQUI e não pelo modelo — não é uma "poupança": os seguros que o
+ *   cliente paga hoje não constam do mapa) + custos do processo (certidão permanente ~15€,
  *   levantamento de hipoteca ~50€); fecho boilerplate determinístico (anexos,
  *   Multirriscos junto da Instituição, "meras simulações", validade 30 dias).
  *   E NUNCA uma recomendação ou ranking de bancos — apresentação factual.
@@ -82,6 +83,15 @@ class FineReportWriter
      * as a literal so this composes on main where that class does not yet exist.
      */
     private const SEGURO_VIDA_OURS = 'simulador_lf';
+
+    /**
+     * The transferência comparison line. "Diferença de prestação", never
+     * "poupança": it compares instalments only, and the client's current
+     * insurance premiums are not in the map, so the real monthly saving is
+     * unknown. Public so the wording is testable.
+     */
+    public const DIFERENCA_PRESTACAO_LABEL =
+        'Diferença de prestação mensal face à prestação atual (calculada pelo sistema — compara SÓ prestações; não inclui seguros, que a coluna «ATUAL» não traz)';
 
     /** Boilerplate process costs of a transferência (real-report constants). */
     private const CUSTO_CERTIDAO_PERMANENTE = '15,00€';
@@ -272,14 +282,14 @@ class FineReportWriter
      */
     private function monthlyTotal(array $bank): ?float
     {
-        $despesas = FineFieldMapper::parseNumber($bank['despesas_totais'] ?? null);
+        $despesas = $this->mapNumber($bank['despesas_totais'] ?? null);
         if ($despesas !== null && $despesas > 0) {
             return $despesas;
         }
 
         // Recurring monthly parts only — NO outras_obrigacoes / custos_operacao.
         $parts = array_map(
-            fn ($key) => FineFieldMapper::parseNumber($bank[$key] ?? null) ?? 0.0,
+            fn ($key) => $this->mapNumber($bank[$key] ?? null) ?? 0.0,
             ['prestacao', 'seguro_vida', 'multirriscos'],
         );
         $sum = array_sum($parts);
@@ -328,12 +338,17 @@ REGRAS OBRIGATÓRIAS (não as podes violar):
    ("recomendamos", "o melhor banco", "a opção mais vantajosa"…). O relatório é
    uma apresentação FACTUAL — a escolha é do cliente.
    NÃO inventes critérios por tipo de cliente (perfil, idade, apetência ao
-   risco, etc.). A única comparação permitida é, em transferência, a poupança
-   mensal face à situação atual que o sistema já calculou.
+   risco, etc.). A única comparação permitida é, em transferência, a DIFERENÇA
+   DE PRESTAÇÃO face à situação atual que o sistema já calculou.
 4. Os custos marcados como "custo único" (escritura) NUNCA podem ser
    apresentados como mensais.
-5. Em transferência, usa APENAS a poupança mensal CALCULADA PELO SISTEMA que
-   recebes nos dados — nunca faças tu a subtração nem outra aritmética.
+5. Em transferência, usa APENAS a diferença de prestação CALCULADA PELO SISTEMA
+   que recebes nos dados — nunca faças tu a subtração nem outra aritmética. Essa
+   diferença compara PRESTAÇÕES e mais nada: NÃO lhe chames "poupança", nem
+   "poupança mensal", nem digas que o cliente passa a pagar menos X por mês. Os
+   seguros não entram nela, e a coluna «ATUAL» do mapa não traz o que o cliente
+   paga hoje de seguros, por isso a poupança total é desconhecida. Escreve
+   "uma prestação inferior em X€" ou "uma diferença de prestação de X€".
 6. RÓTULOS: cada valor chega numa linha com o seu rótulo e SÓ pode ser usado
    com o significado EXATO desse rótulo — NUNCA apresentes o número de uma
    linha sob outro conceito (uma prestação nunca é o montante do empréstimo,
@@ -375,14 +390,19 @@ ESTRUTURA DO EMAIL (segue-a por esta ordem; omite o que não tiver dados):
    apenas para os bancos com valor no mapa. O N€ de cada banco é EXATAMENTE o
    valor da linha "Valor aproximado a pagar de Escritura" desse banco — já vem
    somado pelo sistema; NUNCA o calcules tu a partir das parcelas (regra 7).
-   Se essa linha não existir para um banco, omite esse banco da lista. E, se
-   constar do mapa, uma nota dos impostos (IMT e Imposto do Selo) sobre o
-   valor de aquisição.
+   Se essa linha não existir para um banco, omite esse banco da lista. O
+   rótulo dessa linha diz QUAIS as parcelas que entraram na soma: se disser
+   "APENAS ...", NÃO afirmes nem sugiras que o valor cobre a outra parcela.
+   Esse valor NÃO inclui IMT nem Imposto do Selo. Se constar do mapa, os
+   impostos (IMT e Imposto do Selo) sobre o valor de aquisição vão numa frase
+   À PARTE, como valor adicional — nunca somados ao de Escritura nem descritos
+   como se já lá estivessem dentro.
 5. Seguro de Vida: UMA frase com o valor mensal ("O valor do Seguro de Vida
    junto da L&F fica em S€/mês."), respeitando o rótulo recebido (regra 2). Se o
    valor diferir entre bancos, indica cada valor.
 6. Só em TRANSFERÊNCIA: a comparação com a situação atual — a prestação atual, a
-   prestação proposta e a poupança mensal calculada pelo sistema, se fornecida.
+   prestação proposta e a diferença de prestação calculada pelo sistema, se
+   fornecida (regra 5: é uma diferença de PRESTAÇÕES, nunca uma "poupança").
    Se o nome do banco atual não constar dos dados, escreve "no banco atual".
 NÃO escrevas saudação: NUNCA comeces com "Caro(a) Cliente", "Cara Cliente",
 "Caros Clientes", "Exmo(a). Sr(a)." nem qualquer outro cumprimento — o modelo de
@@ -414,7 +434,7 @@ PROMPT;
             '',
         ];
 
-        $currentPrestacao = $current ? FineFieldMapper::parseNumber($current['prestacao'] ?? null) : null;
+        $currentPrestacao = $current ? $this->mapNumber($current['prestacao'] ?? null) : null;
 
         if ($isTransfer && $current !== null) {
             $lines[] = 'SITUAÇÃO ATUAL DO CLIENTE (coluna «ATUAL» do mapa — o empréstimo que o cliente tem hoje, NÃO é uma proposta):';
@@ -431,12 +451,29 @@ PROMPT;
                 $lines[] = $line;
             }
 
-            // Pre-computed savings vs the current instalment (rule 5): the model
-            // never does arithmetic. Only a real, positive saving is stated.
+            // Pre-computed difference vs the current instalment (rule 5): the
+            // model never does arithmetic. Only a real, positive one is stated.
+            //
+            // It is a PRESTAÇÃO-to-PRESTAÇÃO difference and the label now says
+            // so. It used to be injected as "Poupança mensal", while the
+            // bank-choice page the same email links to totals prestação +
+            // seguro de vida + multirriscos. On this file's own canonical
+            // example (ATUAL 1.051,51€, CGD 951,59€, CGD seguro de vida
+            // 30,34€) the email said 99,92€/mês and the page implied
+            // 69,58€/mês — two numbers, one word, no authority.
+            //
+            // The prestação-only definition is the one kept, because it is the
+            // only one that can be computed honestly: the «ATUAL» column
+            // carries the client's current instalment but NOT what they pay
+            // today for life and multirisk cover, so a total-to-total saving
+            // would be comparing a complete column against an incomplete one —
+            // the very H1 error this batch removes. And the page no longer
+            // offers the rival figure: with H1 the ATUAL column has no
+            // comparable total at all while its insurance cells are blank.
             if ($isTransfer && $currentPrestacao !== null) {
-                $prestacao = FineFieldMapper::parseNumber($bank['prestacao'] ?? null);
+                $prestacao = $this->mapNumber($bank['prestacao'] ?? null);
                 if ($prestacao !== null && $prestacao < $currentPrestacao) {
-                    $lines[] = '    Poupança mensal face à prestação atual (calculada pelo sistema): '
+                    $lines[] = '    ' . self::DIFERENCA_PRESTACAO_LABEL . ': '
                         . $this->money($currentPrestacao - $prestacao)
                         . ' (de ' . $this->money($currentPrestacao)
                         . ' para ' . $this->money($prestacao) . ')';
@@ -538,8 +575,14 @@ PROMPT;
                 // labelled input: the model quotes a provided number (rule 7),
                 // and — because the guard's allowed-set is exactly the numbers in
                 // this prompt — the draft passes.
-                self::ESCRITURA_TOTAL_LABEL => $this->escrituraTotal($bank),
-                'Impostos IMT + Imposto do Selo (sobre o valor de aquisição)' => $bank['impostos_escritura'] ?? null,
+                // H2: o rótulo diz o que foi REALMENTE somado. O subtotal
+                // degrada graciosamente (só uma das células → é essa a soma),
+                // mas o rótulo não degradava com ele: com o DPA ausente do mapa
+                // o email dizia "Custos Contratuais + DPA: 202,80€" — cerca de
+                // 915€ a menos do que o cliente precisa de levar ao notário,
+                // apresentados como o valor completo.
+                $this->escrituraTotalLabel($bank) => $this->escrituraTotal($bank),
+                'Impostos IMT + Imposto do Selo (sobre o valor de aquisição — NÃO incluídos no valor de Escritura acima)' => $bank['impostos_escritura'] ?? null,
             ];
         }
 
@@ -551,10 +594,54 @@ PROMPT;
     /**
      * The one per-bank escritura number the real reports quote (LF-1126). Label
      * says "calculada pelo sistema" so the model treats it like the pre-computed
-     * poupança: a number to quote, never to derive.
+     * difference: a number to quote, never to derive.
+     *
+     * The label is BUILT PER COLUMN (escrituraTotalLabel), because the subtotal
+     * degrades: with only one of the two cells in the map, the sum is that one
+     * cell, and a label naming both would overstate what the number covers.
      */
-    public const ESCRITURA_TOTAL_LABEL =
-        'Valor aproximado a pagar de Escritura (custo único — Custos Contratuais + DPA, JÁ SOMADO pelo sistema)';
+    private const ESCRITURA_TOTAL_PREFIX = 'Valor aproximado a pagar de Escritura (custo único — ';
+
+    /** Excluded from this subtotal on purpose — see escrituraTotalLabel(). */
+    private const ESCRITURA_TOTAL_SUFFIX = '; NÃO inclui IMT nem Imposto do Selo, que vão na sua própria linha)';
+
+    /** Backwards-compatible name for the both-components label. */
+    public const ESCRITURA_TOTAL_LABEL = self::ESCRITURA_TOTAL_PREFIX
+        . 'Custos Contratuais + DPA, JÁ SOMADO pelo sistema'
+        . self::ESCRITURA_TOTAL_SUFFIX;
+
+    /**
+     * The label that describes what was ACTUALLY summed for this column.
+     *
+     * Two things it now says that it did not:
+     *  - H2: which components went in. escrituraTotal() degrades to whatever
+     *    exists (a deliberate behaviour, pinned by
+     *    FineReportWriterTest::test_lf1126_escritura_subtotal_single_component_and_absence),
+     *    but the label always claimed "Custos Contratuais + DPA". With the DPA
+     *    missing from the map the email said "Escritura: 202,80€" while the
+     *    client actually needs ~915€ more at the notary.
+     *  - Scope: this subtotal EXCLUDES IMT/Imposto do Selo, while the client
+     *    page's "Custos de escritura, impostos incluídos (uma vez)" includes
+     *    them. On CC 202,80 + DPA 915,00 + IMT/Selo 8.500,00 that is 1.117,80€
+     *    in the email and 9.617,80€ on the page — both defensible, nothing
+     *    reconciling them. Each side now names its own scope.
+     */
+    private function escrituraTotalLabel(array $bank): string
+    {
+        $hasCustos = $this->mapNumber($bank['outras_obrigacoes'] ?? null) !== null;
+        $hasDpa = $this->mapNumber($bank['custos_operacao'] ?? null) !== null;
+
+        $components = match (true) {
+            $hasCustos && $hasDpa => 'Custos Contratuais + DPA, JÁ SOMADO pelo sistema',
+            $hasCustos => 'APENAS Custos Contratuais; o DPA não consta do mapa, por isso NÃO está incluído',
+            $hasDpa => 'APENAS o DPA; os Custos Contratuais não constam do mapa, por isso NÃO estão incluídos',
+            // Sem nenhuma das células escrituraTotal() devolve null e a linha
+            // nem sequer é emitida; o rótulo completo é o valor por omissão.
+            default => 'Custos Contratuais + DPA, JÁ SOMADO pelo sistema',
+        };
+
+        return self::ESCRITURA_TOTAL_PREFIX . $components . self::ESCRITURA_TOTAL_SUFFIX;
+    }
 
     /**
      * Pre-computed per-column escritura subtotal: Custos Contratuais
@@ -566,8 +653,8 @@ PROMPT;
      */
     private function escrituraTotal(array $bank): ?string
     {
-        $custos = $this->escrituraCell($bank['outras_obrigacoes'] ?? null);
-        $dpa = $this->escrituraCell($bank['custos_operacao'] ?? null);
+        $custos = $this->mapNumber($bank['outras_obrigacoes'] ?? null);
+        $dpa = $this->mapNumber($bank['custos_operacao'] ?? null);
 
         if ($custos === null && $dpa === null) {
             return null;
@@ -579,14 +666,27 @@ PROMPT;
     }
 
     /**
-     * Parse one escritura cell for the subtotal. parseNumber alone reads a
-     * dot-only-grouped hand-typed cell ("1.500") as the EN decimal 1.5 — a
-     * wrong subtotal the provenance guard would then bless while rejecting the
-     * true total. Mirror numberCandidates' thousands heuristic: a dot-only
-     * separator matching the grouping pattern (optionally with a trailing €)
-     * is PT grouped thousands, never a decimal.
+     * THE parser for a map cell inside this writer. One parser, not two.
+     *
+     * FineFieldMapper::parseNumber alone reads a dot-only-grouped hand-typed
+     * cell ("1.500") as the EN decimal 1.5. This adds numberCandidates'
+     * thousands heuristic: a dot-only separator matching the PT grouping
+     * pattern (optionally with a trailing €) is grouped thousands, never a
+     * decimal. The heuristic exists because such cells are real — the GCs type
+     * them (PR #233 review F1) — so it is kept, not dropped.
+     *
+     * It used to apply ONLY to the escritura subtotal, which meant that inside
+     * ONE document the escritura and the prestação were parsed by different
+     * rules: a "1.500" cell was 1.500,00€ on the escritura line and 1,50€ on
+     * the monthly total. Every map cell this writer turns into a number now
+     * goes through here.
+     *
+     * Still divergent, deliberately, and reported rather than changed:
+     * FineFieldMapper::parseNumber keeps the plain reading, because in the FINE
+     * EXTRACTION path the ambiguity is resolved upstream by numberCandidates
+     * over the PDF text, and changing it would move numbers in the extractor.
      */
-    private function escrituraCell($raw): ?float
+    private function mapNumber($raw): ?float
     {
         if (is_string($raw) && preg_match('/^\s*(\d{1,3}(?:\.\d{3})+)\s*€?\s*$/u', $raw, $m)) {
             return (float) str_replace('.', '', $m[1]);
@@ -605,8 +705,10 @@ PROMPT;
     {
         $fonte = $this->sanitize($bank['seguro_vida_fonte'] ?? '', 40);
 
+        // LF-1145: o valor é o prémio ESTIMADO do 1.º ano (a Real Vida recalcula
+        // todos os anos) — o relatório ao cliente tem de o dizer.
         return $fonte === self::SEGURO_VIDA_OURS
-            ? 'Seguro de vida (nosso — Real Vida, mensal)'
+            ? 'Seguro de vida (nosso — Real Vida, mensal, estimado — prémio do 1.º ano)'
             : 'Seguro de vida (proveniência não confirmada, mensal)';
     }
 
@@ -684,7 +786,7 @@ PROMPT;
      *
      * Runs on the ASCII-flattened lowercase form (norm), so accents and casing
      * are irrelevant. The factual sentences of the three real GC reports
-     * ("prestação mensal de 951,59€", "poupança mensal de 99,92€", "para a sua
+     * ("prestação mensal de 951,59€", "diferença de prestação de 99,92€", "para a sua
      * melhor análise", "Com os melhores cumprimentos") must all pass — the
      * curated patterns below deliberately avoid them.
      */

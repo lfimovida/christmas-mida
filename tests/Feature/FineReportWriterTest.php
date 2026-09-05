@@ -405,10 +405,10 @@ class FineReportWriterTest extends TestCase
         $this->assertStringContainsString('Prazo / duração: 15 anos (180 meses)', $captured->user);
         $this->assertStringContainsString('Estrutura da taxa: Mista', $captured->user);
         $this->assertStringContainsString('Custos Contratuais (custo único, na escritura): 915,00', $captured->user);
-        $this->assertStringContainsString('Impostos IMT + Imposto do Selo (sobre o valor de aquisição): 11.000,00', $captured->user);
+        $this->assertStringContainsString('Impostos IMT + Imposto do Selo (sobre o valor de aquisição — NÃO incluídos no valor de Escritura acima): 11.000,00', $captured->user);
         // No transferência chrome on an aquisição.
         $this->assertStringNotContainsString('SITUAÇÃO ATUAL', $captured->user);
-        $this->assertStringNotContainsString('Poupança mensal', $captured->user);
+        $this->assertStringNotContainsString('Diferença de prestação', $captured->user);
     }
 
     public function test_missing_impostos_escritura_is_omitted_not_invented(): void
@@ -587,7 +587,24 @@ class FineReportWriterTest extends TestCase
 
         $captured = new \stdClass();
         (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
-        $this->assertStringContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL . ': 915,00€', $captured->user);
+        // H2 — o VALOR degrada (é essa a intenção); o RÓTULO tem de degradar
+        // com ele. Com o rótulo completo, o email dizia "Custos Contratuais +
+        // DPA: 915,00€" faltando-lhe os Custos Contratuais.
+        $this->assertStringContainsString('APENAS o DPA', $captured->user);
+        $this->assertStringNotContainsString('Custos Contratuais + DPA, JÁ SOMADO', $captured->user);
+        $this->assertMatchesRegularExpression('/APENAS o DPA[^\n]*: 915,00€/u', $captured->user);
+
+        // Só os Custos Contratuais → o rótulo diz que o DPA não entrou. É este
+        // o caso do incidente: 202,80€ apresentados como o valor de escritura
+        // completo, ~915€ abaixo do que o cliente precisa no notário.
+        $p3 = $this->makeProposal();
+        $this->bank($p3, ['bank_name' => 'CGD', 'outras_obrigacoes' => '202,80€', 'despesas_totais' => '600,00']);
+
+        $capturedCc = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $capturedCc)))->writeFor($p3, 0);
+        $this->assertStringContainsString('APENAS Custos Contratuais', $capturedCc->user);
+        $this->assertStringContainsString('o DPA não consta do mapa', $capturedCc->user);
+        $this->assertMatchesRegularExpression('/APENAS Custos Contratuais[^\n]*: 202,80€/u', $capturedCc->user);
 
         // Neither cell → no subtotal line at all for the whole (single-bank) map.
         $p2 = $this->makeProposal();
@@ -595,7 +612,7 @@ class FineReportWriterTest extends TestCase
 
         $captured2 = new \stdClass();
         (new FineReportWriter($this->fakeProvider('ok', $captured2)))->writeFor($p2, 0);
-        $this->assertStringNotContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL, $captured2->user);
+        $this->assertStringNotContainsString('Valor aproximado a pagar de Escritura', $captured2->user);
 
         // Transferência prompts carry no escritura rows, subtotal included.
         $t = $this->makeTransferProposal();
@@ -604,7 +621,63 @@ class FineReportWriterTest extends TestCase
 
         $captured3 = new \stdClass();
         (new FineReportWriter($this->fakeProvider('ok', $captured3)))->writeFor($t, 0);
-        $this->assertStringNotContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL, $captured3->user);
+        $this->assertStringNotContainsString('Valor aproximado a pagar de Escritura', $captured3->user);
+    }
+
+    /**
+     * Dentro do MESMO documento, a escritura e a prestação eram lidas por
+     * regras diferentes: escrituraCell() tinha a heurística de milhares
+     * ("1.500" = mil e quinhentos, porque as GCs escrevem células assim),
+     * monthlyTotal() não. A mesma célula valia 1.500,00€ numa linha e 1,50€
+     * noutra, no mesmo email.
+     */
+    public function test_every_map_cell_of_one_document_is_parsed_by_the_same_rule(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, [
+            'bank_name'         => 'CGD',
+            'prestacao'         => '1.500',
+            'seguro_vida'       => '40,00',
+            'multirriscos'      => '20,00',
+            'outras_obrigacoes' => '1.500',
+            // despesas_totais VAZIO de propósito: obriga monthlyTotal a
+            // recalcular a partir das parcelas — o caminho onde divergia.
+        ]);
+
+        $captured = new \stdClass();
+        $result = (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+
+        // Escritura: "1.500" lido como milhares, como sempre foi.
+        $this->assertStringContainsString('1.500,00€', $captured->user);
+        // E o total mensal recalculado usa a MESMA leitura: 1500 + 40 + 20.
+        $this->assertSame(1560.0, $result['recommendation']['monthly_total']);
+    }
+
+    /**
+     * O âmbito do número, dito por extenso. O relatório soma Custos
+     * Contratuais + DPA; a página do cliente soma essas duas MAIS o IMT/Selo,
+     * sob a palavra "escritura" nas duas. Com CC 202,80 + DPA 915,00 + IMT/Selo
+     * 8.500,00 são 1.117,80€ ali e 9.617,80€ aqui — nada reconciliava os dois.
+     */
+    public function test_the_escritura_subtotal_says_it_excludes_the_taxes(): void
+    {
+        $p = $this->makeProposal();
+        $this->bank($p, [
+            'bank_name'          => 'CGD',
+            'outras_obrigacoes'  => '202,80€',
+            'custos_operacao'    => '915,00€',
+            'impostos_escritura' => '8500,00€',
+            'despesas_totais'    => '600,00',
+        ]);
+
+        $captured = new \stdClass();
+        (new FineReportWriter($this->fakeProvider('ok', $captured)))->writeFor($p, 0);
+
+        // O subtotal continua a ser 1.117,80€ (CC + DPA)…
+        $this->assertStringContainsString(FineReportWriter::ESCRITURA_TOTAL_LABEL . ': 1.117,80€', $captured->user);
+        // …e agora diz que os impostos NÃO estão lá dentro, dos dois lados.
+        $this->assertStringContainsString('NÃO inclui IMT nem Imposto do Selo', $captured->user);
+        $this->assertStringContainsString('NÃO incluídos no valor de Escritura acima', $captured->user);
     }
 
     /**
@@ -702,7 +775,10 @@ class FineReportWriterTest extends TestCase
         // The monthly saving is PRE-COMPUTED in PHP (1.051,51 − 951,59 = 99,92),
         // and every money value carries the PT thousands separator so the model
         // sees ONE format ("1.051,51€", matching the hand-typed map cells).
-        $this->assertStringContainsString('Poupança mensal face à prestação atual (calculada pelo sistema): 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        $this->assertStringContainsString(FineReportWriter::DIFERENCA_PRESTACAO_LABEL . ': 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        // A palavra "poupança" não entra: a diferença compara PRESTAÇÕES, e os
+        // seguros que o cliente paga hoje não constam da coluna «ATUAL».
+        $this->assertStringNotContainsString('Poupança', $captured->user);
         // Aquisição-only rows stay out of a transferência prompt.
         $this->assertStringNotContainsString('Valor de aquisição', $captured->user);
         $this->assertStringNotContainsString('IMT', $captured->user);
@@ -742,7 +818,10 @@ class FineReportWriterTest extends TestCase
         // pre-computed saving, and never appears as a proposed bank.
         $this->assertStringContainsString('SITUAÇÃO ATUAL DO CLIENTE', $captured->user);
         $this->assertStringNotContainsString('- Banco: BCP ATUAL', $captured->user);
-        $this->assertStringContainsString('Poupança mensal face à prestação atual (calculada pelo sistema): 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        $this->assertStringContainsString(FineReportWriter::DIFERENCA_PRESTACAO_LABEL . ': 99,92€ (de 1.051,51€ para 951,59€)', $captured->user);
+        // A palavra "poupança" não entra: a diferença compara PRESTAÇÕES, e os
+        // seguros que o cliente paga hoje não constam da coluna «ATUAL».
+        $this->assertStringNotContainsString('Poupança', $captured->user);
 
         // Excluded from the audit metric even though it is the cheapest row.
         $this->assertSame('CGD', $result['recommendation']['bank_name']);
@@ -759,7 +838,7 @@ class FineReportWriterTest extends TestCase
         $writer->writeFor($p, 0);
 
         // Degrade by omission: no saving line, no invented arithmetic.
-        $this->assertStringNotContainsString('Poupança mensal', $captured->user);
+        $this->assertStringNotContainsString('Diferença de prestação', $captured->user);
     }
 
     public function test_transferencia_with_only_the_atual_column_is_rejected(): void

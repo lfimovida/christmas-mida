@@ -48,11 +48,14 @@ class HandleInertiaRequests extends Middleware
             'flash' => [
                 'success' => $request->session()->get('success'),
                 'error' => $request->session()->get('error'),
-                // "The action went through, but not everything it normally
-                // implies did" — e.g. a devolução that was recorded while the
-                // client's email failed validation. Without this channel such a
-                // case had to choose between lying (success) or reporting a
-                // failure that did not happen (error).
+                // LF-264 (H-A) — "guardado, MAS": a operação correu bem e ao
+                // mesmo tempo houve uma consequência que quem gravou tem de
+                // ver (ex.: alterar a tabela de IMT remove a confirmação da
+                // L&F). Nem 'success' nem 'error' dizem isso.
+                // LF-100146 usa o mesmo canal: ex. uma devolução registada
+                // enquanto o email ao cliente falhou a validação — sem isto
+                // teria de mentir (success) ou acusar uma falha que não
+                // aconteceu (error).
                 'warning' => $request->session()->get('warning'),
                 // Which banks a partial send reached and which it did not, so
                 // the box can untick the ones that already have the documents
@@ -73,6 +76,27 @@ class HandleInertiaRequests extends Middleware
             'objectiveShortcuts' => $user && $request->routeIs('dashboard*')
                 ? app(\App\Services\FeatureUsage\ShortcutService::class)->topKeys($user)
                 : null,
+            // LF-1131 — o cartão "Leads do Simulador" aparece a quem o servidor
+            // deixa mesmo entrar: os papéis do CreditLeadsManagementAccess OU
+            // quem tem leads atribuídas (e nesse caso só vê as suas). O segundo
+            // caminho obriga a uma query, por isso só é calculado na homepage —
+            // a única página que desenha os cartões.
+            'creditLeadsVisible' => $user && $request->routeIs('homepage')
+                ? \App\Http\Middleware\CreditLeadsManagementAccess::canAccess($user)
+                : false,
+            // LF-100167: the credit-intermediation legal disclosure, from
+            // config/credit_intermediary.php — the same source the email footer
+            // reads. GuestFooter and CreditIntermediationDisclosure render it
+            // and hold no copy of their own.
+            //
+            // Shared unconditionally, deliberately unlike objectiveShortcuts
+            // above. GuestFooter appears on 15 public pages plus the 404, and
+            // several of them are rendered by controllers that pass no props at
+            // all; a routeIs() gate that missed one would silently delete a
+            // regulated disclosure from that page, which is the exact failure
+            // this card exists to prevent. It is a static array with no query
+            // behind it, so there is nothing to defer.
+            'creditIntermediary' => \App\Support\CreditIntermediary::all(),
         ];
     }
 }

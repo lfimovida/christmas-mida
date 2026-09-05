@@ -14,11 +14,18 @@ class AcademyVideoProgress extends Model
     protected $fillable = [
         'user_id',
         'video_id',
+        'furthest_position',
+        // Orçamento cumulativo de tempo real creditado a esta linha (no-skip).
+        'watch_seconds',
+        'duration',
         'reached_end',
         'completed_at',
     ];
 
     protected $casts = [
+        'furthest_position' => 'float',
+        'watch_seconds' => 'float',
+        'duration' => 'float',
         'reached_end' => 'boolean',
         'completed_at' => 'datetime',
     ];

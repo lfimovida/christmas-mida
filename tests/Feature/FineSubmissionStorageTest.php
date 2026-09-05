@@ -93,6 +93,91 @@ class FineSubmissionStorageTest extends TestCase
         return $this->makeUser('CreditManager');
     }
 
+    // ---- LF-100151: o flag services.fine.enabled ------------------------
+    //
+    // O interruptor que mantém todo o pipeline de IA da FINE inerte. Estava
+    // verificado em 1 de 3 endpoints (process.client-report.ai-draft, em
+    // FineReportWriterTest): o teste de mutação de 30/08 removeu o abort(404)
+    // de analyzeFine e de submitAnalysedFine e a suite ficou VERDE. São
+    // precisamente os dois que recebem um PDF e o publicam ao cliente.
+
+    /**
+     * Flag desligado → o upload da FINE nem sequer é aceite: 404, nenhuma
+     * FineExtraction criada e nada escrito no disco privado. Se o abort cair,
+     * o endpoint devolve 200 e o ficheiro entra no sistema.
+     */
+    public function test_analyze_fine_is_404_when_feature_flag_off(): void
+    {
+        config(['services.fine.enabled' => false]);
+        Storage::fake('private');
+        Storage::fake('public');
+        $this->stubExtractionSuccess();
+
+        $bank = BankContact::create(['bank_name' => 'Banco Teste']);
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+
+        // multipart (é um upload), mas com Accept: application/json — é assim
+        // que o frontend chama este endpoint, e é o ramo do handler que
+        // devolve o 404 como JSON em vez de uma página Inertia.
+        $this->actingAs($this->analyst())->post(
+            route('process.analyze-fine', $proposal->id),
+            [
+                'fine'            => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'),
+                'scenario_index'  => 0,
+                'bank_name'       => 'Banco Teste',
+                'bank_contact_id' => $bank->id,
+            ],
+            ['Accept' => 'application/json']
+        )->assertNotFound();
+
+        // Inerte de verdade: sem extração, sem ficheiro, sem FINE submetida.
+        $this->assertSame(0, FineExtraction::where('proposal_id', $proposal->id)->count());
+        $this->assertSame(0, BankFine::where('proposal_id', $proposal->id)->count());
+        $this->assertSame([], Storage::disk('private')->allFiles());
+    }
+
+    /**
+     * Flag desligado → a publicação ao cliente também não passa. Analisamos
+     * com o flag LIGADO (a mesma chamada devolve 200 nos outros testes deste
+     * ficheiro), desligamos, e o submit tem de dar 404 sem criar BankFine —
+     * que é a linha que gera o link de download e o anexo do email ao cliente.
+     */
+    public function test_submit_analysed_fine_is_404_when_feature_flag_off(): void
+    {
+        config(['services.fine.enabled' => true]);
+        Storage::fake('private');
+        Storage::fake('public');
+        $this->stubExtractionSuccess();
+
+        $bank = BankContact::create(['bank_name' => 'Banco Teste']);
+        $proposal = $this->makeCreditProposal($this->makeUser('Consultant'));
+        $analyst = $this->analyst();
+
+        $extractionId = $this->actingAs($analyst)->post(
+            route('process.analyze-fine', $proposal->id),
+            [
+                'fine'            => UploadedFile::fake()->create('fine.pdf', 10, 'application/pdf'),
+                'bank_name'       => 'Banco Teste',
+                'bank_contact_id' => $bank->id,
+            ]
+        )->json('extraction_id');
+
+        // A extração existe e está pronta a submeter: o 404 abaixo só pode vir
+        // do flag, não de um firstOrFail sobre uma extração inexistente.
+        $this->assertNotNull($extractionId);
+        $this->assertSame('completed', FineExtraction::findOrFail($extractionId)->status);
+
+        config(['services.fine.enabled' => false]);
+
+        $this->actingAs($analyst)->postJson(
+            route('process.fines.submit-analysed', $proposal->id),
+            ['extraction_id' => $extractionId, 'bank_contact_id' => $bank->id, 'bank_name' => 'Banco Teste']
+        )->assertNotFound();
+
+        // Nada publicado ao cliente.
+        $this->assertSame(0, BankFine::where('proposal_id', $proposal->id)->count());
+    }
+
     // ---- HIGH-1: analysing PREVIEWS, it does not PUBLISH ------------------
 
     /**
