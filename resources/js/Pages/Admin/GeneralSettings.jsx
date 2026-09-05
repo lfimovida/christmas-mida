@@ -14,6 +14,10 @@ export default function GeneralSettings({ auth, settings }) {
         cc_upload_mandatory: settings?.cc_upload_mandatory?.value ?? true,
         cc_upload_mandatory_funding: settings?.cc_upload_mandatory_funding?.value ?? false,
         vh_default_euribor: settings?.vh_default_euribor?.value ?? '2.217',
+        // LF-1145 — coberturas do seguro de vida cotado pelo Mapa de Simulações.
+        life_quote_itp60: settings?.life_quote_itp60?.value ?? true,
+        life_quote_doencas_graves: settings?.life_quote_doencas_graves?.value ?? true,
+        life_quote_update_capital: settings?.life_quote_update_capital?.value ?? true,
         homepage_simulate_url_normal: settings?.homepage_simulate_url_normal?.value ?? 'simulate',
         homepage_simulate_url_god: settings?.homepage_simulate_url_god?.value ?? 'simulate',
         credit_intermediation_civil_liability_policy_number: settings?.credit_intermediation_civil_liability_policy_number?.value ?? '',
@@ -150,6 +154,41 @@ export default function GeneralSettings({ auth, settings }) {
                                                 </p>
                                             </div>
                                         </div>
+                                    </div>
+                                </div>
+
+                                {/* LF-1145 — Seguro de vida cotado pelo Mapa de Simulações */}
+                                <div className="border-b border-gray-200 pb-6">
+                                    <h3 className="text-lg font-semibold text-primary mb-1">Seguro de Vida no Mapa de Simulações</h3>
+                                    <p className="text-sm text-gray-600 mb-4">
+                                        O que o mapa pede ao simulador da Real Vida quando calcula o nosso seguro de vida
+                                        (prémio do 1.º ano, mensal). A base Morte + Invalidez Absoluta e Definitiva vai sempre;
+                                        estas opções reproduzem a «Solução Recomendada com Doenças Graves» do simulador da Real
+                                        Vida, que é o que as GCs enviavam à mão aos clientes. Alterar aqui não precisa de deploy.
+                                    </p>
+
+                                    <div className="flex flex-col space-y-4">
+                                        {[
+                                            ['life_quote_itp60', 'Invalidez Total e Permanente 60%', 'Cobertura opcional da Real Vida. Desligada, o prémio baixa para cerca de metade e deixa de coincidir com as simulações manuais.'],
+                                            ['life_quote_doencas_graves', 'Doenças Graves', 'Cobertura opcional da Real Vida (10% do capital, máx. 10.000 €).'],
+                                            ['life_quote_update_capital', 'Capital atualizado com o empréstimo', 'O capital seguro desce todos os anos com o capital em dívida (usa o spread e a Euribor da coluna). Desligado, fica fixo no montante inicial.'],
+                                        ].map(([key, title, help]) => (
+                                            <div key={key} className="flex items-start gap-4">
+                                                <div className="flex-1">
+                                                    <div className="flex items-center gap-3">
+                                                        <CheckboxInput
+                                                            name={key}
+                                                            checked={!!data[key]}
+                                                            onChange={(e) => setData(key, e.target.checked)}
+                                                        />
+                                                        <div>
+                                                            <span className="text-primary font-bold text-sm uppercase">{title}</span>
+                                                            <p className="text-sm text-gray-600 mt-1">{settings?.[key]?.description || help}</p>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        ))}
                                     </div>
                                 </div>
 

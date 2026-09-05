@@ -306,6 +306,11 @@ class RgpdConsentWithdrawalService
         // flag, so the whole directory goes.
         \App\Http\Controllers\ProcessManagementController::purgeBankEmailAttachments($proposal);
 
+        // Mesma lacuna, mesmo remédio (LF-1146): a simulação de seguro que a GC
+        // carregou para o relatório vive no disco privado, fora da tabela
+        // `documents`, e traz o nome e os números do cliente.
+        \App\Http\Controllers\ProcessManagementController::purgeClientReportInsurance($proposal);
+
         // Rows that already ran (or were cancelled before) keep their audit
         // skeleton — status, when — but not their text: the note is whatever
         // the GC wrote about the client, the subject carries the holders' full
