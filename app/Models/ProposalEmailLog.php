@@ -3,6 +3,8 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Ledger of every email sent in the context of a credit process (proposal).
@@ -10,9 +12,22 @@ use Illuminate\Database\Eloquent\Model;
  * in AppServiceProvider, so any BaseNotification tied to a Proposal is
  * registered here — client-facing and internal alike. The detail page renders
  * this as the "Emails enviados" section.
+ *
+ * LF-1133: the ledger also holds the emails to the CLIENT that did NOT go
+ * out, under their own key (CLIENT_EMAIL_FAILED_TYPE) — the client-side twin
+ * of the bank's `bank_email_failed` (LF-1118). Kept under a separate key on
+ * purpose: everything that reads this table by `email_type_key` (reminder
+ * dedupe, "already contacted" checks, the Mida) must never mistake a failed
+ * attempt for a delivered email.
  */
 class ProposalEmailLog extends Model
 {
+    /**
+     * Key of a client email that did not leave. The key it was trying to be
+     * (e.g. `funding_documents_request`) lives in context.attempted_type_key.
+     */
+    public const CLIENT_EMAIL_FAILED_TYPE = 'client_email_failed';
+
     protected $guarded = [];
 
     protected $casts = [
@@ -20,8 +35,224 @@ class ProposalEmailLog extends Model
         'sent_at' => 'datetime',
     ];
 
+    /**
+     * Failures recorded during the current PHP request, so the controller that
+     * triggered the send can tell the GC about it on the spot (toast), on top
+     * of the persistent row. Keyed by nothing — a flat list.
+     *
+     * @var array<int, array{proposal_id:int, type_key:string, email:?string, error:string}>
+     */
+    private static array $recordedFailures = [];
+
     public function proposal()
     {
         return $this->belongsTo(Proposal::class);
+    }
+
+    /**
+     * Persist one client email that did not reach the client — transport
+     * exception, relay rejection, or an address that does not even validate.
+     *
+     * One pending failure per (attempted key, address): a reminder that fails
+     * every morning against the same broken mailbox updates the same row
+     * (attempts++, latest error, latest attempt time) instead of filling the
+     * history with thirty identical lines. A later SUCCESSFUL send of the same
+     * key to the same address is what resolves it (see pendingFor()).
+     *
+     * Best effort, like the rest of the ledger: a logging failure never breaks
+     * the flow that called it. It does, however, always feed the per-request
+     * collector — the toast must not depend on the insert.
+     */
+    public static function recordClientFailure(
+        Proposal $proposal,
+        string $attemptedTypeKey,
+        ?string $email,
+        ?string $name,
+        string $error,
+        ?string $subject = null
+    ): ?self {
+        $email = $email !== null ? trim($email) : null;
+        $error = mb_substr(trim($error) ?: 'Erro desconhecido no envio', 0, 1000);
+
+        self::$recordedFailures[] = [
+            'proposal_id' => $proposal->id,
+            'type_key'    => $attemptedTypeKey,
+            'email'       => $email,
+            'error'       => $error,
+        ];
+
+        try {
+            $existing = self::pendingFor($proposal)
+                ->first(fn (self $row) => ($row->context['attempted_type_key'] ?? null) === $attemptedTypeKey
+                    && mb_strtolower((string) $row->recipient_email) === mb_strtolower((string) $email));
+
+            if ($existing) {
+                $context = $existing->context ?? [];
+                $context['error'] = $error;
+                $context['attempts'] = (int) ($context['attempts'] ?? 1) + 1;
+                $existing->forceFill([
+                    'context'        => $context,
+                    'recipient_name' => $name ?: $existing->recipient_name,
+                    'subject'        => $subject ?: $existing->subject,
+                    'sent_at'        => now(),
+                ])->save();
+
+                return $existing;
+            }
+
+            return self::create([
+                'proposal_id'     => $proposal->id,
+                'email_type_key'  => self::CLIENT_EMAIL_FAILED_TYPE,
+                'recipient_email' => $email ?: '—',
+                'recipient_name'  => $name,
+                'subject'         => $subject,
+                'context'         => [
+                    'failed'             => true,
+                    'audience'           => 'client',
+                    'attempted_type_key' => $attemptedTypeKey,
+                    'error'              => $error,
+                    'attempts'           => 1,
+                ],
+                'sent_at'         => now(),
+            ]);
+        } catch (\Throwable $e) {
+            Log::warning('Email ao cliente falhou e a falha NÃO ficou registada no histórico', [
+                'proposal_id' => $proposal->id,
+                'type_key'    => $attemptedTypeKey,
+                'error'       => $e->getMessage(),
+            ]);
+
+            return null;
+        }
+    }
+
+    /**
+     * The reason recorded when a client address never reaches the mailer
+     * because it does not validate — the same sentence everywhere, so the GC
+     * learns to recognise it.
+     */
+    public static function invalidAddressReason(?string $email): string
+    {
+        $email = trim((string) $email);
+
+        return $email === ''
+            ? 'O titular não tem email registado.'
+            : 'Endereço de email inválido: «' . $email . '».';
+    }
+
+    /**
+     * Client emails still undelivered on this process: every failed row that
+     * no later successful send (same attempted key, same address) has
+     * superseded. Newest first.
+     *
+     * @return Collection<int, self>
+     */
+    public static function pendingFor(Proposal $proposal): Collection
+    {
+        $failed = self::where('proposal_id', $proposal->id)
+            ->where('email_type_key', self::CLIENT_EMAIL_FAILED_TYPE)
+            ->orderByDesc('sent_at')
+            ->orderByDesc('id')
+            ->get();
+
+        if ($failed->isEmpty()) {
+            return $failed;
+        }
+
+        $attemptedKeys = $failed->map(fn (self $r) => $r->context['attempted_type_key'] ?? null)->filter()->unique()->values();
+
+        $successes = self::where('proposal_id', $proposal->id)
+            ->whereIn('email_type_key', $attemptedKeys->all())
+            ->get(['email_type_key', 'recipient_email', 'sent_at', 'context']);
+
+        return $failed->filter(function (self $row) use ($successes) {
+            $key = $row->context['attempted_type_key'] ?? null;
+            $address = mb_strtolower((string) $row->recipient_email);
+
+            return !$successes->contains(fn (self $ok) => $ok->email_type_key === $key
+                && mb_strtolower((string) $ok->recipient_email) === $address
+                && !($ok->context['failed'] ?? false)
+                && $ok->sent_at !== null
+                && $row->sent_at !== null
+                && $ok->sent_at->greaterThanOrEqualTo($row->sent_at));
+        })->values();
+    }
+
+    /**
+     * Drain the failures recorded during this request (optionally only those
+     * of one process). Read once by the controller that owns the response.
+     *
+     * @return array<int, array{proposal_id:int, type_key:string, email:?string, error:string}>
+     */
+    public static function takeRecordedFailures(?int $proposalId = null): array
+    {
+        $all = self::$recordedFailures;
+        if ($proposalId === null) {
+            self::$recordedFailures = [];
+
+            return $all;
+        }
+
+        $taken = array_values(array_filter($all, fn ($f) => $f['proposal_id'] === $proposalId));
+        self::$recordedFailures = array_values(array_filter($all, fn ($f) => $f['proposal_id'] !== $proposalId));
+
+        return $taken;
+    }
+
+    /**
+     * Human label for a failed email's ORIGINAL type, for the GC's screen.
+     * Resolved through email_notification_types when the key is managed there;
+     * the two direct sends (client report, process note) get a fixed label.
+     */
+    public static function attemptedTypeName(string $attemptedTypeKey, ?array $typeNames = null): string
+    {
+        $fixed = [
+            'client_report_sent' => 'Relatório ao cliente',
+            // A nota ao cliente tem chave PRÓPRIA (`process_note_alert`), não a
+            // do aviso interno (`process_note_added`): são emails diferentes e
+            // partilhar a chave punha os dois no painel com o mesmo título — foi
+            // essa confusão que fez a L&F ler os avisos internos como tentativas
+            // ao cliente. Ver ProcessManagementController::PROCESS_NOTE_EMAIL_TYPE.
+            'process_note_alert' => 'Nota do processo (email ao cliente)',
+            'process_note_added' => 'Nota do processo (email ao cliente)',
+        ];
+
+        // O rótulo fixo manda nos dois envios directos. Consultar primeiro os
+        // nomes geridos fazia `process_note_added` resolver para «Nova Nota em
+        // Processo de Financiamento» — o nome do aviso INTERNO — e a linha de
+        // falha do cliente passava a identificar-se pelo email errado.
+        if (isset($fixed[$attemptedTypeKey])) {
+            return $fixed[$attemptedTypeKey];
+        }
+
+        if ($typeNames !== null && isset($typeNames[$attemptedTypeKey])) {
+            return $typeNames[$attemptedTypeKey];
+        }
+
+        return EmailNotificationType::where('key', $attemptedTypeKey)->value('name')
+            ?? \Illuminate\Support\Str::headline($attemptedTypeKey);
+    }
+
+    /**
+     * One sentence the GC can act on, built from the failures recorded in this
+     * request. Null when nothing failed. Used as the 'warning' flash.
+     */
+    public static function failureWarning(array $failures): ?string
+    {
+        if (empty($failures)) {
+            return null;
+        }
+
+        $parts = [];
+        foreach ($failures as $f) {
+            $label = self::attemptedTypeName($f['type_key']);
+            $parts[] = '«' . $label . '»' . ($f['email'] ? ' para ' . $f['email'] : '') . ' — ' . $f['error'];
+        }
+
+        $plural = count($parts) > 1;
+
+        return ($plural ? 'Os emails ao cliente NÃO foram enviados: ' : 'O email ao cliente NÃO foi enviado: ')
+            . implode('; ', $parts)
+            . '. Verifica o email do titular e reenvia — a falha fica registada em «Emails enviados».';
     }
 }
